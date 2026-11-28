@@ -226,19 +226,19 @@ export function SaMiRunnerDashboardChrome({
 
   /*
   |--------------------------------------------------------------------------
-  | 11. COMPACT DASHBOARD FADE
+  | 11. COMPACT DASHBOARD VISIBILITY
   |--------------------------------------------------------------------------
   |
-  | Availability and the single Offers & Rewards card use
-  | precisely the same opacity.
-  |
-  | The fade starts as the sheet approaches the middle.
+  | Keep the compact layout fully visible during the first part
+  | of expansion. Hide it around the midpoint rather than allowing
+  | both complete layouts to ghost over one another for most of
+  | the transition.
   |--------------------------------------------------------------------------
   */
 
   const compactOpacity = sheetProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1, 0],
+    inputRange: [0, 0.46, 0.54, 1],
+    outputRange: [1, 1, 0, 0],
     extrapolate: "clamp",
   });
 
@@ -260,17 +260,18 @@ export function SaMiRunnerDashboardChrome({
 
   /*
   |--------------------------------------------------------------------------
-  | 13. RUNNER HUB FADE
+  | 13. RUNNER HUB VISIBILITY
   |--------------------------------------------------------------------------
   |
-  | Runner Hub begins appearing as the compact controls fade.
-  | Reversing the gesture reverses the same animation.
+  | The Hub stays hidden until the sheet reaches the transition
+  | point. This prevents the expanded content from flashing while
+  | the sheet is still in its collapsed position.
   |--------------------------------------------------------------------------
   */
 
   const hubOpacity = sheetProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, 1],
+    inputRange: [0, 0.46, 0.54, 1],
+    outputRange: [0, 0, 1, 1],
     extrapolate: "clamp",
   });
 
@@ -335,8 +336,7 @@ export function SaMiRunnerDashboardChrome({
   | Swipe DOWN:
   |   Returns to normal dashboard.
   |
-  | This gesture is attached to the upper dashboard area,
-  | NOT to the independent Quick Access list.
+  | The responder now waits for deliberate vertical movement.
   |--------------------------------------------------------------------------
   */
 
@@ -346,8 +346,8 @@ export function SaMiRunnerDashboardChrome({
         onStartShouldSetPanResponder: () => false,
 
         onMoveShouldSetPanResponder: (_event, gesture) =>
-          Math.abs(gesture.dy) > 6 &&
-          Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.2 &&
+          Math.abs(gesture.dy) > 16 &&
+          Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.3 &&
           (expanded ? gesture.dy > 0 : gesture.dy < 0),
 
         onPanResponderGrant: () => {
@@ -413,8 +413,8 @@ export function SaMiRunnerDashboardChrome({
         onMoveShouldSetPanResponderCapture: (_event, gesture) =>
           expanded &&
           quickAccessScrollOffset.current <= 1 &&
-          gesture.dy > 8 &&
-          gesture.dy > Math.abs(gesture.dx) * 1.2,
+          gesture.dy > 18 &&
+          gesture.dy > Math.abs(gesture.dx) * 1.3,
 
         onPanResponderGrant: () => {
           sheetProgress.stopAnimation((value) => {
@@ -530,7 +530,7 @@ export function SaMiRunnerDashboardChrome({
     onOpenSection(section);
   };
 
-    const handleInviteFriends = () => {
+  const handleInviteFriends = () => {
     void Share.share({
       title: "Join SaMi Runner",
       message:
@@ -556,8 +556,6 @@ export function SaMiRunnerDashboardChrome({
       pointerEvents="box-none"
       style={styles.root}
     >
-      
-
       <View
         style={[
           styles.headerRow,
@@ -1177,67 +1175,68 @@ export function SaMiRunnerDashboardChrome({
                 scrollEventThrottle={16}
               >
                 <View style={styles.quickAccessRows}>
-                <HubAccessRow
-                  icon="wallet-outline"
-                  title="Earnings"
-                  outlineColor={outlineColor}
-                  textColor={colors.text}
-                  mutedColor={colors.textMuted}
-                  iconColor={colors.blue}
-                  onPress={() => openSection("earnings")}
-                />
+                  <HubAccessRow
+                    icon="wallet-outline"
+                    title="Earnings"
+                    outlineColor={outlineColor}
+                    textColor={colors.text}
+                    mutedColor={colors.textMuted}
+                    iconColor={colors.blue}
+                    onPress={() => openSection("earnings")}
+                  />
 
-                <HubAccessRow
-                  icon="settings-outline"
-                  title="Settings"
-                  outlineColor={outlineColor}
-                  textColor={colors.text}
-                  mutedColor={colors.textMuted}
-                  iconColor={colors.blue}
-                  onPress={() => openSection("settings")}
-                />
+                  <HubAccessRow
+                    icon="settings-outline"
+                    title="Settings"
+                    outlineColor={outlineColor}
+                    textColor={colors.text}
+                    mutedColor={colors.textMuted}
+                    iconColor={colors.blue}
+                    onPress={() => openSection("settings")}
+                  />
 
-                <HubAccessRow
-                  icon="shield-checkmark-outline"
-                  title="Privacy"
-                  outlineColor={outlineColor}
-                  textColor={colors.text}
-                  mutedColor={colors.textMuted}
-                  iconColor={colors.blue}
-                  onPress={() => openSection("privacy")}
-                />
+                  <HubAccessRow
+                    icon="shield-checkmark-outline"
+                    title="Privacy"
+                    outlineColor={outlineColor}
+                    textColor={colors.text}
+                    mutedColor={colors.textMuted}
+                    iconColor={colors.blue}
+                    onPress={() => openSection("privacy")}
+                  />
 
-                <HubAccessRow
-                  icon="person-circle-outline"
-                  title="Runner profile"
-                  outlineColor={outlineColor}
-                  textColor={colors.text}
-                  mutedColor={colors.textMuted}
-                  iconColor={colors.blue}
-                  onPress={() => openSection("menu")}
-                />
+                  <HubAccessRow
+                    icon="person-circle-outline"
+                    title="Runner profile"
+                    outlineColor={outlineColor}
+                    textColor={colors.text}
+                    mutedColor={colors.textMuted}
+                    iconColor={colors.blue}
+                    onPress={() => openSection("menu")}
+                  />
 
-                <HubAccessRow
-                  icon="headset-outline"
-                  title="Help & support"
-                  outlineColor={outlineColor}
-                  textColor={colors.text}
-                  mutedColor={colors.textMuted}
-                  iconColor={colors.blue}
-                  onPress={() => openSection("help")}
-                />
-<HubAccessRow
-  icon="options-outline"
-  title="Runner Preferences"
-  outlineColor={outlineColor}
-  textColor={colors.text}
-  mutedColor={colors.textMuted}
-  iconColor={colors.blue}
-  onPress={() => openSection("menu")}
-/>
-</View>
+                  <HubAccessRow
+                    icon="headset-outline"
+                    title="Help & support"
+                    outlineColor={outlineColor}
+                    textColor={colors.text}
+                    mutedColor={colors.textMuted}
+                    iconColor={colors.blue}
+                    onPress={() => openSection("help")}
+                  />
 
-<Pressable
+                  <HubAccessRow
+                    icon="options-outline"
+                    title="Runner Preferences"
+                    outlineColor={outlineColor}
+                    textColor={colors.text}
+                    mutedColor={colors.textMuted}
+                    iconColor={colors.blue}
+                    onPress={() => openSection("menu")}
+                  />
+                </View>
+
+                <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Invite a friend to SaMi Runner and earn up to KSh 2,000"
                   onPress={handleInviteFriends}
@@ -1284,7 +1283,6 @@ export function SaMiRunnerDashboardChrome({
                     />
                   </View>
                 </Pressable>
-
               </ScrollView>
             </View>
           </Animated.View>
@@ -2227,7 +2225,6 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     fontWeight: "800",
   },
-
 
   inviteReferralCard: {
     width: "100%",

@@ -1,6 +1,8 @@
+
 import { useCallback, useRef } from "react";
 import { Stack } from "expo-router";
-import { StatusBar, StyleSheet, View } from "react-native";
+import { StatusBar } from "expo-status-bar";
+import { StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import * as SplashScreen from "expo-splash-screen";
 
@@ -10,8 +12,13 @@ import { RunnerThemeProvider, useRunnerTheme } from "@/theme";
 void SplashScreen.preventAutoHideAsync();
 
 /**
- * The only status-bar owner in SaMi Runner.
- * It follows the persisted Runner appearance preference.
+ * The single application-level status-bar controller.
+ *
+ * SDK 58 / React Native 0.88 no longer accepts the native
+ * StatusBar backgroundColor or translucent props.
+ *
+ * The active theme colour is painted by the root View,
+ * which also sits behind the edge-to-edge system status bar.
  */
 function RunnerRootNavigator() {
   const { mode, colors } = useRunnerTheme();
@@ -26,6 +33,8 @@ function RunnerRootNavigator() {
     void SplashScreen.hideAsync();
   }, []);
 
+  const statusBarStyle = mode === "dark" ? "light" : "dark";
+
   return (
     <View
       style={[
@@ -36,11 +45,8 @@ function RunnerRootNavigator() {
     >
       <StatusBar
         hidden={false}
-        barStyle={
-          mode === "dark"
-            ? "light-content"
-            : "dark-content"
-        }
+        style={statusBarStyle}
+        animated={false}
       />
 
       <Stack
