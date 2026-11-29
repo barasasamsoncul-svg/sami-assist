@@ -7,7 +7,9 @@ import type { useRunnerDashboard } from "../useRunnerDashboard";
 import { RunnerDashboardGoogleMap } from "./RunnerDashboardGoogleMap";
 import type { NavigationMode } from "../types";
 
-type Props = { dashboard: ReturnType<typeof useRunnerDashboard> };
+type Props = {
+  dashboard: ReturnType<typeof useRunnerDashboard>;
+};
 
 export function RunnerDashboardMapLayer({ dashboard }: Props) {
   const {
@@ -16,6 +18,8 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
     insets,
     authorized,
     activeRouteTarget,
+    incomingRouteTarget,
+    showIncomingErrand,
     activeJobIsTrackable,
     routePanelStatusText,
     routeState,
@@ -50,9 +54,44 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
     routeProfile,
   } = dashboard;
 
+  /*
+   * An accepted errand takes priority over an incoming preview.
+   * Incoming assignments only preview the pickup destination.
+   */
+  const incomingPreviewActive = Boolean(
+    showIncomingErrand &&
+      incomingRouteTarget &&
+      !activeJobIsTrackable,
+  );
+
+  const mapboxShouldRender = Boolean(
+    activeJobIsTrackable || showIncomingErrand,
+  );
+
+  const routeTarget = activeRouteTarget ?? (
+    incomingPreviewActive ? incomingRouteTarget : null
+  );
+
+  /*
+   * Incoming previews use the existing Mapbox route renderer, but do not
+   * start a Navigation SDK trip session. The trip session is activated
+   * after the Runner accepts and the active route becomes available.
+   */
+  const mapNavigationActive = Boolean(
+    navigationActive &&
+      activeJobIsTrackable &&
+      !incomingPreviewActive,
+  );
+
+  const mapCameraMode = activeRouteTarget
+    ? "navigation"
+    : navigationActive || cameraFollowing || incomingPreviewActive
+      ? "follow"
+      : "free";
+
   return (
     <>
-      {activeJobIsTrackable ? (
+      {mapboxShouldRender ? (
         <SaMiMapboxView
           style={StyleSheet.absoluteFill}
           accessToken={
@@ -69,26 +108,24 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
           userLongitude={location?.longitude ?? displayCoordinates.longitude}
           userBearing={location?.bearing ?? 0}
           userSpeedMetersPerSecond={location?.speedMetersPerSecond ?? 0}
-          userHorizontalAccuracyMeters={location?.horizontalAccuracyMeters ?? 0}
+          userHorizontalAccuracyMeters={
+            location?.horizontalAccuracyMeters ?? 0
+          }
           hasUserBearing={location?.bearing != null}
           recenterRequestId={mapRecenterRequestId}
           showCompass
           showScaleBar={false}
           screenActive={mapScreenActive}
-          navigationActive={Boolean(navigationActive)}
-          cameraMode={
-            activeRouteTarget
-              ? "navigation"
-              : navigationActive || cameraFollowing
-                ? "follow"
-                : "free"
-          }
+          navigationActive={mapNavigationActive}
+          cameraMode={mapCameraMode}
           puckBearing="course"
           locationPulsingEnabled={Boolean(isOnline && authorized)}
-          hasRouteDestination={Boolean(authorized && activeRouteTarget)}
-          routeDestinationLatitude={activeRouteTarget?.latitude ?? 0}
-          routeDestinationLongitude={activeRouteTarget?.longitude ?? 0}
-          routeDestinationLabel={activeRouteTarget?.label ?? ""}
+          hasRouteDestination={Boolean(
+            authorized && routeTarget,
+          )}
+          routeDestinationLatitude={routeTarget?.latitude ?? 0}
+          routeDestinationLongitude={routeTarget?.longitude ?? 0}
+          routeDestinationLabel={routeTarget?.label ?? ""}
           routeProfile={routeProfile}
           voiceGuidanceMuted={voiceGuidanceMuted}
           onMapReady={() => {
@@ -99,12 +136,14 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
             rememberMapCamera(event.nativeEvent);
           }}
           onMapError={(event) => {
-            // Keep the native diagnostic internally. A transient network/map
-            // tile failure must not interrupt the Runner's dashboard flow.
+            // A transient map or tile failure must not interrupt
+            // the Runner's dashboard or incoming errand flow.
             setMapError(event.nativeEvent.message);
           }}
           onNavigationStatusChanged={(event) => {
-            setNavigationMode(event.nativeEvent.mode as NavigationMode);
+            setNavigationMode(
+              event.nativeEvent.mode as NavigationMode,
+            );
           }}
           onRouteChanged={(event) => {
             setRouteState(event.nativeEvent);
@@ -122,7 +161,9 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
           screenActive={mapScreenActive}
           isOnline={Boolean(isOnline && authorized)}
           isDark={mode === "dark"}
-          onCameraFollowInterrupted={() => setCameraFollowing(false)}
+          onCameraFollowInterrupted={() => {
+            setCameraFollowing(false);
+          }}
           onMapReady={() => {
             setMapReady(true);
             setMapError("");
@@ -130,7 +171,9 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
         />
       )}
 
-      {/* TURN-BY-TURN MANEUVER CARD */}
+      {/* TURN-BY-TURN MANEUVER CARD
+          Only show this after an errand has been accepted.
+          The incoming pickup preview does not show active guidance. */}
       {authorized && activeRouteTarget ? (
         <View
           style={[
@@ -149,7 +192,11 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
                 { backgroundColor: colors.blueSoft },
               ]}
             >
-              <Ionicons name="navigate" size={25} color={colors.blue} />
+              <Ionicons
+                name="navigate"
+                size={25}
+                color={colors.blue}
+              />
             </View>
 
             <View style={styles.maneuverCopy}>
@@ -172,13 +219,15 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
                 {routeState.status === "active"
                   ? routeInstruction
                   : routeState.status === "error"
-                    ? routeState.message || "Route could not be calculated"
+                    ? routeState.message ||
+                      "Route could not be calculated"
                     : routeState.status === "requesting"
                       ? "Finding the best route..."
                       : "Waiting for your GPS position..."}
               </Text>
 
-              {routeState.status === "active" && routeSecondaryInstruction ? (
+              {routeState.status === "active" &&
+              routeSecondaryInstruction ? (
                 <Text
                   style={[
                     styles.maneuverSecondary,
@@ -193,13 +242,17 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
 
             <Pressable
               accessibilityRole="switch"
-              accessibilityState={{ checked: !voiceGuidanceMuted }}
+              accessibilityState={{
+                checked: !voiceGuidanceMuted,
+              }}
               accessibilityLabel={
                 voiceGuidanceMuted
                   ? "Unmute voice navigation"
                   : "Mute voice navigation"
               }
-              onPress={() => setVoiceGuidanceMuted((current) => !current)}
+              onPress={() => {
+                setVoiceGuidanceMuted((current) => !current);
+              }}
               style={({ pressed }) => [
                 styles.voiceToggle,
                 {
@@ -218,7 +271,11 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
                     : "volume-high-outline"
                 }
                 size={21}
-                color={voiceGuidanceMuted ? colors.textMuted : colors.blue}
+                color={
+                  voiceGuidanceMuted
+                    ? colors.textMuted
+                    : colors.blue
+                }
               />
             </Pressable>
           </View>
@@ -239,6 +296,7 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
                 >
                   NEXT TURN
                 </Text>
+
                 <Text
                   style={[
                     styles.maneuverMetricValue,
@@ -260,6 +318,7 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
                 >
                   REMAINING
                 </Text>
+
                 <Text
                   style={[
                     styles.maneuverMetricValue,
@@ -279,6 +338,7 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
                 >
                   ETA
                 </Text>
+
                 <Text
                   style={[
                     styles.maneuverMetricValue,
@@ -310,7 +370,9 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
           styles.mapControls,
           {
             right: 16,
-            bottom: insets.bottom + (workspaceExpanded ? 410 : 134),
+            bottom: insets.bottom + (
+              workspaceExpanded ? 410 : 134
+            ),
             display: workspaceExpanded ? "none" : "flex",
           },
         ]}
@@ -329,7 +391,7 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
         />
       </View>
 
-      {/* LOCATION QUALITY — intentionally hidden from the dashboard chrome */}
+      {/* LOCATION QUALITY — intentionally hidden from dashboard chrome */}
       <View
         style={[
           styles.locationIndicator,
@@ -353,6 +415,7 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
             },
           ]}
         />
+
         <View style={styles.locationIndicatorCopy}>
           <Text
             style={[
@@ -362,6 +425,7 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
           >
             {locationQualityLabel}
           </Text>
+
           <Text
             style={[
               styles.locationIndicatorSubtitle,

@@ -489,16 +489,26 @@ internal class SaMiMapboxRenderer(
             voiceGuidanceController.onRouteChanged()
             lastDestinationKey = destinationKey
         }
+
         routeGuidanceController?.setDestination(
             point = destination,
             label = config.routeDestinationLabel,
             profile = config.routeProfile,
         )
+
+        // Keep the route controller synchronized with the real trip-session
+        // state. False means the route is only a preview; true means the
+        // Runner has accepted and started the errand.
+        routeGuidanceController?.setNavigationActive(
+            config.navigationActive,
+        )
+
         if (config.hasUserLocation) {
             routeGuidanceController?.updateOrigin(
                 Point.fromLngLat(config.userLongitude, config.userLatitude),
             )
         }
+
         voiceGuidanceController.setMuted(config.voiceGuidanceMuted)
 
         onNavigationStatusChanged(
@@ -878,7 +888,7 @@ internal class SaMiMapboxRenderer(
                 }.onFailure { error ->
                     diagnostics.warning(
                         code = "map_view_detach_warning",
-                        message = error.message ?: "Android could not detach the previous MapView from its parent.",
+                        message = error.message ?: "Android could not detach the previous MapView from the parent.",
                         surface = config.renderSurface,
                     )
                 }
