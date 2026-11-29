@@ -774,21 +774,28 @@ export default function RunnerVehicleDocumentsScreen() {
       ]}
     >
       <KeyboardAvoidingView
-        style={styles.keyboardContainer}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={[
-            styles.content,
-            {
-              paddingTop: insets.top + runnerSpacing.md,
-              paddingBottom:
-                insets.bottom + runnerSpacing.xxxl,
-            },
-          ]}
-        >
+  style={styles.keyboardContainer}
+  enabled
+  behavior={Platform.OS === "ios" ? "padding" : "height"}
+>
+       <ScrollView
+  showsVerticalScrollIndicator={false}
+  keyboardShouldPersistTaps="handled"
+  keyboardDismissMode={
+    Platform.OS === "ios" ? "interactive" : "on-drag"
+  }
+  automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+  contentContainerStyle={[
+    styles.content,
+    {
+      paddingTop: insets.top + runnerSpacing.md,
+      paddingBottom:
+        insets.bottom +
+        runnerSpacing.xxxl +
+        (Platform.OS === "android" ? 96 : 0),
+    },
+  ]}
+>
           {/* HEADER */}
 
           <View style={styles.header}>
@@ -1405,35 +1412,29 @@ export default function RunnerVehicleDocumentsScreen() {
                           >
                             Expiry date (DD/MM/YYYY)
                           </Text>
-
-                          <TextInput
-                            value={
-                              expiryDates[requirement.key] ?? ""
-                            }
-                            onChangeText={(value) =>
-                              setExpiryDates((current) => ({
-                                ...current,
-                                [requirement.key]:
-                                  formatExpiryInput(value),
-                              }))
-                            }
-                            placeholder="DD/MM/YYYY"
-                            placeholderTextColor={
-                              colors.textDisabled
-                            }
-                            keyboardType="number-pad"
-                            maxLength={10}
-                            editable={!submitting}
-                            style={[
-                              styles.expiryInput,
-                              {
-                                backgroundColor:
-                                  colors.surfaceSunken,
-                                borderColor: colors.border,
-                                color: colors.text,
-                              },
-                            ]}
-                          />
+<TextInput
+  value={expiryDates[requirement.key] ?? ""}
+  onChangeText={(value) =>
+    setExpiryDates((current) => ({
+      ...current,
+      [requirement.key]: formatExpiryInput(value),
+    }))
+  }
+  placeholder="DD/MM/YYYY"
+  placeholderTextColor={colors.textDisabled}
+  keyboardType="number-pad"
+  returnKeyType="done"
+  maxLength={10}
+  editable={!submitting}
+  style={[
+    styles.expiryInput,
+    {
+      backgroundColor: colors.surfaceSunken,
+      borderColor: colors.border,
+      color: colors.text,
+    },
+  ]}
+/>
                         </View>
                       ) : null}
                     </View>

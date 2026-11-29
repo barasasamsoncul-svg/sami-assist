@@ -1,24 +1,27 @@
 
-import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import type { PoolClient } from "pg";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import { databasePool } from "@/apps/runner/server/db";
-import { errorResponse } from "@/apps/runner/server/http";
+import { errorResponse, isRecord } from "@/apps/runner/server/http";
 import {
   deleteR2Object,
-  uploadR2Object,
+  getR2ObjectMetadata,
+  getR2ObjectPrefix,
 } from "@/lib/storage/r2";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
 const MAX_DOCUMENT_COUNT = 10;
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const REQUIREMENT_KEY_PATTERN =
+  /^[a-z0-9_-]{2,100}$/;
 
 type SupportedDocument = {
   extension: "pdf" | "jpg" | "png" | "webp";
@@ -40,12 +43,16 @@ type ExistingDocumentRow = {
   valid_until: string | null;
 };
 
-type PreparedUpload = {
+type ParsedUpload = {
   requirementKey: string;
-  file: File;
-  bytes: Uint8Array;
-  format: SupportedDocument;
+  storageKey: string;
   validUntil: string | null;
+  uploadBatchId: string;
+};
+
+type VerifiedUpload = ParsedUpload & {
+  format: SupportedDocument;
+  size: number;
 };
 
 type ReplacementRow = {
@@ -73,6 +80,10 @@ function response(
     },
   });
 }
+
+/* -------------------------------------------------------------------------- */
+/* DATE VALIDATION                                                            */
+/* -------------------------------------------------------------------------- */
 
 function isValidDateOnly(value: string): boolean {
   const parts = value.split("-");
@@ -118,7 +129,9 @@ function todayInNairobi(): string {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
-function isCurrentExpiryDate(value: string | null): boolean {
+function isCurrentExpiryDate(
+  value: string | null,
+): boolean {
   return Boolean(
     value &&
     isValidDateOnly(value) &&
@@ -126,180 +139,172 @@ function isCurrentExpiryDate(value: string | null): boolean {
   );
 }
 
-function isFileValue(
-  value: FormDataEntryValue | null,
-): value is File {
-  return (
-    typeof File !== "undefined" &&
-    value instanceof File
-  );
+/* -------------------------------------------------------------------------- */
+/* STAGED R2 STORAGE KEY VALIDATION                                           */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Expected key:
+ *
+ * runners/{runnerId}/vehicle-uploads/{batchId}/{requirementKey}/{fileId}.{ext}
+ *
+ * The Runner ID, batch ID, requirement key, file UUID and extension
+ * are checked before any R2 object is accessed.
+ */
+function parseStagedStorageKey(
+  runnerId: string,
+  storageKey: string,
+  expectedRequirementKey: string,
+): string | null {
+  if (
+    storageKey.length > 500 ||
+    storageKey.includes("..") ||
+    storageKey.includes("\\")
+  ) {
+    return null;
+  }
+
+  const prefix =
+    `runners/${runnerId}/vehicle-uploads/`;
+
+  if (!storageKey.startsWith(prefix)) {
+    return null;
+  }
+
+  const remaining = storageKey.slice(prefix.length);
+  const segments = remaining.split("/");
+
+  if (segments.length !== 3) {
+    return null;
+  }
+
+  const [batchId, requirementKey, filename] =
+    segments;
+
+  if (
+    !UUID_PATTERN.test(batchId) ||
+    requirementKey !== expectedRequirementKey ||
+    !REQUIREMENT_KEY_PATTERN.test(requirementKey)
+  ) {
+    return null;
+  }
+
+  const filenameMatch =
+    /^([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.(pdf|jpg|png|webp)$/i.exec(
+      filename,
+    );
+
+  if (!filenameMatch || !UUID_PATTERN.test(filenameMatch[1])) {
+    return null;
+  }
+
+  return batchId;
 }
 
-function detectDocumentFormat(
-  bytes: Uint8Array,
-): SupportedDocument | null {
-  if (
-    bytes.length >= 5 &&
-    String.fromCharCode(...bytes.subarray(0, 5)) === "%PDF-"
-  ) {
-    return {
-      extension: "pdf",
-      contentType: "application/pdf",
-    };
-  }
+/* -------------------------------------------------------------------------- */
+/* JSON REQUEST PARSING                                                       */
+/* -------------------------------------------------------------------------- */
 
-  if (
-    bytes.length >= 3 &&
-    bytes[0] === 0xff &&
-    bytes[1] === 0xd8 &&
-    bytes[2] === 0xff
-  ) {
-    return {
-      extension: "jpg",
-      contentType: "image/jpeg",
-    };
-  }
-
-  if (
-    bytes.length >= 8 &&
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47 &&
-    bytes[4] === 0x0d &&
-    bytes[5] === 0x0a &&
-    bytes[6] === 0x1a &&
-    bytes[7] === 0x0a
-  ) {
-    return {
-      extension: "png",
-      contentType: "image/png",
-    };
-  }
-
-  if (
-    bytes.length >= 12 &&
-    String.fromCharCode(...bytes.subarray(0, 4)) === "RIFF" &&
-    String.fromCharCode(...bytes.subarray(8, 12)) === "WEBP"
-  ) {
-    return {
-      extension: "webp",
-      contentType: "image/webp",
-    };
-  }
-
-  return null;
-}
-
-async function prepareUploads(
-  formData: FormData,
-): Promise<PreparedUpload[]> {
-  const requirementValues =
-    formData.getAll("requirementKey");
-
-  const fileValues = formData.getAll("file");
-  const expiryValues = formData.getAll("validUntil");
-
-  if (fileValues.length === 0) {
+function parseUploads(
+  body: Record<string, unknown>,
+  runnerId: string,
+): ParsedUpload[] {
+  if (!Array.isArray(body.documents)) {
     throw new Error(
-      "Select at least one corrected vehicle document.",
+      "The corrected vehicle document information is invalid.",
     );
   }
 
-  if (
-    requirementValues.length !== fileValues.length
-  ) {
-    throw new Error(
-      "Each uploaded document must have a matching document type.",
-    );
-  }
+  const documents = body.documents;
 
   if (
-    expiryValues.length !== 0 &&
-    expiryValues.length !== fileValues.length
+    documents.length < 1 ||
+    documents.length > MAX_DOCUMENT_COUNT
   ) {
     throw new Error(
-      "Each uploaded document must have a matching expiry-date entry.",
+      "Select between 1 and 10 corrected vehicle documents.",
     );
   }
 
-  if (fileValues.length > MAX_DOCUMENT_COUNT) {
-    throw new Error(
-      "You can upload up to 10 vehicle documents at a time.",
+  const seenRequirements = new Set<string>();
+  const seenStorageKeys = new Set<string>();
+
+  let uploadBatchId: string | null = null;
+
+  const uploads: ParsedUpload[] = [];
+
+  for (const item of documents) {
+    if (!isRecord(item)) {
+      throw new Error(
+        "One of the corrected vehicle documents is invalid.",
+      );
+    }
+
+    const requirementKey =
+      typeof item.requirementKey === "string"
+        ? item.requirementKey.trim()
+        : "";
+
+    if (!REQUIREMENT_KEY_PATTERN.test(requirementKey)) {
+      throw new Error(
+        "One of the vehicle document requirement types is invalid.",
+      );
+    }
+
+    if (seenRequirements.has(requirementKey)) {
+      throw new Error(
+        "A vehicle document requirement has been selected more than once.",
+      );
+    }
+
+    seenRequirements.add(requirementKey);
+
+    const storageKey =
+      typeof item.storageKey === "string"
+        ? item.storageKey.trim()
+        : "";
+
+    if (!storageKey) {
+      throw new Error(
+        "A corrected vehicle document is missing its storage reference.",
+      );
+    }
+
+    if (seenStorageKeys.has(storageKey)) {
+      throw new Error(
+        "The same vehicle document cannot be submitted more than once.",
+      );
+    }
+
+    seenStorageKeys.add(storageKey);
+
+    const batchId = parseStagedStorageKey(
+      runnerId,
+      storageKey,
+      requirementKey,
     );
-  }
 
-  const seenKeys = new Set<string>();
-  const uploads: PreparedUpload[] = [];
-
-  for (let index = 0; index < fileValues.length; index += 1) {
-    const keyValue = requirementValues[index];
+    if (!batchId) {
+      throw new Error(
+        "One of the corrected vehicle document storage references is invalid.",
+      );
+    }
 
     if (
-      typeof keyValue !== "string" ||
-      !/^[a-z0-9_-]{2,100}$/.test(keyValue.trim())
+      uploadBatchId !== null &&
+      uploadBatchId !== batchId
     ) {
       throw new Error(
-        "One of the vehicle document types is invalid.",
+        "Documents from different upload sessions cannot be submitted together.",
       );
     }
 
-    const requirementKey = keyValue.trim();
-
-    if (seenKeys.has(requirementKey)) {
-      throw new Error(
-        "A document type has been selected more than once.",
-      );
-    }
-
-    seenKeys.add(requirementKey);
-
-    const fileValue = fileValues[index];
-
-    if (!isFileValue(fileValue)) {
-      throw new Error(
-        "Select a valid file for every corrected document.",
-      );
-    }
+    uploadBatchId = batchId;
 
     if (
-      fileValue.size <= 0 ||
-      fileValue.size > MAX_DOCUMENT_SIZE
-    ) {
-      throw new Error(
-        "Each document must be larger than 0 bytes and no larger than 10 MB.",
-      );
-    }
-
-    const bytes = new Uint8Array(
-      await fileValue.arrayBuffer(),
-    );
-
-    if (
-      bytes.length === 0 ||
-      bytes.length > MAX_DOCUMENT_SIZE
-    ) {
-      throw new Error(
-        "One of the selected documents is empty or exceeds the 10 MB limit.",
-      );
-    }
-
-    const format = detectDocumentFormat(bytes);
-
-    if (!format) {
-      throw new Error(
-        "Unsupported document format. Upload PDF, JPEG, PNG or WEBP.",
-      );
-    }
-
-    const expiryValue =
-      expiryValues.length > 0
-        ? expiryValues[index]
-        : null;
-
-    if (
-      expiryValue !== null &&
-      typeof expiryValue !== "string"
+      item.validUntil !== undefined &&
+      item.validUntil !== null &&
+      typeof item.validUntil !== "string"
     ) {
       throw new Error(
         "Enter a valid document expiry date.",
@@ -307,8 +312,8 @@ async function prepareUploads(
     }
 
     const validUntil =
-      typeof expiryValue === "string"
-        ? expiryValue.trim() || null
+      typeof item.validUntil === "string"
+        ? item.validUntil.trim() || null
         : null;
 
     if (
@@ -331,15 +336,239 @@ async function prepareUploads(
 
     uploads.push({
       requirementKey,
-      file: fileValue,
-      bytes,
-      format,
+      storageKey,
       validUntil,
+      uploadBatchId: batchId,
     });
   }
 
   return uploads;
 }
+
+/* -------------------------------------------------------------------------- */
+/* R2 FILE SIGNATURE VALIDATION                                               */
+/* -------------------------------------------------------------------------- */
+
+function detectDocumentFormat(
+  bytes: Uint8Array,
+): SupportedDocument | null {
+  // PDF
+  if (
+    bytes.length >= 5 &&
+    String.fromCharCode(...bytes.subarray(0, 5)) === "%PDF-"
+  ) {
+    return {
+      extension: "pdf",
+      contentType: "application/pdf",
+    };
+  }
+
+  // JPEG
+  if (
+    bytes.length >= 3 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  ) {
+    return {
+      extension: "jpg",
+      contentType: "image/jpeg",
+    };
+  }
+
+  // PNG
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return {
+      extension: "png",
+      contentType: "image/png",
+    };
+  }
+
+  // WEBP
+  if (
+    bytes.length >= 12 &&
+    String.fromCharCode(...bytes.subarray(0, 4)) === "RIFF" &&
+    String.fromCharCode(...bytes.subarray(8, 12)) === "WEBP"
+  ) {
+    return {
+      extension: "webp",
+      contentType: "image/webp",
+    };
+  }
+
+  return null;
+}
+
+async function verifyUploads(
+  uploads: ParsedUpload[],
+): Promise<VerifiedUpload[]> {
+  const verified: VerifiedUpload[] = [];
+
+  for (const upload of uploads) {
+    const metadata = await getR2ObjectMetadata(
+      upload.storageKey,
+    );
+
+    const size = metadata.contentLength;
+
+    if (
+      typeof size !== "number" ||
+      size <= 0 ||
+      size > MAX_DOCUMENT_SIZE
+    ) {
+      throw new Error(
+        "One of your corrected documents is empty or exceeds the 10 MB limit.",
+      );
+    }
+
+    const actualContentType = metadata.contentType
+      ?.split(";")[0]
+      .trim()
+      .toLowerCase();
+
+    if (!actualContentType) {
+      throw new Error(
+        "The type of one of your corrected documents could not be verified.",
+      );
+    }
+
+    const prefix = await getR2ObjectPrefix(
+      upload.storageKey,
+      12,
+    );
+
+    const format = detectDocumentFormat(prefix);
+
+    if (!format) {
+      throw new Error(
+        "One of your corrected documents is not a supported PDF, JPEG, PNG or WEBP file.",
+      );
+    }
+
+    const extension = upload.storageKey
+      .split(".")
+      .pop()
+      ?.toLowerCase();
+
+    if (
+      format.extension !== extension ||
+      format.contentType !== actualContentType
+    ) {
+      throw new Error(
+        "One of your corrected documents does not match its actual file type.",
+      );
+    }
+
+    verified.push({
+      ...upload,
+      format,
+      size,
+    });
+  }
+
+  return verified;
+}
+
+/* -------------------------------------------------------------------------- */
+/* R2 CLEANUP                                                                 */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Deletes staged files that have not been committed to a document row.
+ * Files already referenced by the database are preserved.
+ */
+async function cleanupUnreferencedUploads(
+  storageKeys: string[],
+): Promise<void> {
+  if (storageKeys.length === 0) {
+    return;
+  }
+
+  try {
+    const referencedResult =
+      await databasePool().query<{
+        storage_key: string;
+      }>(
+        `SELECT storage_key
+         FROM public.runner_verification_documents
+         WHERE storage_key = ANY($1::text[])`,
+        [storageKeys],
+      );
+
+    const referencedKeys = new Set(
+      referencedResult.rows.map(
+        (row) => row.storage_key,
+      ),
+    );
+
+    const unusedKeys = storageKeys.filter(
+      (key) => !referencedKeys.has(key),
+    );
+
+    await Promise.all(
+      unusedKeys.map((key) =>
+        deleteR2Object(key).catch((cause) => {
+          console.error(
+            "[SaMi Runner vehicle resubmission] Staged R2 cleanup failed.",
+            cause instanceof Error
+              ? cause.message
+              : "Unknown storage error.",
+          );
+        }),
+      ),
+    );
+  } catch (cause) {
+    console.error(
+      "[SaMi Runner vehicle resubmission] Could not check staged R2 references.",
+      cause instanceof Error
+        ? cause.message
+        : "Unknown cleanup error.",
+    );
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* TRANSACTION HELPERS                                                        */
+/* -------------------------------------------------------------------------- */
+
+async function rollback(
+  client: PoolClient,
+  transactionStarted: boolean,
+): Promise<void> {
+  if (transactionStarted) {
+    await client.query("ROLLBACK").catch(
+      () => undefined,
+    );
+  }
+}
+
+async function rejectTransaction(
+  client: PoolClient,
+  transactionStarted: boolean,
+  storageKeys: string[],
+  message: string,
+  status = 400,
+): Promise<Response> {
+  await rollback(client, transactionStarted);
+
+  await cleanupUnreferencedUploads(storageKeys);
+
+  return errorResponse(message, status);
+}
+
+/* -------------------------------------------------------------------------- */
+/* RESUBMIT CORRECTED VEHICLE DOCUMENTS                                       */
+/* -------------------------------------------------------------------------- */
 
 export async function POST(
   request: Request,
@@ -356,19 +585,11 @@ export async function POST(
   }
 
   if (
-    ["suspended", "closed"].includes(
-      auth.runner.account_status,
-    )
+    auth.runner.account_status !== "active" ||
+    auth.runner.verification_status !== "approved"
   ) {
     return errorResponse(
-      "This Runner account cannot resubmit vehicle documents.",
-      403,
-    );
-  }
-
-  if (auth.runner.verification_status !== "approved") {
-    return errorResponse(
-      "Only approved Runners can resubmit vehicle documents.",
+      "Vehicle document resubmission is available only to active, approved Runners.",
       403,
     );
   }
@@ -382,25 +603,63 @@ export async function POST(
     );
   }
 
-  let formData: FormData;
+  let body: unknown;
 
   try {
-    formData = await request.formData();
+    body = await request.json();
   } catch {
     return errorResponse(
-      "Your corrected vehicle documents could not be read.",
+      "Your corrected vehicle document references could not be read.",
     );
   }
 
-  let preparedUploads: PreparedUpload[];
+  if (!isRecord(body)) {
+    return errorResponse(
+      "Your corrected vehicle document submission is invalid.",
+    );
+  }
+
+  let parsedUploads: ParsedUpload[];
 
   try {
-    preparedUploads = await prepareUploads(formData);
+    parsedUploads = parseUploads(
+      body,
+      auth.runner.id,
+    );
   } catch (cause) {
     return errorResponse(
       cause instanceof Error
         ? cause.message
         : "Check your corrected vehicle documents.",
+    );
+  }
+
+  const stagedStorageKeys = parsedUploads.map(
+    (upload) => upload.storageKey,
+  );
+
+  let preparedUploads: VerifiedUpload[];
+
+  try {
+    preparedUploads = await verifyUploads(
+      parsedUploads,
+    );
+  } catch (cause) {
+    await cleanupUnreferencedUploads(
+      stagedStorageKeys,
+    );
+
+    console.error(
+      "[SaMi Runner vehicle resubmission] R2 object verification failed.",
+      cause instanceof Error
+        ? cause.message
+        : "Unknown storage error.",
+    );
+
+    return errorResponse(
+      cause instanceof Error
+        ? cause.message
+        : "One or more corrected vehicle documents could not be verified. Upload them again.",
       415,
     );
   }
@@ -408,15 +667,13 @@ export async function POST(
   let client: PoolClient | null = null;
   let transactionStarted = false;
 
-  const uploadedStorageKeys: string[] = [];
-
   try {
     client = await databasePool().connect();
 
     await client.query("BEGIN");
     transactionStarted = true;
 
-    // Lock the Runner account first.
+    // Lock the Runner account before changing the request.
     const accountResult = await client.query<{
       account_status: string;
       verification_status: string;
@@ -434,27 +691,33 @@ export async function POST(
     const account = accountResult.rows[0];
 
     if (!account) {
-      throw new Error("RUNNER_ACCOUNT_NOT_FOUND");
+      return await rejectTransaction(
+        client,
+        transactionStarted,
+        stagedStorageKeys,
+        "Runner account not found.",
+        404,
+      );
     }
 
     if (
       account.account_status !== "active" ||
       account.verification_status !== "approved"
     ) {
-      return responseAfterRollback(
+      return await rejectTransaction(
         client,
-        () =>
-          errorResponse(
-            "Vehicle resubmission is available only to active, approved Runners.",
-            403,
-          ),
         transactionStarted,
+        stagedStorageKeys,
+        "Vehicle resubmission is available only to active, approved Runners.",
+        403,
       );
     }
 
-    // The Runner must not be resubmitting documents while
-    // an errand is actively assigned to them.
-    const activeJobResult = await client.query<{ id: string }>(
+    // The Runner must not be resubmitting vehicle documents
+    // while an errand is actively assigned to them.
+    const activeJobResult = await client.query<{
+      id: string;
+    }>(
       `SELECT id
        FROM public.runner_jobs
        WHERE accepted_runner_id = $1
@@ -469,18 +732,16 @@ export async function POST(
     );
 
     if (activeJobResult.rows.length > 0) {
-      return responseAfterRollback(
+      return await rejectTransaction(
         client,
-        () =>
-          errorResponse(
-            "Finish your current errand before resubmitting vehicle documents.",
-            409,
-          ),
         transactionStarted,
+        stagedStorageKeys,
+        "Finish your current errand before resubmitting vehicle documents.",
+        409,
       );
     }
 
-    // Lock the existing request. A new request is not created.
+    // Lock the original request. No new request is created.
     const requestResult =
       await client.query<ReplacementRow>(
         `SELECT
@@ -493,57 +754,62 @@ export async function POST(
            AND runner_id = $2
          LIMIT 1
          FOR UPDATE`,
-        [requestId, auth.runner.id],
+        [
+          requestId,
+          auth.runner.id,
+        ],
       );
 
     const replacement = requestResult.rows[0];
 
     if (!replacement) {
-      return responseAfterRollback(
+      return await rejectTransaction(
         client,
-        () =>
-          errorResponse(
-            "Vehicle replacement request was not found.",
-            404,
-          ),
         transactionStarted,
+        stagedStorageKeys,
+        "Vehicle replacement request was not found.",
+        404,
       );
     }
 
     if (replacement.status !== "changes_required") {
-      return responseAfterRollback(
+      return await rejectTransaction(
         client,
-        () =>
-          errorResponse(
-            "This replacement request is not awaiting corrected documents.",
-            409,
-          ),
         transactionStarted,
+        stagedStorageKeys,
+        "This replacement request is not awaiting corrected documents.",
+        409,
       );
     }
 
     if (!replacement.vehicle_id) {
-      throw new Error("REPLACEMENT_VEHICLE_NOT_LINKED");
+      return await rejectTransaction(
+        client,
+        transactionStarted,
+        stagedStorageKeys,
+        "The replacement vehicle is not linked to this request.",
+        409,
+      );
     }
 
-    // The replacement vehicle must still belong to this Runner
-    // and remain inactive while awaiting review.
-    const vehicleResult = await client.query<VehicleRow>(
-      `SELECT
-         id,
-         vehicle_type,
-         status,
-         is_active
-       FROM public.runner_vehicles
-       WHERE id = $1
-         AND runner_id = $2
-       LIMIT 1
-       FOR UPDATE`,
-      [
-        replacement.vehicle_id,
-        auth.runner.id,
-      ],
-    );
+    // Verify and lock the replacement vehicle.
+    const vehicleResult =
+      await client.query<VehicleRow>(
+        `SELECT
+           id,
+           vehicle_type,
+           status,
+           is_active
+         FROM public.runner_vehicles
+         WHERE id = $1
+           AND runner_id = $2
+         LIMIT 1
+         FOR UPDATE`,
+        [
+          replacement.vehicle_id,
+          auth.runner.id,
+        ],
+      );
 
     const vehicle = vehicleResult.rows[0];
 
@@ -552,10 +818,16 @@ export async function POST(
       vehicle.status !== "changes_required" ||
       vehicle.is_active
     ) {
-      throw new Error("REPLACEMENT_VEHICLE_NOT_RESUBMITTABLE");
+      return await rejectTransaction(
+        client,
+        transactionStarted,
+        stagedStorageKeys,
+        "This replacement vehicle is no longer awaiting corrections.",
+        409,
+      );
     }
 
-    // Keep the original active vehicle intact.
+    // Keep the original approved active vehicle intact.
     const activeVehicleResult = await client.query<{
       id: string;
     }>(
@@ -570,17 +842,16 @@ export async function POST(
     );
 
     if (!activeVehicleResult.rows[0]) {
-      return responseAfterRollback(
+      return await rejectTransaction(
         client,
-        () =>
-          errorResponse(
-            "Your current approved vehicle could not be verified. Contact SaMi Support.",
-            409,
-          ),
         transactionStarted,
+        stagedStorageKeys,
+        "Your current approved vehicle could not be verified. Contact SaMi Support.",
+        409,
       );
     }
 
+    // Retrieve the Runner's actual service categories.
     const categoriesResult = await client.query<{
       category_key: string;
     }>(
@@ -595,10 +866,17 @@ export async function POST(
     );
 
     if (categoryKeys.length === 0) {
-      throw new Error("RUNNER_SERVICE_CATEGORIES_MISSING");
+      return await rejectTransaction(
+        client,
+        transactionStarted,
+        stagedStorageKeys,
+        "Your Runner service details could not be verified. Contact SaMi Support.",
+        409,
+      );
     }
 
-    // Retrieve the exact configured checklist for this vehicle.
+    // Read the configured requirements for this exact vehicle type
+    // and the Runner's selected service categories.
     const requirementsResult =
       await client.query<RequirementRow>(
         `SELECT
@@ -626,36 +904,43 @@ export async function POST(
         ],
       );
 
+    const requirements = requirementsResult.rows;
+
+    if (
+      vehicle.vehicle_type !== "bicycle" &&
+      !requirements.some(
+        (item) => item.is_required,
+      )
+    ) {
+      return await rejectTransaction(
+        client,
+        transactionStarted,
+        stagedStorageKeys,
+        "The required vehicle document checklist could not be verified.",
+        503,
+      );
+    }
+
     const requirementMap = new Map(
-      requirementsResult.rows.map((item) => [
+      requirements.map((item) => [
         item.requirement_key,
         item,
       ]),
     );
 
-    if (
-      vehicle.vehicle_type !== "bicycle" &&
-      !requirementsResult.rows.some(
-        (item) => item.is_required,
-      )
-    ) {
-      throw new Error("VEHICLE_REQUIREMENTS_NOT_CONFIGURED");
-    }
-
+    // Verify each submitted requirement and its expiry rules.
     for (const upload of preparedUploads) {
       const requirement = requirementMap.get(
         upload.requirementKey,
       );
 
       if (!requirement) {
-        return responseAfterRollback(
+        return await rejectTransaction(
           client,
-          () =>
-            errorResponse(
-              "One or more selected documents do not match this vehicle's document requirements.",
-              403,
-            ),
           transactionStarted,
+          stagedStorageKeys,
+          "One or more selected documents do not match this vehicle's document requirements.",
+          403,
         );
       }
 
@@ -663,14 +948,26 @@ export async function POST(
         requirement.requires_expiry &&
         !upload.validUntil
       ) {
-        return responseAfterRollback(
+        return await rejectTransaction(
           client,
-          () =>
-            errorResponse(
-              `Enter the expiry date for ${requirement.title}.`,
-              400,
-            ),
           transactionStarted,
+          stagedStorageKeys,
+          `Enter the expiry date for ${requirement.title}.`,
+          400,
+        );
+      }
+
+      if (
+        requirement.requires_expiry &&
+        upload.validUntil &&
+        !isCurrentExpiryDate(upload.validUntil)
+      ) {
+        return await rejectTransaction(
+          client,
+          transactionStarted,
+          stagedStorageKeys,
+          `The ${requirement.title} expiry date is invalid or in the past.`,
+          400,
         );
       }
 
@@ -678,20 +975,18 @@ export async function POST(
         !requirement.requires_expiry &&
         upload.validUntil
       ) {
-        return responseAfterRollback(
+        return await rejectTransaction(
           client,
-          () =>
-            errorResponse(
-              `An expiry date is not required for ${requirement.title}.`,
-              400,
-            ),
           transactionStarted,
+          stagedStorageKeys,
+          `An expiry date is not required for ${requirement.title}.`,
+          400,
         );
       }
     }
 
-    // Determine the latest existing document for every requirement.
-    // Corrected submissions will supersede earlier rejected versions.
+    // Determine the latest existing document for each requirement.
+    // Corrected submissions supersede earlier rejected versions.
     const existingDocumentsResult =
       await client.query<ExistingDocumentRow>(
         `SELECT
@@ -740,7 +1035,7 @@ export async function POST(
 
     // Every mandatory requirement must either already have
     // an approved current document or be included in this correction.
-    for (const requirement of requirementsResult.rows) {
+    for (const requirement of requirements) {
       if (!requirement.is_required) {
         continue;
       }
@@ -762,19 +1057,18 @@ export async function POST(
           requirement.requirement_key,
         )
       ) {
-        return responseAfterRollback(
+        return await rejectTransaction(
           client,
-          () =>
-            errorResponse(
-              `Submit a corrected ${requirement.title} before resubmitting.`,
-              400,
-            ),
           transactionStarted,
+          stagedStorageKeys,
+          `Submit a corrected ${requirement.title} before resubmitting.`,
+          400,
         );
       }
     }
 
-    // Upload new files against the original vehicle and request.
+    // Save the verified staged R2 references against the original
+    // replacement vehicle and request.
     const savedDocuments: Array<{
       id: string;
       requirementKey: string;
@@ -788,73 +1082,65 @@ export async function POST(
       );
 
       if (!requirement) {
-        throw new Error("VEHICLE_REQUIREMENT_NOT_FOUND");
+        throw new Error(
+          "VEHICLE_REQUIREMENT_NOT_FOUND",
+        );
       }
 
-      const storageKey =
-        `runners/${auth.runner.id}/vehicles/${vehicle.id}/` +
-        `${requirement.requirement_key}/` +
-        `${randomUUID()}.${upload.format.extension}`;
-
-      await uploadR2Object({
-        key: storageKey,
-        bytes: upload.bytes,
-        contentType: upload.format.contentType,
-      });
-
-      uploadedStorageKeys.push(storageKey);
-
-      const documentResult = await client.query<{
-        id: string;
-        review_status: string;
-        valid_until: string | null;
-      }>(
-        `INSERT INTO public.runner_verification_documents (
-           runner_id,
-           document_type,
-           storage_key,
-           category_key,
-           requirement_key,
-           review_status,
-           submitted_at,
-           valid_until,
-           document_purpose,
-           vehicle_id,
-           vehicle_change_request_id
-         )
-         VALUES (
-           $1,
-           $2,
-           $3,
-           $4,
-           $5,
-           'pending',
-           now(),
-           $6,
-           'vehicle_update',
-           $7,
-           $8
-         )
-         RETURNING
-           id,
-           review_status,
-           valid_until::text AS valid_until`,
-        [
-          auth.runner.id,
-          requirement.document_type,
-          storageKey,
-          requirement.category_key,
-          requirement.requirement_key,
-          upload.validUntil,
-          vehicle.id,
-          requestId,
-        ],
-      );
+      const documentResult =
+        await client.query<{
+          id: string;
+          review_status: string;
+          valid_until: string | null;
+        }>(
+          `INSERT INTO public.runner_verification_documents (
+             runner_id,
+             document_type,
+             storage_key,
+             category_key,
+             requirement_key,
+             review_status,
+             submitted_at,
+             valid_until,
+             document_purpose,
+             vehicle_id,
+             vehicle_change_request_id
+           )
+           VALUES (
+             $1,
+             $2,
+             $3,
+             $4,
+             $5,
+             'pending',
+             now(),
+             $6,
+             'vehicle_update',
+             $7,
+             $8
+           )
+           RETURNING
+             id,
+             review_status,
+             valid_until::text AS valid_until`,
+          [
+            auth.runner.id,
+            requirement.document_type,
+            upload.storageKey,
+            requirement.category_key,
+            requirement.requirement_key,
+            upload.validUntil,
+            vehicle.id,
+            requestId,
+          ],
+        );
 
       const savedDocument = documentResult.rows[0];
 
       if (!savedDocument) {
-        throw new Error("VEHICLE_DOCUMENT_CREATE_FAILED");
+        throw new Error(
+          "VEHICLE_DOCUMENT_CREATE_FAILED",
+        );
       }
 
       savedDocuments.push({
@@ -865,37 +1151,55 @@ export async function POST(
       });
     }
 
-    // Reopen the original request for Admin review.
-    const updatedRequest = await client.query<{ id: string }>(
-      `UPDATE public.runner_vehicle_change_requests
-       SET
-         status = 'pending_review',
-         review_reason = NULL,
-         reviewed_by = NULL,
-         reviewed_at = NULL,
-         updated_at = now()
-       WHERE id = $1
-         AND runner_id = $2
-         AND status = 'changes_required'
-       RETURNING id`,
-      [requestId, auth.runner.id],
-    );
+    // Reopen the original replacement request for Admin review.
+    const updatedRequest =
+      await client.query<{ id: string }>(
+        `UPDATE public.runner_vehicle_change_requests
+         SET
+           status = 'pending_review',
+           review_reason = NULL,
+           reviewed_by = NULL,
+           reviewed_at = NULL,
+           updated_at = now()
+         WHERE id = $1
+           AND runner_id = $2
+           AND status = 'changes_required'
+         RETURNING id`,
+        [
+          requestId,
+          auth.runner.id,
+        ],
+      );
 
     if (!updatedRequest.rows[0]) {
-      throw new Error("VEHICLE_REQUEST_REOPEN_FAILED");
+      throw new Error(
+        "VEHICLE_REQUEST_REOPEN_FAILED",
+      );
     }
 
-    await client.query(
-      `UPDATE public.runner_vehicles
-       SET
-         status = 'pending_review',
-         updated_at = now()
-       WHERE id = $1
-         AND runner_id = $2
-         AND status = 'changes_required'
-         AND is_active = false`,
-      [vehicle.id, auth.runner.id],
-    );
+    // Reopen the same inactive replacement vehicle.
+    const updatedVehicle =
+      await client.query<{ id: string }>(
+        `UPDATE public.runner_vehicles
+         SET
+           status = 'pending_review',
+           updated_at = now()
+         WHERE id = $1
+           AND runner_id = $2
+           AND status = 'changes_required'
+           AND is_active = false
+         RETURNING id`,
+        [
+          vehicle.id,
+          auth.runner.id,
+        ],
+      );
+
+    if (!updatedVehicle.rows[0]) {
+      throw new Error(
+        "VEHICLE_REOPEN_FAILED",
+      );
+    }
 
     await client.query("COMMIT");
     transactionStarted = false;
@@ -911,26 +1215,15 @@ export async function POST(
       documents: savedDocuments,
     });
   } catch (cause) {
-    if (client && transactionStarted) {
-      await client.query("ROLLBACK").catch(
-        () => undefined,
+    if (client) {
+      await rollback(
+        client,
+        transactionStarted,
       );
-
-      transactionStarted = false;
     }
 
-    // Remove newly uploaded files if the database transaction fails.
-    await Promise.all(
-      uploadedStorageKeys.map((key) =>
-        deleteR2Object(key).catch((cleanupCause) => {
-          console.error(
-            "[SaMi Runner vehicle resubmission] R2 cleanup failed.",
-            cleanupCause instanceof Error
-              ? cleanupCause.message
-              : "Unknown storage error.",
-          );
-        }),
-      ),
+    await cleanupUnreferencedUploads(
+      stagedStorageKeys,
     );
 
     const databaseError: {
@@ -948,22 +1241,14 @@ export async function POST(
     }
 
     const knownErrors: Record<string, string> = {
-      RUNNER_ACCOUNT_NOT_FOUND:
-        "Runner account not found.",
-      REPLACEMENT_VEHICLE_NOT_LINKED:
-        "The replacement vehicle is not linked to this request.",
-      REPLACEMENT_VEHICLE_NOT_RESUBMITTABLE:
-        "This replacement vehicle is no longer awaiting corrections.",
-      RUNNER_SERVICE_CATEGORIES_MISSING:
-        "Your Runner service details could not be verified.",
-      VEHICLE_REQUIREMENTS_NOT_CONFIGURED:
-        "The required vehicle document checklist could not be verified.",
       VEHICLE_REQUIREMENT_NOT_FOUND:
         "A vehicle document requirement could not be verified.",
       VEHICLE_DOCUMENT_CREATE_FAILED:
         "A corrected document could not be saved.",
       VEHICLE_REQUEST_REOPEN_FAILED:
         "The replacement request could not be reopened.",
+      VEHICLE_REOPEN_FAILED:
+        "The replacement vehicle could not be reopened for review.",
     };
 
     const message =
@@ -986,19 +1271,4 @@ export async function POST(
   } finally {
     client?.release();
   }
-}
-
-// Ensures early validation returns release the transaction safely.
-async function responseAfterRollback(
-  client: PoolClient,
-  createResponse: () => Response,
-  transactionStarted: boolean,
-): Promise<Response> {
-  if (transactionStarted) {
-    await client.query("ROLLBACK").catch(
-      () => undefined,
-    );
-  }
-
-  return createResponse();
 }
