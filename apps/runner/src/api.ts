@@ -1280,6 +1280,32 @@ export async function getRunnerJobs(): Promise<{
   return apiRequest("/api/runner/jobs");
 }
 
+export async function getIncomingErrand(): Promise<RunnerJob | null> {
+  const result = await apiRequest<{
+    incomingErrand: RunnerJob | null;
+  }>("/api/runner/errands/incoming");
+
+  return result.incomingErrand ?? null;
+}
+
+export async function declineRunnerJob(
+  jobId: string,
+): Promise<void> {
+  if (!jobId.trim()) {
+    throw new Error("A valid Runner errand is required.");
+  }
+
+  await apiRequest(
+    "/api/runner/jobs/" +
+      encodeURIComponent(jobId) +
+      "/decline",
+    {
+      method: "POST",
+      body: {},
+    },
+  );
+}
+
 export async function acceptRunnerJob(
   jobId: string,
 ): Promise<void> {

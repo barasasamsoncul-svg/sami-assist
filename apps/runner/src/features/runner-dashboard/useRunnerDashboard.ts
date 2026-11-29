@@ -13,6 +13,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   acceptRunnerJob,
   clearRunnerSession,
+  declineRunnerJob,
+  getIncomingErrand,
   getRunnerJobs,
   getRunnerMe,
   setRunnerAvailability,
@@ -64,6 +66,15 @@ export function useRunnerDashboard() {
     active: [],
   });
 
+  // Incoming errands are Admin dispatch assignments, separate from
+  // the promotional Offers & Rewards feature.
+  const [incomingErrand, setIncomingErrand] =
+    useState<RunnerJob | null>(null);
+  const [incomingErrandBusy, setIncomingErrandBusy] =
+    useState<"accept" | "decline" | null>(null);
+  const [incomingErrandError, setIncomingErrandError] =
+    useState("");
+
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [availabilityBusy, setAvailabilityBusy] = useState(false);
@@ -76,6 +87,7 @@ export function useRunnerDashboard() {
   const [mapError, setMapError] = useState("");
   const [mapReady, setMapReady] = useState(false);
   const [mapRenderRevision, setMapRenderRevision] = useState(0);
+
   const mapCameraRef = useRef<SaMiCameraEvent>({
     latitude: DEFAULT_COORDINATES.latitude,
     longitude: DEFAULT_COORDINATES.longitude,
@@ -83,6 +95,7 @@ export function useRunnerDashboard() {
     bearing: 0,
     pitch: 0,
   });
+
   const rememberMapCamera = useCallback((camera: SaMiCameraEvent) => {
     mapCameraRef.current = camera;
   }, []);
@@ -91,12 +104,15 @@ export function useRunnerDashboard() {
   const [mapRecenterRequestId, setMapRecenterRequestId] = useState(0);
   const [location, setLocation] = useState<MapLocation | null>(null);
   const [currentLocationName, setCurrentLocationName] = useState("");
+
   const lastReverseGeocodeAtRef = useRef(0);
   const reverseGeocodeInFlightRef = useRef(false);
   const initialLocationAttemptedRef = useRef(false);
   const initialMapCenterSetRef = useRef(false);
   const dashboardFocusedRef = useRef(isDashboardFocused);
+
   dashboardFocusedRef.current = isDashboardFocused;
+
   const [navigationMode, setNavigationMode] =
     useState<NavigationMode>("idle");
 
@@ -137,8 +153,12 @@ export function useRunnerDashboard() {
     runner?.accountStatus === "active" &&
     runner?.profileComplete === true;
 
+  // While an assignment is awaiting a decision, show its route preview
+  // without running the Navigation SDK trip session or voice guidance.
   const navigationActive =
-    authorized && (isOnline || activeJobIsTrackable);
+    authorized &&
+    (isOnline || activeJobIsTrackable) &&
+    !incomingErrand;
 
   const displayCoordinates =
     location ?? DEFAULT_COORDINATES;
@@ -205,6 +225,38 @@ export function useRunnerDashboard() {
     };
   }, [activeJob]);
 
+  // The incoming route is only a pickup preview. It is not an accepted trip.
+  const incomingRouteTarget = useMemo<ActiveRouteTarget | null>(() => {
+    if (!incomingErrand || activeJob) return null;
+
+    const latitude = incomingErrand.pickupCoordinates?.latitude;
+    const longitude = incomingErrand.pickupCoordinates?.longitude;
+
+    if (
+      typeof latitude !== "number" ||
+      typeof longitude !== "number" ||
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      longitude < -180 ||
+      longitude > 180
+    ) {
+      return null;
+    }
+
+    return {
+      latitude,
+      longitude,
+      label: incomingErrand.pickupLabel,
+      stage: "pickup",
+    };
+  }, [incomingErrand, activeJob]);
+
+  const showIncomingErrand = Boolean(
+    incomingErrand && authorized && !activeJob,
+  );
+
   const activeJobNeedsRoute =
     activeJob?.status === "accepted" ||
     activeJob?.status === "in_progress";
@@ -249,13 +301,18 @@ export function useRunnerDashboard() {
             : "Preparing navigation";
 
   /*
-   * Clear old maneuver information when a new errand starts
-   * or when the active errand advances from pickup to delivery.
+   * Clear old maneuver information when a new errand starts,
+   * when it advances from pickup to delivery, or when a new incoming
+   * assignment replaces the previous preview.
    */
   useEffect(() => {
     setRouteState({ status: "idle" });
     setVoiceInstruction(null);
-  }, [activeJob?.id, activeJob?.status]);
+  }, [
+    activeJob?.id,
+    activeJob?.status,
+    incomingErrand?.id,
+  ]);
 
   /*
    * The Home route remains mounted underneath pushed Runner pages.
@@ -280,12 +337,19 @@ export function useRunnerDashboard() {
       void startRunnerLocationTracking().catch(async (cause) => {
         if (isOnline && !activeJobIsTrackable) {
           const rollback = await setRunnerAvailability(false).catch(() => null);
+
           if (rollback?.availability && mountedRef.current) {
-            setRunner((current) => current
-              ? { ...current, availability: rollback.availability }
-              : current);
+            setRunner((current) =>
+              current
+                ? {
+                    ...current,
+                    availability: rollback.availability,
+                  }
+                : current,
+            );
           }
         }
+
         if (mountedRef.current) {
           setError(
             cause instanceof Error
@@ -297,7 +361,13 @@ export function useRunnerDashboard() {
     } else {
       void stopRunnerLocationTracking().catch(() => undefined);
     }
-  }, [runner, loading, shouldTrackRunnerLocation, isOnline, activeJobIsTrackable]);
+  }, [
+    runner,
+    loading,
+    shouldTrackRunnerLocation,
+    isOnline,
+    activeJobIsTrackable,
+  ]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener(
@@ -323,7 +393,6 @@ export function useRunnerDashboard() {
       subscription.remove();
     };
   }, []);
-
 
   /* ------------------------------------------------------------------ */
   /* NAVIGATION                                                          */
@@ -371,9 +440,22 @@ export function useRunnerDashboard() {
       setError("");
 
       try {
-        const [meResult, jobsResult] = await Promise.all([
+        const [
+          meResult,
+          jobsResult,
+          incomingResult,
+        ] = await Promise.all([
           getRunnerMe(),
           getRunnerJobs(),
+          getIncomingErrand()
+            .then((value) => ({
+              ok: true as const,
+              value,
+            }))
+            .catch(() => ({
+              ok: false as const,
+              value: null,
+            })),
         ]);
 
         if (!mountedRef.current) return;
@@ -389,6 +471,17 @@ export function useRunnerDashboard() {
 
         setRunner(meResult.runner);
         setJobs(nextJobs);
+
+        const hasActiveJob = nextJobs.active.some((job) =>
+          ACTIVE_STATUSES.includes(String(job.status)),
+        );
+
+        if (hasActiveJob) {
+          setIncomingErrand(null);
+        } else if (incomingResult.ok) {
+          setIncomingErrand(incomingResult.value);
+          setIncomingErrandError("");
+        }
 
         if (!meResult.runner.profileComplete) {
           router.replace("/(app)/profile-setup");
@@ -447,6 +540,7 @@ export function useRunnerDashboard() {
 
   useEffect(() => {
     mountedRef.current = true;
+
     return () => {
       mountedRef.current = false;
     };
@@ -455,7 +549,10 @@ export function useRunnerDashboard() {
   // Offers and active-trip state must not depend on reopening a screen.
   // Refresh only while this dashboard is focused and the app is foregrounded.
   const shouldPollRunnerJobs = Boolean(
-    isDashboardFocused && authorized && (isOnline || activeJob) && !signingOut,
+    isDashboardFocused &&
+      authorized &&
+      (isOnline || activeJob) &&
+      !signingOut,
   );
 
   useEffect(() => {
@@ -475,16 +572,23 @@ export function useRunnerDashboard() {
       }
 
       requestInFlight = true;
+
       try {
         const result = await getRunnerJobs();
+
         if (disposed || !mountedRef.current) return;
 
         setJobs({
-          offers: Array.isArray(result.offers) ? result.offers : [],
-          active: Array.isArray(result.active) ? result.active : [],
+          offers: Array.isArray(result.offers)
+            ? result.offers
+            : [],
+          active: Array.isArray(result.active)
+            ? result.active
+            : [],
         });
       } catch (cause) {
         if (disposed || !mountedRef.current) return;
+
         const message =
           cause instanceof Error
             ? cause.message
@@ -493,6 +597,7 @@ export function useRunnerDashboard() {
         if (isSessionError(message)) {
           goToSignedOut();
         }
+
         // Transient polling errors are intentionally non-blocking. The next
         // poll or the user's manual refresh can recover without a modal loop.
       } finally {
@@ -507,7 +612,9 @@ export function useRunnerDashboard() {
     const appStateSubscription = AppState.addEventListener(
       "change",
       (state) => {
-        if (state === "active") void refreshRunnerJobs();
+        if (state === "active") {
+          void refreshRunnerJobs();
+        }
       },
     );
 
@@ -518,12 +625,88 @@ export function useRunnerDashboard() {
     };
   }, [shouldPollRunnerJobs, goToSignedOut]);
 
+  // Foreground polling for Admin-assigned incoming errands. Native
+  // push/full-screen delivery is intentionally a separate later phase.
+  const shouldPollIncomingErrand = Boolean(
+    isDashboardFocused &&
+      authorized &&
+      !activeJob &&
+      (isOnline || incomingErrand) &&
+      !signingOut,
+  );
+
+  useEffect(() => {
+    if (!shouldPollIncomingErrand) return;
+
+    let disposed = false;
+    let requestInFlight = false;
+
+    const refreshIncomingErrand = async () => {
+      if (
+        disposed ||
+        !mountedRef.current ||
+        AppState.currentState !== "active" ||
+        requestInFlight
+      ) {
+        return;
+      }
+
+      requestInFlight = true;
+
+      try {
+        const result = await getIncomingErrand();
+
+        if (disposed || !mountedRef.current) return;
+
+        setIncomingErrand(result);
+        setIncomingErrandError("");
+      } catch (cause) {
+        if (disposed || !mountedRef.current) return;
+
+        const message =
+          cause instanceof Error
+            ? cause.message
+            : "Incoming errand could not be refreshed.";
+
+        if (isSessionError(message)) {
+          goToSignedOut();
+        }
+
+        // Retain the visible assignment during transient network errors.
+      } finally {
+        requestInFlight = false;
+      }
+    };
+
+    void refreshIncomingErrand();
+
+    const timer = setInterval(() => {
+      void refreshIncomingErrand();
+    }, 5000);
+
+    const appStateSubscription = AppState.addEventListener(
+      "change",
+      (state) => {
+        if (state === "active") {
+          void refreshIncomingErrand();
+        }
+      },
+    );
+
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+      appStateSubscription.remove();
+    };
+  }, [shouldPollIncomingErrand, goToSignedOut]);
+
   /* ------------------------------------------------------------------ */
   /* LOCATION                                                            */
   /* ------------------------------------------------------------------ */
 
   const updateCurrentLocationName = useCallback(async (coordinates: Coordinates) => {
     const now = Date.now();
+
     if (
       reverseGeocodeInFlightRef.current ||
       now - lastReverseGeocodeAtRef.current < 60000
@@ -537,12 +720,16 @@ export function useRunnerDashboard() {
     try {
       const results = await Location.reverseGeocodeAsync(coordinates);
       const address = results[0];
+
       const locality = [
         address?.district,
         address?.subregion,
         address?.city,
         address?.name,
-      ].find((value) => typeof value === "string" && value.trim().length > 0);
+      ].find((value) =>
+        typeof value === "string" &&
+        value.trim().length > 0,
+      );
 
       if (locality && mountedRef.current) {
         setCurrentLocationName(locality.trim());
@@ -557,11 +744,13 @@ export function useRunnerDashboard() {
   useEffect(() => {
     return subscribeToRunnerLocation((fix) => {
       if (!mountedRef.current) return;
+
       setLocation(fix);
 
       // Use the first fix already emitted by SaMi Location as the initial
       // camera target; do not start another location watcher.
       initialLocationAttemptedRef.current = true;
+
       if (!initialMapCenterSetRef.current) {
         initialMapCenterSetRef.current = true;
         setCameraFollowing(true);
@@ -598,20 +787,24 @@ export function useRunnerDashboard() {
 
     const seedInitialLocation = async () => {
       const permission = await Location.getForegroundPermissionsAsync();
+
       if (!permission.granted) {
         initialLocationAttemptedRef.current = false;
         return;
       }
 
       const fix = await requestRunnerCurrentLocation();
+
       if (cancelled || !mountedRef.current) return;
 
       setLocation(fix);
+
       if (!initialMapCenterSetRef.current) {
         initialMapCenterSetRef.current = true;
         setCameraFollowing(true);
         setMapRecenterRequestId((current) => current + 1);
       }
+
       void updateCurrentLocationName({
         latitude: fix.latitude,
         longitude: fix.longitude,
@@ -626,6 +819,7 @@ export function useRunnerDashboard() {
 
     return () => {
       cancelled = true;
+
       if (!initialMapCenterSetRef.current) {
         initialLocationAttemptedRef.current = false;
       }
@@ -647,10 +841,12 @@ export function useRunnerDashboard() {
 
     if (mountedRef.current) {
       setLocation(fix);
+
       if (!initialMapCenterSetRef.current) {
         initialMapCenterSetRef.current = true;
         setCameraFollowing(true);
       }
+
       void updateCurrentLocationName(coords);
     }
 
@@ -683,7 +879,11 @@ export function useRunnerDashboard() {
         setLocationBusy(false);
       }
     }
-  }, [locationBusy, signingOut, requestCurrentLocation]);
+  }, [
+    locationBusy,
+    signingOut,
+    requestCurrentLocation,
+  ]);
 
   /* ------------------------------------------------------------------ */
   /* AVAILABILITY                                                        */
@@ -713,27 +913,44 @@ export function useRunnerDashboard() {
     setError("");
 
     try {
-      let locationForAvailability: Parameters<typeof setRunnerAvailability>[1] = undefined;
+      let locationForAvailability: Parameters<
+        typeof setRunnerAvailability
+      >[1] = undefined;
 
       if (!isOnline) {
-        const backgroundPermission = await Location.getBackgroundPermissionsAsync();
+        const backgroundPermission =
+          await Location.getBackgroundPermissionsAsync();
+
         if (!backgroundPermission.granted) {
           const continueToSettings = await new Promise<boolean>((resolve) => {
             Alert.alert(
               "Allow background location",
               "While you are online or completing an accepted errand, SaMi Runner needs to keep sharing your location when you switch apps or lock your phone. Android may open Settings so you can choose Allow all the time. Tracking stops when you go offline or finish the errand.",
               [
-                { text: "Not now", style: "cancel", onPress: () => resolve(false) },
-                { text: "Continue", onPress: () => resolve(true) },
+                {
+                  text: "Not now",
+                  style: "cancel",
+                  onPress: () => resolve(false),
+                },
+                {
+                  text: "Continue",
+                  onPress: () => resolve(true),
+                },
               ],
-              { cancelable: true, onDismiss: () => resolve(false) },
+              {
+                cancelable: true,
+                onDismiss: () => resolve(false),
+              },
             );
           });
+
           if (!continueToSettings) return;
         }
 
         await requestRunnerLocationPermissions();
+
         const result = await requestCurrentLocation();
+
         locationForAvailability = {
           latitude: result.coords.latitude,
           longitude: result.coords.longitude,
@@ -762,24 +979,36 @@ export function useRunnerDashboard() {
       );
 
       setCameraFollowing(!isOnline);
+
       if (isOnline) {
         await stopRunnerLocationTracking();
       } else {
         setMapRecenterRequestId((current) => current + 1);
+
         try {
           await startRunnerLocationTracking();
         } catch (trackingCause) {
           // Do not leave a Runner marked online without a functioning live
           // location stream. Best-effort server rollback, then surface error.
-          const rollback = await setRunnerAvailability(false).catch(() => null);
+          const rollback = await setRunnerAvailability(false).catch(
+            () => null,
+          );
+
           if (rollback?.availability) {
-            setRunner((current) => current
-              ? { ...current, availability: rollback.availability }
-              : current);
+            setRunner((current) =>
+              current
+                ? {
+                    ...current,
+                    availability: rollback.availability,
+                  }
+                : current,
+            );
           }
+
           throw trackingCause;
         }
       }
+
       if (!isOnline) {
         await loadDashboard(true);
       }
@@ -867,6 +1096,99 @@ export function useRunnerDashboard() {
       goToSignedOut,
     ],
   );
+
+  const acceptIncomingErrand = useCallback(async () => {
+    if (
+      !incomingErrand ||
+      incomingErrandBusy ||
+      !authorized ||
+      !isOnline ||
+      signingOut
+    ) {
+      return;
+    }
+
+    setIncomingErrandBusy("accept");
+    setIncomingErrandError("");
+
+    try {
+      await acceptRunnerJob(incomingErrand.id);
+
+      if (!mountedRef.current) return;
+
+      await loadDashboard(true);
+    } catch (cause) {
+      if (!mountedRef.current) return;
+
+      const message =
+        cause instanceof Error
+          ? cause.message
+          : "This errand could not be accepted.";
+
+      if (isSessionError(message)) {
+        goToSignedOut();
+        return;
+      }
+
+      setIncomingErrandError(message);
+    } finally {
+      if (mountedRef.current) {
+        setIncomingErrandBusy(null);
+      }
+    }
+  }, [
+    incomingErrand,
+    incomingErrandBusy,
+    authorized,
+    isOnline,
+    signingOut,
+    loadDashboard,
+    goToSignedOut,
+  ]);
+
+  const declineIncomingErrand = useCallback(async () => {
+    if (
+      !incomingErrand ||
+      incomingErrandBusy ||
+      signingOut
+    ) {
+      return;
+    }
+
+    setIncomingErrandBusy("decline");
+    setIncomingErrandError("");
+
+    try {
+      await declineRunnerJob(incomingErrand.id);
+
+      if (!mountedRef.current) return;
+
+      setIncomingErrand(null);
+    } catch (cause) {
+      if (!mountedRef.current) return;
+
+      const message =
+        cause instanceof Error
+          ? cause.message
+          : "This errand could not be declined.";
+
+      if (isSessionError(message)) {
+        goToSignedOut();
+        return;
+      }
+
+      setIncomingErrandError(message);
+    } finally {
+      if (mountedRef.current) {
+        setIncomingErrandBusy(null);
+      }
+    }
+  }, [
+    incomingErrand,
+    incomingErrandBusy,
+    signingOut,
+    goToSignedOut,
+  ]);
 
   const advanceJob = useCallback(
     async (job: RunnerJob) => {
@@ -1000,39 +1322,111 @@ export function useRunnerDashboard() {
   const canAcceptOffers =
     authorized && isOnline && !jobBusyId && !signingOut;
 
-const openDashboardSection = useCallback(
-  (section: RunnerDashboardSection) => {
-    if (section === "settings") {
-      router.push("/(app)/settings" as never);
-      return;
-    }
+  const openDashboardSection = useCallback(
+    (section: RunnerDashboardSection) => {
+      if (section === "settings") {
+        router.push("/(app)/settings" as never);
+        return;
+      }
 
-    router.push({
-      pathname: "/(app)/runner-section",
-      params: { section },
-    } as never);
-  },
-  [],
-);
+      router.push({
+        pathname: "/(app)/runner-section",
+        params: { section },
+      } as never);
+    },
+    [],
+  );
 
   return {
-    isDashboardFocused, colors, mode, insets, appIsActive, runner, jobs,
-    loading, refreshing, availabilityBusy, jobBusyId, locationBusy, signingOut,
-    workspaceExpanded, setWorkspaceExpanded, error, setError, mapError, setMapError,
-    mapReady, setMapReady, mapRenderRevision, mapCameraRef, rememberMapCamera,
-    cameraFollowing, setCameraFollowing, mapRecenterRequestId, setMapRecenterRequestId,
-    location, currentLocationName,
-    navigationMode, setNavigationMode, routeState, setRouteState,
-    voiceInstruction, setVoiceInstruction, voiceGuidanceMuted, setVoiceGuidanceMuted,
-    activeJob, activeJobIsTrackable, approved, restricted, isOnline, authorized,
-    navigationActive, displayCoordinates, onlineLabel, canChangeAvailability,
-    mapStyleURL, activeRouteTarget, activeJobNeedsRoute, routeCoordinatesMissing,
-    routeProfile, routeInstruction, routeSecondaryInstruction, nextManeuverDistance,
-    routeRemainingDistance, routeRemainingTime, routePanelStatusText, mapScreenActive,
-    shouldTrackRunnerLocation, canAcceptOffers, dashboardState, greetingName,
-    locationAccuracyLabel, locationQualityLabel,
-    goToSignedOut, goToProfile, goToApplicationStatus, loadDashboard,
-    updateCurrentLocationName, requestCurrentLocation, locateMe,
-    toggleAvailability, acceptJob, advanceJob, signOut, openDashboardSection,
+    isDashboardFocused,
+    colors,
+    mode,
+    insets,
+    appIsActive,
+    runner,
+    jobs,
+
+    incomingErrand,
+    incomingRouteTarget,
+    showIncomingErrand,
+    incomingErrandBusy,
+    incomingErrandError,
+    acceptIncomingErrand,
+    declineIncomingErrand,
+
+    loading,
+    refreshing,
+    availabilityBusy,
+    jobBusyId,
+    locationBusy,
+    signingOut,
+    workspaceExpanded,
+    setWorkspaceExpanded,
+    error,
+    setError,
+    mapError,
+    setMapError,
+    mapReady,
+    setMapReady,
+    mapRenderRevision,
+    mapCameraRef,
+    rememberMapCamera,
+    cameraFollowing,
+    setCameraFollowing,
+    mapRecenterRequestId,
+    setMapRecenterRequestId,
+    location,
+    currentLocationName,
+
+    navigationMode,
+    setNavigationMode,
+    routeState,
+    setRouteState,
+    voiceInstruction,
+    setVoiceInstruction,
+    voiceGuidanceMuted,
+    setVoiceGuidanceMuted,
+
+    activeJob,
+    activeJobIsTrackable,
+    approved,
+    restricted,
+    isOnline,
+    authorized,
+    navigationActive,
+    displayCoordinates,
+    onlineLabel,
+    canChangeAvailability,
+    mapStyleURL,
+    activeRouteTarget,
+    activeJobNeedsRoute,
+    routeCoordinatesMissing,
+    routeProfile,
+    routeInstruction,
+    routeSecondaryInstruction,
+    nextManeuverDistance,
+    routeRemainingDistance,
+    routeRemainingTime,
+    routePanelStatusText,
+    mapScreenActive,
+    shouldTrackRunnerLocation,
+    canAcceptOffers,
+    dashboardState,
+    greetingName,
+    locationAccuracyLabel,
+    locationQualityLabel,
+
+    goToSignedOut,
+    goToProfile,
+    goToApplicationStatus,
+    loadDashboard,
+    updateCurrentLocationName,
+    requestCurrentLocation,
+    locateMe,
+    toggleAvailability,
+    acceptJob,
+    advanceJob,
+    signOut,
+    openDashboardSection,
   };
 }
