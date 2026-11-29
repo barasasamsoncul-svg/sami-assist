@@ -288,6 +288,16 @@ export default function RunnerApplicationsPage() {
             </span>
             <span>Runner applications</span>
           </Link>
+
+          <Link
+  className="nav-item"
+  href="/admin/runner-vehicle-changes"
+>
+  <span className="nav-glyph" aria-hidden="true">
+    ◈
+  </span>
+  <span>Vehicle changes</span>
+</Link>
         </nav>
 
         <div className="sidebar-bottom">

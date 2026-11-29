@@ -1,3 +1,4 @@
+
 import Link from "next/link";
 
 import Brand from "@/components/Brand";
@@ -36,7 +37,11 @@ export default function AdminDashboard({ user }: AdminDashboardProps) {
         <div className="workspace-label">WORKSPACE</div>
 
         <nav className="sidebar-nav" aria-label="Admin navigation">
-          <Link className="nav-item current" href="/admin" aria-current="page">
+          <Link
+            className="nav-item current"
+            href="/admin"
+            aria-current="page"
+          >
             <span className="nav-glyph" aria-hidden="true">⌂</span>
             <span>Overview</span>
           </Link>
@@ -51,6 +56,11 @@ export default function AdminDashboard({ user }: AdminDashboardProps) {
           <Link className="nav-item" href="/admin/runner-applications">
             <span className="nav-glyph" aria-hidden="true">♙</span>
             <span>Runner applications</span>
+          </Link>
+
+          <Link className="nav-item" href="/admin/runner-vehicle-changes">
+            <span className="nav-glyph" aria-hidden="true">◈</span>
+            <span>Vehicle changes</span>
           </Link>
 
           <div className="workspace-label">ACCOUNT</div>
@@ -142,18 +152,33 @@ export default function AdminDashboard({ user }: AdminDashboardProps) {
               <div className="surface-heading">
                 <div>
                   <h3>Errand operations</h3>
-                  <p>Review new Customer requests and assign them to an eligible Runner.</p>
+                  <p>
+                    Review new Customer requests and assign them to an eligible Runner.
+                  </p>
                 </div>
-                <span className="soft-count" aria-hidden="true">01</span>
+
+                <span className="soft-count" aria-hidden="true">
+                  01
+                </span>
               </div>
 
               <div className="attention-row">
-                <div className="attention-mark blue" aria-hidden="true">↗</div>
+                <div className="attention-mark blue" aria-hidden="true">
+                  ↗
+                </div>
+
                 <div className="attention-copy">
                   <b>Customer errands</b>
-                  <small>View incoming requests, check Runner availability and send a single Runner offer.</small>
+                  <small>
+                    View incoming requests, check Runner availability and send a single Runner offer.
+                  </small>
                 </div>
-                <Link className="button ghost" href="/admin/errands" aria-label="Open customer errands">
+
+                <Link
+                  className="button ghost"
+                  href="/admin/errands"
+                  aria-label="Open customer errands"
+                >
                   Open
                   <span aria-hidden="true">→</span>
                 </Link>
@@ -165,7 +190,7 @@ export default function AdminDashboard({ user }: AdminDashboardProps) {
                 <div>
                   <h3>Runner management</h3>
                   <p>
-                    Manage Runner onboarding and verification.
+                    Manage Runner onboarding, verification and vehicle changes.
                   </p>
                 </div>
 
@@ -182,8 +207,7 @@ export default function AdminDashboard({ user }: AdminDashboardProps) {
                 <div className="attention-copy">
                   <b>Runner applications</b>
                   <small>
-                    Review registrations, submitted documents and
-                    verification records.
+                    Review registrations, submitted documents and verification records.
                   </small>
                 </div>
 
@@ -191,6 +215,28 @@ export default function AdminDashboard({ user }: AdminDashboardProps) {
                   className="button ghost"
                   href="/admin/runner-applications"
                   aria-label="Open Runner applications"
+                >
+                  Open
+                  <span aria-hidden="true">→</span>
+                </Link>
+              </div>
+
+              <div className="attention-row">
+                <div className="attention-mark blue" aria-hidden="true">
+                  ◈
+                </div>
+
+                <div className="attention-copy">
+                  <b>Vehicle changes</b>
+                  <small>
+                    Review replacement vehicles, verify documents and approve vehicle activation.
+                  </small>
+                </div>
+
+                <Link
+                  className="button ghost"
+                  href="/admin/runner-vehicle-changes"
+                  aria-label="Open vehicle replacement requests"
                 >
                   Open
                   <span aria-hidden="true">→</span>

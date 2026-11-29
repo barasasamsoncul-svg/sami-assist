@@ -17,6 +17,8 @@ const VEHICLE_MANAGEMENT_PATH = "/api/runner/me/vehicle";
 const VEHICLE_CHANGE_PATH = "/api/runner/me/vehicle/change";
 const VEHICLE_REACTIVATE_PATH = "/api/runner/me/vehicle/reactivate";
 
+const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
+
 /* -------------------------------------------------------------------------- */
 /* VEHICLE TYPES                                                              */
 /* -------------------------------------------------------------------------- */
@@ -81,6 +83,7 @@ export type RunnerVehicleReplacementRequest = {
 
 export type RunnerVehicleManagementData = {
   ok: boolean;
+
   runner: {
     id: string;
     accountStatus: string;
@@ -88,11 +91,17 @@ export type RunnerVehicleManagementData = {
     serviceArea: string | null;
     selectedCategories: string[];
   };
+
   activeVehicle: RunnerManagedVehicle | null;
+
   savedVehicles: RunnerManagedVehicle[];
+
   pendingReplacement: RunnerVehicleReplacementRequest | null;
+
   replacementRequests: RunnerVehicleReplacementRequest[];
+
   replacementRequirements: RunnerVehicleRequirement[];
+
   replacementEligibility: {
     canSubmit: boolean;
     hasActiveVehicle: boolean;
@@ -101,6 +110,7 @@ export type RunnerVehicleManagementData = {
     activeErrandStatus: string | null;
     blockReason: string | null;
   };
+
   reactivationEligibility: {
     hasActiveErrand: boolean;
     activeErrandStatus: string | null;
@@ -108,10 +118,15 @@ export type RunnerVehicleManagementData = {
   };
 };
 
+/* -------------------------------------------------------------------------- */
+/* VEHICLE SUBMISSION TYPES                                                   */
+/* -------------------------------------------------------------------------- */
+
 export type RunnerVehicleChangeInput = {
   vehicleType: RunnerVehicleType;
   vehicleModel?: string | null;
   vehicleRegistration?: string | null;
+
   documents: Array<{
     requirementKey: string;
     file: RunnerDocumentFile;
@@ -126,6 +141,7 @@ export type RunnerVehicleChangeResult = {
   vehicleId: string;
   vehicleStatus: "pending_review";
   vehicleIsActive: false;
+
   documents: Array<{
     id: string;
     requirementKey: string;
@@ -134,9 +150,42 @@ export type RunnerVehicleChangeResult = {
   }>;
 };
 
+/* -------------------------------------------------------------------------- */
+/* VEHICLE DOCUMENT RESUBMISSION TYPES                                        */
+/* -------------------------------------------------------------------------- */
+
+export type RunnerVehicleResubmissionInput = {
+  documents: Array<{
+    requirementKey: string;
+    file: RunnerDocumentFile;
+    validUntil?: string | null;
+  }>;
+};
+
+export type RunnerVehicleResubmissionResult = {
+  ok: boolean;
+  message: string;
+  requestId: string;
+  vehicleId: string;
+  vehicleStatus: "pending_review";
+  vehicleIsActive: false;
+
+  documents: Array<{
+    id: string;
+    requirementKey: string;
+    reviewStatus: RunnerDocumentReviewStatus | string;
+    validUntil: string | null;
+  }>;
+};
+
+/* -------------------------------------------------------------------------- */
+/* VEHICLE REACTIVATION TYPES                                                 */
+/* -------------------------------------------------------------------------- */
+
 export type RunnerVehicleReactivationResult = {
   ok: boolean;
   message: string;
+
   activeVehicle: {
     id: string;
     vehicleType: string;
@@ -145,44 +194,80 @@ export type RunnerVehicleReactivationResult = {
     status: "approved";
     isActive: true;
   };
+
   previousVehicleId: string | null;
 };
 
 /* -------------------------------------------------------------------------- */
-/* RESPONSE AND DATE VALIDATION                                               */
+/* GENERAL VALIDATION                                                         */
 /* -------------------------------------------------------------------------- */
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function isRecord(
+  value: unknown,
+): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+  );
 }
 
 function isUuid(value: string): boolean {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    value,
+  );
+}
+
+function isRequirementKey(value: string): boolean {
+  return /^[a-z0-9][a-z0-9_-]{0,79}$/.test(value);
 }
 
 function getApiBase(): string {
-  const value = process.env.EXPO_PUBLIC_SAMI_API_URL?.trim().replace(/\/+$/, "");
+  const value = process.env.EXPO_PUBLIC_SAMI_API_URL
+    ?.trim()
+    .replace(/\/+$/, "");
+
   if (!value) {
-    throw new Error("SaMi Runner API configuration is missing.");
+    throw new Error(
+      "SaMi Runner API configuration is missing.",
+    );
   }
+
   return value;
 }
 
-function getResponseError(payload: unknown, fallback: string): string {
-  if (isRecord(payload) && typeof payload.error === "string") {
+function getResponseError(
+  payload: unknown,
+  fallback: string,
+): string {
+  if (
+    isRecord(payload) &&
+    typeof payload.error === "string"
+  ) {
     return payload.error;
   }
+
   return fallback;
 }
 
+/* -------------------------------------------------------------------------- */
+/* DATE VALIDATION                                                            */
+/* -------------------------------------------------------------------------- */
+
 function isValidDateOnly(value: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) return false;
+
+  if (!match) {
+    return false;
+  }
 
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  const date = new Date(Date.UTC(year, month - 1, day));
+
+  const date = new Date(
+    Date.UTC(year, month - 1, day),
+  );
 
   return (
     date.getUTCFullYear() === year &&
@@ -199,19 +284,31 @@ function todayInNairobi(): string {
     day: "2-digit",
   }).formatToParts(new Date());
 
-  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  const values = Object.fromEntries(
+    parts.map((part) => [part.type, part.value]),
+  );
+
   return `${values.year}-${values.month}-${values.day}`;
 }
 
 function isCurrentExpiryDate(value: string): boolean {
-  return isValidDateOnly(value) && value >= todayInNairobi();
+  return (
+    isValidDateOnly(value) &&
+    value >= todayInNairobi()
+  );
 }
+
+/* -------------------------------------------------------------------------- */
+/* VEHICLE RESPONSE VALIDATION                                                */
+/* -------------------------------------------------------------------------- */
 
 function assertVehicleManagementResponse(
   value: unknown,
 ): asserts value is RunnerVehicleManagementData {
   if (!isRecord(value) || value.ok !== true) {
-    throw new Error("The Runner server returned an invalid vehicle response.");
+    throw new Error(
+      "The Runner server returned an invalid vehicle response.",
+    );
   }
 
   if (
@@ -244,12 +341,22 @@ function assertVehicleManagementResponse(
     );
   }
 
-  if (value.activeVehicle !== null && !isRecord(value.activeVehicle)) {
-    throw new Error("The Runner server returned an invalid active vehicle.");
+  if (
+    value.activeVehicle !== null &&
+    !isRecord(value.activeVehicle)
+  ) {
+    throw new Error(
+      "The Runner server returned an invalid active vehicle.",
+    );
   }
 
-  if (value.pendingReplacement !== null && !isRecord(value.pendingReplacement)) {
-    throw new Error("The Runner server returned an invalid replacement request.");
+  if (
+    value.pendingReplacement !== null &&
+    !isRecord(value.pendingReplacement)
+  ) {
+    throw new Error(
+      "The Runner server returned an invalid replacement request.",
+    );
   }
 }
 
@@ -267,52 +374,90 @@ function appendVehicleDocument(
   }
 
   let nativeFile: ExpoFile;
+
   try {
     nativeFile = new ExpoFile(file.uri);
   } catch {
-    throw new Error("The selected document could not be opened. Select it again.");
+    throw new Error(
+      "The selected document could not be opened. Select it again.",
+    );
   }
 
   if (!nativeFile.exists) {
-    throw new Error("The selected document is no longer available. Select it again.");
+    throw new Error(
+      "The selected document is no longer available. Select it again.",
+    );
   }
 
   if (nativeFile.size <= 0) {
-    throw new Error("The selected document is empty.");
+    throw new Error(
+      "The selected document is empty.",
+    );
   }
 
-  if (nativeFile.size > 10 * 1024 * 1024) {
-    throw new Error("Each vehicle document must be 10 MB or smaller.");
+  if (nativeFile.size > MAX_DOCUMENT_SIZE) {
+    throw new Error(
+      "Each vehicle document must be 10 MB or smaller.",
+    );
   }
 
-  const filename = file.name?.trim() || nativeFile.name || "vehicle-document";
+  const filename =
+    file.name?.trim() ||
+    nativeFile.name ||
+    "vehicle-document";
+
   formData.append(fieldName, nativeFile, filename);
 }
 
-async function uploadVehicleForm<T>(formData: FormData): Promise<T> {
+/* -------------------------------------------------------------------------- */
+/* AUTHENTICATED VEHICLE MULTIPART UPLOAD                                      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Sends authenticated multipart vehicle documents to SaMi.
+ *
+ * The default endpoint handles new replacement requests.
+ * Resubmission passes its own request-specific endpoint.
+ */
+async function uploadVehicleForm<T>(
+  formData: FormData,
+  endpoint: string = VEHICLE_CHANGE_PATH,
+): Promise<T> {
   const token = await getRunnerSession();
+
   if (!token) {
-    throw new Error("Your Runner session has expired. Sign in again.");
+    throw new Error(
+      "Your Runner session has expired. Sign in again.",
+    );
   }
 
   let response: Response;
+
   try {
-    response = await expoFetch(getApiBase() + VEHICLE_CHANGE_PATH, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "x-sami-client": "runner",
-        Authorization: "Bearer " + token,
+    response = await expoFetch(
+      getApiBase() + endpoint,
+      {
+        method: "POST",
+
+        headers: {
+          Accept: "application/json",
+          "x-sami-client": "runner",
+          Authorization: "Bearer " + token,
+        },
+
+        body: formData,
       },
-      body: formData,
-    });
+    );
   } catch {
     throw new Error(
       "Could not reach SaMi Runner. Check your connection and try again.",
     );
   }
 
-  const payload: unknown = await response.json().catch(() => ({}));
+  const payload: unknown = await response
+    .json()
+    .catch(() => ({}));
+
   if (!response.ok) {
     if (response.status === 401) {
       await clearRunnerSession();
@@ -333,11 +478,88 @@ async function uploadVehicleForm<T>(formData: FormData): Promise<T> {
 /* GET RUNNER VEHICLES                                                        */
 /* -------------------------------------------------------------------------- */
 
-/** Read-only: active vehicle, saved history, review status and eligibility. */
+/**
+ * Read-only vehicle management endpoint.
+ *
+ * Returns:
+ * - Currently active vehicle.
+ * - Previously approved and saved vehicles.
+ * - Vehicle document history.
+ * - Document review and expiry information.
+ * - Replacement requests and their review state.
+ * - Configured replacement document requirements.
+ * - Replacement and reactivation eligibility.
+ */
 export async function getRunnerVehicles(): Promise<RunnerVehicleManagementData> {
-  const result: unknown = await apiRequest<unknown>(VEHICLE_MANAGEMENT_PATH);
+  const result: unknown = await apiRequest<unknown>(
+    VEHICLE_MANAGEMENT_PATH,
+  );
+
   assertVehicleManagementResponse(result);
+
   return result;
+}
+
+/* -------------------------------------------------------------------------- */
+/* VEHICLE SUBMISSION RESPONSE VALIDATION                                     */
+/* -------------------------------------------------------------------------- */
+
+function assertVehicleSubmissionResult(
+  value: unknown,
+  expectedRequestId: string | null,
+  expectedDocumentCount: number,
+  expectedRequirementKeys: Set<string>,
+  operationName: string,
+): asserts value is RunnerVehicleChangeResult {
+  if (
+    !isRecord(value) ||
+    value.ok !== true ||
+    typeof value.message !== "string" ||
+    typeof value.requestId !== "string" ||
+    !isUuid(value.requestId) ||
+    (expectedRequestId !== null &&
+      value.requestId !== expectedRequestId) ||
+    typeof value.vehicleId !== "string" ||
+    !isUuid(value.vehicleId) ||
+    value.vehicleStatus !== "pending_review" ||
+    value.vehicleIsActive !== false ||
+    !Array.isArray(value.documents) ||
+    value.documents.length !== expectedDocumentCount
+  ) {
+    throw new Error(
+      `The server did not confirm the ${operationName} and every document. Refresh your vehicle information before trying again.`,
+    );
+  }
+
+  const uploadedKeys = new Set<string>();
+
+  for (const item of value.documents) {
+    if (
+      !isRecord(item) ||
+      typeof item.id !== "string" ||
+      !isUuid(item.id) ||
+      typeof item.requirementKey !== "string" ||
+      item.reviewStatus !== "pending" ||
+      !expectedRequirementKeys.has(item.requirementKey) ||
+      uploadedKeys.has(item.requirementKey) ||
+      !(
+        item.validUntil === null ||
+        typeof item.validUntil === "string"
+      )
+    ) {
+      throw new Error(
+        `The server returned an incomplete ${operationName} document confirmation. Refresh your vehicle information.`,
+      );
+    }
+
+    uploadedKeys.add(item.requirementKey);
+  }
+
+  if (uploadedKeys.size !== expectedDocumentCount) {
+    throw new Error(
+      `The server did not confirm every ${operationName} document. Refresh your vehicle information.`,
+    );
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -345,10 +567,13 @@ export async function getRunnerVehicles(): Promise<RunnerVehicleManagementData> 
 /* -------------------------------------------------------------------------- */
 
 /**
- * Submits a replacement vehicle and its configured vehicle documents.
- * The server remains authoritative for mandatory requirements. An empty
- * document list is allowed here because a bicycle may have no configured
- * vehicle documents; motorised vehicle checklists are enforced by the API.
+ * Submits a replacement vehicle and its configured documents.
+ *
+ * The server remains authoritative for mandatory requirements.
+ * An empty document list is allowed because a bicycle may have no
+ * configured vehicle documents.
+ *
+ * The existing active vehicle remains active until approval.
  */
 export async function submitRunnerVehicleChange(
   input: RunnerVehicleChangeInput,
@@ -358,109 +583,260 @@ export async function submitRunnerVehicleChange(
     input.vehicleType !== "motorbike" &&
     input.vehicleType !== "vehicle"
   ) {
-    throw new Error("Choose Bike, Motorbike or Vehicle.");
+    throw new Error(
+      "Choose Bike, Motorbike or Vehicle.",
+    );
   }
 
-  if (!Array.isArray(input.documents) || input.documents.length > 10) {
-    throw new Error("You can upload up to 10 vehicle documents at a time.");
+  if (
+    !Array.isArray(input.documents) ||
+    input.documents.length > 10
+  ) {
+    throw new Error(
+      "You can upload up to 10 vehicle documents at a time.",
+    );
   }
 
   if (input.vehicleType !== "bike") {
     if ((input.vehicleModel?.trim().length ?? 0) < 2) {
-      throw new Error("Enter your replacement vehicle make and model.");
+      throw new Error(
+        "Enter your replacement vehicle make and model.",
+      );
     }
 
-    const registration = input.vehicleRegistration?.trim() ?? "";
+    const registration =
+      input.vehicleRegistration?.trim() ?? "";
+
     if (!registration) {
-      throw new Error("Enter your replacement vehicle registration number.");
+      throw new Error(
+        "Enter your replacement vehicle registration number.",
+      );
     }
   }
 
   const formData = new FormData();
+
   const seenRequirements = new Set<string>();
 
-  formData.append("vehicleType", input.vehicleType);
+  formData.append(
+    "vehicleType",
+    input.vehicleType,
+  );
 
   if (input.vehicleModel?.trim()) {
-    formData.append("vehicleModel", input.vehicleModel.trim());
+    formData.append(
+      "vehicleModel",
+      input.vehicleModel.trim(),
+    );
   }
 
   if (input.vehicleRegistration?.trim()) {
-    formData.append("vehicleRegistration", input.vehicleRegistration.trim().toUpperCase());
+    formData.append(
+      "vehicleRegistration",
+      input.vehicleRegistration.trim().toUpperCase(),
+    );
   }
 
   for (const document of input.documents) {
-    const requirementKey = document.requirementKey.trim();
-    if (!requirementKey) {
-      throw new Error("A vehicle document is missing its requirement type.");
+    const requirementKey =
+      document.requirementKey.trim();
+
+    if (!isRequirementKey(requirementKey)) {
+      throw new Error(
+        "A vehicle document has an invalid requirement type.",
+      );
     }
 
     if (seenRequirements.has(requirementKey)) {
-      throw new Error("A vehicle document requirement has been selected more than once.");
+      throw new Error(
+        "A vehicle document requirement has been selected more than once.",
+      );
     }
 
     if (!document.file?.uri) {
-      throw new Error("Select a file for each vehicle document you upload.");
+      throw new Error(
+        "Select a file for each vehicle document you upload.",
+      );
     }
 
-    const validUntil = document.validUntil?.trim() ?? "";
-    if (validUntil && !isValidDateOnly(validUntil)) {
-      throw new Error("Enter document expiry dates in YYYY-MM-DD format.");
+    const validUntil =
+      document.validUntil?.trim() ?? "";
+
+    if (
+      validUntil &&
+      !isValidDateOnly(validUntil)
+    ) {
+      throw new Error(
+        "Enter document expiry dates in YYYY-MM-DD format.",
+      );
     }
-    if (validUntil && !isCurrentExpiryDate(validUntil)) {
-      throw new Error("A vehicle document expiry date cannot be in the past.");
+
+    if (
+      validUntil &&
+      !isCurrentExpiryDate(validUntil)
+    ) {
+      throw new Error(
+        "A vehicle document expiry date cannot be in the past.",
+      );
     }
 
     seenRequirements.add(requirementKey);
-    formData.append("requirementKey", requirementKey);
-    appendVehicleDocument(formData, "file", document.file);
-    // The API expects one validUntil entry for each uploaded document.
-    formData.append("validUntil", validUntil);
+
+    formData.append(
+      "requirementKey",
+      requirementKey,
+    );
+
+    appendVehicleDocument(
+      formData,
+      "file",
+      document.file,
+    );
+
+    // One expiry entry per submitted document.
+    formData.append(
+      "validUntil",
+      validUntil,
+    );
   }
 
-  const result: unknown = await uploadVehicleForm<unknown>(formData);
+  const result = await uploadVehicleForm<unknown>(
+    formData,
+  );
+
+  assertVehicleSubmissionResult(
+    result,
+    null,
+    input.documents.length,
+    seenRequirements,
+    "replacement vehicle submission",
+  );
+
+  return result;
+}
+
+/* -------------------------------------------------------------------------- */
+/* RESUBMIT CORRECTED VEHICLE DOCUMENTS                                       */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Resubmits corrected or missing documents for an existing
+ * vehicle replacement request.
+ *
+ * It does not create a new vehicle or replacement request.
+ * The original request and vehicle remain linked.
+ *
+ * Already approved/current documents should not be resubmitted.
+ * The server verifies that all mandatory requirements are satisfied.
+ */
+export async function resubmitRunnerVehicleChange(
+  requestId: string,
+  input: RunnerVehicleResubmissionInput,
+): Promise<RunnerVehicleResubmissionResult> {
+  const normalizedRequestId = requestId.trim();
+
+  if (!isUuid(normalizedRequestId)) {
+    throw new Error(
+      "Select a valid vehicle replacement request.",
+    );
+  }
+
   if (
-    !isRecord(result) ||
-    result.ok !== true ||
-    typeof result.message !== "string" ||
-    typeof result.requestId !== "string" ||
-    !isUuid(result.requestId) ||
-    typeof result.vehicleId !== "string" ||
-    !isUuid(result.vehicleId) ||
-    result.vehicleStatus !== "pending_review" ||
-    result.vehicleIsActive !== false ||
-    !Array.isArray(result.documents) ||
-    result.documents.length !== input.documents.length
+    !Array.isArray(input.documents) ||
+    input.documents.length < 1 ||
+    input.documents.length > 10
   ) {
     throw new Error(
-      "The server did not confirm the replacement vehicle and every document. Refresh your vehicle information before trying again.",
+      "Select between 1 and 10 corrected vehicle documents.",
     );
   }
 
-  const uploadedKeys = new Set<string>();
-  for (const item of result.documents) {
-    if (
-      !isRecord(item) ||
-      typeof item.id !== "string" ||
-      !isUuid(item.id) ||
-      typeof item.requirementKey !== "string" ||
-      item.reviewStatus !== "pending" ||
-      !seenRequirements.has(item.requirementKey)
-    ) {
+  const formData = new FormData();
+
+  const seenRequirements = new Set<string>();
+
+  for (const document of input.documents) {
+    const requirementKey =
+      document.requirementKey.trim();
+
+    if (!isRequirementKey(requirementKey)) {
       throw new Error(
-        "The server returned an incomplete vehicle document confirmation. Refresh your vehicle information.",
+        "A vehicle document has an invalid requirement type.",
       );
     }
-    uploadedKeys.add(item.requirementKey);
-  }
 
-  if (uploadedKeys.size !== input.documents.length) {
-    throw new Error(
-      "The server did not confirm every selected vehicle document. Refresh your vehicle information.",
+    if (seenRequirements.has(requirementKey)) {
+      throw new Error(
+        "A vehicle document requirement has been selected more than once.",
+      );
+    }
+
+    if (!document.file?.uri) {
+      throw new Error(
+        "Select a file for each corrected vehicle document.",
+      );
+    }
+
+    const validUntil =
+      document.validUntil?.trim() ?? "";
+
+    if (
+      validUntil &&
+      !isValidDateOnly(validUntil)
+    ) {
+      throw new Error(
+        "Enter document expiry dates in YYYY-MM-DD format.",
+      );
+    }
+
+    if (
+      validUntil &&
+      !isCurrentExpiryDate(validUntil)
+    ) {
+      throw new Error(
+        "A vehicle document expiry date cannot be in the past.",
+      );
+    }
+
+    seenRequirements.add(requirementKey);
+
+    formData.append(
+      "requirementKey",
+      requirementKey,
+    );
+
+    appendVehicleDocument(
+      formData,
+      "file",
+      document.file,
+    );
+
+    // The API expects one validUntil entry for each uploaded document.
+    // An empty value represents a document without an expiry date.
+    formData.append(
+      "validUntil",
+      validUntil,
     );
   }
 
-  return result as RunnerVehicleChangeResult;
+  const endpoint =
+    `${VEHICLE_CHANGE_PATH}/` +
+    `${encodeURIComponent(normalizedRequestId)}/resubmit`;
+
+  const result = await uploadVehicleForm<unknown>(
+    formData,
+    endpoint,
+  );
+
+  assertVehicleSubmissionResult(
+    result,
+    normalizedRequestId,
+    input.documents.length,
+    seenRequirements,
+    "vehicle document resubmission",
+  );
+
+  return result as RunnerVehicleResubmissionResult;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -469,25 +845,39 @@ export async function submitRunnerVehicleChange(
 
 /**
  * Reactivates one explicitly selected, previously approved vehicle.
- * The server verifies ownership, document approvals and expiry, active jobs,
- * and open replacement requests inside its transaction. Availability is not
- * changed by this operation.
+ *
+ * The server verifies:
+ * - Vehicle ownership.
+ * - Previous vehicle approval.
+ * - Required document approvals.
+ * - Document expiry dates.
+ * - Active errand restrictions.
+ * - Open replacement request restrictions.
+ *
+ * Availability is not changed by this operation.
  */
 export async function reactivateRunnerVehicle(
   vehicleId: string,
 ): Promise<RunnerVehicleReactivationResult> {
   const normalizedVehicleId = vehicleId.trim();
+
   if (!isUuid(normalizedVehicleId)) {
-    throw new Error("Select a valid saved vehicle to reactivate.");
+    throw new Error(
+      "Select a valid saved vehicle to reactivate.",
+    );
   }
 
-  const result = await apiRequest<RunnerVehicleReactivationResult>(
-    VEHICLE_REACTIVATE_PATH,
-    {
-      method: "POST",
-      body: { vehicleId: normalizedVehicleId },
-    },
-  );
+  const result =
+    await apiRequest<RunnerVehicleReactivationResult>(
+      VEHICLE_REACTIVATE_PATH,
+      {
+        method: "POST",
+
+        body: {
+          vehicleId: normalizedVehicleId,
+        },
+      },
+    );
 
   if (
     result?.ok !== true ||
