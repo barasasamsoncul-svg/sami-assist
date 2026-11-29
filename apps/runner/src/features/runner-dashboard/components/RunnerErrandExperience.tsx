@@ -1,4 +1,3 @@
-
 import {
   ActivityIndicator,
   BackHandler,
@@ -27,6 +26,8 @@ type ErrandStage =
   | "completion_submitted";
 
 type RunnerErrandJob = RunnerJob & {
+  taskType?: string | null;
+  errandType?: string | null;
   errandStage?: string | null;
   pickupArrivedAt?: string | null;
   deliveryStartedAt?: string | null;
@@ -36,11 +37,8 @@ type Props = {
   dashboard: Dashboard;
 };
 
-const DAY_MAP_STYLE =
-  "mapbox://styles/mapbox/streets-v12";
-
-const NIGHT_MAP_STYLE =
-  "mapbox://styles/mapbox/dark-v11";
+const DAY_MAP_STYLE = "mapbox://styles/mapbox/streets-v12";
+const NIGHT_MAP_STYLE = "mapbox://styles/mapbox/dark-v11";
 
 function getInitialStage(job: RunnerErrandJob): ErrandStage {
   if (job.status === "completion_submitted") {
@@ -58,17 +56,13 @@ function getInitialStage(job: RunnerErrandJob): ErrandStage {
   }
 
   if (job.status === "in_progress") {
-    // Compatibility for an active job created before the staged
-    // pickup workflow was introduced.
     return "delivery_in_progress";
   }
 
   return "accepted";
 }
 
-function formatElapsedTime(
-  elapsedMilliseconds: number,
-): string {
+function formatElapsedTime(elapsedMilliseconds: number): string {
   const totalSeconds = Math.max(
     0,
     Math.floor(elapsedMilliseconds / 1000),
@@ -106,6 +100,91 @@ function validCoordinates(
   );
 }
 
+function getIncomingTaskLabel(job: RunnerErrandJob): string {
+  const taskText = [
+    job.taskType,
+    job.errandType,
+    job.title,
+    job.category,
+    job.description,
+  ]
+    .filter(
+      (value) =>
+        typeof value === "string" &&
+        value.trim().length > 0,
+    )
+    .join(" ")
+    .toLowerCase()
+    .replace(/[_-]+/g, " ");
+
+  return /\b(shop|shopping)\b/.test(taskText)
+    ? "SHOP & DELIVER"
+    : "PICK UP & DELIVER";
+}
+
+function formatVehicleLabel(value?: string | null): string {
+  const vehicle = value?.trim().toLowerCase();
+
+  if (!vehicle) return "MOTORBIKE";
+
+  if (
+    vehicle === "motorbike" ||
+    vehicle === "motor cycle"
+  ) {
+    return "MOTORBIKE";
+  }
+
+  if (vehicle === "bike" || vehicle === "bicycle") {
+    return "BIKE";
+  }
+
+  if (vehicle === "vehicle" || vehicle === "car") {
+    return "VEHICLE";
+  }
+
+  return titleCase(vehicle).toUpperCase();
+}
+
+function formatIncomingPayout(
+  value: number | null,
+  currency: string,
+): string {
+  if (value === null || !Number.isFinite(value)) {
+    return "Awaiting payout";
+  }
+
+  const currencyLabel =
+    currency.toUpperCase() === "KES"
+      ? "KSh"
+      : currency;
+
+  return (
+    currencyLabel +
+    " " +
+    value.toLocaleString("en-KE", {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    })
+  );
+}
+
+function formatPickupEstimate(
+  duration: string | null,
+  distance: string | null,
+): string {
+  if (!duration || !distance) {
+    return "Calculating pickup route...";
+  }
+
+  const normalizedDuration = duration.replace(
+    /^(\d+) min$/,
+    (_match, value: string) =>
+      value + " " + (Number(value) === 1 ? "min" : "mins"),
+  );
+
+  return normalizedDuration + " (" + distance + ")";
+}
+
 export function RunnerErrandExperience({
   dashboard,
 }: Props) {
@@ -123,7 +202,6 @@ export function RunnerErrandExperience({
     acceptIncomingErrand,
     declineIncomingErrand,
     location,
-    mapCameraRef,
     mapRecenterRequestId,
     routeProfile,
     routeState,
@@ -195,8 +273,6 @@ export function RunnerErrandExperience({
     return () => clearInterval(timer);
   }, [stage, pickupArrivedAt]);
 
-  // The assignment must remain a dedicated screen until it is declined
-  // successfully or completion has been confirmed by the server.
   useEffect(() => {
     const subscription = BackHandler.addEventListener(
       "hardwareBackPress",
@@ -218,7 +294,8 @@ export function RunnerErrandExperience({
       </View>
     );
   }
-const errandId = job.id;
+
+  const errandId = job.id;
   const pickup = job.pickupCoordinates;
   const destination = job.destinationCoordinates;
 
@@ -240,19 +317,20 @@ const errandId = job.id;
   const routeToDelivery =
     stage === "delivery_in_progress";
 
-  const routeTarget = routeToPickup && pickupValid
-    ? {
-        latitude: pickup.latitude!,
-        longitude: pickup.longitude!,
-        label: job.pickupLabel,
-      }
-    : routeToDelivery && destinationValid
+  const routeTarget =
+    routeToPickup && pickupValid
       ? {
-          latitude: destination.latitude!,
-          longitude: destination.longitude!,
-          label: job.destinationLabel,
+          latitude: pickup.latitude!,
+          longitude: pickup.longitude!,
+          label: job.pickupLabel,
         }
-      : null;
+      : routeToDelivery && destinationValid
+        ? {
+            latitude: destination.latitude!,
+            longitude: destination.longitude!,
+            label: job.destinationLabel,
+          }
+        : null;
 
   const guidanceActive =
     stage === "pickup_en_route" ||
@@ -297,16 +375,6 @@ const errandId = job.id;
     completion_submitted: "Awaiting confirmation",
   }[stage];
 
-  const stageDescription = {
-    incoming: "Review the details before accepting.",
-    accepted: "Start when you are ready to travel to pickup.",
-    pickup_en_route: "Follow the route to the pickup location.",
-    pickup_arrived: "Waiting time is now being recorded.",
-    delivery_in_progress: "Follow the route to the customer.",
-    completion_submitted:
-      "Your completion has been submitted. Stay here until it is confirmed.",
-  }[stage];
-
   const routeLabel = routeToDelivery
     ? job.destinationLabel
     : job.pickupLabel;
@@ -319,6 +387,13 @@ const errandId = job.id;
   const showManeuver =
     guidanceActive &&
     routeState.status !== "idle";
+
+  // These figures come from the live road route to the pickup.
+  // They are not the total pickup-to-customer errand distance.
+  const pickupEstimate = formatPickupEstimate(
+    dashboard.routeRemainingTime,
+    dashboard.routeRemainingDistance,
+  );
 
   async function runStageAction(
     action:
@@ -333,10 +408,10 @@ const errandId = job.id;
     setActionError("");
 
     try {
-     const result = await updateRunnerErrandStage(
-  errandId,
-  action,
-);
+      const result = await updateRunnerErrandStage(
+        errandId,
+        action,
+      );
 
       if (result.errandStage) {
         setLocalStage(
@@ -354,8 +429,6 @@ const errandId = job.id;
       setRouteState({ status: "idle" });
       setVoiceInstruction(null);
 
-      // Reload the same dashboard hook state. This refreshes the
-      // active job and saved stage without creating another GPS watcher.
       await loadDashboard(true);
     } catch (cause) {
       setActionError(
@@ -500,82 +573,82 @@ const errandId = job.id;
         }}
       />
 
-      {/* Full-screen map header */}
-      <View
-        pointerEvents="box-none"
-        style={[
-          styles.mapHeader,
-          { top: insets.top + 10 },
-        ]}
-      >
+      {!isIncoming ? (
         <View
+          pointerEvents="box-none"
           style={[
-            styles.stagePill,
-            {
-              backgroundColor: colors.surface,
-              borderColor: colors.border,
-            },
+            styles.mapHeader,
+            { top: insets.top + 10 },
           ]}
         >
           <View
             style={[
-              styles.stageDot,
-              {
-                backgroundColor:
-                  stage === "completion_submitted"
-                    ? colors.success
-                    : colors.blue,
-              },
-            ]}
-          />
-          <Text
-            style={[
-              styles.stagePillText,
-              { color: colors.text },
-            ]}
-          >
-            {stageTitle.toUpperCase()}
-          </Text>
-        </View>
-
-        {guidanceActive ? (
-          <Pressable
-            accessibilityRole="switch"
-            accessibilityLabel={
-              voiceGuidanceMuted
-                ? "Unmute voice guidance"
-                : "Mute voice guidance"
-            }
-            accessibilityState={{
-              checked: !voiceGuidanceMuted,
-            }}
-            onPress={() =>
-              setVoiceGuidanceMuted(
-                (current) => !current,
-              )
-            }
-            style={[
-              styles.mapIconButton,
+              styles.stagePill,
               {
                 backgroundColor: colors.surface,
                 borderColor: colors.border,
               },
             ]}
           >
-            <Ionicons
-              name={
-                voiceGuidanceMuted
-                  ? "volume-mute-outline"
-                  : "volume-high-outline"
-              }
-              color={colors.text}
-              size={20}
+            <View
+              style={[
+                styles.stageDot,
+                {
+                  backgroundColor:
+                    stage === "completion_submitted"
+                      ? colors.success
+                      : colors.blue,
+                },
+              ]}
             />
-          </Pressable>
-        ) : null}
-      </View>
+            <Text
+              style={[
+                styles.stagePillText,
+                { color: colors.text },
+              ]}
+            >
+              {stageTitle.toUpperCase()}
+            </Text>
+          </View>
 
-      {/* Active turn instruction, above the lower sheet */}
+          {guidanceActive ? (
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityLabel={
+                voiceGuidanceMuted
+                  ? "Unmute voice guidance"
+                  : "Mute voice guidance"
+              }
+              accessibilityState={{
+                checked: !voiceGuidanceMuted,
+              }}
+              onPress={() =>
+                setVoiceGuidanceMuted(
+                  (current) => !current,
+                )
+              }
+              style={[
+                styles.mapIconButton,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <Ionicons
+                name={
+                  voiceGuidanceMuted
+                    ? "volume-mute-outline"
+                    : "volume-high-outline"
+                }
+                color={colors.text}
+                size={20}
+              />
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+
       {showManeuver ? (
         <View
           style={[
@@ -593,9 +666,7 @@ const errandId = job.id;
               { color: colors.textMuted },
             ]}
           >
-            {routeToDelivery
-              ? "TO CUSTOMER"
-              : "TO PICKUP"}
+            {routeToDelivery ? "TO CUSTOMER" : "TO PICKUP"}
           </Text>
 
           <Text
@@ -623,6 +694,7 @@ const errandId = job.id;
             >
               {dashboard.routeRemainingDistance || "—"}
             </Text>
+
             <Text
               style={[
                 styles.metricText,
@@ -643,76 +715,84 @@ const errandId = job.id;
             height: panelHeight,
             backgroundColor: colors.surface,
             borderColor: colors.border,
-            paddingBottom: Math.max(
-              insets.bottom,
-              14,
-            ),
+            // The incoming card reaches the physical bottom edge.
+            paddingBottom: isIncoming
+              ? 0
+              : Math.max(insets.bottom, 14),
           },
         ]}
       >
-        <View
-          style={[
-            styles.handle,
-            { backgroundColor: colors.borderStrong },
-          ]}
-        />
+        {!isIncoming ? (
+          <View
+            style={[
+              styles.handle,
+              { backgroundColor: colors.borderStrong },
+            ]}
+          />
+        ) : null}
 
         {isIncoming ? (
           <>
-            <View style={styles.incomingHeader}>
-              <View style={styles.incomingTitleBlock}>
-                <Text
-                  style={[
-                    styles.eyebrow,
-                    { color: colors.textMuted },
-                  ]}
-                >
-                  INCOMING ASSIGNMENT
-                </Text>
-                <Text
-                  style={[
-                    styles.title,
-                    { color: colors.text },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {job.title}
-                </Text>
-                <Text
-                  style={[
-                    styles.subtitle,
-                    { color: colors.textMuted },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {titleCase(job.category)}
-                </Text>
-              </View>
+            {/* Task type and transport */}
+            <View style={styles.incomingTopRow}>
+              <Text
+                style={[
+                  styles.incomingTaskLabel,
+                  { color: colors.text },
+                ]}
+                numberOfLines={1}
+              >
+                {getIncomingTaskLabel(job)}
+              </Text>
 
-              <View style={styles.payoutBlock}>
-                <Text
-                  style={[
-                    styles.payoutLabel,
-                    { color: colors.textMuted },
-                  ]}
-                >
-                  YOUR PAYOUT
-                </Text>
-                <Text
-                  style={[
-                    styles.payoutValue,
-                    { color: colors.success },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {money(
-                    job.runnerPayoutAmount,
-                    job.currency,
+              <View
+                style={[
+                  styles.vehiclePill,
+                  { backgroundColor: colors.brand },
+                ]}
+              >
+                <Text style={styles.vehicleLabel}>
+                  {formatVehicleLabel(
+                    dashboard.runner?.vehicleType,
                   )}
                 </Text>
               </View>
             </View>
 
+            {/* Runner payout */}
+            <Text
+              style={[
+                styles.incomingPayout,
+                { color: colors.text },
+              ]}
+              numberOfLines={1}
+            >
+              {formatIncomingPayout(
+                job.runnerPayoutAmount,
+                job.currency,
+              )}
+            </Text>
+
+            {/* Time and distance to pickup only */}
+            <View style={styles.pickupEtaRow}>
+              <Ionicons
+                name="time-outline"
+                size={19}
+                color={colors.iconMuted}
+              />
+
+              <Text
+                style={[
+                  styles.pickupEtaText,
+                  { color: colors.textMuted },
+                ]}
+                numberOfLines={1}
+              >
+                {pickupEstimate}
+              </Text>
+            </View>
+
+            {/* Pickup and customer destination */}
             <View
               style={[
                 styles.routeSummary,
@@ -726,6 +806,7 @@ const errandId = job.id;
                     { backgroundColor: colors.success },
                   ]}
                 />
+
                 <View style={styles.routeCopy}>
                   <Text
                     style={[
@@ -733,14 +814,15 @@ const errandId = job.id;
                       { color: colors.textMuted },
                     ]}
                   >
-                    PICKUP
+                    PICK UP
                   </Text>
+
                   <Text
                     style={[
                       styles.routeValue,
                       { color: colors.text },
                     ]}
-                    numberOfLines={1}
+                    numberOfLines={2}
                   >
                     {job.pickupLabel}
                   </Text>
@@ -761,6 +843,7 @@ const errandId = job.id;
                     { backgroundColor: colors.blue },
                   ]}
                 />
+
                 <View style={styles.routeCopy}>
                   <Text
                     style={[
@@ -768,14 +851,15 @@ const errandId = job.id;
                       { color: colors.textMuted },
                     ]}
                   >
-                    DELIVERY
+                    DROP OFF
                   </Text>
+
                   <Text
                     style={[
                       styles.routeValue,
                       { color: colors.text },
                     ]}
-                    numberOfLines={1}
+                    numberOfLines={2}
                   >
                     {job.destinationLabel}
                   </Text>
@@ -783,41 +867,52 @@ const errandId = job.id;
               </View>
             </View>
 
-            <View style={styles.incomingFooter}>
-              <View style={styles.distanceBlock}>
-                <Ionicons
-                  name="map-outline"
-                  size={18}
-                  color={colors.iconMuted}
-                />
-                <Text
-                  style={[
-                    styles.distanceText,
-                    { color: colors.textMuted },
-                  ]}
-                >
-                  {job.distanceKm != null
-                    ? `${job.distanceKm.toFixed(1)} km`
-                    : "Distance unavailable"}
-                </Text>
-              </View>
-
+            {/* Request errors appear above the decision buttons */}
+            {actionError ||
+            incomingErrandError ||
+            mapError ? (
               <Text
                 style={[
-                  styles.incomingHint,
-                  { color: colors.textMuted },
+                  styles.errorText,
+                  { color: colors.danger },
+                ]}
+                numberOfLines={2}
+              >
+                {actionError ||
+                  incomingErrandError ||
+                  mapError}
+              </Text>
+            ) : null}
+
+            {/* Actions stay at the bottom of the request card */}
+            <View style={styles.incomingActions}>
+              <Pressable
+                disabled={isBusy}
+                onPress={() => void handleAccept()}
+                style={({ pressed }) => [
+                  styles.primaryButton,
+                  {
+                    backgroundColor: colors.brand,
+                    opacity:
+                      isBusy || pressed ? 0.75 : 1,
+                  },
                 ]}
               >
-                Review before accepting
-              </Text>
-            </View>
+                {incomingErrandBusy === "accept" ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.primaryButtonText}>
+                    ACCEPT
+                  </Text>
+                )}
+              </Pressable>
 
-            <View style={styles.incomingActions}>
               <Pressable
                 disabled={isBusy}
                 onPress={() => void handleDecline()}
                 style={({ pressed }) => [
                   styles.secondaryButton,
+                  styles.incomingDeclineButton,
                   {
                     borderColor: colors.borderStrong,
                     backgroundColor: colors.surface,
@@ -839,34 +934,6 @@ const errandId = job.id;
                   </Text>
                 )}
               </Pressable>
-
-              <Pressable
-                disabled={isBusy}
-                onPress={() => void handleAccept()}
-                style={({ pressed }) => [
-                  styles.primaryButton,
-                  {
-                    backgroundColor: colors.brand,
-                    opacity:
-                      isBusy || pressed ? 0.75 : 1,
-                  },
-                ]}
-              >
-                {incomingErrandBusy === "accept" ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <>
-                    <Ionicons
-                      name="checkmark-circle"
-                      color="#FFFFFF"
-                      size={19}
-                    />
-                    <Text style={styles.primaryButtonText}>
-                      ACCEPT ERRAND
-                    </Text>
-                  </>
-                )}
-              </Pressable>
             </View>
           </>
         ) : (
@@ -881,6 +948,7 @@ const errandId = job.id;
                 >
                   {stageTitle.toUpperCase()}
                 </Text>
+
                 <Text
                   style={[
                     styles.compactTitle,
@@ -890,6 +958,7 @@ const errandId = job.id;
                 >
                   {job.title}
                 </Text>
+
                 <Text
                   style={[
                     styles.compactSubtitle,
@@ -929,6 +998,7 @@ const errandId = job.id;
                 >
                   WAITING TIME
                 </Text>
+
                 <Text
                   style={[
                     styles.waitingClock,
@@ -954,6 +1024,7 @@ const errandId = job.id;
                   size={20}
                   color={colors.success}
                 />
+
                 <Text
                   style={[
                     styles.confirmationText,
@@ -987,6 +1058,7 @@ const errandId = job.id;
                       color="#FFFFFF"
                       size={20}
                     />
+
                     <Text style={styles.primaryButtonText}>
                       {action.label}
                     </Text>
@@ -997,9 +1069,8 @@ const errandId = job.id;
           </>
         )}
 
-        {actionError ||
-        incomingErrandError ||
-        mapError ? (
+        {!isIncoming &&
+        (actionError || incomingErrandError || mapError) ? (
           <Text
             style={[
               styles.errorText,
@@ -1128,51 +1199,59 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
 
-  incomingHeader: {
+  incomingTopRow: {
     flexDirection: "row",
+    alignItems: "center",
     justifyContent: "space-between",
-    alignItems: "flex-start",
     gap: 10,
-    marginBottom: 13,
+    marginBottom: 7,
   },
 
-  incomingTitleBlock: {
+  incomingTaskLabel: {
     flex: 1,
-    gap: 3,
+    fontSize: 13,
+    fontWeight: "900",
+    letterSpacing: 0.45,
+  },
+
+  vehiclePill: {
+    minHeight: 30,
+    borderRadius: 16,
+    paddingHorizontal: 13,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  vehicleLabel: {
+    color: "#FFFFFF",
+    fontSize: 10,
+    fontWeight: "900",
+    letterSpacing: 0.65,
+  },
+
+  incomingPayout: {
+    fontSize: 29,
+    lineHeight: 35,
+    fontWeight: "900",
+    marginBottom: 2,
+  },
+
+  pickupEtaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 11,
+  },
+
+  pickupEtaText: {
+    fontSize: 13,
+    fontWeight: "800",
   },
 
   eyebrow: {
     fontSize: 9,
     fontWeight: "900",
     letterSpacing: 0.85,
-  },
-
-  title: {
-    fontSize: 21,
-    lineHeight: 25,
-    fontWeight: "900",
-  },
-
-  subtitle: {
-    fontSize: 12,
-    fontWeight: "700",
-  },
-
-  payoutBlock: {
-    alignItems: "flex-end",
-    maxWidth: "42%",
-    gap: 3,
-  },
-
-  payoutLabel: {
-    fontSize: 8,
-    fontWeight: "900",
-    letterSpacing: 0.6,
-  },
-
-  payoutValue: {
-    fontSize: 14,
-    fontWeight: "900",
   },
 
   routeSummary: {
@@ -1220,33 +1299,16 @@ const styles = StyleSheet.create({
     marginLeft: 4,
   },
 
-  incomingFooter: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 10,
-  },
-
-  distanceBlock: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-  },
-
-  distanceText: {
-    fontSize: 11,
-    fontWeight: "800",
-  },
-
-  incomingHint: {
-    fontSize: 10,
-    fontWeight: "600",
-  },
-
   incomingActions: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
+    marginTop: "auto",
+  },
+
+  incomingDeclineButton: {
+    flex: 1,
+    minWidth: 0,
   },
 
   secondaryButton: {
