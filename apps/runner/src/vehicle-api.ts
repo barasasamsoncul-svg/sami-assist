@@ -1,10 +1,9 @@
+
 import { fetch as expoFetch } from "expo/fetch";
 import { File as ExpoFile } from "expo-file-system";
 
 import {
   apiRequest,
-  clearRunnerSession,
-  getRunnerSession,
 } from "@/api";
 
 import type {
@@ -15,9 +14,13 @@ import type {
 
 const VEHICLE_MANAGEMENT_PATH = "/api/runner/me/vehicle";
 const VEHICLE_CHANGE_PATH = "/api/runner/me/vehicle/change";
-const VEHICLE_REACTIVATE_PATH = "/api/runner/me/vehicle/reactivate";
+const VEHICLE_UPLOAD_URL_PATH =
+  `${VEHICLE_CHANGE_PATH}/upload-url`;
+const VEHICLE_REACTIVATE_PATH =
+  "/api/runner/me/vehicle/reactivate";
 
 const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
+const MAX_DOCUMENT_COUNT = 10;
 
 /* -------------------------------------------------------------------------- */
 /* VEHICLE TYPES                                                              */
@@ -93,13 +96,9 @@ export type RunnerVehicleManagementData = {
   };
 
   activeVehicle: RunnerManagedVehicle | null;
-
   savedVehicles: RunnerManagedVehicle[];
-
   pendingReplacement: RunnerVehicleReplacementRequest | null;
-
   replacementRequests: RunnerVehicleReplacementRequest[];
-
   replacementRequirements: RunnerVehicleRequirement[];
 
   replacementEligibility: {
@@ -220,20 +219,6 @@ function isUuid(value: string): boolean {
 
 function isRequirementKey(value: string): boolean {
   return /^[a-z0-9][a-z0-9_-]{0,79}$/.test(value);
-}
-
-function getApiBase(): string {
-  const value = process.env.EXPO_PUBLIC_SAMI_API_URL
-    ?.trim()
-    .replace(/\/+$/, "");
-
-  if (!value) {
-    throw new Error(
-      "SaMi Runner API configuration is missing.",
-    );
-  }
-
-  return value;
 }
 
 function getResponseError(
@@ -361,22 +346,115 @@ function assertVehicleManagementResponse(
 }
 
 /* -------------------------------------------------------------------------- */
-/* MULTIPART DOCUMENT HANDLING                                                */
+/* DIRECT-TO-R2 DOCUMENT PREPARATION                                          */
 /* -------------------------------------------------------------------------- */
 
-function appendVehicleDocument(
-  formData: FormData,
-  fieldName: string,
-  file: RunnerDocumentFile,
-): void {
-  if (!file.uri?.trim()) {
-    throw new Error("Select a document to upload.");
+type SupportedDocumentContentType =
+  | "application/pdf"
+  | "image/jpeg"
+  | "image/png"
+  | "image/webp";
+
+type PreparedVehicleDocument = {
+  requirementKey: string;
+  nativeFile: ExpoFile;
+  contentType: SupportedDocumentContentType;
+  size: number;
+  validUntil: string | null;
+};
+
+type VehicleUploadUrl = {
+  requirementKey: string;
+  storageKey: string;
+  uploadUrl: string;
+  headers: Record<string, string>;
+};
+
+type FinalVehicleDocument = {
+  requirementKey: string;
+  storageKey: string;
+  validUntil: string | null;
+};
+
+function contentTypeFromExtension(
+  filename: string,
+): SupportedDocumentContentType | null {
+  const extension =
+    filename.split(".").pop()?.trim().toLowerCase();
+
+  switch (extension) {
+    case "pdf":
+      return "application/pdf";
+
+    case "jpg":
+    case "jpeg":
+      return "image/jpeg";
+
+    case "png":
+      return "image/png";
+
+    case "webp":
+      return "image/webp";
+
+    default:
+      return null;
+  }
+}
+
+function normalizeContentType(
+  value: string,
+): SupportedDocumentContentType | null {
+  const contentType = value
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+
+  switch (contentType) {
+    case "application/pdf":
+    case "application/x-pdf":
+      return "application/pdf";
+
+    case "image/jpeg":
+    case "image/jpg":
+      return "image/jpeg";
+
+    case "image/png":
+      return "image/png";
+
+    case "image/webp":
+      return "image/webp";
+
+    default:
+      return null;
+  }
+}
+
+function prepareVehicleDocument(
+  document: {
+    requirementKey: string;
+    file: RunnerDocumentFile;
+    validUntil?: string | null;
+  },
+): PreparedVehicleDocument {
+  const requirementKey =
+    document.requirementKey.trim();
+
+  if (!isRequirementKey(requirementKey)) {
+    throw new Error(
+      "A vehicle document has an invalid requirement type.",
+    );
+  }
+
+  if (!document.file?.uri?.trim()) {
+    throw new Error(
+      "Select a file for each vehicle document.",
+    );
   }
 
   let nativeFile: ExpoFile;
 
   try {
-    nativeFile = new ExpoFile(file.uri);
+    nativeFile = new ExpoFile(document.file.uri);
   } catch {
     throw new Error(
       "The selected document could not be opened. Select it again.",
@@ -389,89 +467,378 @@ function appendVehicleDocument(
     );
   }
 
-  if (nativeFile.size <= 0) {
+  if (
+    nativeFile.size <= 0 ||
+    nativeFile.size > MAX_DOCUMENT_SIZE
+  ) {
     throw new Error(
-      "The selected document is empty.",
+      "Each vehicle document must be larger than 0 bytes and no larger than 10 MB.",
     );
   }
 
-  if (nativeFile.size > MAX_DOCUMENT_SIZE) {
+  const contentType =
+    normalizeContentType(document.file.mimeType || "") ??
+    normalizeContentType(nativeFile.type || "") ??
+    contentTypeFromExtension(
+      nativeFile.name || document.file.name || "",
+    );
+
+  if (!contentType) {
     throw new Error(
-      "Each vehicle document must be 10 MB or smaller.",
+      "Unsupported document format. Upload PDF, JPEG, PNG or WEBP.",
     );
   }
 
-  const filename =
-    file.name?.trim() ||
-    nativeFile.name ||
-    "vehicle-document";
+  const rawValidUntil =
+    document.validUntil?.trim() ?? "";
 
-  formData.append(fieldName, nativeFile, filename);
+  if (
+    rawValidUntil &&
+    !isValidDateOnly(rawValidUntil)
+  ) {
+    throw new Error(
+      "Enter document expiry dates in YYYY-MM-DD format.",
+    );
+  }
+
+  if (
+    rawValidUntil &&
+    !isCurrentExpiryDate(rawValidUntil)
+  ) {
+    throw new Error(
+      "A vehicle document expiry date cannot be in the past.",
+    );
+  }
+
+  return {
+    requirementKey,
+    nativeFile,
+    contentType,
+    size: nativeFile.size,
+    validUntil: rawValidUntil || null,
+  };
+}
+
+function prepareVehicleDocuments(
+  documents: Array<{
+    requirementKey: string;
+    file: RunnerDocumentFile;
+    validUntil?: string | null;
+  }>,
+  options: {
+    allowEmpty: boolean;
+  },
+): PreparedVehicleDocument[] {
+  if (
+    !Array.isArray(documents) ||
+    documents.length > MAX_DOCUMENT_COUNT ||
+    (!options.allowEmpty && documents.length === 0)
+  ) {
+    throw new Error(
+      options.allowEmpty
+        ? "You can upload up to 10 vehicle documents at a time."
+        : "Select between 1 and 10 corrected vehicle documents.",
+    );
+  }
+
+  const seenRequirements = new Set<string>();
+
+  return documents.map((document) => {
+    const prepared = prepareVehicleDocument(document);
+
+    if (seenRequirements.has(prepared.requirementKey)) {
+      throw new Error(
+        "A vehicle document requirement has been selected more than once.",
+      );
+    }
+
+    seenRequirements.add(prepared.requirementKey);
+
+    return prepared;
+  });
 }
 
 /* -------------------------------------------------------------------------- */
-/* AUTHENTICATED VEHICLE MULTIPART UPLOAD                                      */
+/* SIGNED UPLOAD URL RESPONSE VALIDATION                                      */
 /* -------------------------------------------------------------------------- */
 
-/**
- * Sends authenticated multipart vehicle documents to SaMi.
- *
- * The default endpoint handles new replacement requests.
- * Resubmission passes its own request-specific endpoint.
- */
-async function uploadVehicleForm<T>(
-  formData: FormData,
-  endpoint: string = VEHICLE_CHANGE_PATH,
-): Promise<T> {
-  const token = await getRunnerSession();
-
-  if (!token) {
+function parseVehicleUploadUrls(
+  value: unknown,
+  expectedRequestId: string | null,
+  expectedRequirements: Set<string>,
+): VehicleUploadUrl[] {
+  if (
+    !isRecord(value) ||
+    value.ok !== true ||
+    !Array.isArray(value.uploads)
+  ) {
     throw new Error(
-      "Your Runner session has expired. Sign in again.",
+      "SaMi did not return valid document upload instructions. Try again.",
     );
   }
 
-  let response: Response;
+  if (
+    expectedRequestId === null &&
+    value.requestId !== null
+  ) {
+    throw new Error(
+      "The server returned an unexpected vehicle request.",
+    );
+  }
+
+  if (
+    expectedRequestId !== null &&
+    value.requestId !== expectedRequestId
+  ) {
+    throw new Error(
+      "The server returned a different vehicle replacement request.",
+    );
+  }
+
+  if (value.uploads.length !== expectedRequirements.size) {
+    throw new Error(
+      "The server did not prepare every selected document for upload.",
+    );
+  }
+
+  const seenRequirements = new Set<string>();
+
+  const uploads = value.uploads.map((item): VehicleUploadUrl => {
+    if (!isRecord(item)) {
+      throw new Error(
+        "The server returned an invalid document upload instruction.",
+      );
+    }
+
+    const requirementKey =
+      typeof item.requirementKey === "string"
+        ? item.requirementKey
+        : "";
+
+    const storageKey =
+      typeof item.storageKey === "string"
+        ? item.storageKey
+        : "";
+
+    const uploadUrl =
+      typeof item.uploadUrl === "string"
+        ? item.uploadUrl
+        : "";
+
+    if (
+      !expectedRequirements.has(requirementKey) ||
+      seenRequirements.has(requirementKey)
+    ) {
+      throw new Error(
+        "The server returned an unexpected document requirement.",
+      );
+    }
+
+    if (
+      !storageKey.startsWith("runners/") ||
+      !storageKey.includes("/vehicle-uploads/") ||
+      !storageKey.includes(`/${requirementKey}/`) ||
+      storageKey.includes("..") ||
+      storageKey.includes("\\")
+    ) {
+      throw new Error(
+        "The server returned an invalid document storage location.",
+      );
+    }
+
+    if (!/^https:\/\//i.test(uploadUrl)) {
+      throw new Error(
+        "The server returned an insecure document upload URL.",
+      );
+    }
+
+    if (!isRecord(item.headers)) {
+      throw new Error(
+        "The server returned incomplete document upload headers.",
+      );
+    }
+
+    const headers: Record<string, string> = {};
+
+    for (const [name, headerValue] of Object.entries(item.headers)) {
+      if (typeof headerValue !== "string") {
+        throw new Error(
+          "The server returned invalid document upload headers.",
+        );
+      }
+
+      headers[name] = headerValue;
+    }
+
+    const hasContentType = Object.keys(headers).some(
+      (name) => name.toLowerCase() === "content-type",
+    );
+
+    if (!hasContentType) {
+      throw new Error(
+        "The document upload instructions are missing the required content type.",
+      );
+    }
+
+    seenRequirements.add(requirementKey);
+
+    return {
+      requirementKey,
+      storageKey,
+      uploadUrl,
+      headers,
+    };
+  });
+
+  if (seenRequirements.size !== expectedRequirements.size) {
+    throw new Error(
+      "The server did not prepare every selected document.",
+    );
+  }
+
+  return uploads;
+}
+
+/* -------------------------------------------------------------------------- */
+/* DIRECT R2 FILE UPLOAD                                                      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Upload one document directly to Cloudflare R2.
+ *
+ * The presigned URL already authorizes this upload.
+ * Do not attach the Runner session token to this request.
+ * Do not send the file through a SaMi/Vercel API route.
+ */
+async function uploadVehicleFileToR2(
+  document: PreparedVehicleDocument,
+  upload: VehicleUploadUrl,
+): Promise<void> {
+  let uploadResponse: Response;
 
   try {
-    response = await expoFetch(
-      getApiBase() + endpoint,
+    uploadResponse = await expoFetch(
+      upload.uploadUrl,
       {
-        method: "POST",
-
-        headers: {
-          Accept: "application/json",
-          "x-sami-client": "runner",
-          Authorization: "Bearer " + token,
-        },
-
-        body: formData,
+        method: "PUT",
+        headers: upload.headers,
+        body: document.nativeFile,
       },
     );
   } catch {
     throw new Error(
-      "Could not reach SaMi Runner. Check your connection and try again.",
+      "Could not upload a vehicle document. Check your connection and try again.",
     );
   }
 
-  const payload: unknown = await response
-    .json()
-    .catch(() => ({}));
+  if (!uploadResponse.ok) {
+    throw new Error(
+      `A vehicle document could not be uploaded (HTTP ${uploadResponse.status}). Select the document again and retry.`,
+    );
+  }
+}
 
-  if (!response.ok) {
-    if (response.status === 401) {
-      await clearRunnerSession();
+/* -------------------------------------------------------------------------- */
+/* COMPLETE DIRECT-UPLOAD WORKFLOW                                            */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Requests signed upload URLs, uploads document bytes directly to R2,
+ * and returns metadata for the final SaMi submission endpoint.
+ *
+ * Only small JSON requests pass through Vercel.
+ */
+async function uploadVehicleDocumentsDirectly(input: {
+  vehicleType?: RunnerVehicleType;
+  requestId?: string;
+  documents: Array<{
+    requirementKey: string;
+    file: RunnerDocumentFile;
+    validUntil?: string | null;
+  }>;
+}): Promise<FinalVehicleDocument[]> {
+  const isResubmission = Boolean(input.requestId);
+
+  const preparedDocuments = prepareVehicleDocuments(
+    input.documents,
+    {
+      allowEmpty: !isResubmission,
+    },
+  );
+
+  const expectedRequirements = new Set(
+    preparedDocuments.map(
+      (document) => document.requirementKey,
+    ),
+  );
+
+  const uploadRequestBody: Record<string, unknown> = {
+    documents: preparedDocuments.map((document) => ({
+      requirementKey: document.requirementKey,
+      contentType: document.contentType,
+      size: document.size,
+    })),
+  };
+
+  if (isResubmission) {
+    uploadRequestBody.requestId = input.requestId;
+  } else {
+    uploadRequestBody.vehicleType = input.vehicleType;
+  }
+
+  const uploadUrlResponse: unknown =
+    await apiRequest<unknown>(
+      VEHICLE_UPLOAD_URL_PATH,
+      {
+        method: "POST",
+        body: uploadRequestBody,
+      },
+    );
+
+  const uploadUrls = parseVehicleUploadUrls(
+    uploadUrlResponse,
+    input.requestId ?? null,
+    expectedRequirements,
+  );
+
+  const uploadByRequirement = new Map(
+    uploadUrls.map((upload) => [
+      upload.requirementKey,
+      upload,
+    ]),
+  );
+
+  /*
+   * Upload sequentially.
+   * This prevents multiple large transfers from starting when
+   * one document has already failed.
+   */
+  const finalDocuments: FinalVehicleDocument[] = [];
+
+  for (const document of preparedDocuments) {
+    const upload = uploadByRequirement.get(
+      document.requirementKey,
+    );
+
+    if (!upload) {
+      throw new Error(
+        "A document upload instruction could not be matched.",
+      );
     }
 
-    throw new Error(
-      getResponseError(
-        payload,
-        `Vehicle document submission failed with HTTP ${response.status}.`,
-      ),
+    await uploadVehicleFileToR2(
+      document,
+      upload,
     );
+
+    finalDocuments.push({
+      requirementKey: document.requirementKey,
+      storageKey: upload.storageKey,
+      validUntil: document.validUntil,
+    });
   }
 
-  return payload as T;
+  return finalDocuments;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -567,11 +934,13 @@ function assertVehicleSubmissionResult(
 /* -------------------------------------------------------------------------- */
 
 /**
- * Submits a replacement vehicle and its configured documents.
+ * Submits a replacement vehicle.
  *
- * The server remains authoritative for mandatory requirements.
- * An empty document list is allowed because a bicycle may have no
- * configured vehicle documents.
+ * Document bytes go directly to R2.
+ * Only vehicle details and document metadata go through Vercel.
+ *
+ * An empty document list is allowed for a bicycle if the configured
+ * server-side checklist does not require vehicle documents.
  *
  * The existing active vehicle remains active until approval.
  */
@@ -585,15 +954,6 @@ export async function submitRunnerVehicleChange(
   ) {
     throw new Error(
       "Choose Bike, Motorbike or Vehicle.",
-    );
-  }
-
-  if (
-    !Array.isArray(input.documents) ||
-    input.documents.length > 10
-  ) {
-    throw new Error(
-      "You can upload up to 10 vehicle documents at a time.",
     );
   }
 
@@ -614,101 +974,40 @@ export async function submitRunnerVehicleChange(
     }
   }
 
-  const formData = new FormData();
+  const finalDocuments =
+    await uploadVehicleDocumentsDirectly({
+      vehicleType: input.vehicleType,
+      documents: input.documents,
+    });
 
-  const seenRequirements = new Set<string>();
-
-  formData.append(
-    "vehicleType",
-    input.vehicleType,
+  const expectedRequirements = new Set(
+    finalDocuments.map(
+      (document) => document.requirementKey,
+    ),
   );
 
-  if (input.vehicleModel?.trim()) {
-    formData.append(
-      "vehicleModel",
-      input.vehicleModel.trim(),
-    );
-  }
-
-  if (input.vehicleRegistration?.trim()) {
-    formData.append(
-      "vehicleRegistration",
-      input.vehicleRegistration.trim().toUpperCase(),
-    );
-  }
-
-  for (const document of input.documents) {
-    const requirementKey =
-      document.requirementKey.trim();
-
-    if (!isRequirementKey(requirementKey)) {
-      throw new Error(
-        "A vehicle document has an invalid requirement type.",
-      );
-    }
-
-    if (seenRequirements.has(requirementKey)) {
-      throw new Error(
-        "A vehicle document requirement has been selected more than once.",
-      );
-    }
-
-    if (!document.file?.uri) {
-      throw new Error(
-        "Select a file for each vehicle document you upload.",
-      );
-    }
-
-    const validUntil =
-      document.validUntil?.trim() ?? "";
-
-    if (
-      validUntil &&
-      !isValidDateOnly(validUntil)
-    ) {
-      throw new Error(
-        "Enter document expiry dates in YYYY-MM-DD format.",
-      );
-    }
-
-    if (
-      validUntil &&
-      !isCurrentExpiryDate(validUntil)
-    ) {
-      throw new Error(
-        "A vehicle document expiry date cannot be in the past.",
-      );
-    }
-
-    seenRequirements.add(requirementKey);
-
-    formData.append(
-      "requirementKey",
-      requirementKey,
-    );
-
-    appendVehicleDocument(
-      formData,
-      "file",
-      document.file,
-    );
-
-    // One expiry entry per submitted document.
-    formData.append(
-      "validUntil",
-      validUntil,
-    );
-  }
-
-  const result = await uploadVehicleForm<unknown>(
-    formData,
+  const result: unknown = await apiRequest<unknown>(
+    VEHICLE_CHANGE_PATH,
+    {
+      method: "POST",
+      body: {
+        vehicleType: input.vehicleType,
+        vehicleModel:
+          input.vehicleModel?.trim() || null,
+        vehicleRegistration:
+          input.vehicleRegistration
+            ?.trim()
+            .toUpperCase() || null,
+        documents: finalDocuments,
+      },
+    },
   );
 
   assertVehicleSubmissionResult(
     result,
     null,
-    input.documents.length,
-    seenRequirements,
+    finalDocuments.length,
+    expectedRequirements,
     "replacement vehicle submission",
   );
 
@@ -741,98 +1040,37 @@ export async function resubmitRunnerVehicleChange(
     );
   }
 
-  if (
-    !Array.isArray(input.documents) ||
-    input.documents.length < 1 ||
-    input.documents.length > 10
-  ) {
-    throw new Error(
-      "Select between 1 and 10 corrected vehicle documents.",
-    );
-  }
+  const finalDocuments =
+    await uploadVehicleDocumentsDirectly({
+      requestId: normalizedRequestId,
+      documents: input.documents,
+    });
 
-  const formData = new FormData();
-
-  const seenRequirements = new Set<string>();
-
-  for (const document of input.documents) {
-    const requirementKey =
-      document.requirementKey.trim();
-
-    if (!isRequirementKey(requirementKey)) {
-      throw new Error(
-        "A vehicle document has an invalid requirement type.",
-      );
-    }
-
-    if (seenRequirements.has(requirementKey)) {
-      throw new Error(
-        "A vehicle document requirement has been selected more than once.",
-      );
-    }
-
-    if (!document.file?.uri) {
-      throw new Error(
-        "Select a file for each corrected vehicle document.",
-      );
-    }
-
-    const validUntil =
-      document.validUntil?.trim() ?? "";
-
-    if (
-      validUntil &&
-      !isValidDateOnly(validUntil)
-    ) {
-      throw new Error(
-        "Enter document expiry dates in YYYY-MM-DD format.",
-      );
-    }
-
-    if (
-      validUntil &&
-      !isCurrentExpiryDate(validUntil)
-    ) {
-      throw new Error(
-        "A vehicle document expiry date cannot be in the past.",
-      );
-    }
-
-    seenRequirements.add(requirementKey);
-
-    formData.append(
-      "requirementKey",
-      requirementKey,
-    );
-
-    appendVehicleDocument(
-      formData,
-      "file",
-      document.file,
-    );
-
-    // The API expects one validUntil entry for each uploaded document.
-    // An empty value represents a document without an expiry date.
-    formData.append(
-      "validUntil",
-      validUntil,
-    );
-  }
+  const expectedRequirements = new Set(
+    finalDocuments.map(
+      (document) => document.requirementKey,
+    ),
+  );
 
   const endpoint =
     `${VEHICLE_CHANGE_PATH}/` +
     `${encodeURIComponent(normalizedRequestId)}/resubmit`;
 
-  const result = await uploadVehicleForm<unknown>(
-    formData,
+  const result: unknown = await apiRequest<unknown>(
     endpoint,
+    {
+      method: "POST",
+      body: {
+        documents: finalDocuments,
+      },
+    },
   );
 
   assertVehicleSubmissionResult(
     result,
     normalizedRequestId,
-    input.documents.length,
-    seenRequirements,
+    finalDocuments.length,
+    expectedRequirements,
     "vehicle document resubmission",
   );
 
@@ -872,7 +1110,6 @@ export async function reactivateRunnerVehicle(
       VEHICLE_REACTIVATE_PATH,
       {
         method: "POST",
-
         body: {
           vehicleId: normalizedVehicleId,
         },

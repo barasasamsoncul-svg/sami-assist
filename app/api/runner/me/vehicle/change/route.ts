@@ -4,11 +4,12 @@ import { NextResponse } from "next/server";
 import type { PoolClient } from "pg";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
-import { databasePool } from "@/apps/runner/server/db";
-import { errorResponse } from "@/apps/runner/server/http";
+import { databasePool, query } from "@/apps/runner/server/db";
+import { errorResponse, isRecord } from "@/apps/runner/server/http";
 import {
   deleteR2Object,
-  uploadR2Object,
+  getR2ObjectMetadata,
+  getR2ObjectPrefix,
 } from "@/lib/storage/r2";
 
 export const runtime = "nodejs";
@@ -17,10 +18,21 @@ export const dynamic = "force-dynamic";
 const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
 const MAX_DOCUMENT_COUNT = 10;
 
+const UUID_PATTERN =
+  "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+
+const REQUIREMENT_KEY_PATTERN =
+  /^[a-z0-9_-]{2,100}$/;
+
 type StoredVehicleType =
   | "bicycle"
   | "motorcycle"
   | "car";
+
+type SupportedDocument = {
+  extension: "pdf" | "jpg" | "png" | "webp";
+  contentType: string;
+};
 
 type VehicleRequirement = {
   requirement_key: string;
@@ -30,28 +42,23 @@ type VehicleRequirement = {
   requires_expiry: boolean;
 };
 
-type SupportedDocument = {
-  extension: "pdf" | "jpg" | "png" | "webp";
-  contentType: string;
-};
-
-type PreparedUpload = {
-  requirementKey: string;
-  file: File;
-  bytes: Uint8Array;
-  format: SupportedDocument;
-  validUntil: string | null;
-};
-
 type ParsedSubmission = {
   vehicleType: StoredVehicleType;
   vehicleModel: string | null;
   vehicleRegistration: string | null;
   uploads: Array<{
     requirementKey: string;
-    file: File;
+    storageKey: string;
     validUntil: string | null;
   }>;
+};
+
+type VerifiedUpload = {
+  requirementKey: string;
+  storageKey: string;
+  validUntil: string | null;
+  format: SupportedDocument;
+  size: number;
 };
 
 function response(
@@ -66,60 +73,17 @@ function response(
   });
 }
 
-function isValidDateOnly(value: string): boolean {
-  const parts = value.split("-");
-
-  if (
-    parts.length !== 3 ||
-    parts[0].length !== 4 ||
-    parts[1].length !== 2 ||
-    parts[2].length !== 2 ||
-    parts.some((part) => !/^[0-9]+$/.test(part))
-  ) {
-    return false;
-  }
-
-  const [yearText, monthText, dayText] = parts;
-  const year = Number(yearText);
-  const month = Number(monthText);
-  const day = Number(dayText);
-
-  const date = new Date(
-    Date.UTC(year, month - 1, day),
-  );
-
-  return (
-    date.getUTCFullYear() === year &&
-    date.getUTCMonth() === month - 1 &&
-    date.getUTCDate() === day
-  );
-}
-
-function todayInNairobi(): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Africa/Nairobi",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-
-  const values = Object.fromEntries(
-    parts.map((part) => [part.type, part.value]),
-  );
-
-  return `${values.year}-${values.month}-${values.day}`;
-}
-
-function isCurrentExpiryDate(value: string): boolean {
-  return (
-    isValidDateOnly(value) &&
-    value >= todayInNairobi()
-  );
-}
+/* -------------------------------------------------------------------------- */
+/* VEHICLE VALIDATION                                                         */
+/* -------------------------------------------------------------------------- */
 
 function normalizeVehicleType(
-  value: string,
+  value: unknown,
 ): StoredVehicleType | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+
   switch (value.trim().toLowerCase()) {
     case "bike":
     case "bicycle":
@@ -173,14 +137,12 @@ function validRegistration(
   const compact = compactRegistration(value);
 
   if (vehicleType === "motorcycle") {
-    // Example: KMFQ 314F
     return /^KM[A-HJ-NP-Z]{2}[0-9]{3}[A-HJ-NP-Z]$/.test(
       compact,
     );
   }
 
   if (vehicleType === "car") {
-    // Example: KEA 123A
     return /^K[A-HJ-NP-Z]{2}[0-9]{3}[A-HJ-NP-Z]$/.test(
       compact,
     );
@@ -197,14 +159,64 @@ function registrationError(
     : "Enter a valid Kenyan vehicle registration number, for example KEA 123A.";
 }
 
-function isFileValue(
-  value: FormDataEntryValue | null,
-): value is File {
+/* -------------------------------------------------------------------------- */
+/* DATE VALIDATION                                                            */
+/* -------------------------------------------------------------------------- */
+
+function isValidDateOnly(value: string): boolean {
+  const parts = value.split("-");
+
+  if (
+    parts.length !== 3 ||
+    parts[0].length !== 4 ||
+    parts[1].length !== 2 ||
+    parts[2].length !== 2 ||
+    parts.some((part) => !/^[0-9]+$/.test(part))
+  ) {
+    return false;
+  }
+
+  const [yearText, monthText, dayText] = parts;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+
+  const date = new Date(
+    Date.UTC(year, month - 1, day),
+  );
+
   return (
-    typeof File !== "undefined" &&
-    value instanceof File
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
   );
 }
+
+function todayInNairobi(): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Nairobi",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+
+  const values = Object.fromEntries(
+    parts.map((part) => [part.type, part.value]),
+  );
+
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function isCurrentExpiryDate(value: string): boolean {
+  return (
+    isValidDateOnly(value) &&
+    value >= todayInNairobi()
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* FILE SIGNATURE VALIDATION                                                  */
+/* -------------------------------------------------------------------------- */
 
 function detectDocumentFormat(
   bytes: Uint8Array,
@@ -266,228 +278,550 @@ function detectDocumentFormat(
   return null;
 }
 
-async function prepareUpload(
+/* -------------------------------------------------------------------------- */
+/* STAGED STORAGE KEY VALIDATION                                              */
+/* -------------------------------------------------------------------------- */
+
+function validateStagedStorageKey(
+  runnerId: string,
+  storageKey: string,
   requirementKey: string,
-  file: File,
-  validUntil: string | null,
-): Promise<PreparedUpload> {
+): string | null {
   if (
-    file.size <= 0 ||
-    file.size > MAX_DOCUMENT_SIZE
+    storageKey.length > 500 ||
+    storageKey.includes("..") ||
+    storageKey.includes("\\")
   ) {
-    throw new Error(
-      "Each document must be larger than 0 bytes and no larger than 10 MB.",
-    );
+    return null;
   }
 
-  const bytes = new Uint8Array(
-    await file.arrayBuffer(),
+  const pattern = new RegExp(
+    `^runners/${runnerId}/vehicle-uploads/(${UUID_PATTERN})/(${REQUIREMENT_KEY_PATTERN.source.replace(/^\^|\$$/g, "")})/(${UUID_PATTERN})\\.(pdf|jpg|png|webp)$`,
+    "i",
   );
 
+  const match = pattern.exec(storageKey);
+
+  if (!match) {
+    return null;
+  }
+
   if (
-    bytes.length === 0 ||
-    bytes.length > MAX_DOCUMENT_SIZE
+    match[2] !== requirementKey ||
+    !/^[0-9a-f-]{36}$/i.test(match[1])
   ) {
-    throw new Error(
-      "One of the selected documents is empty or exceeds the 10 MB limit.",
-    );
+    return null;
   }
 
-  const format = detectDocumentFormat(bytes);
-
-  if (!format) {
-    throw new Error(
-      "Unsupported document format. Upload a PDF, JPEG, PNG or WEBP file.",
-    );
-  }
-
-  return {
-    requirementKey,
-    file,
-    bytes,
-    format,
-    validUntil,
-  };
+  return match[1];
 }
 
-function parseFormData(
-  formData: FormData,
-): ParsedSubmission {
-  const vehicleTypeValue = formData.get("vehicleType");
-  const vehicleModelValue = formData.get("vehicleModel");
-  const registrationValue = formData.get("vehicleRegistration");
+/* -------------------------------------------------------------------------- */
+/* JSON SUBMISSION PARSING                                                    */
+/* -------------------------------------------------------------------------- */
 
-  if (typeof vehicleTypeValue !== "string") {
-    throw new Error("Choose your replacement vehicle type.");
+function parseSubmission(
+  body: Record<string, unknown>,
+  runnerId: string,
+): ParsedSubmission {
+  if (
+    Object.prototype.hasOwnProperty.call(
+      body,
+      "requestId",
+    )
+  ) {
+    throw new Error(
+      "Use the vehicle document resubmission process for an existing request.",
+    );
   }
 
-  const vehicleType = normalizeVehicleType(vehicleTypeValue);
+  const vehicleType = normalizeVehicleType(
+    body.vehicleType,
+  );
 
   if (!vehicleType) {
-    throw new Error("Choose Bike, Motorbike or Vehicle.");
+    throw new Error(
+      "Choose Bike, Motorbike or Vehicle.",
+    );
   }
 
   const vehicleModel =
-    typeof vehicleModelValue === "string"
-      ? vehicleModelValue
+    typeof body.vehicleModel === "string"
+      ? body.vehicleModel
           .trim()
           .replace(/\s+/g, " ")
           .slice(0, 120)
       : "";
 
   const rawRegistration =
-    typeof registrationValue === "string"
-      ? registrationValue
+    typeof body.vehicleRegistration === "string"
+      ? body.vehicleRegistration
       : "";
 
   if (
     vehicleType !== "bicycle" &&
     vehicleModel.length < 2
   ) {
-    throw new Error("Enter your vehicle make and model.");
+    throw new Error(
+      "Enter your vehicle make and model.",
+    );
   }
 
   if (
     vehicleType !== "bicycle" &&
     !validRegistration(rawRegistration, vehicleType)
   ) {
-    throw new Error(registrationError(vehicleType));
-  }
-
-  const savedVehicleModel =
-    vehicleType === "bicycle"
-      ? null
-      : vehicleModel;
-
-  const savedVehicleRegistration =
-    vehicleType === "bicycle"
-      ? null
-      : formatRegistration(rawRegistration, vehicleType);
-
-  const requirementKeyValues =
-    formData.getAll("requirementKey");
-
-  const fileValues =
-    formData.getAll("file");
-
-  const validUntilValues =
-    formData.getAll("validUntil");
-
-  if (
-    requirementKeyValues.length !== fileValues.length
-  ) {
     throw new Error(
-      "Each selected document must have a matching document type.",
+      registrationError(vehicleType),
     );
   }
 
-  if (
-    validUntilValues.length !== 0 &&
-    validUntilValues.length !== requirementKeyValues.length
-  ) {
+  const documentsValue = body.documents;
+
+  if (!Array.isArray(documentsValue)) {
     throw new Error(
-      "Each uploaded document must have a matching expiry-date entry.",
+      "The selected vehicle documents are invalid.",
     );
   }
 
-  if (fileValues.length > MAX_DOCUMENT_COUNT) {
+  if (documentsValue.length > MAX_DOCUMENT_COUNT) {
     throw new Error(
-      "You have selected too many documents. Upload the documents shown in your checklist.",
+      "You can submit up to 10 vehicle documents at a time.",
     );
   }
 
-  const seenKeys = new Set<string>();
+  const seenRequirementKeys = new Set<string>();
+  const seenStorageKeys = new Set<string>();
+  const uploads: ParsedSubmission["uploads"] = [];
 
-  const uploads = requirementKeyValues.map(
-    (keyValue, index) => {
-      if (
-        typeof keyValue !== "string" ||
-        !/^[a-z0-9_-]{2,100}$/.test(keyValue.trim())
-      ) {
-        throw new Error(
-          "One of the document types is invalid.",
-        );
-      }
+  let uploadBatchId: string | null = null;
 
-      const requirementKey = keyValue.trim();
+  for (const item of documentsValue) {
+    if (!isRecord(item)) {
+      throw new Error(
+        "One of the selected vehicle documents is invalid.",
+      );
+    }
 
-      if (seenKeys.has(requirementKey)) {
-        throw new Error(
-          "A document has been selected more than once.",
-        );
-      }
+    const requirementKey =
+      typeof item.requirementKey === "string"
+        ? item.requirementKey.trim()
+        : "";
 
-      seenKeys.add(requirementKey);
+    if (!REQUIREMENT_KEY_PATTERN.test(requirementKey)) {
+      throw new Error(
+        "One of the document requirement types is invalid.",
+      );
+    }
 
-      const fileValue = fileValues[index];
+    if (seenRequirementKeys.has(requirementKey)) {
+      throw new Error(
+        "A vehicle document requirement has been selected more than once.",
+      );
+    }
 
-      if (!isFileValue(fileValue)) {
-        throw new Error(
-          "Select a valid file for each document.",
-        );
-      }
+    seenRequirementKeys.add(requirementKey);
 
-      const validUntilValue =
-        validUntilValues.length > 0
-          ? validUntilValues[index]
-          : null;
+    const storageKey =
+      typeof item.storageKey === "string"
+        ? item.storageKey.trim()
+        : "";
 
-      if (
-        validUntilValue !== null &&
-        typeof validUntilValue !== "string"
-      ) {
-        throw new Error(
-          "Enter a valid document expiry date.",
-        );
-      }
+    if (!storageKey) {
+      throw new Error(
+        "A vehicle document is missing its storage reference.",
+      );
+    }
 
-      const validUntil =
-        typeof validUntilValue === "string"
-          ? validUntilValue.trim() || null
-          : null;
+    if (seenStorageKeys.has(storageKey)) {
+      throw new Error(
+        "The same vehicle document cannot be submitted more than once.",
+      );
+    }
 
-      if (
-        validUntil &&
-        !isValidDateOnly(validUntil)
-      ) {
-        throw new Error(
-          "Enter the expiry date in YYYY-MM-DD format.",
-        );
-      }
+    seenStorageKeys.add(storageKey);
 
-      if (
-        validUntil &&
-        !isCurrentExpiryDate(validUntil)
-      ) {
-        throw new Error(
-          "The document expiry date cannot be in the past.",
-        );
-      }
+    const batchId = validateStagedStorageKey(
+      runnerId,
+      storageKey,
+      requirementKey,
+    );
 
-      return {
-        requirementKey,
-        file: fileValue,
-        validUntil,
-      };
-    },
-  );
+    if (!batchId) {
+      throw new Error(
+        "One of the vehicle document storage references is invalid.",
+      );
+    }
+
+    if (uploadBatchId && uploadBatchId !== batchId) {
+      throw new Error(
+        "Documents from different upload sessions cannot be submitted together.",
+      );
+    }
+
+    uploadBatchId = batchId;
+
+    if (
+      item.validUntil !== null &&
+      typeof item.validUntil !== "string"
+    ) {
+      throw new Error(
+        "Enter a valid vehicle document expiry date.",
+      );
+    }
+
+    const validUntil =
+      typeof item.validUntil === "string"
+        ? item.validUntil.trim() || null
+        : null;
+
+    if (
+      validUntil &&
+      !isValidDateOnly(validUntil)
+    ) {
+      throw new Error(
+        "Enter expiry dates in YYYY-MM-DD format.",
+      );
+    }
+
+    if (
+      validUntil &&
+      !isCurrentExpiryDate(validUntil)
+    ) {
+      throw new Error(
+        "A vehicle document expiry date cannot be in the past.",
+      );
+    }
+
+    uploads.push({
+      requirementKey,
+      storageKey,
+      validUntil,
+    });
+  }
 
   return {
     vehicleType,
-    vehicleModel: savedVehicleModel,
-    vehicleRegistration: savedVehicleRegistration,
+    vehicleModel:
+      vehicleType === "bicycle"
+        ? null
+        : vehicleModel,
+    vehicleRegistration:
+      vehicleType === "bicycle"
+        ? null
+        : formatRegistration(
+            rawRegistration,
+            vehicleType,
+          ),
     uploads,
   };
 }
 
+/* -------------------------------------------------------------------------- */
+/* VERIFY OBJECTS STORED IN R2                                                */
+/* -------------------------------------------------------------------------- */
+
+async function verifyStagedUploads(
+  uploads: ParsedSubmission["uploads"],
+): Promise<VerifiedUpload[]> {
+  const verified: VerifiedUpload[] = [];
+
+  for (const upload of uploads) {
+    const metadata = await getR2ObjectMetadata(
+      upload.storageKey,
+    );
+
+    const actualSize = metadata.contentLength;
+    const actualContentType = metadata.contentType
+      ?.split(";")[0]
+      .trim()
+      .toLowerCase();
+
+    if (
+      typeof actualSize !== "number" ||
+      actualSize <= 0 ||
+      actualSize > MAX_DOCUMENT_SIZE
+    ) {
+      throw new Error(
+        "One of your uploaded vehicle documents is empty or exceeds the 10 MB limit.",
+      );
+    }
+
+    if (!actualContentType) {
+      throw new Error(
+        "The type of one of your uploaded vehicle documents could not be verified.",
+      );
+    }
+
+    const signature = await getR2ObjectPrefix(
+      upload.storageKey,
+      12,
+    );
+
+    const detectedFormat =
+      detectDocumentFormat(signature);
+
+    if (!detectedFormat) {
+      throw new Error(
+        "One of your uploaded documents is not a supported PDF, JPEG, PNG or WEBP file.",
+      );
+    }
+
+    const extension = upload.storageKey
+      .split(".")
+      .pop()
+      ?.toLowerCase();
+
+    if (
+      detectedFormat.extension !== extension ||
+      detectedFormat.contentType !== actualContentType
+    ) {
+      throw new Error(
+        "One of your uploaded documents does not match its declared file type.",
+      );
+    }
+
+    verified.push({
+      ...upload,
+      format: detectedFormat,
+      size: actualSize,
+    });
+  }
+
+  return verified;
+}
+
+/* -------------------------------------------------------------------------- */
+/* REQUIREMENT VALIDATION                                                     */
+/* -------------------------------------------------------------------------- */
+
+async function getRunnerCategories(
+  runnerId: string,
+): Promise<string[]> {
+  const result = await query<{
+    category_key: string;
+  }>(
+    `SELECT category_key
+     FROM public.runner_account_service_categories
+     WHERE runner_id = $1`,
+    [runnerId],
+  );
+
+  return result.rows.map(
+    (row) => row.category_key,
+  );
+}
+
+async function getVehicleRequirements(
+  runnerId: string,
+  vehicleType: StoredVehicleType,
+): Promise<VehicleRequirement[]> {
+  const categoryKeys = await getRunnerCategories(
+    runnerId,
+  );
+
+  if (categoryKeys.length === 0) {
+    throw new Error(
+      "RUNNER_SERVICE_CATEGORIES_MISSING",
+    );
+  }
+
+  const result = await query<VehicleRequirement>(
+    `SELECT
+       requirement_key,
+       category_key,
+       document_type,
+       is_required,
+       requires_expiry
+     FROM public.runner_onboarding_document_requirements
+     WHERE is_active = true
+       AND vehicle_type = $1
+       AND (
+         category_key IS NULL
+         OR category_key = ANY($2::text[])
+       )
+     ORDER BY
+       category_key NULLS FIRST,
+       display_order,
+       requirement_key`,
+    [
+      vehicleType,
+      categoryKeys,
+    ],
+  );
+
+  return result.rows;
+}
+
+function validateRequiredDocuments(
+  requirements: VehicleRequirement[],
+  uploads: VerifiedUpload[],
+  vehicleType: StoredVehicleType,
+): string | null {
+  const requiredRequirements =
+    requirements.filter(
+      (requirement) => requirement.is_required,
+    );
+
+  if (
+    vehicleType !== "bicycle" &&
+    requiredRequirements.length === 0
+  ) {
+    return "VEHICLE_REQUIREMENTS_NOT_CONFIGURED";
+  }
+
+  const requirementMap = new Map(
+    requirements.map((requirement) => [
+      requirement.requirement_key,
+      requirement,
+    ]),
+  );
+
+  for (const upload of uploads) {
+    if (!requirementMap.has(upload.requirementKey)) {
+      return "VEHICLE_REQUIREMENT_NOT_ALLOWED";
+    }
+  }
+
+  const uploadedKeys = new Set(
+    uploads.map((upload) => upload.requirementKey),
+  );
+
+  const missingRequirement =
+    requiredRequirements.find(
+      (requirement) =>
+        !uploadedKeys.has(requirement.requirement_key),
+    );
+
+  if (missingRequirement) {
+    return "VEHICLE_REQUIRED_DOCUMENT_MISSING";
+  }
+
+  for (const upload of uploads) {
+    const requirement = requirementMap.get(
+      upload.requirementKey,
+    );
+
+    if (!requirement) {
+      continue;
+    }
+
+    if (
+      requirement.requires_expiry &&
+      !upload.validUntil
+    ) {
+      return `VEHICLE_EXPIRY_REQUIRED:${requirement.document_type}`;
+    }
+
+    if (
+      requirement.requires_expiry &&
+      upload.validUntil &&
+      !isCurrentExpiryDate(upload.validUntil)
+    ) {
+      return "VEHICLE_EXPIRY_INVALID";
+    }
+
+    if (
+      !requirement.requires_expiry &&
+      upload.validUntil
+    ) {
+      return "VEHICLE_EXPIRY_NOT_ALLOWED";
+    }
+  }
+
+  return null;
+}
+
+/* -------------------------------------------------------------------------- */
+/* SAFE CLEANUP OF UNREFERENCED STAGED FILES                                  */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Deletes only staged objects that are not referenced by a saved
+ * verification document. This prevents a retry from deleting a file
+ * that was already committed by an earlier successful request.
+ */
+async function cleanupUnreferencedUploads(
+  storageKeys: string[],
+): Promise<void> {
+  if (storageKeys.length === 0) {
+    return;
+  }
+
+  try {
+    const referencedResult = await query<{
+      storage_key: string;
+    }>(
+      `SELECT storage_key
+       FROM public.runner_verification_documents
+       WHERE storage_key = ANY($1::text[])`,
+      [storageKeys],
+    );
+
+    const referencedKeys = new Set(
+      referencedResult.rows.map(
+        (row) => row.storage_key,
+      ),
+    );
+
+    const unusedKeys = storageKeys.filter(
+      (key) => !referencedKeys.has(key),
+    );
+
+    await Promise.all(
+      unusedKeys.map((key) =>
+        deleteR2Object(key).catch((cause) => {
+          console.error(
+            "[SaMi Runner vehicle change] Staged R2 cleanup failed.",
+            cause instanceof Error
+              ? cause.message
+              : "Unknown storage error.",
+          );
+        }),
+      ),
+    );
+  } catch (cause) {
+    console.error(
+      "[SaMi Runner vehicle change] Could not check staged R2 references.",
+      cause instanceof Error
+        ? cause.message
+        : "Unknown cleanup error.",
+    );
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* TRANSACTION HELPERS                                                        */
+/* -------------------------------------------------------------------------- */
+
 async function rollback(
   client: PoolClient,
   transactionStarted: boolean,
-) {
+): Promise<void> {
   if (transactionStarted) {
-    await client.query("ROLLBACK").catch(() => undefined);
+    await client.query("ROLLBACK").catch(
+      () => undefined,
+    );
   }
 }
+
+async function rejectTransaction(
+  client: PoolClient,
+  transactionStarted: boolean,
+  storageKeys: string[],
+  message: string,
+  status = 400,
+): Promise<Response> {
+  await rollback(client, transactionStarted);
+
+  await cleanupUnreferencedUploads(storageKeys);
+
+  return errorResponse(message, status);
+}
+
+/* -------------------------------------------------------------------------- */
+/* SUBMIT VEHICLE REPLACEMENT                                                 */
+/* -------------------------------------------------------------------------- */
 
 export async function POST(request: Request) {
   const auth = await authenticateRunner(request);
@@ -497,7 +831,9 @@ export async function POST(request: Request) {
   }
 
   if (
-    ["suspended", "closed"].includes(auth.runner.account_status)
+    ["suspended", "closed"].includes(
+      auth.runner.account_status,
+    )
   ) {
     return errorResponse(
       "This Runner account cannot submit a vehicle replacement.",
@@ -512,20 +848,29 @@ export async function POST(request: Request) {
     );
   }
 
-  let formData: FormData;
+  let body: unknown;
 
   try {
-    formData = await request.formData();
+    body = await request.json();
   } catch {
     return errorResponse(
-      "Your vehicle details and documents could not be read.",
+      "Your vehicle details and document references could not be read.",
+    );
+  }
+
+  if (!isRecord(body)) {
+    return errorResponse(
+      "Your vehicle submission is invalid.",
     );
   }
 
   let parsed: ParsedSubmission;
 
   try {
-    parsed = parseFormData(formData);
+    parsed = parseSubmission(
+      body,
+      auth.runner.id,
+    );
   } catch (cause) {
     return errorResponse(
       cause instanceof Error
@@ -534,31 +879,160 @@ export async function POST(request: Request) {
     );
   }
 
-  let preparedUploads: PreparedUpload[];
+  const stagedStorageKeys = parsed.uploads.map(
+    (upload) => upload.storageKey,
+  );
+
+  let verifiedUploads: VerifiedUpload[];
 
   try {
-    preparedUploads = await Promise.all(
-      parsed.uploads.map((item) =>
-        prepareUpload(
-          item.requirementKey,
-          item.file,
-          item.validUntil,
-        ),
-      ),
+    verifiedUploads = await verifyStagedUploads(
+      parsed.uploads,
     );
   } catch (cause) {
-    return errorResponse(
+    await cleanupUnreferencedUploads(
+      stagedStorageKeys,
+    );
+
+    console.error(
+      "[SaMi Runner vehicle change] R2 object verification failed.",
       cause instanceof Error
         ? cause.message
-        : "One of the selected documents could not be read.",
+        : "Unknown storage error.",
+    );
+
+    return errorResponse(
+      cause instanceof Error &&
+      !cause.message.includes("Unknown")
+        ? cause.message
+        : "One or more vehicle documents could not be verified in storage. Upload them again.",
       415,
     );
   }
 
+  let requirements: VehicleRequirement[];
+
+  try {
+    requirements = await getVehicleRequirements(
+      auth.runner.id,
+      parsed.vehicleType,
+    );
+  } catch (cause) {
+    await cleanupUnreferencedUploads(
+      stagedStorageKeys,
+    );
+
+    if (
+      cause instanceof Error &&
+      cause.message === "RUNNER_SERVICE_CATEGORIES_MISSING"
+    ) {
+      return errorResponse(
+        "Your Runner service details could not be verified. Contact SaMi Support.",
+        409,
+      );
+    }
+
+    console.error(
+      "[SaMi Runner vehicle change] Requirements lookup failed.",
+      cause instanceof Error
+        ? cause.message
+        : "Unknown error.",
+    );
+
+    return errorResponse(
+      "Your vehicle document requirements could not be verified. Please try again.",
+      503,
+    );
+  }
+
+  const requirementError = validateRequiredDocuments(
+    requirements,
+    verifiedUploads,
+    parsed.vehicleType,
+  );
+
+  if (requirementError) {
+    await cleanupUnreferencedUploads(
+      stagedStorageKeys,
+    );
+
+    if (
+      requirementError ===
+      "VEHICLE_REQUIREMENTS_NOT_CONFIGURED"
+    ) {
+      return errorResponse(
+        "Your vehicle document checklist could not be verified. Please try again later.",
+        503,
+      );
+    }
+
+    if (
+      requirementError ===
+      "VEHICLE_REQUIREMENT_NOT_ALLOWED"
+    ) {
+      return errorResponse(
+        "One or more selected documents do not match your replacement vehicle requirements.",
+        403,
+      );
+    }
+
+    if (
+      requirementError ===
+      "VEHICLE_REQUIRED_DOCUMENT_MISSING"
+    ) {
+      return errorResponse(
+        "Upload all required documents for your replacement vehicle before submitting.",
+        400,
+      );
+    }
+
+    if (
+      requirementError.startsWith(
+        "VEHICLE_EXPIRY_REQUIRED:",
+      )
+    ) {
+      const documentType =
+        requirementError.split(":")[1] || "document";
+
+      return errorResponse(
+        `Enter the expiry date for ${documentType.replace(/_/g, " ")}.`,
+        400,
+      );
+    }
+
+    if (
+      requirementError === "VEHICLE_EXPIRY_INVALID"
+    ) {
+      return errorResponse(
+        "One of your vehicle documents has an expired or invalid expiry date.",
+        400,
+      );
+    }
+
+    if (
+      requirementError === "VEHICLE_EXPIRY_NOT_ALLOWED"
+    ) {
+      return errorResponse(
+        "An expiry date was provided for a document that does not require one.",
+        400,
+      );
+    }
+
+    return errorResponse(
+      "Your vehicle documents could not be validated.",
+      400,
+    );
+  }
+
+  const requirementMap = new Map(
+    requirements.map((requirement) => [
+      requirement.requirement_key,
+      requirement,
+    ]),
+  );
+
   let client: PoolClient | null = null;
   let transactionStarted = false;
-
-  const uploadedStorageKeys: string[] = [];
 
   try {
     client = await databasePool().connect();
@@ -566,8 +1040,7 @@ export async function POST(request: Request) {
     await client.query("BEGIN");
     transactionStarted = true;
 
-    // Lock the Runner account. This serializes replacement submission
-    // against availability changes and other account-level actions.
+    // Serialize replacement submissions for this Runner account.
     const accountResult = await client.query<{
       account_status: string;
       verification_status: string;
@@ -585,40 +1058,43 @@ export async function POST(request: Request) {
     const account = accountResult.rows[0];
 
     if (!account) {
-      await rollback(client, transactionStarted);
-      transactionStarted = false;
-
-      return errorResponse(
+      return await rejectTransaction(
+        client,
+        transactionStarted,
+        stagedStorageKeys,
         "Runner account not found.",
         404,
       );
     }
 
     if (
-      ["suspended", "closed"].includes(account.account_status)
+      ["suspended", "closed"].includes(
+        account.account_status,
+      )
     ) {
-      await rollback(client, transactionStarted);
-      transactionStarted = false;
-
-      return errorResponse(
+      return await rejectTransaction(
+        client,
+        transactionStarted,
+        stagedStorageKeys,
         "This Runner account cannot submit a vehicle replacement.",
         403,
       );
     }
 
     if (account.verification_status !== "approved") {
-      await rollback(client, transactionStarted);
-      transactionStarted = false;
-
-      return errorResponse(
+      return await rejectTransaction(
+        client,
+        transactionStarted,
+        stagedStorageKeys,
         "Only approved Runners can submit a vehicle replacement.",
         403,
       );
     }
 
-    // A Runner must complete an active errand before changing vehicles.
-    // This does not take an otherwise idle Runner offline.
-    const activeJobResult = await client.query<{ id: string }>(
+    // A Runner must finish any active errand first.
+    const activeJobResult = await client.query<{
+      id: string;
+    }>(
       `SELECT id
        FROM public.runner_jobs
        WHERE accepted_runner_id = $1
@@ -633,17 +1109,17 @@ export async function POST(request: Request) {
     );
 
     if (activeJobResult.rows.length > 0) {
-      await rollback(client, transactionStarted);
-      transactionStarted = false;
-
-      return errorResponse(
+      return await rejectTransaction(
+        client,
+        transactionStarted,
+        stagedStorageKeys,
         "Finish your current errand before submitting a vehicle replacement.",
         409,
       );
     }
 
-    // Confirm that the current approved vehicle still exists.
-    // It remains active while the replacement is being reviewed.
+    // Preserve the existing approved active vehicle while this
+    // replacement is pending review.
     const activeVehicleResult = await client.query<{
       id: string;
     }>(
@@ -658,16 +1134,16 @@ export async function POST(request: Request) {
     );
 
     if (!activeVehicleResult.rows[0]) {
-      await rollback(client, transactionStarted);
-      transactionStarted = false;
-
-      return errorResponse(
+      return await rejectTransaction(
+        client,
+        transactionStarted,
+        stagedStorageKeys,
         "Your current approved vehicle could not be verified. Contact SaMi Support.",
         409,
       );
     }
 
-    // Do not allow more than one unresolved replacement request.
+    // Prevent simultaneous unresolved replacement requests.
     const existingRequestResult = await client.query<{
       id: string;
       status: string;
@@ -688,10 +1164,10 @@ export async function POST(request: Request) {
     const existingRequest = existingRequestResult.rows[0];
 
     if (existingRequest) {
-      await rollback(client, transactionStarted);
-      transactionStarted = false;
-
-      return errorResponse(
+      return await rejectTransaction(
+        client,
+        transactionStarted,
+        stagedStorageKeys,
         existingRequest.status === "changes_required"
           ? "Your previous vehicle replacement requires attention. Resolve that request before submitting another replacement."
           : "You already have a vehicle replacement awaiting review.",
@@ -699,183 +1175,9 @@ export async function POST(request: Request) {
       );
     }
 
-    // Read the Runner's two permitted service selections.
-    const categoriesResult = await client.query<{
-      category_key: string;
-    }>(
-      `SELECT category_key
-       FROM public.runner_account_service_categories
-       WHERE runner_id = $1`,
-      [auth.runner.id],
-    );
-
-    const categoryKeys = categoriesResult.rows.map(
-      (row) => row.category_key,
-    );
-
-    if (categoryKeys.length === 0) {
-      await rollback(client, transactionStarted);
-      transactionStarted = false;
-
-      return errorResponse(
-        "Your Runner service details could not be verified. Contact SaMi Support.",
-        409,
-      );
-    }
-
-    // Only vehicle-specific requirements are requested again.
-    // Universal onboarding identity documents are not repeated.
-    const requirementsResult =
-      await client.query<VehicleRequirement>(
-        `SELECT
-           requirement_key,
-           category_key,
-           document_type,
-           is_required,
-           requires_expiry
-         FROM public.runner_onboarding_document_requirements
-         WHERE is_active = true
-           AND vehicle_type = $1
-           AND (
-             category_key IS NULL
-             OR category_key = ANY($2::text[])
-           )
-         ORDER BY
-           category_key NULLS FIRST,
-           display_order,
-           requirement_key
-         FOR SHARE`,
-        [
-          parsed.vehicleType,
-          categoryKeys,
-        ],
-      );
-
-    const requirementMap = new Map(
-      requirementsResult.rows.map((item) => [
-        item.requirement_key,
-        item,
-      ]),
-    );
-
-    const requiredRequirements =
-      requirementsResult.rows.filter(
-        (item) => item.is_required,
-      );
-
-    // Motorised replacements must have their configured mandatory
-    // document checklist. Do not silently accept an empty checklist.
-    if (
-      parsed.vehicleType !== "bicycle" &&
-      requiredRequirements.length === 0
-    ) {
-      console.error(
-        "[SaMi Runner vehicle change] No mandatory vehicle requirements are configured.",
-        {
-          runnerId: auth.runner.id,
-          vehicleType: parsed.vehicleType,
-        },
-      );
-
-      await rollback(client, transactionStarted);
-      transactionStarted = false;
-
-      return errorResponse(
-        "Your vehicle document checklist could not be verified. Please try again later.",
-        503,
-      );
-    }
-
-    const missingRequiredDocuments =
-      requiredRequirements.filter(
-        (requirement) =>
-          !preparedUploads.some(
-            (upload) =>
-              upload.requirementKey ===
-              requirement.requirement_key,
-          ),
-      );
-
-    if (missingRequiredDocuments.length > 0) {
-      await rollback(client, transactionStarted);
-      transactionStarted = false;
-
-      return errorResponse(
-        "Upload all required documents for your replacement vehicle before submitting.",
-        400,
-      );
-    }
-
-    const invalidUpload = preparedUploads.find(
-      (upload) =>
-        !requirementMap.has(upload.requirementKey),
-    );
-
-    if (invalidUpload) {
-      await rollback(client, transactionStarted);
-      transactionStarted = false;
-
-      return errorResponse(
-        "One or more selected documents do not match your replacement vehicle requirements.",
-        403,
-      );
-    }
-
-    // Validate expiry dates against the configured requirement.
-    // Dates are supplied in YYYY-MM-DD format and evaluated
-    // using the Africa/Nairobi calendar date.
-    for (const upload of preparedUploads) {
-      const requirement = requirementMap.get(
-        upload.requirementKey,
-      );
-
-      if (!requirement) {
-        continue;
-      }
-
-      if (
-        requirement.requires_expiry &&
-        !upload.validUntil
-      ) {
-        await rollback(client, transactionStarted);
-        transactionStarted = false;
-
-        return errorResponse(
-          `Enter the expiry date for ${requirement.document_type.replace(/_/g, " ")}.`,
-          400,
-        );
-      }
-
-      if (
-        requirement.requires_expiry &&
-        upload.validUntil &&
-        !isCurrentExpiryDate(upload.validUntil)
-      ) {
-        await rollback(client, transactionStarted);
-        transactionStarted = false;
-
-        return errorResponse(
-          "One of your vehicle documents has an expired or invalid expiry date.",
-          400,
-        );
-      }
-
-      if (
-        !requirement.requires_expiry &&
-        upload.validUntil
-      ) {
-        await rollback(client, transactionStarted);
-        transactionStarted = false;
-
-        return errorResponse(
-          "An expiry date was provided for a document that does not require one.",
-          400,
-        );
-      }
-    }
-
-    // Check the saved vehicle history before allowing another record
-    // with the same registration.
+    // Historical inactive registrations belonging to other Runners
+    // do not reserve a registration forever. An inactive vehicle
+    // belonging to this Runner must still use Reactivate.
     if (parsed.vehicleRegistration) {
       const compactPlate = compactRegistration(
         parsed.vehicleRegistration,
@@ -894,34 +1196,40 @@ export async function POST(request: Request) {
            'g'
          ) = $1
            AND status <> 'rejected'
+           AND (
+             status IN (
+               'pending_review',
+               'changes_required',
+               'approved'
+             )
+             OR runner_id = $2
+           )
          LIMIT 1`,
-        [compactPlate],
+        [
+          compactPlate,
+          auth.runner.id,
+        ],
       );
 
       const duplicate = duplicateResult.rows[0];
 
       if (duplicate) {
-        await rollback(client, transactionStarted);
-        transactionStarted = false;
-
-        if (duplicate.runner_id === auth.runner.id) {
-          return errorResponse(
-            duplicate.status === "inactive"
+        return await rejectTransaction(
+          client,
+          transactionStarted,
+          stagedStorageKeys,
+          duplicate.runner_id === auth.runner.id
+            ? duplicate.status === "inactive"
               ? "This vehicle is already saved in your vehicle list. Use the Reactivate option instead of registering it again."
-              : "This vehicle is already recorded in your SaMi Runner account.",
-            409,
-          );
-        }
-
-        return errorResponse(
-          "This vehicle registration is already registered to another SaMi Runner.",
+              : "This vehicle is already recorded in your SaMi Runner account."
+            : "This vehicle registration is already registered to another SaMi Runner.",
           409,
         );
       }
     }
 
     // Create the replacement as pending and inactive.
-    // The current approved active vehicle is never modified here.
+    // The current approved active vehicle is not modified.
     const vehicleResult = await client.query<{
       id: string;
     }>(
@@ -951,7 +1259,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // Create the separate replacement review request.
+    // Create the linked replacement review request.
     const requestResult = await client.query<{
       id: string;
     }>(
@@ -982,7 +1290,8 @@ export async function POST(request: Request) {
       );
     }
 
-    // Upload and register each document against this replacement vehicle.
+    // The files are already in R2. Save only their verified keys
+    // and metadata in the database.
     const savedDocuments: Array<{
       id: string;
       requirementKey: string;
@@ -990,7 +1299,7 @@ export async function POST(request: Request) {
       validUntil: string | null;
     }> = [];
 
-    for (const upload of preparedUploads) {
+    for (const upload of verifiedUploads) {
       const requirement = requirementMap.get(
         upload.requirementKey,
       );
@@ -1000,19 +1309,6 @@ export async function POST(request: Request) {
           "RUNNER_VEHICLE_REQUIREMENT_NOT_FOUND",
         );
       }
-
-      const storageKey =
-        `runners/${auth.runner.id}/vehicles/${vehicleId}/` +
-        `${requirement.requirement_key}/` +
-        `${randomUUID()}.${upload.format.extension}`;
-
-      await uploadR2Object({
-        key: storageKey,
-        bytes: upload.bytes,
-        contentType: upload.format.contentType,
-      });
-
-      uploadedStorageKeys.push(storageKey);
 
       const documentResult = await client.query<{
         id: string;
@@ -1045,11 +1341,14 @@ export async function POST(request: Request) {
            $7,
            $8
          )
-         RETURNING id, review_status, valid_until`,
+         RETURNING
+           id,
+           review_status,
+           valid_until::text AS valid_until`,
         [
           auth.runner.id,
           requirement.document_type,
-          storageKey,
+          upload.storageKey,
           requirement.category_key,
           requirement.requirement_key,
           upload.validUntil,
@@ -1089,32 +1388,21 @@ export async function POST(request: Request) {
     });
   } catch (cause) {
     if (client) {
-      await rollback(client, transactionStarted);
+      await rollback(
+        client,
+        transactionStarted,
+      );
     }
 
-    // Remove uploaded R2 objects if the database transaction failed.
-    await Promise.all(
-      uploadedStorageKeys.map((key) =>
-        deleteR2Object(key).catch((cleanupCause) => {
-          console.error(
-            "[SaMi Runner vehicle change] R2 cleanup failed.",
-            cleanupCause instanceof Error
-              ? cleanupCause.message
-              : "unknown error",
-          );
-        }),
-      ),
+    await cleanupUnreferencedUploads(
+      stagedStorageKeys,
     );
 
     const databaseError: {
       code?: unknown;
-      constraint?: unknown;
     } =
       cause !== null && typeof cause === "object"
-        ? (cause as {
-            code?: unknown;
-            constraint?: unknown;
-          })
+        ? (cause as { code?: unknown })
         : {};
 
     if (databaseError.code === "23505") {
@@ -1128,7 +1416,7 @@ export async function POST(request: Request) {
       "[SaMi Runner vehicle change] Submission failed.",
       cause instanceof Error
         ? cause.message
-        : "unknown error",
+        : "Unknown database error.",
     );
 
     return errorResponse(
