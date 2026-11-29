@@ -1,4 +1,3 @@
-
 import { NextResponse } from "next/server";
 import type { PoolClient } from "pg";
 
@@ -6,6 +5,7 @@ import {
   authenticateAdmin,
   isSameOrigin,
 } from "@/apps/admin/server/auth";
+
 import { databasePool } from "@/apps/runner/server/db";
 
 export const runtime = "nodejs";
@@ -212,6 +212,13 @@ export async function POST(
       );
     }
 
+    if (!vehicleRequest.vehicle_id) {
+      throw new ReviewError(
+        "The replacement request has no linked vehicle record.",
+        409,
+      );
+    }
+
     // The Runner must own the request, and the document must
     // belong to this exact vehicle replacement.
     const documentResult = await client.query<DocumentRow>(
@@ -226,7 +233,7 @@ export async function POST(
          AND runner_id = $2
          AND document_purpose = 'vehicle_update'
          AND vehicle_change_request_id = $3
-         AND vehicle_id IS NOT DISTINCT FROM $4::uuid
+         AND vehicle_id = $4
        LIMIT 1
        FOR UPDATE`,
       [
@@ -254,7 +261,6 @@ export async function POST(
     }
 
     // Preserve a permanent audit record of the Admin decision.
-    // The shared review-history table only accepts approved/rejected.
     await client.query(
       `INSERT INTO public.runner_admin_document_reviews (
          document_id,
@@ -314,11 +320,88 @@ export async function POST(
       );
     }
 
+    let resultingRequestStatus = vehicleRequest.status;
+    let resultingVehicleStatus = "pending_review";
+
+    // IMPORTANT:
+    // A rejected document automatically puts the entire replacement
+    // request into changes_required. This makes the Runner's
+    // correction workflow available without a second Admin action.
+    if (decision === "rejected") {
+      const vehicleResult = await client.query<{
+        id: string;
+      }>(
+        `UPDATE public.runner_vehicles
+         SET
+           status = 'changes_required',
+           is_active = false,
+           updated_at = now()
+         WHERE id = $1
+           AND runner_id = $2
+           AND status IN (
+             'pending_review',
+             'changes_required'
+           )
+           AND is_active = false
+         RETURNING id`,
+        [
+          vehicleRequest.vehicle_id,
+          vehicleRequest.runner_id,
+        ],
+      );
+
+      if (!vehicleResult.rows[0]) {
+        throw new ReviewError(
+          "The replacement vehicle could not be moved into correction status. Refresh and try again.",
+          409,
+        );
+      }
+
+      const requestUpdate = await client.query<{
+        id: string;
+      }>(
+        `UPDATE public.runner_vehicle_change_requests
+         SET
+           status = 'changes_required',
+           review_reason = $2,
+           reviewed_by = $3,
+           reviewed_at = now(),
+           updated_at = now()
+         WHERE id = $1
+           AND runner_id = $4
+           AND status IN (
+             'pending_review',
+             'changes_required'
+           )
+         RETURNING id`,
+        [
+          requestId,
+          reason,
+          auth.user.id,
+          vehicleRequest.runner_id,
+        ],
+      );
+
+      if (!requestUpdate.rows[0]) {
+        throw new ReviewError(
+          "The replacement request could not be moved into correction status.",
+          409,
+        );
+      }
+
+      resultingRequestStatus = "changes_required";
+      resultingVehicleStatus = "changes_required";
+    }
+
     await client.query("COMMIT");
 
     return response({
       ok: true,
       requestId,
+
+      requestStatus: resultingRequestStatus,
+      vehicleStatus: resultingVehicleStatus,
+
       document: {
         id: updatedDocument.id,
         reviewStatus: updatedDocument.review_status,
@@ -326,11 +409,15 @@ export async function POST(
         reviewedAt: updatedDocument.reviewed_at,
         fileRetained: Boolean(document.storage_key),
       },
+
       decision,
+
+      activeVehicleChanged: false,
+
       message:
         decision === "approved"
           ? "Vehicle document approved."
-          : "Vehicle document rejected. The Runner can see the review reason.",
+          : "Vehicle document rejected. The replacement request has been returned to the Runner for corrections. The existing approved vehicle remains active.",
     });
   } catch (cause) {
     if (client) {

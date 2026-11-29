@@ -253,9 +253,11 @@ export default function RunnerVehiclesScreen() {
     data?.pendingReplacement ?? null;
 
   const savedVehicles =
-    data?.savedVehicles.filter(
-      (vehicle) => !vehicle.isActive,
-    ) ?? [];
+  data?.savedVehicles.filter(
+    (vehicle) =>
+      !vehicle.isActive &&
+      vehicle.status === "inactive",
+  ) ?? [];
 
   const previousReplacementRequests =
     data?.replacementRequests.filter(
