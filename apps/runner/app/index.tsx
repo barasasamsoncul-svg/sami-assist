@@ -1,3 +1,4 @@
+
 import React, {
   useCallback,
   useEffect,
@@ -39,6 +40,7 @@ function firstParam(value?: string | string[]): string {
 
 export default function LaunchScreen() {
   const { colors, mode } = useRunnerTheme();
+
   const params = useLocalSearchParams<{
     signedOut?: string | string[];
   }>();
@@ -59,11 +61,10 @@ export default function LaunchScreen() {
     stage === "restoring" ||
     stage === "welcome";
 
+  // Brand screens use white icons against the navy content.
+  // Other screens follow the selected application theme.
   const statusBarStyle =
     isBrandStage || mode === "dark" ? "light" : "dark";
-  const statusBarBackgroundColor = isBrandStage
-    ? BRAND_NAVY
-    : colors.paper;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -111,8 +112,7 @@ export default function LaunchScreen() {
         return;
       }
 
-      // The server's compliance resolver is authoritative. A valid
-      // saved session resumes at its actual last required stage.
+      // The server's compliance resolver is authoritative.
       const onboarding = await getRunnerOnboarding();
 
       if (!mountedRef.current) return;
@@ -131,8 +131,6 @@ export default function LaunchScreen() {
           return;
 
         case "restricted":
-          // Suspended and closed accounts remain in Documents,
-          // where the restricted-account state is displayed.
           router.replace("/(auth)/documents");
           return;
 
@@ -149,9 +147,6 @@ export default function LaunchScreen() {
         error,
       );
 
-      // A protected API 401 clears the saved token. If a token
-      // existed before the request and is now gone, the session
-      // expired or was revoked: send the Runner to Login.
       if (aSavedSessionExisted) {
         try {
           const remainingSession = await getRunnerSession();
@@ -188,7 +183,6 @@ export default function LaunchScreen() {
     launchCompletedRef.current = true;
     setStage("restoring");
 
-    // Session restoration starts only after the one-shot launch animation.
     void restoreRunnerSession();
   }, [restoreRunnerSession]);
 
@@ -199,7 +193,7 @@ export default function LaunchScreen() {
   }, []);
 
   // Fallback protects against an animation image that fails to report
-  // its display event. Switching to restoring also stops image playback.
+  // its display event.
   useEffect(() => {
     if (stage !== "animation") return;
 
@@ -216,10 +210,10 @@ export default function LaunchScreen() {
         <Stack.Screen
           options={{
             statusBarStyle,
-            statusBarBackgroundColor,
-            statusBarTranslucent: false,
+            statusBarHidden: false,
           }}
         />
+
         <WelcomeScreen
           onGetStarted={handleGetStarted}
           onSignIn={handleSignIn}
@@ -234,10 +228,10 @@ export default function LaunchScreen() {
         <Stack.Screen
           options={{
             statusBarStyle,
-            statusBarBackgroundColor,
-            statusBarTranslucent: false,
+            statusBarHidden: false,
           }}
         />
+
         <View style={styles.launch}>
           <SaMiLaunchAnimation
             isPlaying={stage === "animation"}
@@ -253,16 +247,16 @@ export default function LaunchScreen() {
       <Stack.Screen
         options={{
           statusBarStyle,
-          statusBarBackgroundColor,
-          statusBarTranslucent: false,
+          statusBarHidden: false,
         }}
       />
+
       <SafeAreaView
         style={[
           styles.statusRoot,
           { backgroundColor: colors.paper },
         ]}
-        edges={["top", "bottom"]}
+        edges={["bottom"]}
       >
         <View
           style={[

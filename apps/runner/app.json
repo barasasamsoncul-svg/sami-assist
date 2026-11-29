@@ -16,6 +16,13 @@
       "expo-router",
       "expo-sharing",
       [
+        "expo-status-bar",
+        {
+          "hidden": false,
+          "style": "dark"
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#000535",
@@ -108,11 +115,6 @@
         "projectId": "8fcd647e-3514-4436-b1ce-c1b417f6c1d3"
       }
     },
-    "owner": "sami-assist",
-    "androidStatusBar": {
-      "backgroundColor": "#000535",
-      "barStyle": "light-content",
-      "translucent": false
-    }
+    "owner": "sami-assist"
   }
 }
