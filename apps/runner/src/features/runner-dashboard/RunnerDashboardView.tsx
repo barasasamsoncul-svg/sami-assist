@@ -1,3 +1,4 @@
+
 import { View } from "react-native";
 
 import { SaMiRunnerDashboardChrome } from "@/components/RunnerDashboardChrome";
@@ -7,10 +8,23 @@ import { useRunnerDashboard } from "./useRunnerDashboard";
 
 import { RunnerDashboardMapLayer } from "./components/RunnerDashboardMapLayer";
 import { RunnerDashboardWorkspace } from "./components/RunnerDashboardWorkspace";
-import { IncomingErrandOverlay } from "./components/IncomingErrandOverlay";
+import { RunnerErrandExperience } from "./components/RunnerErrandExperience";
 
 export default function RunnerDashboardView() {
   const dashboard = useRunnerDashboard();
+
+  // One hook instance owns the whole experience.
+  // The errand screen replaces the dashboard instead of overlaying it.
+  if (
+    dashboard.showIncomingErrand ||
+    dashboard.activeJob
+  ) {
+    return (
+      <RunnerErrandExperience
+        dashboard={dashboard}
+      />
+    );
+  }
 
   const {
     colors,
@@ -27,17 +41,13 @@ export default function RunnerDashboardView() {
     setWorkspaceExpanded,
     toggleAvailability,
     jobs,
-    activeJob,
     activeRouteTarget,
     error,
   } = dashboard;
 
-  // Keep the map and dashboard chrome visible while account data
-  // is being resolved. The workspace appears once loading finishes
-  // or a Runner record is available.
-  const showWorkspace = Boolean(runner) || !dashboard.loading;
+  const showWorkspace =
+    Boolean(runner) || !dashboard.loading;
 
-  // Map errors remain non-blocking for the dashboard workspace.
   const workspaceDashboard = {
     ...dashboard,
     mapError: "",
@@ -50,19 +60,15 @@ export default function RunnerDashboardView() {
         { backgroundColor: colors.paper },
       ]}
     >
-      {/* MAP LAYER */}
-
-      <RunnerDashboardMapLayer dashboard={dashboard} />
-
-      {/* EXISTING DASHBOARD WORKSPACE */}
+      <RunnerDashboardMapLayer
+        dashboard={dashboard}
+      />
 
       {showWorkspace ? (
         <RunnerDashboardWorkspace
           dashboard={workspaceDashboard}
         />
       ) : null}
-
-      {/* DASHBOARD CHROME */}
 
       {authorized ? (
         <SaMiRunnerDashboardChrome
@@ -85,27 +91,10 @@ export default function RunnerDashboardView() {
           }
           onOpenSection={dashboard.openDashboardSection}
           offersCount={jobs.offers.length}
-          activeErrand={Boolean(activeJob)}
+          activeErrand={false}
           hasActiveRoute={Boolean(activeRouteTarget)}
           error={error}
           mapError={undefined}
-        />
-      ) : null}
-
-      {/* INCOMING ERRAND OVERLAY */}
-
-      {authorized ? (
-        <IncomingErrandOverlay
-          errand={dashboard.incomingErrand}
-          bottomInset={insets.bottom}
-          busy={dashboard.incomingErrandBusy}
-          error={dashboard.incomingErrandError}
-          onAccept={() =>
-            void dashboard.acceptIncomingErrand()
-          }
-          onDecline={() =>
-            void dashboard.declineIncomingErrand()
-          }
         />
       ) : null}
     </View>

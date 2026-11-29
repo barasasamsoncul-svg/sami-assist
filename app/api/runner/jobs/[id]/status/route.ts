@@ -1,8 +1,12 @@
+
 import { NextResponse } from "next/server";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import { databasePool } from "@/apps/runner/server/db";
-import { errorResponse, isRecord } from "@/apps/runner/server/http";
+import {
+  errorResponse,
+  isRecord,
+} from "@/apps/runner/server/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,41 +15,132 @@ type RouteContext = {
   params: Promise<{ id: string }> | { id: string };
 };
 
-function isUuid(value: string) {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+type ErrandAction =
+  | "start"
+  | "arrived"
+  | "start_delivery"
+  | "submit_completion";
+
+type Transition = {
+  fromStatus: string;
+  fromStage: string;
+  toStatus: string;
+  toStage: string;
+  event: string;
+  note: string;
+  message: string;
+};
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    value,
+  );
 }
 
-export async function POST(request: Request, context: RouteContext) {
+function resolveTransition(
+  action: ErrandAction,
+  currentStatus: string,
+  currentStage: string,
+): Transition | null {
+  if (
+    action === "start" &&
+    currentStatus === "accepted" &&
+    currentStage === "accepted"
+  ) {
+    return {
+      fromStatus: "accepted",
+      fromStage: "accepted",
+      toStatus: "in_progress",
+      toStage: "pickup_en_route",
+      event: "runner_started_to_pickup",
+      note: "Runner started travelling to the pickup location.",
+      message: "Pickup journey started.",
+    };
+  }
+
+  if (
+    action === "arrived" &&
+    currentStatus === "in_progress" &&
+    currentStage === "pickup_en_route"
+  ) {
+    return {
+      fromStatus: "in_progress",
+      fromStage: "pickup_en_route",
+      toStatus: "in_progress",
+      toStage: "pickup_arrived",
+      event: "runner_arrived_at_pickup",
+      note: "Runner arrived at the pickup location. Waiting time started.",
+      message: "Arrival recorded. Waiting time has started.",
+    };
+  }
+
+  if (
+    action === "start_delivery" &&
+    currentStatus === "in_progress" &&
+    currentStage === "pickup_arrived"
+  ) {
+    return {
+      fromStatus: "in_progress",
+      fromStage: "pickup_arrived",
+      toStatus: "in_progress",
+      toStage: "delivery_in_progress",
+      event: "runner_started_delivery",
+      note: "Runner started delivery to the customer.",
+      message: "Delivery started.",
+    };
+  }
+
+  if (
+    action === "submit_completion" &&
+    currentStatus === "in_progress" &&
+    currentStage === "delivery_in_progress"
+  ) {
+    return {
+      fromStatus: "in_progress",
+      fromStage: "delivery_in_progress",
+      toStatus: "completion_submitted",
+      toStage: "delivery_in_progress",
+      event: "runner_submitted_completion",
+      note: "Runner submitted the errand for Admin/customer confirmation.",
+      message: "Completion submitted for confirmation.",
+    };
+  }
+
+  return null;
+}
+
+export async function POST(
+  request: Request,
+  context: RouteContext,
+) {
   const auth = await authenticateRunner(request);
-  if (auth.response) return auth.response;
+
+  if (auth.response) {
+    return auth.response;
+  }
 
   const { id } = await context.params;
-  if (!isUuid(id)) return errorResponse("Invalid errand identifier.");
+
+  if (!isUuid(id)) {
+    return errorResponse("Invalid errand identifier.");
+  }
 
   const body: unknown = await request.json().catch(() => null);
-  if (!isRecord(body) || typeof body.action !== "string") {
+
+  if (
+    !isRecord(body) ||
+    typeof body.action !== "string" ||
+    ![
+      "start",
+      "arrived",
+      "start_delivery",
+      "submit_completion",
+    ].includes(body.action)
+  ) {
     return errorResponse("Choose a valid errand action.");
   }
 
-  const transition =
-    body.action === "start"
-      ? {
-          from: "accepted",
-          to: "in_progress",
-          event: "runner_started",
-          note: "Runner started the errand.",
-        }
-      : body.action === "submit_completion"
-        ? {
-            from: "in_progress",
-            to: "completion_submitted",
-            event: "runner_submitted_completion",
-            note: "Runner submitted the errand for Admin confirmation.",
-          }
-        : null;
-
-  if (!transition) return errorResponse("Unsupported errand action.");
-
+  const action = body.action as ErrandAction;
   const client = await databasePool().connect();
 
   try {
@@ -55,10 +150,16 @@ export async function POST(request: Request, context: RouteContext) {
       customer_errand_ref: string;
       public_code: string;
       status: string;
+      errand_stage: string;
     }>(
-      `SELECT customer_errand_ref, public_code, status
+      `SELECT
+         customer_errand_ref,
+         public_code,
+         status,
+         errand_stage
        FROM public.runner_jobs
-       WHERE id = $1 AND accepted_runner_id = $2
+       WHERE id = $1
+         AND accepted_runner_id = $2
        FOR UPDATE`,
       [id, auth.runner.id],
     );
@@ -70,48 +171,102 @@ export async function POST(request: Request, context: RouteContext) {
       return errorResponse("Errand not found.", 404);
     }
 
-    if (job.status !== transition.from) {
+    const transition = resolveTransition(
+      action,
+      job.status,
+      job.errand_stage,
+    );
+
+    if (!transition) {
       await client.query("ROLLBACK");
+
       return errorResponse(
-        "This errand cannot move to that stage from its current status.",
+        "This action is not available at the current errand stage.",
         409,
       );
     }
 
-    await client.query(
+    const updated = await client.query<{
+      status: string;
+      errand_stage: string;
+      pickup_arrived_at: string | null;
+      delivery_started_at: string | null;
+    }>(
       `UPDATE public.runner_jobs
        SET status = $2,
+           errand_stage = $3,
+
            started_at = CASE
-             WHEN $2 = 'in_progress' THEN coalesce(started_at, now())
+             WHEN $3 = 'pickup_en_route'
+               THEN COALESCE(started_at, now())
              ELSE started_at
            END,
+
+           pickup_arrived_at = CASE
+             WHEN $3 = 'pickup_arrived'
+               THEN COALESCE(pickup_arrived_at, now())
+             ELSE pickup_arrived_at
+           END,
+
+           delivery_started_at = CASE
+             WHEN $3 = 'delivery_in_progress'
+               THEN COALESCE(delivery_started_at, now())
+             ELSE delivery_started_at
+           END,
+
            completion_submitted_at = CASE
-             WHEN $2 = 'completion_submitted' THEN now()
+             WHEN $2 = 'completion_submitted'
+               THEN now()
              ELSE completion_submitted_at
            END,
+
            updated_at = now()
-       WHERE id = $1`,
-      [id, transition.to],
+
+       WHERE id = $1
+       RETURNING
+         status,
+         errand_stage,
+         pickup_arrived_at,
+         delivery_started_at`,
+      [
+        id,
+        transition.toStatus,
+        transition.toStage,
+      ],
     );
+
+    const updatedJob = updated.rows[0];
 
     await client.query(
       `INSERT INTO public.runner_job_events (
-         job_id, runner_id, event_type, from_status, to_status, note
+         job_id,
+         runner_id,
+         event_type,
+         from_status,
+         to_status,
+         note,
+         metadata
        )
-       VALUES ($1, $2, $3, $4, $5, $6)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
       [
         id,
         auth.runner.id,
         transition.event,
-        transition.from,
-        transition.to,
+        transition.fromStatus,
+        transition.toStatus,
         transition.note,
+        JSON.stringify({
+          previousStage: transition.fromStage,
+          errandStage: transition.toStage,
+        }),
       ],
     );
 
     await client.query(
       `INSERT INTO public.runner_integration_outbox (
-         event_type, customer_errand_ref, payload
+         event_type,
+         customer_errand_ref,
+         payload
        )
        VALUES ($1, $2, $3::jsonb)`,
       [
@@ -122,14 +277,19 @@ export async function POST(request: Request, context: RouteContext) {
           publicCode: job.public_code,
           runnerRef: auth.runner.id,
           eventType: transition.event,
-          status: transition.to,
+          status: transition.toStatus,
+          errandStage: transition.toStage,
+          pickupArrivedAt: updatedJob.pickup_arrived_at,
+          deliveryStartedAt: updatedJob.delivery_started_at,
         }),
       ],
     );
 
-    if (transition.to === "completion_submitted") {
+    if (transition.toStatus === "completion_submitted") {
       await client.query(
-        "DELETE FROM public.runner_live_locations WHERE runner_id = $1 AND job_id = $2",
+        `DELETE FROM public.runner_live_locations
+         WHERE runner_id = $1
+           AND job_id = $2`,
         [auth.runner.id, id],
       );
     }
@@ -139,17 +299,25 @@ export async function POST(request: Request, context: RouteContext) {
     return NextResponse.json(
       {
         ok: true,
-        status: transition.to,
-        message:
-          transition.to === "in_progress"
-            ? "Errand started."
-            : "Completion submitted for Admin review.",
+        message: transition.message,
+        status: updatedJob.status,
+        errandStage: updatedJob.errand_stage,
+        pickupArrivedAt: updatedJob.pickup_arrived_at,
+        deliveryStartedAt: updatedJob.delivery_started_at,
       },
-      { headers: { "Cache-Control": "no-store" } },
+      {
+        headers: {
+          "Cache-Control": "no-store, private",
+        },
+      },
     );
   } catch {
     await client.query("ROLLBACK").catch(() => undefined);
-    return errorResponse("The errand status could not be updated.", 503);
+
+    return errorResponse(
+      "The errand stage could not be updated.",
+      503,
+    );
   } finally {
     client.release();
   }

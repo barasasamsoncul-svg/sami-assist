@@ -1,3 +1,4 @@
+
 import { NextResponse } from "next/server";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
@@ -26,10 +27,16 @@ type RunnerJobRow = {
   runner_payout_amount: number | null;
   currency: string;
   status: string;
+  errand_stage: string | null;
+
+  pickup_arrived_at: string | null;
+  delivery_started_at: string | null;
   offer_expires_at: string | null;
 };
 
-function nullableNumber(value: number | null): number | null {
+function nullableNumber(
+  value: number | null,
+): number | null {
   if (value === null || value === undefined) {
     return null;
   }
@@ -63,8 +70,14 @@ function shapeJob(row: RunnerJobRow) {
     runnerPayoutAmount: nullableNumber(
       row.runner_payout_amount,
     ),
+
     currency: row.currency,
     status: row.status,
+    errandStage: row.errand_stage ?? "accepted",
+
+    pickupArrivedAt: row.pickup_arrived_at,
+    deliveryStartedAt: row.delivery_started_at,
+
     offerExpiresAt: row.offer_expires_at,
   };
 }
@@ -98,6 +111,9 @@ export async function GET(request: Request) {
            j.runner_payout_amount,
            j.currency,
            j.status,
+           j.errand_stage,
+           j.pickup_arrived_at,
+           j.delivery_started_at,
 
            o.expires_at AS offer_expires_at
 
@@ -138,6 +154,9 @@ export async function GET(request: Request) {
            j.runner_payout_amount,
            j.currency,
            j.status,
+           j.errand_stage,
+           j.pickup_arrived_at,
+           j.delivery_started_at,
 
            NULL::timestamptz AS offer_expires_at
 

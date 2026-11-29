@@ -682,7 +682,7 @@ export function useRunnerDashboard() {
 
     const timer = setInterval(() => {
       void refreshIncomingErrand();
-    }, 5000);
+    }, 1500);
 
     const appStateSubscription = AppState.addEventListener(
       "change",
