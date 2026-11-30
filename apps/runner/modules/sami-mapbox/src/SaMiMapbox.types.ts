@@ -67,6 +67,8 @@ export type SaMiRouteChangedEvent = {
   status: SaMiRouteStatus;
   destinationLabel?: string;
   message?: string | null;
+  routeDistanceMeters?: number | null;
+  routeDurationSeconds?: number | null;
   distanceRemainingMeters?: number;
   durationRemainingSeconds?: number;
   fractionTraveled?: number;

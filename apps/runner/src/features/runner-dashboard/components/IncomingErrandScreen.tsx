@@ -1,38 +1,27 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+
+import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   BackHandler,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from "react-native";
-import MapView, {
-  Marker,
-  Polyline,
-  PROVIDER_GOOGLE,
-  type LatLng,
-  type Region,
-} from "react-native-maps";
 
 import {
-  getRunnerIncomingPreviewRoute,
-  type RunnerJob,
-  type RunnerPreviewRoute,
-} from "@/api";
+  SaMiMapboxView,
+  type SaMiRouteChangedEvent,
+} from "../../../../modules/sami-mapbox/src";
+
+import type { RunnerJob } from "@/api";
 import type { useRunnerDashboard } from "../useRunnerDashboard";
 
 type Dashboard = ReturnType<typeof useRunnerDashboard>;
 
 type Props = {
   dashboard: Dashboard;
-};
-
-type Coordinates = {
-  latitude: number;
-  longitude: number;
 };
 
 function validCoordinates(
@@ -51,31 +40,6 @@ function validCoordinates(
   );
 }
 
-function distanceBetween(
-  first: Coordinates,
-  second: Coordinates,
-): number {
-  const radians = (value: number) => (value * Math.PI) / 180;
-  const earthRadius = 6371000;
-
-  const lat1 = radians(first.latitude);
-  const lat2 = radians(second.latitude);
-  const latDelta = lat2 - lat1;
-  const lngDelta = radians(second.longitude - first.longitude);
-
-  const value =
-    Math.sin(latDelta / 2) ** 2 +
-    Math.cos(lat1) *
-      Math.cos(lat2) *
-      Math.sin(lngDelta / 2) ** 2;
-
-  return (
-    earthRadius *
-    2 *
-    Math.atan2(Math.sqrt(value), Math.sqrt(1 - value))
-  );
-}
-
 function getTaskLabel(job: RunnerJob): string {
   const category = (job.category || "").toLowerCase();
 
@@ -88,10 +52,16 @@ function getVehicleLabel(value?: string | null): string {
   const vehicle = value?.trim().toLowerCase();
 
   if (!vehicle) return "motorbike";
-  if (vehicle === "motor cycle" || vehicle === "motorcycle") {
+
+  if (
+    vehicle === "motor cycle" ||
+    vehicle === "motorcycle"
+  ) {
     return "motorbike";
   }
+
   if (vehicle === "bicycle") return "bike";
+
   if (vehicle === "car" || vehicle === "van") {
     return "vehicle";
   }
@@ -150,34 +120,17 @@ function formatDistance(meters: number): string {
     return `${Math.round(meters)}m`;
   }
 
-  const kilometres = Math.round((meters / 1000) * 10) / 10;
+  const kilometres =
+    Math.round((meters / 1000) * 10) / 10;
 
-  return `${Number.isInteger(kilometres) ? kilometres : kilometres.toFixed(1)}km`;
-}
-
-function getRouteCoordinates(
-  route: RunnerPreviewRoute | null,
-): LatLng[] {
-  if (!route || !Array.isArray(route.coordinates)) {
-    return [];
-  }
-
-  return route.coordinates.map(([latitude, longitude]) => ({
-    latitude,
-    longitude,
-  }));
+  return `${Number.isInteger(kilometres)
+    ? kilometres
+    : kilometres.toFixed(1)}km`;
 }
 
 export function IncomingErrandScreen({
   dashboard,
 }: Props) {
-  const mapRef = useRef<MapView | null>(null);
-
-  const lastRouteOriginRef = useRef<Coordinates | null>(null);
-  const lastRouteJobIdRef = useRef<string | null>(null);
-  const routeRequestIdRef = useRef(0);
-  const lastFitKeyRef = useRef("");
-
   const { height: screenHeight } = useWindowDimensions();
 
   const {
@@ -190,16 +143,20 @@ export function IncomingErrandScreen({
     declineIncomingErrand,
     location,
     runner,
+    mapStyleURL,
+    routeProfile,
+    mapScreenActive,
+    displayCoordinates,
   } = dashboard;
 
   const job = incomingErrand;
 
-  const [previewRoute, setPreviewRoute] =
-    useState<RunnerPreviewRoute | null>(null);
+  const [routeState, setRouteState] =
+    useState<SaMiRouteChangedEvent>({
+      status: "idle",
+    });
 
-  const [routeLoading, setRouteLoading] = useState(false);
-  const [routeError, setRouteError] = useState("");
-  const [mapReady, setMapReady] = useState(false);
+  const [mapError, setMapError] = useState("");
 
   const panelHeight = Math.min(
     Math.max(screenHeight * 0.58, 390),
@@ -218,91 +175,41 @@ export function IncomingErrandScreen({
     location?.longitude,
   );
 
-  const runnerCoordinates: Coordinates | null =
-    runnerValid
-      ? {
-          latitude: location!.latitude,
-          longitude: location!.longitude,
-        }
-      : null;
+  const mapCenterLatitude = runnerValid
+    ? location!.latitude
+    : pickupValid
+      ? pickup!.latitude!
+      : displayCoordinates.latitude;
 
-  const pickupCoordinates: Coordinates | null =
-    pickupValid
-      ? {
-          latitude: pickup!.latitude!,
-          longitude: pickup!.longitude!,
-        }
-      : null;
+  const mapCenterLongitude = runnerValid
+    ? location!.longitude
+    : pickupValid
+      ? pickup!.longitude!
+      : displayCoordinates.longitude;
 
-  const initialRegion = useMemo<Region>(() => {
-    if (runnerCoordinates && pickupCoordinates) {
-      const latitudeDifference = Math.abs(
-        runnerCoordinates.latitude -
-          pickupCoordinates.latitude,
-      );
+  const hasRouteSummary =
+    typeof routeState.routeDurationSeconds === "number" &&
+    Number.isFinite(routeState.routeDurationSeconds) &&
+    typeof routeState.routeDistanceMeters === "number" &&
+    Number.isFinite(routeState.routeDistanceMeters);
 
-      const longitudeDifference = Math.abs(
-        runnerCoordinates.longitude -
-          pickupCoordinates.longitude,
-      );
+  const pickupEstimate = hasRouteSummary
+    ? `${formatDuration(
+        routeState.routeDurationSeconds!,
+      )} (${formatDistance(
+        routeState.routeDistanceMeters!,
+      )})`
+    : routeState.status === "error"
+      ? "Route unavailable"
+      : "Calculating route...";
 
-      return {
-        latitude:
-          (runnerCoordinates.latitude +
-            pickupCoordinates.latitude) /
-          2,
-        longitude:
-          (runnerCoordinates.longitude +
-            pickupCoordinates.longitude) /
-          2,
-        latitudeDelta: Math.max(
-          0.012,
-          Math.min(0.16, latitudeDifference * 2.2),
-        ),
-        longitudeDelta: Math.max(
-          0.012,
-          Math.min(0.16, longitudeDifference * 2.2),
-        ),
-      };
-    }
+  // Clear the previous route summary when a different errand arrives.
+  useEffect(() => {
+    setRouteState({ status: "idle" });
+    setMapError("");
+  }, [job?.id]);
 
-    const point = pickupCoordinates ?? runnerCoordinates;
-
-    if (point) {
-      return {
-        latitude: point.latitude,
-        longitude: point.longitude,
-        latitudeDelta: 0.025,
-        longitudeDelta: 0.025,
-      };
-    }
-
-    return {
-      latitude: -1.2921,
-      longitude: 36.8219,
-      latitudeDelta: 0.04,
-      longitudeDelta: 0.04,
-    };
-  }, [
-    runnerCoordinates?.latitude,
-    runnerCoordinates?.longitude,
-    pickupCoordinates?.latitude,
-    pickupCoordinates?.longitude,
-  ]);
-
-  const routeCoordinates = useMemo(
-    () => getRouteCoordinates(previewRoute),
-    [previewRoute],
-  );
-
-  const pickupEstimate = previewRoute
-    ? `${formatDuration(previewRoute.durationSeconds)} (${formatDistance(previewRoute.distanceMeters)})`
-    : !runnerValid
-      ? "Waiting for GPS..."
-      : routeLoading
-        ? "Calculating route..."
-        : "Route unavailable";
-
+  // Prevent the hardware Back button from dismissing an incoming offer.
   useEffect(() => {
     const subscription = BackHandler.addEventListener(
       "hardwareBackPress",
@@ -311,145 +218,6 @@ export function IncomingErrandScreen({
 
     return () => subscription.remove();
   }, []);
-
-  // Calculate the real road route from the Runner's current
-  // location to the pickup. Recalculate after the Runner moves
-  // at least 80 metres, rather than requesting a route on every GPS fix.
-  useEffect(() => {
-    if (!job) return;
-
-    if (lastRouteJobIdRef.current !== job.id) {
-      lastRouteJobIdRef.current = job.id;
-      lastRouteOriginRef.current = null;
-      lastFitKeyRef.current = "";
-
-      routeRequestIdRef.current += 1;
-
-      setPreviewRoute(null);
-      setRouteError("");
-      setRouteLoading(false);
-    }
-
-    if (
-      !runnerCoordinates ||
-      !pickupCoordinates
-    ) {
-      return;
-    }
-
-    const previousOrigin = lastRouteOriginRef.current;
-
-    if (
-      previousOrigin &&
-      distanceBetween(previousOrigin, runnerCoordinates) < 80
-    ) {
-      return;
-    }
-
-    lastRouteOriginRef.current = runnerCoordinates;
-
-    const requestId = ++routeRequestIdRef.current;
-    const requestedJobId = job.id;
-
-    setRouteLoading(true);
-    setRouteError("");
-
-    void getRunnerIncomingPreviewRoute(
-      runnerCoordinates,
-      pickupCoordinates,
-    )
-      .then((route) => {
-        if (
-          requestId !== routeRequestIdRef.current ||
-          lastRouteJobIdRef.current !== requestedJobId
-        ) {
-          return;
-        }
-
-        setPreviewRoute(route);
-        setRouteError("");
-      })
-      .catch((cause) => {
-        if (
-          requestId !== routeRequestIdRef.current ||
-          lastRouteJobIdRef.current !== requestedJobId
-        ) {
-          return;
-        }
-
-        setRouteError(
-          cause instanceof Error
-            ? cause.message
-            : "The pickup route could not be calculated.",
-        );
-      })
-      .finally(() => {
-        if (requestId === routeRequestIdRef.current) {
-          setRouteLoading(false);
-        }
-      });
-  }, [
-    job?.id,
-    runnerCoordinates?.latitude,
-    runnerCoordinates?.longitude,
-    pickupCoordinates?.latitude,
-    pickupCoordinates?.longitude,
-  ]);
-
-  // Keep the route visible in the part of the map above the offer card.
-  useEffect(() => {
-    if (!mapReady || !job) return;
-
-    const fitKey = previewRoute
-      ? `route:${job.id}:${previewRoute.distanceMeters}:${previewRoute.durationSeconds}`
-      : `markers:${job.id}:${Boolean(runnerCoordinates)}`;
-
-    if (lastFitKeyRef.current === fitKey) return;
-
-    const points =
-      routeCoordinates.length >= 2
-        ? routeCoordinates
-        : [
-            ...(runnerCoordinates
-              ? [runnerCoordinates]
-              : []),
-            ...(pickupCoordinates
-              ? [pickupCoordinates]
-              : []),
-          ];
-
-    if (points.length >= 2) {
-      mapRef.current?.fitToCoordinates(points, {
-        edgePadding: {
-          top: insets.top + 42,
-          right: 42,
-          bottom: panelHeight + insets.bottom + 26,
-          left: 42,
-        },
-        animated: true,
-      });
-    } else if (pickupCoordinates || runnerCoordinates) {
-      mapRef.current?.animateToRegion(
-        initialRegion,
-        450,
-      );
-    }
-
-    lastFitKeyRef.current = fitKey;
-  }, [
-    mapReady,
-    job?.id,
-    previewRoute,
-    routeCoordinates,
-    runnerCoordinates?.latitude,
-    runnerCoordinates?.longitude,
-    pickupCoordinates?.latitude,
-    pickupCoordinates?.longitude,
-    panelHeight,
-    insets.top,
-    insets.bottom,
-    initialRegion,
-  ]);
 
   if (!job) {
     return (
@@ -474,7 +242,12 @@ export function IncomingErrandScreen({
   const busy = incomingErrandBusy !== null;
 
   const visibleError =
-    incomingErrandError || routeError;
+    incomingErrandError ||
+    mapError ||
+    (routeState.status === "error"
+      ? routeState.message ||
+        "The pickup route could not be calculated."
+      : "");
 
   return (
     <View
@@ -483,62 +256,67 @@ export function IncomingErrandScreen({
         { backgroundColor: colors.paper },
       ]}
     >
-      <MapView
-        ref={mapRef}
+      {/* FULL-PAGE MAPBOX PREVIEW */}
+      <SaMiMapboxView
+        key={job.id}
         style={StyleSheet.absoluteFill}
-        provider={
-          Platform.OS === "android"
-            ? PROVIDER_GOOGLE
-            : undefined
+        accessToken={
+          process.env.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN?.trim() ?? ""
         }
-        mapType="standard"
-        initialRegion={initialRegion}
-        showsUserLocation={false}
-        showsMyLocationButton={false}
-        showsCompass={false}
-        showsScale={false}
-        showsTraffic={false}
-        toolbarEnabled={false}
-        pitchEnabled={false}
-        rotateEnabled
-        scrollEnabled
-        zoomEnabled
-        onMapReady={() => setMapReady(true)}
-      >
-        {routeCoordinates.length >= 2 ? (
-          <Polyline
-            coordinates={routeCoordinates}
-            strokeColor="#1769E0"
-            strokeWidth={5}
-            zIndex={3}
-          />
-        ) : null}
+        mapStyleURL={mapStyleURL}
+        initialLatitude={mapCenterLatitude}
+        initialLongitude={mapCenterLongitude}
+        initialZoom={14.5}
+        initialBearing={0}
+        showUserLocation={runnerValid}
+        hasUserLocation={runnerValid}
+        userLatitude={
+          runnerValid
+            ? location!.latitude
+            : mapCenterLatitude
+        }
+        userLongitude={
+          runnerValid
+            ? location!.longitude
+            : mapCenterLongitude
+        }
+        userBearing={location?.bearing ?? 0}
+        userSpeedMetersPerSecond={
+          location?.speedMetersPerSecond ?? 0
+        }
+        userHorizontalAccuracyMeters={
+          location?.horizontalAccuracyMeters ?? 0
+        }
+        hasUserBearing={
+          Boolean(runnerValid && location?.bearing != null)
+        }
+        screenActive={mapScreenActive}
+        navigationActive={false}
+        cameraMode="follow"
+        puckBearing="course"
+        locationPulsingEnabled={false}
+        hasRouteDestination={pickupValid}
+        routeDestinationLatitude={
+          pickupValid ? pickup!.latitude! : 0
+        }
+        routeDestinationLongitude={
+          pickupValid ? pickup!.longitude! : 0
+        }
+        routeDestinationLabel={job.pickupLabel}
+        routeProfile={routeProfile}
+        voiceGuidanceMuted={true}
+        onMapReady={() => {
+          setMapError("");
+        }}
+        onMapError={(event) => {
+          setMapError(event.nativeEvent.message);
+        }}
+        onRouteChanged={(event) => {
+          setRouteState(event.nativeEvent);
+        }}
+      />
 
-        {runnerCoordinates ? (
-          <Marker
-            coordinate={runnerCoordinates}
-            title="Your location"
-            anchor={{ x: 0.5, y: 0.5 }}
-            tracksViewChanges={false}
-            zIndex={5}
-          >
-            <View style={styles.runnerMarker}>
-              <View style={styles.runnerMarkerCenter} />
-            </View>
-          </Marker>
-        ) : null}
-
-        {pickupCoordinates ? (
-          <Marker
-            coordinate={pickupCoordinates}
-            title="Pickup location"
-            description={job.pickupLabel}
-            pinColor="#E53935"
-            zIndex={6}
-          />
-        ) : null}
-      </MapView>
-
+      {/* INCOMING ERRAND DETAILS */}
       <View
         style={[
           styles.detailsCard,
@@ -550,6 +328,7 @@ export function IncomingErrandScreen({
           },
         ]}
       >
+        {/* CATEGORY / VEHICLE / PAYMENT */}
         <View style={styles.topRow}>
           <View style={styles.categoryAndVehicle}>
             <Text
@@ -591,6 +370,7 @@ export function IncomingErrandScreen({
           ]}
         />
 
+        {/* RUNNER PAYOUT */}
         <Text
           style={[
             styles.payout,
@@ -604,6 +384,7 @@ export function IncomingErrandScreen({
           )}
         </Text>
 
+        {/* MAPBOX ROAD ETA AND DISTANCE TO PICKUP */}
         <Text
           style={[
             styles.pickupEstimate,
@@ -614,6 +395,7 @@ export function IncomingErrandScreen({
           {pickupEstimate}
         </Text>
 
+        {/* PICKUP AND DESTINATION ADDRESSES */}
         <View
           style={[
             styles.addresses,
@@ -659,6 +441,7 @@ export function IncomingErrandScreen({
           </View>
         </View>
 
+        {/* ERRORS */}
         {visibleError ? (
           <Text
             style={[
@@ -671,6 +454,7 @@ export function IncomingErrandScreen({
           </Text>
         ) : null}
 
+        {/* ACCEPT / DECLINE */}
         <View style={styles.actions}>
           <Pressable
             accessibilityRole="button"
@@ -747,7 +531,10 @@ const styles = StyleSheet.create({
     paddingTop: 20,
     elevation: 18,
     shadowColor: "#000000",
-    shadowOffset: { width: 0, height: -5 },
+    shadowOffset: {
+      width: 0,
+      height: -5,
+    },
     shadowOpacity: 0.16,
     shadowRadius: 15,
   },
@@ -878,24 +665,5 @@ const styles = StyleSheet.create({
     lineHeight: 14,
     fontWeight: "700",
     marginTop: 8,
-  },
-
-  runnerMarker: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: 3,
-    borderColor: "#FFFFFF",
-    backgroundColor: "#000535",
-    alignItems: "center",
-    justifyContent: "center",
-    elevation: 6,
-  },
-
-  runnerMarkerCenter: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-    backgroundColor: "#FFFFFF",
   },
 });

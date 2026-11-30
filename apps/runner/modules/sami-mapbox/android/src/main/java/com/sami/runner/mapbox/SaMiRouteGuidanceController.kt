@@ -168,21 +168,30 @@ internal class SaMiRouteGuidanceController(
             progress.currentLegProgress?.currentStepProgress
         val bannerInstructions = progress.bannerInstructions
 
-        onRouteEvent(
-            mapOf(
-                "status" to "active",
-                "destinationLabel" to destinationLabel,
-                "distanceRemainingMeters" to progress.distanceRemaining,
-                "durationRemainingSeconds" to progress.durationRemaining,
-                "fractionTraveled" to progress.fractionTraveled,
-                "nextInstruction" to bannerInstructions?.primary()?.text(),
-                "secondaryInstruction" to bannerInstructions?.secondary()?.text(),
-                "stepDistanceRemainingMeters" to currentStepProgress?.distanceRemaining,
-                "stepDurationRemainingSeconds" to currentStepProgress?.durationRemaining,
-                "stepFractionTraveled" to currentStepProgress?.fractionTraveled,
-                "routeProgressState" to progress.currentState.name,
-            )
-        )
+        val routeSummary = latestRoutes.firstOrNull()?.directionsRoute
+
+onRouteEvent(
+    mapOf(
+        "status" to "active",
+        "destinationLabel" to destinationLabel,
+
+        // Total route distance and ETA from Mapbox.
+        "routeDistanceMeters" to routeSummary?.distance(),
+        "routeDurationSeconds" to routeSummary?.duration(),
+
+        // Remaining navigation values.
+        "distanceRemainingMeters" to progress.distanceRemaining,
+        "durationRemainingSeconds" to progress.durationRemaining,
+        "fractionTraveled" to progress.fractionTraveled,
+        "nextInstruction" to bannerInstructions?.primary()?.text(),
+        "secondaryInstruction" to bannerInstructions?.secondary()?.text(),
+        "stepDistanceRemainingMeters" to currentStepProgress?.distanceRemaining,
+        "stepDurationRemainingSeconds" to currentStepProgress?.durationRemaining,
+        "stepFractionTraveled" to currentStepProgress?.fractionTraveled,
+        "routeProgressState" to progress.currentState.name,
+    )
+)
+        
     }
 
     /* ------------------------------------------------------------------ */
@@ -586,15 +595,19 @@ internal class SaMiRouteGuidanceController(
     /* ------------------------------------------------------------------ */
     /* EVENTS                                                             */
     /* ------------------------------------------------------------------ */
+private fun emitRouteEvent(status: String, message: String? = null) {
+    val routeSummary = latestRoutes.firstOrNull()?.directionsRoute
 
-    private fun emitRouteEvent(status: String, message: String? = null) {
-        onRouteEvent(
-            mapOf(
-                "status" to status,
-                "destinationLabel" to destinationLabel,
-                "message" to message,
-            )
+    onRouteEvent(
+        mapOf(
+            "status" to status,
+            "destinationLabel" to destinationLabel,
+            "message" to message,
+            "routeDistanceMeters" to routeSummary?.distance(),
+            "routeDurationSeconds" to routeSummary?.duration(),
         )
+    )
+
     }
 
     private companion object {
