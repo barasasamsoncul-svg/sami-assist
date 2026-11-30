@@ -1,4 +1,3 @@
-
 import { View } from "react-native";
 
 import { SaMiRunnerDashboardChrome } from "@/components/RunnerDashboardChrome";
@@ -9,16 +8,27 @@ import { useRunnerDashboard } from "./useRunnerDashboard";
 import { RunnerDashboardMapLayer } from "./components/RunnerDashboardMapLayer";
 import { RunnerDashboardWorkspace } from "./components/RunnerDashboardWorkspace";
 import { RunnerErrandExperience } from "./components/RunnerErrandExperience";
+import { IncomingErrandScreen } from "./components/IncomingErrandScreen";
 
 export default function RunnerDashboardView() {
   const dashboard = useRunnerDashboard();
 
-  // One hook instance owns the whole experience.
-  // The errand screen replaces the dashboard instead of overlaying it.
+  // Incoming errand:
+  // show only the full-page Google map preview and offer details.
+  // Do not render dashboard overlays or workspace.
   if (
-    dashboard.showIncomingErrand ||
-    dashboard.activeJob
+    dashboard.showIncomingErrand &&
+    dashboard.incomingErrand
   ) {
+    return (
+      <IncomingErrandScreen
+        dashboard={dashboard}
+      />
+    );
+  }
+
+  // Existing active errand experience remains unchanged.
+  if (dashboard.activeJob) {
     return (
       <RunnerErrandExperience
         dashboard={dashboard}

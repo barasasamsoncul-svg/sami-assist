@@ -81,6 +81,14 @@ export type RunnerCoordinates = {
   longitude: number | null;
 };
 
+export type RunnerPreviewRoute = {
+  distanceMeters: number;
+  distanceKm: number;
+  durationSeconds: number;
+  coordinates: [number, number][];
+  provider: "google-routes" | "osrm";
+};
+
 export type RunnerJob = {
   id: string;
   publicCode: string;
@@ -1286,6 +1294,32 @@ export async function getIncomingErrand(): Promise<RunnerJob | null> {
   }>("/api/runner/errands/incoming");
 
   return result.incomingErrand ?? null;
+}
+
+export async function getRunnerIncomingPreviewRoute(
+  origin: {
+    latitude: number;
+    longitude: number;
+  },
+  destination: {
+    latitude: number;
+    longitude: number;
+  },
+): Promise<RunnerPreviewRoute> {
+  const params = new URLSearchParams({
+    fromLat: String(origin.latitude),
+    fromLng: String(origin.longitude),
+    toLat: String(destination.latitude),
+    toLng: String(destination.longitude),
+  });
+
+  const result = await apiRequest<{
+    route: RunnerPreviewRoute;
+  }>(
+    `/api/runner/errands/preview-route?${params.toString()}`,
+  );
+
+  return result.route;
 }
 
 export async function declineRunnerJob(
