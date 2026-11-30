@@ -51,7 +51,7 @@ internal class SaMiMapboxLocationController(
         mapView.location.updateSettings {
             locationPuck = createDefault2DPuck(withBearing = true)
             puckBearing = PuckBearing.COURSE
-            puckBearingEnabled = false
+           puckBearingEnabled = true
             enabled = false
         }
     }
@@ -61,7 +61,7 @@ internal class SaMiMapboxLocationController(
 
         mapView.location.updateSettings {
             puckBearing = PuckBearing.COURSE
-            puckBearingEnabled = config.hasUserBearing
+           puckBearingEnabled = true
             pulsingEnabled = config.locationPulsingEnabled
             this.enabled = enabled
         }
