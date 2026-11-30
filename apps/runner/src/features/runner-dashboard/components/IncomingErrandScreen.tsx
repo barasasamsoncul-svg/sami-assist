@@ -28,6 +28,7 @@ type Props = {
 type IoniconName = keyof typeof Ionicons.glyphMap;
 
 const INITIAL_COUNTDOWN_SECONDS = 20;
+const URGENT_THRESHOLD_SECONDS = 5;
 
 function validCoordinates(
   latitude: number | null | undefined,
@@ -52,6 +53,11 @@ function getTaskLabel(job: RunnerJob): string {
     : "PICK UP & DELIVER";
 }
 
+function getCategoryIcon(job: RunnerJob): IoniconName {
+  const category = (job.category || "").toLowerCase();
+  return category.includes("shop") ? "cart-outline" : "cube-outline";
+}
+
 function getVehicleLabel(value?: string | null): string {
   const vehicle = value?.trim().toLowerCase();
   if (!vehicle) return "Motorbike";
@@ -62,7 +68,6 @@ function getVehicleLabel(value?: string | null): string {
   return vehicle.charAt(0).toUpperCase() + vehicle.slice(1);
 }
 
-/** One label. Cash OR Paid in app. Never both. */
 function getPaymentInfo(job: RunnerJob): {
   label: string;
   icon: IoniconName;
@@ -89,7 +94,10 @@ function getPaymentInfo(job: RunnerJob): {
   ) {
     return { label: "Paid in app", icon: "card-outline" };
   }
-  if (normalized.includes("mpesa") || normalized.includes("m-pesa")) {
+  if (
+    normalized.includes("mpesa") ||
+    normalized.includes("m-pesa")
+  ) {
     return { label: "M-Pesa", icon: "phone-portrait-outline" };
   }
   return { label: "Cash", icon: "cash-outline" };
@@ -156,11 +164,10 @@ export function IncomingErrandScreen({ dashboard }: Props) {
 
   const hasAutoDeclinedRef = useRef(false);
 
-  // Quarter of the screen, floor 214pt (content-fitted), cap 270pt.
-  const panelHeight = Math.min(
-    Math.max(screenHeight * 0.25, 214),
-    270,
-  );
+  // Content-driven height — floor 280pt, cap 48% of screen.
+  // No fixed height, so no dead space and nothing squeezed.
+  const cardMinHeight = 280;
+  const cardMaxHeight = screenHeight * 0.48;
 
   const pickup = job?.pickupCoordinates;
   const pickupValid = validCoordinates(pickup?.latitude, pickup?.longitude);
@@ -205,7 +212,12 @@ export function IncomingErrandScreen({ dashboard }: Props) {
       : "Calculating route…";
 
   const payment = getPaymentInfo(job!);
+  const categoryIcon = getCategoryIcon(job!);
   const vehicleLabel = getVehicleLabel(runner?.vehicleType);
+
+  const isUrgent =
+    secondsRemaining > 0 &&
+    secondsRemaining <= URGENT_THRESHOLD_SECONDS;
 
   const countdownProgress = Math.max(
     0,
@@ -274,9 +286,15 @@ export function IncomingErrandScreen({ dashboard }: Props) {
         "The pickup route could not be calculated."
       : "");
 
+  const countdownBg = expired
+    ? colors.textMuted
+    : isUrgent
+      ? colors.danger
+      : colors.brand;
+
   return (
     <View style={[styles.root, { backgroundColor: colors.paper }]}>
-      {/* MAP — unchanged behavior. Route goes to PICKUP only. */}
+      {/* MAP — pickup route only, unchanged behavior */}
       <SaMiMapboxView
         key={job.id}
         style={StyleSheet.absoluteFill}
@@ -320,7 +338,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
         onRouteChanged={(event) => setRouteState(event.nativeEvent)}
       />
 
-      {/* ETA pill — real pickup route data */}
+      {/* Floating ETA pill */}
       <View
         style={[styles.etaPillWrap, { top: insets.top + 14 }]}
         pointerEvents="none"
@@ -352,19 +370,20 @@ export function IncomingErrandScreen({ dashboard }: Props) {
         </View>
       </View>
 
-      {/* CARD — quarter-height, no animations */}
+      {/* CARD — content-driven height, no animations, no dead space */}
       <View
         style={[
           styles.card,
           {
-            height: panelHeight,
+            minHeight: cardMinHeight,
+            maxHeight: cardMaxHeight,
             backgroundColor: colors.surface,
             borderColor: colors.border,
-            paddingBottom: Math.max(insets.bottom, 12),
+            paddingBottom: Math.max(insets.bottom, 14),
           },
         ]}
       >
-        {/* Countdown bar across the top */}
+        {/* Countdown bar across top */}
         <View
           style={[
             styles.countdownTrack,
@@ -376,35 +395,52 @@ export function IncomingErrandScreen({ dashboard }: Props) {
               styles.countdownFill,
               {
                 width: `${countdownProgress * 100}%`,
-                backgroundColor: expired
-                  ? colors.textMuted
-                  : colors.brand,
+                backgroundColor: countdownBg,
               },
             ]}
           />
         </View>
 
         <View style={styles.cardInner}>
-          {/* Header row */}
+          {/* Row 1 · Category pill · vehicle · countdown badge */}
           <View style={styles.headerRow}>
-            <Text
-              style={[
-                styles.headerLabel,
-                { color: colors.textMuted },
-              ]}
-              numberOfLines={1}
-            >
-              NEW ERRAND REQUEST
-            </Text>
+            <View style={styles.categoryGroup}>
+              <View
+                style={[
+                  styles.categoryPill,
+                  { backgroundColor: `${colors.brand}18` },
+                ]}
+              >
+                <Ionicons
+                  name={categoryIcon}
+                  size={11}
+                  color={colors.brand}
+                />
+                <Text
+                  style={[
+                    styles.categoryPillText,
+                    { color: colors.brand },
+                  ]}
+                >
+                  {getTaskLabel(job)}
+                </Text>
+              </View>
+
+              <Text
+                style={[
+                  styles.vehicleText,
+                  { color: colors.textMuted },
+                ]}
+                numberOfLines={1}
+              >
+                {vehicleLabel}
+              </Text>
+            </View>
 
             <View
               style={[
                 styles.countdownBadge,
-                {
-                  backgroundColor: expired
-                    ? colors.textMuted
-                    : colors.brand,
-                },
+                { backgroundColor: countdownBg },
               ]}
             >
               <Ionicons
@@ -426,38 +462,46 @@ export function IncomingErrandScreen({ dashboard }: Props) {
             </View>
           </View>
 
-          {/* Category · vehicle · payment — one compact line */}
-          <Text
-            style={[styles.categoryLine, { color: colors.text }]}
-            numberOfLines={1}
-          >
-            <Text style={styles.categoryText}>{getTaskLabel(job)}</Text>
+          {/* Row 2 · Amount + payment badge */}
+          <View style={styles.amountRow}>
             <Text
+              style={[styles.amount, { color: colors.text }]}
+              numberOfLines={1}
+            >
+              {formatPayout(job.runnerPayoutAmount, job.currency)}
+            </Text>
+
+            <View
               style={[
-                styles.categoryMeta,
-                { color: colors.textMuted },
+                styles.paymentBadge,
+                {
+                  backgroundColor: colors.paper,
+                  borderColor: colors.border,
+                },
               ]}
             >
-              {"  ·  "}
-              {vehicleLabel}
-              {"  ·  "}
-              {payment.label}
-            </Text>
-          </Text>
+              <Ionicons
+                name={payment.icon}
+                size={11}
+                color={colors.textMuted}
+              />
+              <Text
+                style={[styles.paymentText, { color: colors.text }]}
+                numberOfLines={1}
+              >
+                {payment.label}
+              </Text>
+            </View>
+          </View>
 
-          {/* Amount */}
-          <Text
-            style={[styles.amount, { color: colors.text }]}
-            numberOfLines={1}
-          >
-            {formatPayout(job.runnerPayoutAmount, job.currency)}
-          </Text>
-
-          {/* Caption */}
+          {/* Row 3 · Caption with distance */}
           <Text
             style={[styles.caption, { color: colors.textMuted }]}
+            numberOfLines={1}
           >
             Your earnings
+            {distanceLabel ? ` · ${distanceLabel} to pickup` : ""}
+            {etaLabel && !distanceLabel ? ` · ${etaLabel} away` : ""}
           </Text>
 
           {/* Divider */}
@@ -465,57 +509,73 @@ export function IncomingErrandScreen({ dashboard }: Props) {
             style={[styles.divider, { backgroundColor: colors.border }]}
           />
 
-          {/* Pickup — single line */}
-          <View style={styles.tripRow}>
-            <View
-              style={[
-                styles.tripDot,
-                { backgroundColor: colors.success },
-              ]}
-            />
-            <Text style={styles.tripText} numberOfLines={1}>
-              <Text
+          {/* Route block — dots + connector + addresses */}
+          <View style={styles.routeBlock}>
+            <View style={styles.dotColumn}>
+              <View
                 style={[
-                  styles.tripLabel,
-                  { color: colors.textMuted },
+                  styles.routeDot,
+                  { backgroundColor: colors.success },
                 ]}
-              >
-                Pickup{" · "}
-              </Text>
-              <Text
-                style={[styles.tripAddress, { color: colors.text }]}
-              >
-                {job.pickupLabel}
-              </Text>
-            </Text>
+              />
+              <View
+                style={[
+                  styles.routeLine,
+                  { backgroundColor: colors.border },
+                ]}
+              />
+              <View
+                style={[
+                  styles.routeDot,
+                  { backgroundColor: colors.danger },
+                ]}
+              />
+            </View>
+
+            <View style={styles.routeContent}>
+              <View style={styles.routeItem}>
+                <Text
+                  style={[
+                    styles.routeLabel,
+                    { color: colors.textMuted },
+                  ]}
+                >
+                  PICKUP
+                </Text>
+                <Text
+                  style={[
+                    styles.routeAddress,
+                    { color: colors.text },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {job.pickupLabel}
+                </Text>
+              </View>
+
+              <View style={styles.routeItem}>
+                <Text
+                  style={[
+                    styles.routeLabel,
+                    { color: colors.textMuted },
+                  ]}
+                >
+                  DROPOFF
+                </Text>
+                <Text
+                  style={[
+                    styles.routeAddress,
+                    { color: colors.text },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {job.destinationLabel}
+                </Text>
+              </View>
+            </View>
           </View>
 
-          {/* Dropoff — single line */}
-          <View style={styles.tripRow}>
-            <View
-              style={[
-                styles.tripDot,
-                { backgroundColor: colors.danger },
-              ]}
-            />
-            <Text style={styles.tripText} numberOfLines={1}>
-              <Text
-                style={[
-                  styles.tripLabel,
-                  { color: colors.textMuted },
-                ]}
-              >
-                Dropoff{" · "}
-              </Text>
-              <Text
-                style={[styles.tripAddress, { color: colors.text }]}
-              >
-                {job.destinationLabel}
-              </Text>
-            </Text>
-          </View>
-
-          {/* Error — single line, compact */}
+          {/* Error */}
           {visibleError ? (
             <View
               style={[
@@ -541,9 +601,6 @@ export function IncomingErrandScreen({ dashboard }: Props) {
               </Text>
             </View>
           ) : null}
-
-          {/* Spacer pins the buttons to the bottom */}
-          <View style={styles.spacer} />
 
           {/* Actions */}
           <View style={styles.actions}>
@@ -655,7 +712,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 24,
     borderWidth: 1,
     borderBottomWidth: 0,
-    paddingTop: 8,
+    paddingTop: 16,
     elevation: 20,
     shadowColor: "#000000",
     shadowOffset: { width: 0, height: -6 },
@@ -669,7 +726,7 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
-    height: 2,
+    height: 3,
   },
 
   countdownFill: {
@@ -677,11 +734,11 @@ const styles = StyleSheet.create({
   },
 
   cardInner: {
-    flex: 1,
     paddingHorizontal: 16,
-    paddingTop: 6,
+    gap: 12,
   },
 
+  // Header row
   headerRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -689,21 +746,44 @@ const styles = StyleSheet.create({
     gap: 8,
   },
 
-  headerLabel: {
+  categoryGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
     flexShrink: 1,
+    minWidth: 0,
+  },
+
+  categoryPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    flexShrink: 0,
+  },
+
+  categoryPillText: {
     fontSize: 10,
-    lineHeight: 13,
     fontWeight: "900",
-    letterSpacing: 1.1,
+    letterSpacing: 0.6,
+  },
+
+  vehicleText: {
+    fontSize: 11.5,
+    fontWeight: "600",
+    flexShrink: 1,
   },
 
   countdownBadge: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
     borderRadius: 999,
+    flexShrink: 0,
   },
 
   countdownBadgeText: {
@@ -712,79 +792,109 @@ const styles = StyleSheet.create({
     fontWeight: "900",
   },
 
-  categoryLine: {
-    fontSize: 14,
-    lineHeight: 18,
-    fontWeight: "900",
-  },
-
-  categoryText: {
-    fontWeight: "900",
-    letterSpacing: 0.3,
-  },
-
-  categoryMeta: {
-    fontWeight: "600",
-    letterSpacing: 0,
+  // Amount row
+  amountRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
   },
 
   amount: {
-    fontSize: 30,
-    lineHeight: 32,
+    fontSize: 32,
+    lineHeight: 36,
     fontWeight: "900",
-    letterSpacing: -0.6,
+    letterSpacing: -0.8,
+    flexShrink: 1,
+  },
+
+  paymentBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+    flexShrink: 0,
+  },
+
+  paymentText: {
+    fontSize: 11.5,
+    fontWeight: "700",
   },
 
   caption: {
-    fontSize: 10.5,
-    lineHeight: 13,
+    fontSize: 12,
     fontWeight: "600",
+    marginTop: -4,
   },
 
   divider: {
     height: 1,
-    marginVertical: 4,
+    marginTop: 4,
+    marginBottom: 4,
   },
 
-  tripRow: {
+  // Route block
+  routeBlock: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    minHeight: 16,
+    alignItems: "stretch",
+    gap: 10,
+    paddingVertical: 4,
   },
 
-  tripDot: {
+  dotColumn: {
+    width: 10,
+    alignItems: "center",
+    paddingTop: 6,
+    paddingBottom: 6,
+  },
+
+  routeDot: {
     width: 8,
     height: 8,
     borderRadius: 4,
   },
 
-  tripText: {
+  routeLine: {
+    width: 2,
     flex: 1,
-    fontSize: 12.5,
-    lineHeight: 16,
+    marginVertical: 4,
+    borderRadius: 1,
   },
 
-  tripLabel: {
-    fontSize: 11,
+  routeContent: {
+    flex: 1,
+    gap: 12,
+    minWidth: 0,
+  },
+
+  routeItem: {
+    gap: 1,
+  },
+
+  routeLabel: {
+    fontSize: 9.5,
     fontWeight: "800",
-    letterSpacing: 0.3,
+    letterSpacing: 0.8,
   },
 
-  tripAddress: {
-    fontSize: 12.5,
+  routeAddress: {
+    fontSize: 13.5,
+    lineHeight: 18,
     fontWeight: "600",
   },
 
+  // Error
   errorRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    borderRadius: 6,
+    borderRadius: 8,
     borderWidth: 1,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    marginTop: 3,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
   },
 
   errorText: {
@@ -793,46 +903,42 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
 
-  spacer: {
-    flex: 1,
-    minHeight: 2,
-  },
-
+  // Actions
   actions: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingBottom: 2,
+    gap: 10,
+    marginTop: 2,
   },
 
   acceptButton: {
     flex: 1.4,
-    minHeight: 44,
-    borderRadius: 12,
+    minHeight: 48,
+    borderRadius: 13,
     justifyContent: "center",
     alignItems: "center",
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
   },
 
   acceptText: {
     color: "#FFFFFF",
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: "900",
     letterSpacing: 0.6,
   },
 
   declineButton: {
     flex: 1,
-    minHeight: 44,
-    borderRadius: 12,
+    minHeight: 48,
+    borderRadius: 13,
     borderWidth: 1,
     justifyContent: "center",
     alignItems: "center",
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
   },
 
   declineText: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: "800",
     letterSpacing: 0.4,
   },
