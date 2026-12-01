@@ -48,6 +48,22 @@ public final class SaMiMapboxView: ExpoView {
 
     private var cancellables = Set<AnyCancelable>()
 
+    // MARK: - Injected SaMi Location props
+    //
+    // These mirror the Android config and let the JS screen push the
+    // SaMi Location fix into the puck. Without these, the puck falls
+    // back to Apple's device GPS, which may differ from SaMi Location
+    // (or not exist when permission is denied).
+
+    var hasUserLocation = false
+    var userLatitude = -1.2921
+    var userLongitude = 36.8219
+    var userBearing = 0.0
+    var hasUserBearing = false
+    var userSpeedMetersPerSecond = 0.0
+    var userHorizontalAccuracyMeters = 0.0
+    var recenterRequestId = 0
+
     // MARK: - Route guidance props
 
     var hasRouteDestination = false
@@ -56,16 +72,6 @@ public final class SaMiMapboxView: ExpoView {
     var routeDestinationLabel = ""
     var routeProfile = "driving-traffic"
     var voiceGuidanceMuted = false
-
-    // MARK: - Waypoint props
-    //
-    // When hasRouteWaypoint is true alongside hasRouteDestination, the
-    // route becomes origin → waypoint → destination. This is what the
-    // incoming errand preview uses so the map renders the full
-    // pickup → dropoff journey, not just the run to pickup.
-    //
-    // The waypoint is forwarded to SaMiRouteGuidanceController from
-    // applyUpdatedProps(), alongside the final destination.
 
     var hasRouteWaypoint = false
     var routeWaypointLatitude = 0.0
@@ -88,10 +94,26 @@ public final class SaMiMapboxView: ExpoView {
     private var navigationSessionRunning = false
 
     // MARK: - Location providers
+    //
+    // Three-way puck source:
+    //   • navigation  — SDK matched location (only when navigation session runs)
+    //   • preview     — injected SaMi Location fix (dashboard preview, incoming errand)
+    //   • apple       — fallback when nothing is injected (offline, no fix yet)
+
+    private enum LocationProviderMode {
+        case apple
+        case navigation
+        case preview
+    }
+
+    private var currentLocationMode: LocationProviderMode = .apple
 
     private let appleLocationProvider = AppleLocationProvider()
 
     private let matchedLocationSubject =
+        PassthroughSubject<MapboxMaps.Location, Never>()
+
+    private let previewLocationSubject =
         PassthroughSubject<MapboxMaps.Location, Never>()
 
     // MARK: - Navigation SDK
@@ -106,6 +128,11 @@ public final class SaMiMapboxView: ExpoView {
     }
 
     private var navigationLocationSubscription: AnyCancellable?
+
+    // MARK: - Camera tracking
+
+    private var lastAppliedCameraMode: String?
+    private var lastAppliedScreenActive = true
 
     // MARK: - Initialisation and UIKit lifecycle
 
@@ -152,6 +179,7 @@ public final class SaMiMapboxView: ExpoView {
 
         if !active {
             hasReportedReadyForCurrentActivation = false
+            lastAppliedScreenActive = false
         }
 
         syncMapVisibility()
@@ -221,6 +249,9 @@ public final class SaMiMapboxView: ExpoView {
             addSubview(nativeMap)
 
             lastAppliedStyleURL = mapStyleURL
+            lastAppliedCameraMode = nil
+            lastAppliedScreenActive = false
+            currentLocationMode = .apple
 
             routeGuidanceController = SaMiRouteGuidanceController(
                 navigationProvider: navigationProvider,
@@ -454,19 +485,62 @@ public final class SaMiMapboxView: ExpoView {
             return
         }
 
+        // Three-way puck source selection.
+        // Priority: navigation session → injected preview fix → Apple fallback.
+        let newMode: LocationProviderMode
         if navigationSessionRunning {
-            mapView.location.override(
-                locationProvider: matchedLocationSubject
-                    .map { [$0] }
-                    .eraseToSignal()
-            )
+            newMode = .navigation
+        } else if hasUserLocation && showUserLocation {
+            newMode = .preview
         } else {
-            appleLocationProvider.options.activityType =
-                .automotiveNavigation
+            newMode = .apple
+        }
 
-            mapView.location.override(
-                provider: appleLocationProvider
+        // Only re-override the provider when the mode actually changes.
+        // Re-overriding on every prop update restarts the puck and makes
+        // the camera stutter on every location tick.
+        if newMode != currentLocationMode {
+            currentLocationMode = newMode
+
+            switch newMode {
+            case .navigation:
+                mapView.location.override(
+                    locationProvider: matchedLocationSubject
+                        .map { [$0] }
+                        .eraseToSignal()
+                )
+
+            case .preview:
+                mapView.location.override(
+                    locationProvider: previewLocationSubject
+                        .map { [$0] }
+                        .eraseToSignal()
+                )
+
+            case .apple:
+                appleLocationProvider.options.activityType =
+                    .automotiveNavigation
+                mapView.location.override(
+                    provider: appleLocationProvider
+                )
+            }
+        }
+
+        // In preview mode, push the current SaMi Location fix into the
+        // subject on every prop update so the puck stays current.
+        if newMode == .preview {
+            var mapboxLocation = MapboxMaps.Location(
+                coordinate: CLLocationCoordinate2D(
+                    latitude: userLatitude,
+                    longitude: userLongitude
+                )
             )
+
+            if hasUserBearing {
+                mapboxLocation.course = userBearing
+            }
+
+            previewLocationSubject.send(mapboxLocation)
         }
 
         let puckConfiguration =
@@ -654,12 +728,32 @@ public final class SaMiMapboxView: ExpoView {
     }
 
     // MARK: - Camera
+    //
+    // Google-Maps-style follow:
+    //   • navigation mode = zoom 17.5, bearing follows the puck's course,
+    //     bottom padding sized to clear the incoming-errand card
+    //   • follow mode = zoom 16.5, north-up, bottom padding for a shorter card
+    //
+    // The follow viewport is only installed ONCE per mode change.
+    // Re-installing on every prop update (i.e. every GPS tick) restarts
+    // the transition animation and makes the camera stutter.
 
     private func applyCameraMode() {
         guard let mapView,
               mapIsReady else {
             return
         }
+
+        let needsReapply =
+            lastAppliedCameraMode != cameraMode ||
+            !lastAppliedScreenActive
+
+        guard needsReapply else {
+            return
+        }
+
+        lastAppliedCameraMode = cameraMode
+        lastAppliedScreenActive = true
 
         if cameraMode == "free" {
             mapView.viewport.idle()
@@ -671,18 +765,8 @@ public final class SaMiMapboxView: ExpoView {
         let padding = UIEdgeInsets(
             top: navigationCamera ? 120 : 70,
             left: 0,
-            bottom: navigationCamera ? 300 : 170,
+            bottom: navigationCamera ? 340 : 170,
             right: 0
-        )
-
-        let cameraOptions = CameraOptions(
-            zoom: navigationCamera ? 17.5 : 16.5
-        )
-
-        mapView.viewport.idle()
-
-        mapView.mapboxMap.setCamera(
-            to: cameraOptions
         )
 
         let viewportOptions = FollowPuckViewportStateOptions(
@@ -690,7 +774,8 @@ public final class SaMiMapboxView: ExpoView {
             bearing: navigationCamera
                 ? .course
                 : .constant(0),
-            pitch: 0
+            pitch: 0,
+            zoom: navigationCamera ? 17.5 : 16.5
         )
 
         let followState =
@@ -698,9 +783,7 @@ public final class SaMiMapboxView: ExpoView {
                 options: viewportOptions
             )
 
-        mapView.viewport.transition(
-            to: followState
-        )
+        mapView.viewport.transition(to: followState)
     }
 
     // MARK: - Prop updates
@@ -733,17 +816,6 @@ public final class SaMiMapboxView: ExpoView {
             destinationChanged = true
         }
 
-        /*
-         * Waypoint change detection. Independent from destinationChanged
-         * so a new pickup address with the same dropoff still triggers a
-         * route recompute. When hasRouteWaypoint flips on or off, the
-         * previously stored waypoint is treated as cleared so the route
-         * geometry reflects the new shape.
-         *
-         * The route controller itself gains waypoint support in its own
-         * file update. Until then, this view already forwards the change
-         * signal so no view-side change is needed later.
-         */
         let waypointChanged: Bool
 
         if let previousHasWaypoint = lastAppliedHasRouteWaypoint {
@@ -760,11 +832,6 @@ public final class SaMiMapboxView: ExpoView {
         let routeGeometryChanged =
             destinationChanged || waypointChanged
 
-        /*
-         * Keep a currently active trip session alive when the dashboard
-         * loses focus. A route-only session is started only while the
-         * dashboard is visible.
-         */
         let shouldRunNavigation =
             navigationActive ||
             (screenActive && hasRouteDestination)
@@ -785,6 +852,20 @@ public final class SaMiMapboxView: ExpoView {
                     label: routeDestinationLabel,
                     profile: routeProfile
                 )
+
+                if hasRouteWaypoint {
+                    routeGuidanceController.setWaypoint(
+                        latitude: routeWaypointLatitude,
+                        longitude: routeWaypointLongitude,
+                        label: routeWaypointLabel
+                    )
+                } else {
+                    routeGuidanceController.setWaypoint(
+                        latitude: nil,
+                        longitude: nil,
+                        label: ""
+                    )
+                }
             } else {
                 routeGuidanceController.setDestination(
                     latitude: nil,
@@ -792,22 +873,12 @@ public final class SaMiMapboxView: ExpoView {
                     label: "",
                     profile: routeProfile
                 )
+                routeGuidanceController.setWaypoint(
+                    latitude: nil,
+                    longitude: nil,
+                    label: ""
+                )
             }
-
-            // Forward the waypoint whenever the final destination is set.
-            // Clear it when waypoint routing is disabled or the destination
-            // is removed, preventing a stale pickup from leaking into a later route.
-            routeGuidanceController.setWaypoint(
-                latitude: hasRouteDestination && hasRouteWaypoint
-                    ? routeWaypointLatitude
-                    : nil,
-                longitude: hasRouteDestination && hasRouteWaypoint
-                    ? routeWaypointLongitude
-                    : nil,
-                label: hasRouteDestination && hasRouteWaypoint
-                    ? routeWaypointLabel
-                    : ""
-            )
 
             if lastAppliedVoiceGuidanceMuted != voiceGuidanceMuted {
                 routeGuidanceController.setVoiceMuted(
@@ -973,6 +1044,58 @@ public final class SaMiMapboxModule: Module {
                 (view: SaMiMapboxView, value: Bool) in
 
                 view.navigationActive = value
+            }
+
+            Prop("hasUserLocation", false) {
+                (view: SaMiMapboxView, value: Bool) in
+
+                view.hasUserLocation = value
+            }
+
+            Prop("userLatitude", -1.2921) {
+                (view: SaMiMapboxView, value: Double) in
+
+                if (-90.0...90.0).contains(value) {
+                    view.userLatitude = value
+                }
+            }
+
+            Prop("userLongitude", 36.8219) {
+                (view: SaMiMapboxView, value: Double) in
+
+                if (-180.0...180.0).contains(value) {
+                    view.userLongitude = value
+                }
+            }
+
+            Prop("userBearing", 0.0) {
+                (view: SaMiMapboxView, value: Double) in
+
+                view.userBearing = value
+            }
+
+            Prop("hasUserBearing", false) {
+                (view: SaMiMapboxView, value: Bool) in
+
+                view.hasUserBearing = value
+            }
+
+            Prop("userSpeedMetersPerSecond", 0.0) {
+                (view: SaMiMapboxView, value: Double) in
+
+                view.userSpeedMetersPerSecond = value
+            }
+
+            Prop("userHorizontalAccuracyMeters", 0.0) {
+                (view: SaMiMapboxView, value: Double) in
+
+                view.userHorizontalAccuracyMeters = value
+            }
+
+            Prop("recenterRequestId", 0) {
+                (view: SaMiMapboxView, value: Int) in
+
+                view.recenterRequestId = value
             }
 
             Prop("hasRouteDestination", false) {

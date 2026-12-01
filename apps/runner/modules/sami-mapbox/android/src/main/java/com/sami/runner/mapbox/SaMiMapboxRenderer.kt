@@ -57,16 +57,6 @@ internal data class SaMiMapboxConfig(
     val routeDestinationLabel: String = "",
 
     // ── Waypoint (optional second leg) ────────────────────────────────
-    //
-    // When hasRouteWaypoint && hasRouteDestination, the route becomes
-    // origin → waypoint → destination. This is what the incoming errand
-    // preview uses so the map renders the full pickup → dropoff journey,
-    // not just the run to pickup.
-    //
-    // Waypoint is ignored when hasRouteDestination is false — matches
-    // the TypeScript contract in SaMiMapbox.types.ts. The renderer
-    // forwards these values to SaMiRouteGuidanceController, which emits
-    // per-leg summaries in the route event.
     val hasRouteWaypoint: Boolean = false,
     val routeWaypointLatitude: Double = 0.0,
     val routeWaypointLongitude: Double = 0.0,
@@ -77,17 +67,30 @@ internal data class SaMiMapboxConfig(
 )
 
 /**
- * Owns the native Mapbox surface and rendering lifecycle. SaMi Location
- * injects position fixes through a custom provider; this renderer never
- * requests device location or starts a second GPS subscription.
+ * Owns the native Mapbox surface and rendering lifecycle.
  *
- * Mapbox's first SaMi integration added MapView directly to the ExpoView,
- * used Mapbox's standard default plugin configuration, and retained the same
- * MapView when the screen detached. Mapbox's default lifecycle plugin owns
- * Activity and View attach/detach lifecycle transitions; SaMi does not forward
- * duplicate onStart/onStop calls. The same MapView is retained when the screen
- * returns and destroyed only when Expo disposes it. SaMi Location remains the
- * only source of device fixes.
+ * Google-Maps-style responsibility split:
+ *
+ *   SaMiMapboxLocationController
+ *     – Owns camera in follow / navigation mode.
+ *     – Feeds puck, adapts zoom to speed, rotates with course.
+ *     – Positions puck at ~40% from top (above card).
+ *
+ *   SaMiRouteGuidanceController
+ *     – Owns camera in free mode.
+ *     – Fits the route preview (runner → pickup).
+ *     – Emits arrivalNotice when destination is reached.
+ *
+ *   This renderer
+ *     – Routes every prop update through the right controller.
+ *     – Hands camera ownership off cleanly when cameraMode changes.
+ *     – Keeps SaMi Location as the only GPS source.
+ *
+ * Camera hand-off contract:
+ *   • cameraMode == "free"       → route controller owns camera.
+ *   • cameraMode == "follow"     → location controller owns camera.
+ *   • cameraMode == "navigation" → location controller owns camera
+ *                                  with course-bearing + speed zoom.
  */
 internal class SaMiMapboxRenderer(
     context: Context,
@@ -109,8 +112,6 @@ internal class SaMiMapboxRenderer(
     private var config = SaMiMapboxConfig()
 
     private var mapView: MapView? = null
-    // Retain the last camera state, not the MapView. A MapView belongs to the
-    // ViewTreeLifecycleOwner that created it and must not be reused after detach.
     private var restoredCamera: CameraOptions? = null
     private var styleController: SaMiMapboxStyleController? = null
     private var locationController: SaMiMapboxLocationController? = null
@@ -125,11 +126,6 @@ internal class SaMiMapboxRenderer(
     private var navigationObserverRegistered = false
     private var tripSessionStarted = false
 
-    /**
-     * Combined route key that includes destination AND waypoint. A change
-     * in either triggers a voice-guidance reset. Renamed from the original
-     * `lastDestinationKey` to reflect the wider scope.
-     */
     private var lastRouteKey: String? = null
 
     private val navigationObserver = object : MapboxNavigationObserver {
@@ -214,8 +210,6 @@ internal class SaMiMapboxRenderer(
             return
         }
 
-        // The first Android attach can precede prop delivery. Retry lifecycle
-        // attachment now that the access token and final props are available.
         host?.let { ensureNavigationAttached(it) }
 
         if (mapView != null && previous.accessToken != config.accessToken) {
@@ -265,14 +259,13 @@ internal class SaMiMapboxRenderer(
             previous.initialZoom != config.initialZoom ||
             previous.initialBearing != config.initialBearing
         ) {
-            // An explicit new initial-camera prop takes precedence over the
-            // viewport saved from the previous native MapView.
             restoredCamera = null
             applyInitialCamera()
         }
 
-        // The same Expo Location fixes update both the Maps puck and the
-        // Navigation SDK adapter. Neither SDK is allowed to start a second GPS feed.
+        // Location first. Its camera-path update must run BEFORE route
+        // updates so that when a route arrives a moment later, the puck
+        // is already settled in its follow position.
         locationController?.update(config)
         syncNavigationState()
     }
@@ -280,8 +273,6 @@ internal class SaMiMapboxRenderer(
     fun onHostAttached(parent: ViewGroup) {
         if (disposed) return
 
-        // A MapView is tied to the ViewTreeLifecycleOwner that created it.
-        // Never reuse an instance from an earlier native-window attachment.
         if (mapView != null) {
             captureCameraStateForRestore(mapView)
             cancelPendingStyleRetry()
@@ -303,10 +294,6 @@ internal class SaMiMapboxRenderer(
         }
     }
 
-    /**
-     * Snapshot the camera before the old view-tree lifecycle owner is torn
-     * down. Only camera state survives; the MapView itself is always retired.
-     */
     private fun captureCameraStateForRestore(candidate: MapView?) {
         val currentMapView = candidate ?: return
 
@@ -316,7 +303,6 @@ internal class SaMiMapboxRenderer(
                 .center(state.center)
                 .zoom(state.zoom)
                 .bearing(state.bearing)
-                // Persist bearing/zoom/center, never a tilted camera. SaMi maps stay 2D.
                 .pitch(0.0)
                 .build()
         }.onFailure { error ->
@@ -337,9 +323,6 @@ internal class SaMiMapboxRenderer(
         firstFrameRendered = false
         readyDispatched = false
 
-        // The Mapbox lifecycle observer can destroy a MapView when Android
-        // tears down this host's view-tree lifecycle. Dispose it now rather
-        // than retaining a dead renderer and calling triggerRepaint() after wake.
         captureCameraStateForRestore(mapView)
         diagnostics.info(
             code = "native_host_detached",
@@ -383,12 +366,6 @@ internal class SaMiMapboxRenderer(
         )
     }
 
-    /**
-     * Initializes the one process-wide Navigation SDK instance with SaMi's
-     * provider. If another component has already initialized Mapbox Navigation
-     * with an unknown provider, fail closed rather than silently opening a
-     * second GPS source.
-     */
     private fun ensureNavigationAttached(parent: ViewGroup) {
         if (config.accessToken.isBlank()) return
         val owner = parent.findViewTreeLifecycleOwner() ?: resolveLifecycleOwner(parent.context)
@@ -466,22 +443,31 @@ internal class SaMiMapboxRenderer(
     }
 
     /**
-     * Applies only SaMi Location fixes and the current errand route.
+     * Applies SaMi Location fixes and the current errand route.
      *
-     * Route shape:
-     *   • No waypoint  — origin → destination (unchanged behavior).
-     *   • Waypoint     — origin → waypoint → destination.
+     * Order of operations — this is the Google-Maps-feel plumbing:
      *
-     * The destination and waypoint setters are called unconditionally on
-     * every sync. Each setter deduplicates internally, so an unchanged
-     * value is a cheap no-op. Only a simultaneous destination + waypoint
-     * change (i.e. a fresh errand) triggers the earlier request to be
-     * superseded by the later one — one wasted Directions call, which is
-     * rare and correct.
+     *   1. Feed the SDK location provider (feeds Navigation SDK matching).
+     *   2. Start / stop the trip session based on navigationActive.
+     *   3. Hand camera ownership to the route controller
+     *      (`setCameraMode`) BEFORE any route changes. This is what
+     *      prevents the route controller from fitting a wide preview
+     *      camera after the location controller has already taken over.
+     *   4. Push destination and waypoint to the route controller.
+     *   5. Push navigation-active state.
+     *   6. Feed the current origin fix.
+     *   7. Mute / unmute voice guidance.
+     *   8. Emit navigation status.
+     *
+     * If a single sync changes both cameraMode and the route (i.e. a new
+     * incoming errand arrives while the runner was in dashboard follow
+     * mode), step 3 lands first so the arriving route event already
+     * knows not to grab the camera.
      */
     private fun syncNavigationState() {
         val navigation = mapboxNavigation ?: return
 
+        // 1. Location provider feed
         if (config.hasUserLocation) {
             SaMiMapboxNavigationLocationProviderHolder.shared.updateFromSaMiLocation(
                 latitude = config.userLatitude,
@@ -492,6 +478,7 @@ internal class SaMiMapboxRenderer(
             )
         }
 
+        // 2. Trip session lifecycle
         if (config.navigationActive && !tripSessionStarted) {
             runCatching { navigation.startTripSession() }
                 .onSuccess { tripSessionStarted = true }
@@ -508,6 +495,12 @@ internal class SaMiMapboxRenderer(
             tripSessionStarted = false
         }
 
+        // 3. Camera ownership hand-off — MUST precede route setters.
+        //    When cameraMode is "follow" / "navigation", the route
+        //    controller is told to stop fitting previews immediately.
+        routeGuidanceController?.setCameraMode(config.cameraMode)
+
+        // 4. Route targets
         val destination = if (
             config.hasRouteDestination &&
             config.routeDestinationLatitude.isFinite() &&
@@ -520,9 +513,6 @@ internal class SaMiMapboxRenderer(
             null
         }
 
-        // Waypoint is only honoured alongside a destination, matching the
-        // TypeScript contract. Without a destination there is no route for
-        // the waypoint to be an intermediate stop of.
         val waypoint = if (
             config.hasRouteDestination &&
             config.hasRouteWaypoint &&
@@ -536,9 +526,6 @@ internal class SaMiMapboxRenderer(
             null
         }
 
-        // Combined route key includes destination AND waypoint. When either
-        // moves the route is different, so voice guidance resets and stale
-        // spoken instructions are cleared.
         val destinationKey = destination?.let {
             "d:${it.latitude()},${it.longitude()},${config.routeProfile}"
         } ?: "d:null"
@@ -558,29 +545,27 @@ internal class SaMiMapboxRenderer(
             profile = config.routeProfile,
         )
 
-        // Forward the waypoint to the controller. Both setters are called on
-        // every sync; each deduplicates internally so unchanged values are a
-        // no-op.
         routeGuidanceController?.setWaypoint(
             point = waypoint,
             label = config.routeWaypointLabel,
         )
 
-        // Keep the route controller synchronized with the real trip-session
-        // state. False means the route is only a preview; true means the
-        // Runner has accepted and started the errand.
+        // 5. Navigation-active state (may flip previewCameraFitted)
         routeGuidanceController?.setNavigationActive(
             config.navigationActive,
         )
 
+        // 6. Origin feed
         if (config.hasUserLocation) {
             routeGuidanceController?.updateOrigin(
                 Point.fromLngLat(config.userLongitude, config.userLatitude),
             )
         }
 
+        // 7. Voice mute
         voiceGuidanceController.setMuted(config.voiceGuidanceMuted)
 
+        // 8. Status
         onNavigationStatusChanged(
             mapOf(
                 "active" to config.navigationActive,
@@ -610,14 +595,6 @@ internal class SaMiMapboxRenderer(
         try {
             MapboxOptions.accessToken = config.accessToken
 
-            // Keep Mapbox's standard plugins and its built-in view lifecycle,
-            // but omit the ScaleBar ornament. The Runner dashboard is a
-            // full-bleed map and intentionally has no distance scale overlay.
-            // Use TextureView so the map is composited as a normal Android
-            // view during React Native screen fade transitions; this trades
-            // some rendering throughput for view-hierarchy compatibility.
-            // SaMi Location installs its custom provider before enabling the
-            // puck, preserving the single SaMi GPS source.
             val pluginsWithoutScaleBar = MapInitOptions.defaultPluginList.filterNot { plugin ->
                 plugin.id == Plugin.MAPBOX_SCALEBAR_PLUGIN_ID
             }
@@ -660,8 +637,6 @@ internal class SaMiMapboxRenderer(
             voiceGuidanceController.let { controller -> mapboxNavigation?.let(controller::attach) }
             subscribeToMapEvents(createdMapView, mapGeneration)
 
-            // Restore the original native hierarchy: MapView is a direct
-            // child of the ExpoView supplied by React Native.
             parent.addView(
                 createdMapView,
                 ViewGroup.LayoutParams(
@@ -669,8 +644,6 @@ internal class SaMiMapboxRenderer(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 ),
             )
-            // ExpoView opts into Android child layout so this request measures
-            // MapView even when its host already completed the first Yoga pass.
             parent.requestLayout()
             parent.invalidate()
 
@@ -680,6 +653,9 @@ internal class SaMiMapboxRenderer(
                 surface = config.renderSurface,
             )
 
+            // Location first, then route — same ordering invariant as
+            // update(). Keeps the puck settled before any route
+            // calculation is kicked off.
             locationController?.update(config)
             syncNavigationState()
         } catch (error: Exception) {
@@ -784,7 +760,6 @@ internal class SaMiMapboxRenderer(
         }
     }
 
-    /** Retry transient style/tile request failures without creating duplicate views. */
     private fun scheduleStyleRetry(nativeMapView: MapView, generation: Int) {
         if (styleRetryAttempts >= MAX_STYLE_RETRIES) {
             diagnostics.error(
@@ -879,12 +854,6 @@ internal class SaMiMapboxRenderer(
         }
     }
 
-    /**
-     * SurfaceView and TextureView are immutable MapInitOptions choices, so a
-     * surface change requires a new MapView. The old view must be detached
-     * from its parent before onDestroy(), and the replacement must not be
-     * attached in the same UI traversal that tears down the old surface.
-     */
     private fun recreateMapView(reason: String) {
         if (disposed || !hostAttached) return
 
@@ -925,11 +894,6 @@ internal class SaMiMapboxRenderer(
         }
     }
 
-    /**
-     * Cancels callbacks, removes the MapView from its parent, and only then
-     * calls MapView.onDestroy(). Removing first gives Android an opportunity
-     * to deliver native Surface detachment before Mapbox releases it.
-     */
     private fun destroyCurrentMapView() {
         cancelPendingStyleRetry()
         subscriptions.forEach { cancelable ->
@@ -1016,11 +980,6 @@ internal class SaMiMapboxRenderer(
         val userLongitude = input.userLongitude.takeIf { it.isFinite() && it in -180.0..180.0 } ?: SaMiMapboxDefaults.DEFAULT_LONGITUDE
         val userBearing = input.userBearing.takeIf { it.isFinite() && it >= 0.0 && it < 360.0 } ?: 0.0
         val cameraMode = input.cameraMode.takeIf { it == "free" || it == "follow" || it == "navigation" } ?: "free"
-
-        // Waypoint and destination coordinates are validated at use-site in
-        // syncNavigationState. Leaving them untouched here preserves the
-        // caller's exact values so change detection in lastRouteKey is
-        // accurate and does not get rewritten every frame.
 
         return input.copy(
             accessToken = input.accessToken.trim(),

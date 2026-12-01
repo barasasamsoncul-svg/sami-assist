@@ -39,6 +39,7 @@ import com.mapbox.navigation.ui.maps.route.line.model.RouteLineColorResources
  * - Update the route line as the runner moves.
  * - Observe route progress and SDK rerouting.
  * - Frame the complete road route during an incoming-errand preview.
+ * - Detect arrival at the destination and emit a one-shot event.
  *
  * Route modes:
  *   • Single-leg (default): destination only. Route = origin → destination.
@@ -46,10 +47,21 @@ import com.mapbox.navigation.ui.maps.route.line.model.RouteLineColorResources
  *     origin → waypoint → destination. Per-leg summaries are emitted
  *     via `waypointLeg` / `destinationLeg` in every route event.
  *
- * The per-leg summaries give screens an accurate "run to pickup" ETA and
- * "pickup → dropoff" trip distance without recomputing. They are cached
- * once per route activation and repeated on every progress update so the
- * incoming screen's ETA pill stays stable across ticks.
+ * Camera ownership:
+ *   • cameraMode == "free"       — this controller owns the camera and
+ *                                  fits the route preview.
+ *   • cameraMode == "follow"     — location controller owns the camera
+ *                                  (north-up follow). Preview fit is skipped.
+ *   • cameraMode == "navigation" — location controller owns the camera
+ *                                  (bearing = course, Google-Maps style).
+ *                                  Preview fit is skipped.
+ *
+ * Arrival:
+ *   When `progress.routeIsComplete` becomes true, emit a single
+ *   `arrivalNotice: true` on the active event. Resets on new
+ *   destination, new waypoint, new routes, and dispose. Screens
+ *   can react to it (banner, sound, vibration) the way Google Maps
+ *   does when you reach the destination.
  *
  * Preview framing does not start a Navigation SDK trip session.
  */
@@ -109,15 +121,20 @@ internal class SaMiRouteGuidanceController(
     private var disposed = false
     private var routeActive = false
 
-    // ── Per-leg summaries ────────────────────────────────────────────
+    // ── Camera ownership ─────────────────────────────────────────────
     //
-    // Populated once per route activation from the DirectionsRoute legs
-    // and repeated on every progress emit so the incoming screen's ETA
-    // pill never falls back to "Calculating route…".
-    //
-    // shape: { "durationSeconds": Double, "distanceMeters": Double }
-    // matches `SaMiRouteLegSummary` in TypeScript.
+    // Mirrors `SaMiMapboxConfig.cameraMode`. Set by the renderer on
+    // every sync so the controller knows whether it owns the frame.
+    private var cameraMode = "free"
 
+    // ── Arrival detection ────────────────────────────────────────────
+    //
+    // Fires once per route activation. Reset on new destination,
+    // new waypoint, fresh routes, and dispose. Screens treat
+    // `arrivalNotice: true` as a one-shot trigger for the arrival UI.
+    private var arrivalEmitted = false
+
+    // ── Per-leg summaries ────────────────────────────────────────────
     private var activeWaypointLeg: Map<String, Double>? = null
     private var activeDestinationLeg: Map<String, Double>? = null
 
@@ -135,6 +152,49 @@ internal class SaMiRouteGuidanceController(
         get() = waypoint != null && destination != null
 
     /* ------------------------------------------------------------------ */
+    /* CAMERA OWNERSHIP                                                   */
+    /* ------------------------------------------------------------------ */
+
+    /**
+     * Tells this controller who owns the camera for the current mode.
+     *
+     *  • "free"       — this controller fits the route preview
+     *  • "follow"     — location controller follows north-up, no fit
+     *  • "navigation" — location controller follows with bearing, no fit
+     *
+     * When handing the frame away, mark the preview as already fitted
+     * so the next route event doesn't yank it back. When handing it
+     * back, re-fit the current route immediately.
+     */
+    fun setCameraMode(mode: String) {
+        if (disposed) return
+
+        val normalized = when (mode) {
+            "follow", "navigation" -> mode
+            else -> "free"
+        }
+
+        if (cameraMode == normalized) return
+
+        val previous = cameraMode
+        cameraMode = normalized
+
+        if (normalized == "free" && previous != "free") {
+            // Handing the frame back to the route preview.
+            previewCameraFitted = false
+
+            if (!navigationActive) {
+                latestRoutes.firstOrNull()?.let { route ->
+                    fitPreviewCamera(route)
+                }
+            }
+        } else if (normalized != "free") {
+            // Location controller takes over immediately.
+            previewCameraFitted = true
+        }
+    }
+
+    /* ------------------------------------------------------------------ */
     /* NAVIGATION MODE                                                    */
     /* ------------------------------------------------------------------ */
 
@@ -148,9 +208,12 @@ internal class SaMiRouteGuidanceController(
             return
         }
 
-        previewCameraFitted = false
-        latestRoutes.firstOrNull()?.let { route ->
-            fitPreviewCamera(route)
+        previewCameraFitted = cameraMode != "free"
+
+        if (cameraMode == "free") {
+            latestRoutes.firstOrNull()?.let { route ->
+                fitPreviewCamera(route)
+            }
         }
     }
 
@@ -167,6 +230,7 @@ internal class SaMiRouteGuidanceController(
                 latestRoutes = emptyList()
                 clearLegCaches()
                 routeActive = false
+                arrivalEmitted = false
                 clearRenderedRoute()
                 emitRouteEvent(
                     status = if (destination == null) "idle" else "waiting_for_location"
@@ -176,6 +240,8 @@ internal class SaMiRouteGuidanceController(
 
             latestRoutes = routes
             routeActive = true
+            // Fresh route = new arrival opportunity.
+            arrivalEmitted = false
             populateLegCaches(routes.firstOrNull()?.directionsRoute)
             renderRoutes(routes)
             emitRouteEvent(status = "active")
@@ -205,6 +271,14 @@ internal class SaMiRouteGuidanceController(
 
         val routeSummary = latestRoutes.firstOrNull()?.directionsRoute
 
+        // Arrival fires once per route, the moment Mapbox reports the
+        // route is complete. Subsequent ticks emit the flag as false
+        // so screens don't show the arrival banner repeatedly.
+        val arrivalNotice = progress.routeIsComplete && !arrivalEmitted
+        if (arrivalNotice) {
+            arrivalEmitted = true
+        }
+
         onRouteEvent(
             mapOf(
                 "status" to "active",
@@ -215,10 +289,13 @@ internal class SaMiRouteGuidanceController(
                 "routeDurationSeconds" to routeSummary?.duration(),
 
                 // Per-leg summaries (null when no waypoint is active).
-                // Repeated on every progress tick so the incoming screen's
-                // ETA pill stays stable — the values don't flicker to null.
                 "waypointLeg" to activeWaypointLeg,
                 "destinationLeg" to activeDestinationLeg,
+
+                // One-shot arrival trigger — screens react to this
+                // exactly the way Google Maps shows "You've arrived"
+                // when you reach the destination.
+                "arrivalNotice" to arrivalNotice,
 
                 // Remaining navigation values.
                 "distanceRemainingMeters" to progress.distanceRemaining,
@@ -229,7 +306,7 @@ internal class SaMiRouteGuidanceController(
                 "stepDistanceRemainingMeters" to currentStepProgress?.distanceRemaining,
                 "stepDurationRemainingSeconds" to currentStepProgress?.durationRemaining,
                 "stepFractionTraveled" to currentStepProgress?.fractionTraveled,
-                "routeProgressState" to progress.currentState.name,
+                "routeProgressState" to if (progress.routeIsComplete) "complete" else progress.currentState.name,
             )
         )
     }
@@ -253,10 +330,12 @@ internal class SaMiRouteGuidanceController(
         if (existingRoutes.isNotEmpty()) {
             latestRoutes = existingRoutes
             routeActive = true
+            arrivalEmitted = false
             populateLegCaches(existingRoutes.firstOrNull()?.directionsRoute)
             renderRoutes(existingRoutes)
         } else {
             routeActive = false
+            arrivalEmitted = false
             clearLegCaches()
             requestRouteWhenReady()
         }
@@ -315,7 +394,8 @@ internal class SaMiRouteGuidanceController(
         routeActive = false
         latestRoutes = emptyList()
         lastRequestAttemptAt = 0L
-        previewCameraFitted = false
+        previewCameraFitted = cameraMode != "free"
+        arrivalEmitted = false
         clearLegCaches()
 
         navigation?.setNavigationRoutes(emptyList())
@@ -334,21 +414,6 @@ internal class SaMiRouteGuidanceController(
     /* WAYPOINT                                                           */
     /* ------------------------------------------------------------------ */
 
-    /**
-     * Sets or clears the intermediate waypoint (pickup, in the incoming
-     * errand preview).
-     *
-     * When both waypoint and destination are set, the route becomes
-     * origin → waypoint → destination and per-leg summaries appear in
-     * every route event.
-     *
-     * Ignored without a destination — no route exists for the waypoint
-     * to be an intermediate stop of. Matches the TypeScript contract
-     * in `SaMiMapbox.types.ts`.
-     *
-     * Deduplicates: an unchanged waypoint is a cheap no-op, so the
-     * renderer can safely call this on every sync.
-     */
     fun setWaypoint(point: Point?, label: String) {
         if (disposed) return
 
@@ -366,14 +431,14 @@ internal class SaMiRouteGuidanceController(
         routeActive = false
         latestRoutes = emptyList()
         lastRequestAttemptAt = 0L
-        previewCameraFitted = false
+        previewCameraFitted = cameraMode != "free"
+        arrivalEmitted = false
         clearLegCaches()
 
         navigation?.setNavigationRoutes(emptyList())
         clearRenderedRoute()
 
         if (destination == null) {
-            // Waypoint alone has no route to re-calculate.
             emitRouteEvent("idle")
             return
         }
@@ -417,7 +482,14 @@ internal class SaMiRouteGuidanceController(
                     routeLineView.showTraffic(style)
                 }
 
-                if (!navigationActive && !previewCameraFitted) {
+                // Only fit the preview in free mode. In follow or
+                // navigation mode the location controller owns the
+                // camera and this must not override it.
+                if (
+                    cameraMode == "free" &&
+                    !navigationActive &&
+                    !previewCameraFitted
+                ) {
                     fitPreviewCamera(routes.first())
                 }
             }
@@ -428,18 +500,6 @@ internal class SaMiRouteGuidanceController(
     /* LEG CACHE HELPERS                                                  */
     /* ------------------------------------------------------------------ */
 
-    /**
-     * Populates the per-leg summary caches from the route's legs.
-     *
-     * Only meaningful when a waypoint is active. For a 3-coordinate route
-     * (origin → waypoint → destination), Mapbox returns two legs:
-     *   • legs[0] — origin → waypoint  (waypointLeg)
-     *   • legs[1] — waypoint → destination (destinationLeg)
-     *
-     * For single-leg routes, both caches stay null and only the totals
-     * are emitted. That preserves the previous single-leg behavior
-     * byte-for-byte.
-     */
     private fun populateLegCaches(route: DirectionsRoute?) {
         if (!hasActiveWaypoint || route == null) {
             clearLegCaches()
@@ -448,9 +508,6 @@ internal class SaMiRouteGuidanceController(
 
         val legs = route.legs()
         if (legs == null || legs.size < 2) {
-            // Defensive: a waypoint route should always yield 2 legs.
-            // If Mapbox ever returns fewer, fall back to single-leg
-            // emission rather than pretending we have per-leg data.
             clearLegCaches()
             return
         }
@@ -464,14 +521,6 @@ internal class SaMiRouteGuidanceController(
         activeDestinationLeg = null
     }
 
-    /**
-     * Converts a MapboxDirections RouteLeg into the payload shape declared
-     * by `SaMiRouteLegSummary` in `SaMiMapbox.types.ts`.
-     *
-     * Both fields come back nullable from Mapbox — nulls are treated as
-     * "leg has no numeric summary" and the entire leg is omitted from the
-     * event rather than being partially populated.
-     */
     private fun makeLegSummary(leg: RouteLeg?): Map<String, Double>? {
         if (leg == null) return null
 
@@ -494,6 +543,10 @@ internal class SaMiRouteGuidanceController(
     private fun fitPreviewCamera(route: NavigationRoute) {
         if (disposed || navigationActive || previewCameraFitted) return
 
+        // Hand-off guard: the location controller owns the camera in
+        // follow / navigation mode. Do not override it.
+        if (cameraMode != "free") return
+
         val encodedGeometry = route.directionsRoute.geometry()?.trim().orEmpty()
         if (encodedGeometry.isBlank()) return
 
@@ -507,6 +560,7 @@ internal class SaMiRouteGuidanceController(
 
         mapView.post {
             if (disposed || navigationActive || previewCameraFitted) return@post
+            if (cameraMode != "free") return@post
 
             val mapWidth = mapView.width
             val mapHeight = mapView.height
@@ -521,7 +575,10 @@ internal class SaMiRouteGuidanceController(
                 PREVIEW_PANEL_MAX_HEIGHT_DP,
             )
 
-            val topPadding = PREVIEW_TOP_PADDING_DP * density
+            // Ratio-based top padding, matching SaMiMapboxLocationController.
+            // This keeps the preview fit and follow camera using the same
+            // visual geometry, so the transition between them is smooth.
+            val topPadding = mapHeight * PREVIEW_TOP_PADDING_RATIO
             val horizontalPadding = PREVIEW_HORIZONTAL_PADDING_DP * density
             val desiredBottomPadding =
                 (panelHeightDp + PREVIEW_PANEL_EXTRA_PADDING_DP) * density
@@ -531,11 +588,10 @@ internal class SaMiRouteGuidanceController(
             val availableHeight = mapHeight - topPadding - bottomPadding
             if (availableHeight < mapHeight * MIN_VISIBLE_MAP_RATIO) return@post
 
-            // Apply the sheet obstruction as viewport padding, not route padding.
             val viewportPadding = EdgeInsets(
-                topPadding.toDouble(),
+                topPadding,
                 horizontalPadding.toDouble(),
-                bottomPadding.toDouble(),
+                bottomPadding,
                 horizontalPadding.toDouble(),
             )
 
@@ -556,6 +612,7 @@ internal class SaMiRouteGuidanceController(
                     if (
                         disposed ||
                         navigationActive ||
+                        cameraMode != "free" ||
                         !mapView.isAttachedToWindow
                     ) {
                         return@cameraForCoordinates
@@ -626,15 +683,6 @@ internal class SaMiRouteGuidanceController(
         val generation = requestGeneration
         emitRouteEvent("requesting")
 
-        /*
-         * Coordinate chain:
-         *   • Without waypoint: [origin, destination]
-         *   • With waypoint:    [origin, waypoint, destination]
-         *
-         * Mapbox returns one route with N legs. For the two-waypoint case,
-         * leg 0 is origin → waypoint and leg 1 is waypoint → destination,
-         * which is exactly the shape we need for the per-leg summaries.
-         */
         val coordinateChain = if (hasActiveWaypoint) {
             listOf(origin, waypoint!!, target)
         } else {
@@ -681,9 +729,6 @@ internal class SaMiRouteGuidanceController(
                         return
                     }
 
-                    // With a stopped trip session this remains a route preview.
-                    // routesObserver.onRoutesChanged will populate the leg
-                    // caches and emit the "active" event.
                     currentNavigation.setNavigationRoutes(routes)
                 }
 
@@ -767,6 +812,7 @@ internal class SaMiRouteGuidanceController(
         latestRoutes = emptyList()
         routeActive = false
         previewCameraFitted = false
+        arrivalEmitted = false
         clearLegCaches()
     }
 
@@ -794,12 +840,17 @@ internal class SaMiRouteGuidanceController(
         const val ROUTE_RETRY_INTERVAL_MS = 30_000L
         const val POLYLINE_PRECISION = 6
 
-        const val PREVIEW_PANEL_RATIO = 0.52
-        const val PREVIEW_PANEL_MIN_HEIGHT_DP = 340.0
-        const val PREVIEW_PANEL_MAX_HEIGHT_DP = 470.0
+        // Aligned with SaMiMapboxLocationController so the preview fit
+        // and the follow camera use the same visual geometry.
+        const val PREVIEW_PANEL_RATIO = 0.42
+        const val PREVIEW_PANEL_MIN_HEIGHT_DP = 300.0
+        const val PREVIEW_PANEL_MAX_HEIGHT_DP = 380.0
         const val PREVIEW_PANEL_EXTRA_PADDING_DP = 24.0
 
-        const val PREVIEW_TOP_PADDING_DP = 72.0
+        // Ratio-based top padding, matching the follow camera.
+        // Replaces the old fixed PREVIEW_TOP_PADDING_DP = 72.0.
+        const val PREVIEW_TOP_PADDING_RATIO = 0.26
+
         const val PREVIEW_HORIZONTAL_PADDING_DP = 34.0
 
         const val MAX_BOTTOM_PADDING_RATIO = 0.72
