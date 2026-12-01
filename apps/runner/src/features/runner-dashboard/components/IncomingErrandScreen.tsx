@@ -6,8 +6,14 @@ import {
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
 } from "react-native";
+
+import {
+  runnerRadii,
+  runnerSpacing,
+  runnerTouchTargets,
+  runnerTypography,
+} from "@/theme";
 
 import { Ionicons } from "@expo/vector-icons";
 
@@ -190,8 +196,6 @@ function formatDistance(meters: number): string {
 // ── Component ──────────────────────────────────────────────────────
 
 export function IncomingErrandScreen({ dashboard }: Props) {
-  const { height: screenHeight } = useWindowDimensions();
-
   const {
     colors,
     insets,
@@ -220,8 +224,6 @@ export function IncomingErrandScreen({ dashboard }: Props) {
 
   const hasAutoDeclinedRef = useRef(false);
 
-  // 40% cap — content-driven height, no bottom gap
-  const cardMaxHeight = screenHeight * 0.4;
 
   const pickup = job?.pickupCoordinates;
   const pickupValid = validCoordinates(pickup?.latitude, pickup?.longitude);
@@ -414,12 +416,12 @@ export function IncomingErrandScreen({ dashboard }: Props) {
           style={[
             styles.etaPill,
             {
-              backgroundColor: colors.surface,
-              borderColor: colors.border,
+             backgroundColor: colors.surfaceRaised,
+             borderColor: colors.divider,
             },
           ]}
         >
-          <Ionicons name="navigate" size={14} color={colors.brand} />
+          <Ionicons name="navigate" size={14} color={colors.blue} />
           <Text
             style={[
               styles.etaPillText,
@@ -430,25 +432,23 @@ export function IncomingErrandScreen({ dashboard }: Props) {
                     : colors.text,
               },
             ]}
-            numberOfLines={1}
+        
           >
             {etaPillText}
           </Text>
         </View>
       </View>
 
-      {/* CARD — content-driven height, capped at 40%, no bottom gap */}
-      <View
-        style={[
-          styles.card,
-          {
-            maxHeight: cardMaxHeight,
-            backgroundColor: colors.surface,
-            borderColor: colors.border,
-            paddingBottom: Math.max(insets.bottom, 12),
-          },
-        ]}
-      >
+     <View
+  style={[
+    styles.card,
+    {
+      backgroundColor: colors.surfaceRaised,
+      borderColor: colors.divider,
+      paddingBottom: Math.max(insets.bottom, 16),
+    },
+  ]}
+>
         <View
           style={[
             styles.countdownTrack,
@@ -473,18 +473,18 @@ export function IncomingErrandScreen({ dashboard }: Props) {
               <View
                 style={[
                   styles.categoryPill,
-                  { backgroundColor: `${colors.brand}18` },
+                  {backgroundColor: colors.blueSoft },
                 ]}
               >
                 <Ionicons
                   name={categoryIcon}
                   size={11}
-                  color={colors.brand}
+                  color={colors.blue}
                 />
                 <Text
                   style={[
                     styles.categoryPillText,
-                    { color: colors.brand },
+                    { color: colors.blue },
                   ]}
                   numberOfLines={1}
                 >
@@ -540,16 +540,16 @@ export function IncomingErrandScreen({ dashboard }: Props) {
             <View
               style={[
                 styles.paymentBadge,
-                {
-                  backgroundColor: colors.paper,
-                  borderColor: colors.border,
-                },
+               {
+  backgroundColor: colors.surfaceSunken,
+  borderColor: colors.divider,
+}
               ]}
             >
               <Ionicons
                 name={payment.icon}
                 size={11}
-                color={colors.textMuted}
+                color={colors.iconMuted}
               />
               <Text
                 style={[styles.paymentText, { color: colors.text }]}
@@ -695,9 +695,9 @@ export function IncomingErrandScreen({ dashboard }: Props) {
               style={({ pressed }) => [
                 styles.acceptButton,
                 {
-                  backgroundColor: expired
-                    ? colors.borderStrong
-                    : colors.brand,
+                 backgroundColor: expired
+                   ? colors.disabled
+                   : colors.blueAction,
                   opacity: busy || pressed ? 0.85 : 1,
                 },
               ]}
@@ -705,7 +705,14 @@ export function IncomingErrandScreen({ dashboard }: Props) {
               {incomingErrandBusy === "accept" ? (
                 <ActivityIndicator color="#FFFFFF" size="small" />
               ) : (
-                <Text style={styles.acceptText}>
+               <Text
+  style={[
+    styles.acceptText,
+    {
+      color: expired ? colors.disabledText : colors.onBlue,
+    },
+  ]}
+>
                   {expired ? "EXPIRED" : "ACCEPT"}
                 </Text>
               )}
