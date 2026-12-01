@@ -258,7 +258,8 @@ export function IncomingErrandScreen({ dashboard }: Props) {
   // Falls back to the top-level route summary for single-leg routes.
   const pickupLeg =
     routeState.waypointLeg ??
-    (routeState.routeDurationSeconds != null &&
+    (!hasBothStops &&
+    routeState.routeDurationSeconds != null &&
     routeState.routeDistanceMeters != null
       ? {
           durationSeconds: routeState.routeDurationSeconds,
