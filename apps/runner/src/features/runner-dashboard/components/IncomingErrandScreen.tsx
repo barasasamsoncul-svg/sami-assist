@@ -570,6 +570,15 @@ export function IncomingErrandScreen({ dashboard }: Props) {
             </Text>
           ) : null}
 
+          {pickupDistanceText ? (
+            <View
+              style={[
+                styles.sectionDivider,
+                { backgroundColor: colors.divider },
+              ]}
+            />
+          ) : null}
+
           {/* Route block · pickup → trip distance → dropoff */}
           <View style={styles.routeBlock}>
             <View style={styles.dotColumn}>
@@ -677,6 +686,13 @@ export function IncomingErrandScreen({ dashboard }: Props) {
               </Text>
             </View>
           ) : null}
+
+          <View
+            style={[
+              styles.sectionDivider,
+              { backgroundColor: colors.divider },
+            ]}
+          />
 
           {/* Actions — flush at bottom, no spacer */}
           <View style={styles.actions}>
@@ -917,6 +933,13 @@ const styles = StyleSheet.create({
     marginTop: -2,
   },
 
+    sectionDivider: {
+    width: 64,
+    height: StyleSheet.hairlineWidth,
+    alignSelf: "center",
+    borderRadius: 1,
+  },
+  
   // Route block
   routeBlock: {
     flexDirection: "row",
