@@ -64,10 +64,8 @@ public final class SaMiMapboxView: ExpoView {
     // incoming errand preview uses so the map renders the full
     // pickup → dropoff journey, not just the run to pickup.
     //
-    // Forwarding to SaMiRouteGuidanceController happens in the next
-    // step (that file's update). This view stores the values, tracks
-    // changes and re-triggers route computation so the moment the
-    // controller gains waypoint support, no view-side change is needed.
+    // The waypoint is forwarded to SaMiRouteGuidanceController from
+    // applyUpdatedProps(), alongside the final destination.
 
     var hasRouteWaypoint = false
     var routeWaypointLatitude = 0.0
@@ -787,13 +785,6 @@ public final class SaMiMapboxView: ExpoView {
                     label: routeDestinationLabel,
                     profile: routeProfile
                 )
-
-                // Waypoint forwarding arrives in the
-                // SaMiRouteGuidanceController update. When it does,
-                // uncommenting a single setWaypoint call here is the
-                // only view-side change required — the props, change
-                // detection and per-leg event fields are already in
-                // place across the module.
             } else {
                 routeGuidanceController.setDestination(
                     latitude: nil,
@@ -802,6 +793,21 @@ public final class SaMiMapboxView: ExpoView {
                     profile: routeProfile
                 )
             }
+
+            // Forward the waypoint whenever the final destination is set.
+            // Clear it when waypoint routing is disabled or the destination
+            // is removed, preventing a stale pickup from leaking into a later route.
+            routeGuidanceController.setWaypoint(
+                latitude: hasRouteDestination && hasRouteWaypoint
+                    ? routeWaypointLatitude
+                    : nil,
+                longitude: hasRouteDestination && hasRouteWaypoint
+                    ? routeWaypointLongitude
+                    : nil,
+                label: hasRouteDestination && hasRouteWaypoint
+                    ? routeWaypointLabel
+                    : ""
+            )
 
             if lastAppliedVoiceGuidanceMuted != voiceGuidanceMuted {
                 routeGuidanceController.setVoiceMuted(

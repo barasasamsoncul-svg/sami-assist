@@ -26,6 +26,7 @@ on:
       - "apps/runner/plugins/**"
       - "apps/runner/android/**"
       - "apps/runner/ios/**"
+      - "apps/runner/modules/sami-mapbox/**"
       - ".github/workflows/sami-native-check.yml"
 
   workflow_dispatch:
@@ -136,7 +137,8 @@ jobs:
                   apps/runner/assets/adaptive-icon.png|\
                   apps/runner/plugins/*|\
                   apps/runner/android/*|\
-                  apps/runner/ios/*)
+                  apps/runner/ios/*|\
+                  apps/runner/modules/sami-mapbox/*)
                     RUNNER_NATIVE=true
                     echo "Runner APK required: $file"
                     ;;
