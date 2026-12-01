@@ -785,9 +785,13 @@ public final class SaMiMapboxView: ExpoView {
                     label: routeDestinationLabel,
                     profile: routeProfile
                 )
-
-            }
             } else {
+                routeGuidanceController.setDestination(
+                    latitude: nil,
+                    longitude: nil,
+                    label: "",
+                    profile: routeProfile
+                )
             }
 
             // Forward the waypoint whenever the final destination is set.
