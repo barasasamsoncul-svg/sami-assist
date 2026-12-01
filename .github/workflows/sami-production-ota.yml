@@ -125,7 +125,6 @@ jobs:
                   apps/runner/package.json|\
                   apps/runner/package-lock.json|\
                   apps/runner/plugins/*|\
-                  apps/runner/modules/sami-mapbox/*|\
                   apps/runner/android/*|\
                   apps/runner/ios/*)
                     RUNNER_CHANGED=true
@@ -159,6 +158,7 @@ jobs:
                   apps/runner/assets/icon.png|\
                   apps/runner/assets/adaptive-icon.png|\
                   apps/runner/plugins/*|\
+                  apps/runner/modules/sami-mapbox/*|\
                   apps/runner/android/*|\
                   apps/runner/ios/*)
                     RUNNER_NATIVE=true
