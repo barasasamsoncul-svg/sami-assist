@@ -814,7 +814,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 24,
     borderWidth: 1,
     borderBottomWidth: 0,
-    paddingTop: 12,
+    paddingTop: 16,
     elevation: 20,
     shadowColor: "#000000",
     shadowOffset: { width: 0, height: -6 },
@@ -836,7 +836,7 @@ const styles = StyleSheet.create({
   },
 
   cardInner: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 20,
     gap: 8,
   },
 
@@ -860,20 +860,20 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
     borderRadius: 7,
     flexShrink: 0,
   },
 
   categoryPillText: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: "900",
     letterSpacing: 0.5,
   },
 
   vehicleText: {
-    fontSize: 11.5,
+    fontSize: 14,
     fontWeight: "600",
     flexShrink: 1,
   },
@@ -882,8 +882,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
     borderRadius: 999,
     flexShrink: 0,
   },
@@ -903,8 +903,8 @@ const styles = StyleSheet.create({
   },
 
   amount: {
-    fontSize: 30,
-    lineHeight: 34,
+    fontSize: 34,
+    lineHeight: 40,
     fontWeight: "900",
     letterSpacing: -0.7,
     flexShrink: 1,
@@ -914,23 +914,23 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
     borderRadius: 7,
     borderWidth: 1,
     flexShrink: 0,
   },
 
   paymentText: {
-    fontSize: 11.5,
+    fontSize: 13,
     fontWeight: "700",
   },
 
   // Row 3 — pickup distance
   pickupDistance: {
-    fontSize: 12.5,
+    fontSize: 15,
     fontWeight: "800",
-    marginTop: -2,
+    marginTop: 0,
   },
 
     sectionDivider: {
@@ -939,13 +939,13 @@ const styles = StyleSheet.create({
     alignSelf: "center",
     borderRadius: 1,
   },
-  
+
   // Route block
   routeBlock: {
     flexDirection: "row",
     alignItems: "stretch",
-    gap: 10,
-    marginTop: 2,
+    gap: 12,
+    marginTop: 4,
   },
 
   dotColumn: {
@@ -973,31 +973,31 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     justifyContent: "space-between",
-    gap: 8,
+    gap: 10,
   },
 
   stopBlock: {
-    gap: 1,
+    gap: 3,
   },
 
   stopLabel: {
-    fontSize: 9.5,
+    fontSize: 11,
     fontWeight: "800",
     letterSpacing: 0.8,
   },
 
   stopAddress: {
-    fontSize: 13.5,
-    lineHeight: 18,
+    fontSize: 16,
+    lineHeight: 22,
     fontWeight: "600",
   },
 
   tripDistanceRow: {
-    paddingVertical: 2,
+    paddingVertical: 4,
   },
 
   tripDistanceText: {
-    fontSize: 11.5,
+    fontSize: 13,
     fontWeight: "700",
     letterSpacing: 0.2,
   },
@@ -1023,38 +1023,38 @@ const styles = StyleSheet.create({
   actions: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    marginTop: 4,
+    gap: 12,
+    marginTop: 8,
   },
 
   acceptButton: {
     flex: 1.4,
-    minHeight: 48,
+    minHeight: 56,
     borderRadius: 13,
     justifyContent: "center",
     alignItems: "center",
-    paddingHorizontal: 12,
+    paddingHorizontal: 16,
   },
 
   acceptText: {
     color: "#FFFFFF",
-    fontSize: 14.5,
+    fontSize: 16,
     fontWeight: "900",
     letterSpacing: 0.6,
   },
 
   declineButton: {
     flex: 1,
-    minHeight: 48,
+    minHeight: 56,
     borderRadius: 13,
     borderWidth: 1,
     justifyContent: "center",
     alignItems: "center",
-    paddingHorizontal: 12,
+    paddingHorizontal: 16,
   },
 
   declineText: {
-    fontSize: 13.5,
+    fontSize: 15,
     fontWeight: "800",
     letterSpacing: 0.4,
   },
