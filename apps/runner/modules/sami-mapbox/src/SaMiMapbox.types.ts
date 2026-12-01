@@ -6,6 +6,8 @@ export type SaMiMapCameraMode = "free" | "follow" | "navigation";
 export type SaMiPuckBearing = "course" | "heading";
 export type SaMiRouteProfile = "driving-traffic" | "cycling";
 
+// ── Map lifecycle ─────────────────────────────────────────────────────
+
 export type SaMiMapReadyEvent = {
   ready: boolean;
   styleLoaded?: boolean;
@@ -28,6 +30,8 @@ export type SaMiMapDiagnosticEvent = {
   surface?: SaMiMapRenderSurface;
 };
 
+// ── Camera & interaction ──────────────────────────────────────────────
+
 export type SaMiCameraEvent = {
   latitude: number;
   longitude: number;
@@ -41,6 +45,8 @@ export type SaMiMapTapEvent = {
   longitude: number;
 };
 
+// ── Location ──────────────────────────────────────────────────────────
+
 export type SaMiMapLocationEvent = {
   latitude: number;
   longitude: number;
@@ -50,6 +56,8 @@ export type SaMiMapLocationEvent = {
   timestamp: number;
   enhanced: boolean;
 };
+
+// ── Navigation & routing ──────────────────────────────────────────────
 
 export type SaMiNavigationStatusEvent = {
   active: boolean;
@@ -63,15 +71,64 @@ export type SaMiRouteStatus =
   | "active"
   | "error";
 
+/**
+ * One leg of a route. When a route carries a waypoint
+ * (e.g. runner → pickup → dropoff), each leg reports its own
+ * duration and distance so screens can present per-leg ETAs
+ * without recomputing.
+ *
+ * All values are road-based (Mapbox Directions), never straight-line.
+ * Units: `durationSeconds` in seconds, `distanceMeters` in metres.
+ */
+export type SaMiRouteLegSummary = {
+  durationSeconds: number;
+  distanceMeters: number;
+};
+
 export type SaMiRouteChangedEvent = {
   status: SaMiRouteStatus;
   destinationLabel?: string;
   message?: string | null;
+
+  /**
+   * Full-route summary, origin → final destination.
+   *
+   * - When a waypoint is set, this is the sum of `waypointLeg` and
+   *   `destinationLeg` (i.e. origin → waypoint → destination).
+   * - When no waypoint is set, this is the single route from origin
+   *   to destination and `waypointLeg` / `destinationLeg` are absent.
+   */
   routeDistanceMeters?: number | null;
   routeDurationSeconds?: number | null;
+
+  /**
+   * Origin → waypoint leg. Present only when the map is rendering a
+   * waypoint route (e.g. the incoming errand preview from the Runner's
+   * current position to pickup).
+   *
+   * Screens should prefer this leg's values when displaying the
+   * "to pickup" ETA and distance. Fall back to `routeDurationSeconds` /
+   * `routeDistanceMeters` when this field is absent.
+   */
+  waypointLeg?: SaMiRouteLegSummary | null;
+
+  /**
+   * Waypoint → final destination leg. Present only when the map is
+   * rendering a waypoint route (e.g. pickup → dropoff on the incoming
+   * errand preview).
+   *
+   * This is the road distance and duration of the actual errand trip
+   * after the Runner reaches pickup. Fall back to a client-side
+   * haversine estimate when this field is absent.
+   */
+  destinationLeg?: SaMiRouteLegSummary | null;
+
+  // ── Progress along the full route ─────────────────────────────────
   distanceRemainingMeters?: number;
   durationRemainingSeconds?: number;
   fractionTraveled?: number;
+
+  // ── Next maneuver ─────────────────────────────────────────────────
   nextInstruction?: string | null;
   secondaryInstruction?: string | null;
   stepDistanceRemainingMeters?: number | null;
@@ -87,15 +144,31 @@ export type SaMiVoiceInstructionChangedEvent = {
   timestamp: number;
 };
 
+// ── View contract ─────────────────────────────────────────────────────
+
 /**
  * Public SaMi Maps view contract.
  *
- * Stage 5 connects route guidance, maneuver progress and voice instructions
- * to the single SaMi Location stream. Camera presentation remains strictly 2D.
+ * Route rendering — two modes:
+ *
+ *   1. Single-leg (default)
+ *      Set `hasRouteDestination` + `routeDestination*`. The map draws
+ *      origin → destination and emits `routeDurationSeconds` /
+ *      `routeDistanceMeters` for the whole route.
+ *
+ *   2. Two-leg with waypoint
+ *      Additionally set `hasRouteWaypoint` + `routeWaypoint*`. The map
+ *      draws origin → waypoint → destination and emits both the total
+ *      summary AND per-leg `waypointLeg` / `destinationLeg` breakdowns.
+ *      Used by the incoming errand preview so the map shows the full
+ *      pickup → dropoff journey, not just the run to pickup.
+ *
+ * Camera presentation remains strictly 2D.
  */
 export type SaMiMapboxViewProps = {
   style?: StyleProp<ViewStyle>;
 
+  // ── Map configuration ─────────────────────────────────────────────
   accessToken: string;
   mapStyleURL?: string;
   initialLatitude?: number;
@@ -107,6 +180,7 @@ export type SaMiMapboxViewProps = {
   /** Dashboard focus gates follow-camera movement; it does not stop the location task. */
   screenActive?: boolean;
 
+  // ── Runner location ───────────────────────────────────────────────
   /** Feed the live fix from SaMi Location into Mapbox's puck. */
   hasUserLocation?: boolean;
   userLatitude?: number;
@@ -117,12 +191,15 @@ export type SaMiMapboxViewProps = {
   hasUserBearing?: boolean;
   recenterRequestId?: number;
 
+  // ── Location UI ───────────────────────────────────────────────────
   /** Enables the location puck when a valid SaMi Location fix is available. */
   showUserLocation?: boolean;
   /** @deprecated Location UI will be implemented after the base renderer is verified. */
   showCompass?: boolean;
   /** @deprecated Map controls will be implemented after the base renderer is verified. */
   showScaleBar?: boolean;
+
+  // ── Navigation ────────────────────────────────────────────────────
   /** Enables SaMi's Mapbox Navigation session; it consumes SaMi Location fixes only. */
   navigationActive?: boolean;
   /** Follow the injected SaMi Location fix when set to follow/navigation. */
@@ -131,15 +208,32 @@ export type SaMiMapboxViewProps = {
   puckBearing?: SaMiPuckBearing;
   /** Enables the Mapbox puck pulse while the Runner is sharing location. */
   locationPulsingEnabled?: boolean;
-  /** Current errand destination; null/false clears the active route. */
+
+  // ── Single-leg route ──────────────────────────────────────────────
+  /** Final destination; null/false clears the active route. */
   hasRouteDestination?: boolean;
   routeDestinationLatitude?: number;
   routeDestinationLongitude?: number;
   routeDestinationLabel?: string;
   routeProfile?: SaMiRouteProfile;
+
+  // ── Waypoint (optional second leg) ────────────────────────────────
+  /**
+   * When true, the route becomes origin → waypoint → destination.
+   * Requires `hasRouteDestination` to also be true; ignored otherwise.
+   *
+   * When set, `onRouteChanged` emits per-leg summaries via
+   * `waypointLeg` and `destinationLeg` in addition to the totals.
+   */
+  hasRouteWaypoint?: boolean;
+  routeWaypointLatitude?: number;
+  routeWaypointLongitude?: number;
+  routeWaypointLabel?: string;
+
   /** Mutes spoken instructions while preserving visual guidance. */
   voiceGuidanceMuted?: boolean;
 
+  // ── Events ────────────────────────────────────────────────────────
   onMapReady?: (event: { nativeEvent: SaMiMapReadyEvent }) => void;
   onMapError?: (event: { nativeEvent: SaMiMapErrorEvent }) => void;
   onMapDiagnostic?: (event: { nativeEvent: SaMiMapDiagnosticEvent }) => void;

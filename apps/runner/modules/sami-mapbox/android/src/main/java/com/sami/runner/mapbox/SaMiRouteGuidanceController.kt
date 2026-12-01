@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Color
 
 import com.mapbox.api.directions.v5.DirectionsCriteria
+import com.mapbox.api.directions.v5.models.DirectionsRoute
+import com.mapbox.api.directions.v5.models.RouteLeg
 import com.mapbox.api.directions.v5.models.RouteOptions
 import com.mapbox.geojson.LineString
 import com.mapbox.geojson.Point
@@ -37,6 +39,17 @@ import com.mapbox.navigation.ui.maps.route.line.model.RouteLineColorResources
  * - Update the route line as the runner moves.
  * - Observe route progress and SDK rerouting.
  * - Frame the complete road route during an incoming-errand preview.
+ *
+ * Route modes:
+ *   • Single-leg (default): destination only. Route = origin → destination.
+ *   • Two-leg with waypoint: destination + waypoint. Route =
+ *     origin → waypoint → destination. Per-leg summaries are emitted
+ *     via `waypointLeg` / `destinationLeg` in every route event.
+ *
+ * The per-leg summaries give screens an accurate "run to pickup" ETA and
+ * "pickup → dropoff" trip distance without recomputing. They are cached
+ * once per route activation and repeated on every progress update so the
+ * incoming screen's ETA pill stays stable across ticks.
  *
  * Preview framing does not start a Navigation SDK trip session.
  */
@@ -80,8 +93,12 @@ internal class SaMiRouteGuidanceController(
     )
 
     private var navigation: MapboxNavigation? = null
+
+    // ── Route state ──────────────────────────────────────────────────
     private var destination: Point? = null
     private var destinationLabel = ""
+    private var waypoint: Point? = null
+    private var waypointLabel = ""
     private var routingProfile = DirectionsCriteria.PROFILE_DRIVING_TRAFFIC
     private var latestOrigin: Point? = null
     private var latestRoutes: List<NavigationRoute> = emptyList()
@@ -92,6 +109,18 @@ internal class SaMiRouteGuidanceController(
     private var disposed = false
     private var routeActive = false
 
+    // ── Per-leg summaries ────────────────────────────────────────────
+    //
+    // Populated once per route activation from the DirectionsRoute legs
+    // and repeated on every progress emit so the incoming screen's ETA
+    // pill never falls back to "Calculating route…".
+    //
+    // shape: { "durationSeconds": Double, "distanceMeters": Double }
+    // matches `SaMiRouteLegSummary` in TypeScript.
+
+    private var activeWaypointLeg: Map<String, Double>? = null
+    private var activeDestinationLeg: Map<String, Double>? = null
+
     /** False for incoming preview; true after accepted navigation starts. */
     private var navigationActive = false
 
@@ -100,6 +129,10 @@ internal class SaMiRouteGuidanceController(
 
     val isGuidanceActive: Boolean
         get() = routeActive
+
+    /** True only when both a waypoint and a destination are set. */
+    private val hasActiveWaypoint: Boolean
+        get() = waypoint != null && destination != null
 
     /* ------------------------------------------------------------------ */
     /* NAVIGATION MODE                                                    */
@@ -132,6 +165,7 @@ internal class SaMiRouteGuidanceController(
             val routes = result.navigationRoutes
             if (routes.isEmpty()) {
                 latestRoutes = emptyList()
+                clearLegCaches()
                 routeActive = false
                 clearRenderedRoute()
                 emitRouteEvent(
@@ -142,6 +176,7 @@ internal class SaMiRouteGuidanceController(
 
             latestRoutes = routes
             routeActive = true
+            populateLegCaches(routes.firstOrNull()?.directionsRoute)
             renderRoutes(routes)
             emitRouteEvent(status = "active")
         }
@@ -170,28 +205,33 @@ internal class SaMiRouteGuidanceController(
 
         val routeSummary = latestRoutes.firstOrNull()?.directionsRoute
 
-onRouteEvent(
-    mapOf(
-        "status" to "active",
-        "destinationLabel" to destinationLabel,
+        onRouteEvent(
+            mapOf(
+                "status" to "active",
+                "destinationLabel" to destinationLabel,
 
-        // Total route distance and ETA from Mapbox.
-        "routeDistanceMeters" to routeSummary?.distance(),
-        "routeDurationSeconds" to routeSummary?.duration(),
+                // Total route distance and ETA from Mapbox.
+                "routeDistanceMeters" to routeSummary?.distance(),
+                "routeDurationSeconds" to routeSummary?.duration(),
 
-        // Remaining navigation values.
-        "distanceRemainingMeters" to progress.distanceRemaining,
-        "durationRemainingSeconds" to progress.durationRemaining,
-        "fractionTraveled" to progress.fractionTraveled,
-        "nextInstruction" to bannerInstructions?.primary()?.text(),
-        "secondaryInstruction" to bannerInstructions?.secondary()?.text(),
-        "stepDistanceRemainingMeters" to currentStepProgress?.distanceRemaining,
-        "stepDurationRemainingSeconds" to currentStepProgress?.durationRemaining,
-        "stepFractionTraveled" to currentStepProgress?.fractionTraveled,
-        "routeProgressState" to progress.currentState.name,
-    )
-)
-        
+                // Per-leg summaries (null when no waypoint is active).
+                // Repeated on every progress tick so the incoming screen's
+                // ETA pill stays stable — the values don't flicker to null.
+                "waypointLeg" to activeWaypointLeg,
+                "destinationLeg" to activeDestinationLeg,
+
+                // Remaining navigation values.
+                "distanceRemainingMeters" to progress.distanceRemaining,
+                "durationRemainingSeconds" to progress.durationRemaining,
+                "fractionTraveled" to progress.fractionTraveled,
+                "nextInstruction" to bannerInstructions?.primary()?.text(),
+                "secondaryInstruction" to bannerInstructions?.secondary()?.text(),
+                "stepDistanceRemainingMeters" to currentStepProgress?.distanceRemaining,
+                "stepDurationRemainingSeconds" to currentStepProgress?.durationRemaining,
+                "stepFractionTraveled" to currentStepProgress?.fractionTraveled,
+                "routeProgressState" to progress.currentState.name,
+            )
+        )
     }
 
     /* ------------------------------------------------------------------ */
@@ -213,9 +253,11 @@ onRouteEvent(
         if (existingRoutes.isNotEmpty()) {
             latestRoutes = existingRoutes
             routeActive = true
+            populateLegCaches(existingRoutes.firstOrNull()?.directionsRoute)
             renderRoutes(existingRoutes)
         } else {
             routeActive = false
+            clearLegCaches()
             requestRouteWhenReady()
         }
     }
@@ -274,11 +316,64 @@ onRouteEvent(
         latestRoutes = emptyList()
         lastRequestAttemptAt = 0L
         previewCameraFitted = false
+        clearLegCaches()
 
         navigation?.setNavigationRoutes(emptyList())
         clearRenderedRoute()
 
         if (point == null) {
+            emitRouteEvent("idle")
+            return
+        }
+
+        emitRouteEvent("waiting_for_location")
+        requestRouteWhenReady()
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* WAYPOINT                                                           */
+    /* ------------------------------------------------------------------ */
+
+    /**
+     * Sets or clears the intermediate waypoint (pickup, in the incoming
+     * errand preview).
+     *
+     * When both waypoint and destination are set, the route becomes
+     * origin → waypoint → destination and per-leg summaries appear in
+     * every route event.
+     *
+     * Ignored without a destination — no route exists for the waypoint
+     * to be an intermediate stop of. Matches the TypeScript contract
+     * in `SaMiMapbox.types.ts`.
+     *
+     * Deduplicates: an unchanged waypoint is a cheap no-op, so the
+     * renderer can safely call this on every sync.
+     */
+    fun setWaypoint(point: Point?, label: String) {
+        if (disposed) return
+
+        val unchanged =
+            waypoint?.latitude() == point?.latitude() &&
+                waypoint?.longitude() == point?.longitude()
+
+        waypointLabel = label.trim()
+        if (unchanged) return
+
+        requestGeneration += 1
+        cancelPendingRequest()
+
+        waypoint = point
+        routeActive = false
+        latestRoutes = emptyList()
+        lastRequestAttemptAt = 0L
+        previewCameraFitted = false
+        clearLegCaches()
+
+        navigation?.setNavigationRoutes(emptyList())
+        clearRenderedRoute()
+
+        if (destination == null) {
+            // Waypoint alone has no route to re-calculate.
             emitRouteEvent("idle")
             return
         }
@@ -327,6 +422,69 @@ onRouteEvent(
                 }
             }
         }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* LEG CACHE HELPERS                                                  */
+    /* ------------------------------------------------------------------ */
+
+    /**
+     * Populates the per-leg summary caches from the route's legs.
+     *
+     * Only meaningful when a waypoint is active. For a 3-coordinate route
+     * (origin → waypoint → destination), Mapbox returns two legs:
+     *   • legs[0] — origin → waypoint  (waypointLeg)
+     *   • legs[1] — waypoint → destination (destinationLeg)
+     *
+     * For single-leg routes, both caches stay null and only the totals
+     * are emitted. That preserves the previous single-leg behavior
+     * byte-for-byte.
+     */
+    private fun populateLegCaches(route: DirectionsRoute?) {
+        if (!hasActiveWaypoint || route == null) {
+            clearLegCaches()
+            return
+        }
+
+        val legs = route.legs()
+        if (legs == null || legs.size < 2) {
+            // Defensive: a waypoint route should always yield 2 legs.
+            // If Mapbox ever returns fewer, fall back to single-leg
+            // emission rather than pretending we have per-leg data.
+            clearLegCaches()
+            return
+        }
+
+        activeWaypointLeg = makeLegSummary(legs[0])
+        activeDestinationLeg = makeLegSummary(legs[1])
+    }
+
+    private fun clearLegCaches() {
+        activeWaypointLeg = null
+        activeDestinationLeg = null
+    }
+
+    /**
+     * Converts a MapboxDirections RouteLeg into the payload shape declared
+     * by `SaMiRouteLegSummary` in `SaMiMapbox.types.ts`.
+     *
+     * Both fields come back nullable from Mapbox — nulls are treated as
+     * "leg has no numeric summary" and the entire leg is omitted from the
+     * event rather than being partially populated.
+     */
+    private fun makeLegSummary(leg: RouteLeg?): Map<String, Double>? {
+        if (leg == null) return null
+
+        val distance = leg.distance()
+        val duration = leg.duration()
+
+        if (distance == null || duration == null) return null
+        if (!distance.isFinite() || !duration.isFinite()) return null
+
+        return mapOf(
+            "durationSeconds" to duration,
+            "distanceMeters" to distance,
+        )
     }
 
     /* ------------------------------------------------------------------ */
@@ -468,10 +626,25 @@ onRouteEvent(
         val generation = requestGeneration
         emitRouteEvent("requesting")
 
+        /*
+         * Coordinate chain:
+         *   • Without waypoint: [origin, destination]
+         *   • With waypoint:    [origin, waypoint, destination]
+         *
+         * Mapbox returns one route with N legs. For the two-waypoint case,
+         * leg 0 is origin → waypoint and leg 1 is waypoint → destination,
+         * which is exactly the shape we need for the per-leg summaries.
+         */
+        val coordinateChain = if (hasActiveWaypoint) {
+            listOf(origin, waypoint!!, target)
+        } else {
+            listOf(origin, target)
+        }
+
         val routeOptions = RouteOptions.builder()
             .applyDefaultNavigationOptions()
             .profile(routingProfile)
-            .coordinatesList(listOf(origin, target))
+            .coordinatesList(coordinateChain)
             .steps(true)
             .bannerInstructions(true)
             .voiceInstructions(true)
@@ -500,6 +673,7 @@ onRouteEvent(
                     if (routes.isEmpty()) {
                         routeActive = false
                         latestRoutes = emptyList()
+                        clearLegCaches()
                         emitRouteEvent(
                             status = "error",
                             message = "Mapbox returned no usable route.",
@@ -508,6 +682,8 @@ onRouteEvent(
                     }
 
                     // With a stopped trip session this remains a route preview.
+                    // routesObserver.onRoutesChanged will populate the leg
+                    // caches and emit the "active" event.
                     currentNavigation.setNavigationRoutes(routes)
                 }
 
@@ -520,6 +696,7 @@ onRouteEvent(
                     pendingRouteRequestId = null
                     routeActive = false
                     latestRoutes = emptyList()
+                    clearLegCaches()
 
                     emitRouteEvent(
                         status = "error",
@@ -590,24 +767,27 @@ onRouteEvent(
         latestRoutes = emptyList()
         routeActive = false
         previewCameraFitted = false
+        clearLegCaches()
     }
 
     /* ------------------------------------------------------------------ */
     /* EVENTS                                                             */
     /* ------------------------------------------------------------------ */
-private fun emitRouteEvent(status: String, message: String? = null) {
-    val routeSummary = latestRoutes.firstOrNull()?.directionsRoute
 
-    onRouteEvent(
-        mapOf(
-            "status" to status,
-            "destinationLabel" to destinationLabel,
-            "message" to message,
-            "routeDistanceMeters" to routeSummary?.distance(),
-            "routeDurationSeconds" to routeSummary?.duration(),
+    private fun emitRouteEvent(status: String, message: String? = null) {
+        val routeSummary = latestRoutes.firstOrNull()?.directionsRoute
+
+        onRouteEvent(
+            mapOf(
+                "status" to status,
+                "destinationLabel" to destinationLabel,
+                "message" to message,
+                "routeDistanceMeters" to routeSummary?.distance(),
+                "routeDurationSeconds" to routeSummary?.duration(),
+                "waypointLeg" to activeWaypointLeg,
+                "destinationLeg" to activeDestinationLeg,
+            )
         )
-    )
-
     }
 
     private companion object {

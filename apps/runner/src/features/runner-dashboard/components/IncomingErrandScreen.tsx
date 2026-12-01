@@ -226,7 +226,16 @@ export function IncomingErrandScreen({ dashboard }: Props) {
 
 
   const pickup = job?.pickupCoordinates;
+  const dropoff = job?.destinationCoordinates;
+
   const pickupValid = validCoordinates(pickup?.latitude, pickup?.longitude);
+  const dropoffValid = validCoordinates(
+    dropoff?.latitude,
+    dropoff?.longitude,
+  );
+
+  const hasBothStops = pickupValid && dropoffValid;
+  const hasRouteTarget = hasBothStops || pickupValid;
 
   const runnerValid = validCoordinates(
     location?.latitude,
@@ -245,18 +254,29 @@ export function IncomingErrandScreen({ dashboard }: Props) {
       ? pickup!.longitude!
       : displayCoordinates.longitude;
 
+  // Pickup leg — prefers waypointLeg when the map is drawing a two-leg route.
+  // Falls back to the top-level route summary for single-leg routes.
+  const pickupLeg =
+    routeState.waypointLeg ??
+    (routeState.routeDurationSeconds != null &&
+    routeState.routeDistanceMeters != null
+      ? {
+          durationSeconds: routeState.routeDurationSeconds,
+          distanceMeters: routeState.routeDistanceMeters,
+        }
+      : null);
+
   const hasRouteSummary =
-    typeof routeState.routeDurationSeconds === "number" &&
-    Number.isFinite(routeState.routeDurationSeconds) &&
-    typeof routeState.routeDistanceMeters === "number" &&
-    Number.isFinite(routeState.routeDistanceMeters);
+    pickupLeg != null &&
+    Number.isFinite(pickupLeg.durationSeconds) &&
+    Number.isFinite(pickupLeg.distanceMeters);
 
   const etaLabel = hasRouteSummary
-    ? formatDuration(routeState.routeDurationSeconds!)
+    ? formatDuration(pickupLeg!.durationSeconds)
     : null;
 
   const distanceToPickupLabel = hasRouteSummary
-    ? formatDistance(routeState.routeDistanceMeters!)
+    ? formatDistance(pickupLeg!.distanceMeters)
     : null;
 
   const etaPillText = etaLabel
@@ -279,10 +299,20 @@ export function IncomingErrandScreen({ dashboard }: Props) {
   const categoryIcon = getCategoryIcon(job!);
   const vehicleLabel = getVehicleLabel(runner?.vehicleType);
 
+  // Trip leg — prefers destinationLeg (exact road) from the native two-leg
+  // route; falls back to server value then haversine.
+  const destinationLeg = routeState.destinationLeg ?? null;
+
   const tripDistance = job ? getTotalTripDistanceMeters(job) : null;
-  const tripDistanceLabel = tripDistance
-    ? `${tripDistance.estimated ? "~" : ""}${formatDistance(tripDistance.meters)}`
-    : null;
+
+  const isTripEstimate =
+    destinationLeg == null && Boolean(tripDistance?.estimated);
+
+  const tripDistanceLabel = destinationLeg
+    ? formatDistance(destinationLeg.distanceMeters)
+    : tripDistance
+      ? `${isTripEstimate ? "~" : ""}${formatDistance(tripDistance.meters)}`
+      : null;
 
   const isUrgent =
     secondsRemaining > 0 &&
@@ -363,7 +393,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.paper }]}>
-      {/* MAP — pickup route only, unchanged */}
+      {/* MAP */}
       <SaMiMapboxView
         key={job.id}
         style={StyleSheet.absoluteFill}
@@ -396,10 +426,28 @@ export function IncomingErrandScreen({ dashboard }: Props) {
         cameraMode="follow"
         puckBearing="course"
         locationPulsingEnabled={false}
-        hasRouteDestination={pickupValid}
-        routeDestinationLatitude={pickupValid ? pickup!.latitude! : 0}
-        routeDestinationLongitude={pickupValid ? pickup!.longitude! : 0}
-        routeDestinationLabel={job.pickupLabel}
+        hasRouteDestination={hasRouteTarget}
+        routeDestinationLatitude={
+          hasBothStops
+            ? dropoff!.latitude!
+            : pickupValid
+              ? pickup!.latitude!
+              : 0
+        }
+        routeDestinationLongitude={
+          hasBothStops
+            ? dropoff!.longitude!
+            : pickupValid
+              ? pickup!.longitude!
+              : 0
+        }
+        routeDestinationLabel={
+          hasBothStops ? job.destinationLabel : job.pickupLabel
+        }
+        hasRouteWaypoint={hasBothStops}
+        routeWaypointLatitude={pickupValid ? pickup!.latitude! : 0}
+        routeWaypointLongitude={pickupValid ? pickup!.longitude! : 0}
+        routeWaypointLabel={job.pickupLabel}
         routeProfile={routeProfile}
         voiceGuidanceMuted={true}
         onMapReady={() => setMapError("")}
@@ -633,7 +681,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
                     numberOfLines={1}
                   >
                     {tripDistanceLabel}
-                    {tripDistance?.estimated ? " estimated" : ""}
+                    {isTripEstimate ? " estimated" : ""}
                   </Text>
                 </View>
               ) : null}

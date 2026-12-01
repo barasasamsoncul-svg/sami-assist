@@ -49,10 +49,29 @@ internal data class SaMiMapboxConfig(
     val userSpeedMetersPerSecond: Double = 0.0,
     val userHorizontalAccuracyMeters: Double = 0.0,
     val navigationActive: Boolean = false,
+
+    // ── Single-leg route ─────────────────────────────────────────────
     val hasRouteDestination: Boolean = false,
     val routeDestinationLatitude: Double = 0.0,
     val routeDestinationLongitude: Double = 0.0,
     val routeDestinationLabel: String = "",
+
+    // ── Waypoint (optional second leg) ────────────────────────────────
+    //
+    // When hasRouteWaypoint && hasRouteDestination, the route becomes
+    // origin → waypoint → destination. This is what the incoming errand
+    // preview uses so the map renders the full pickup → dropoff journey,
+    // not just the run to pickup.
+    //
+    // Waypoint is ignored when hasRouteDestination is false — matches
+    // the TypeScript contract in SaMiMapbox.types.ts. The renderer
+    // forwards these values to SaMiRouteGuidanceController, which emits
+    // per-leg summaries in the route event.
+    val hasRouteWaypoint: Boolean = false,
+    val routeWaypointLatitude: Double = 0.0,
+    val routeWaypointLongitude: Double = 0.0,
+    val routeWaypointLabel: String = "",
+
     val routeProfile: String = "driving-traffic",
     val voiceGuidanceMuted: Boolean = false,
 )
@@ -105,7 +124,13 @@ internal class SaMiMapboxRenderer(
     private var navigationOwnerAttached = false
     private var navigationObserverRegistered = false
     private var tripSessionStarted = false
-    private var lastDestinationKey: String? = null
+
+    /**
+     * Combined route key that includes destination AND waypoint. A change
+     * in either triggers a voice-guidance reset. Renamed from the original
+     * `lastDestinationKey` to reflect the wider scope.
+     */
+    private var lastRouteKey: String? = null
 
     private val navigationObserver = object : MapboxNavigationObserver {
         override fun onAttached(mapboxNavigation: MapboxNavigation) {
@@ -440,7 +465,20 @@ internal class SaMiMapboxRenderer(
         return null
     }
 
-    /** Applies only SaMi Location fixes and the current errand destination. */
+    /**
+     * Applies only SaMi Location fixes and the current errand route.
+     *
+     * Route shape:
+     *   • No waypoint  — origin → destination (unchanged behavior).
+     *   • Waypoint     — origin → waypoint → destination.
+     *
+     * The destination and waypoint setters are called unconditionally on
+     * every sync. Each setter deduplicates internally, so an unchanged
+     * value is a cheap no-op. Only a simultaneous destination + waypoint
+     * change (i.e. a fresh errand) triggers the earlier request to be
+     * superseded by the later one — one wasted Directions call, which is
+     * rare and correct.
+     */
     private fun syncNavigationState() {
         val navigation = mapboxNavigation ?: return
 
@@ -482,18 +520,50 @@ internal class SaMiMapboxRenderer(
             null
         }
 
-        val destinationKey = destination?.let {
-            "${it.latitude()},${it.longitude()},${config.routeProfile}"
+        // Waypoint is only honoured alongside a destination, matching the
+        // TypeScript contract. Without a destination there is no route for
+        // the waypoint to be an intermediate stop of.
+        val waypoint = if (
+            config.hasRouteDestination &&
+            config.hasRouteWaypoint &&
+            config.routeWaypointLatitude.isFinite() &&
+            config.routeWaypointLatitude in -90.0..90.0 &&
+            config.routeWaypointLongitude.isFinite() &&
+            config.routeWaypointLongitude in -180.0..180.0
+        ) {
+            Point.fromLngLat(config.routeWaypointLongitude, config.routeWaypointLatitude)
+        } else {
+            null
         }
-        if (destinationKey != lastDestinationKey) {
+
+        // Combined route key includes destination AND waypoint. When either
+        // moves the route is different, so voice guidance resets and stale
+        // spoken instructions are cleared.
+        val destinationKey = destination?.let {
+            "d:${it.latitude()},${it.longitude()},${config.routeProfile}"
+        } ?: "d:null"
+        val waypointKey = waypoint?.let {
+            "w:${it.latitude()},${it.longitude()}"
+        } ?: "w:null"
+        val routeKey = "$destinationKey|$waypointKey"
+
+        if (routeKey != lastRouteKey) {
             voiceGuidanceController.onRouteChanged()
-            lastDestinationKey = destinationKey
+            lastRouteKey = routeKey
         }
 
         routeGuidanceController?.setDestination(
             point = destination,
             label = config.routeDestinationLabel,
             profile = config.routeProfile,
+        )
+
+        // Forward the waypoint to the controller. Both setters are called on
+        // every sync; each deduplicates internally so unchanged values are a
+        // no-op.
+        routeGuidanceController?.setWaypoint(
+            point = waypoint,
+            label = config.routeWaypointLabel,
         )
 
         // Keep the route controller synchronized with the real trip-session
@@ -946,6 +1016,11 @@ internal class SaMiMapboxRenderer(
         val userLongitude = input.userLongitude.takeIf { it.isFinite() && it in -180.0..180.0 } ?: SaMiMapboxDefaults.DEFAULT_LONGITUDE
         val userBearing = input.userBearing.takeIf { it.isFinite() && it >= 0.0 && it < 360.0 } ?: 0.0
         val cameraMode = input.cameraMode.takeIf { it == "free" || it == "follow" || it == "navigation" } ?: "free"
+
+        // Waypoint and destination coordinates are validated at use-site in
+        // syncNavigationState. Leaving them untouched here preserves the
+        // caller's exact values so change detection in lastRouteKey is
+        // accurate and does not get rewritten every frame.
 
         return input.copy(
             accessToken = input.accessToken.trim(),

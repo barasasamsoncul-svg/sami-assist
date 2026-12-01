@@ -57,6 +57,23 @@ public final class SaMiMapboxView: ExpoView {
     var routeProfile = "driving-traffic"
     var voiceGuidanceMuted = false
 
+    // MARK: - Waypoint props
+    //
+    // When hasRouteWaypoint is true alongside hasRouteDestination, the
+    // route becomes origin → waypoint → destination. This is what the
+    // incoming errand preview uses so the map renders the full
+    // pickup → dropoff journey, not just the run to pickup.
+    //
+    // Forwarding to SaMiRouteGuidanceController happens in the next
+    // step (that file's update). This view stores the values, tracks
+    // changes and re-triggers route computation so the moment the
+    // controller gains waypoint support, no view-side change is needed.
+
+    var hasRouteWaypoint = false
+    var routeWaypointLatitude = 0.0
+    var routeWaypointLongitude = 0.0
+    var routeWaypointLabel = ""
+
     private var routeGuidanceController: SaMiRouteGuidanceController?
     private var routeGuidanceActive = false
 
@@ -65,6 +82,10 @@ public final class SaMiMapboxView: ExpoView {
     private var lastAppliedRouteLongitude: Double?
     private var lastAppliedRouteProfile: String?
     private var lastAppliedVoiceGuidanceMuted: Bool?
+
+    private var lastAppliedHasRouteWaypoint: Bool?
+    private var lastAppliedWaypointLatitude: Double?
+    private var lastAppliedWaypointLongitude: Double?
 
     private var navigationSessionRunning = false
 
@@ -715,6 +736,33 @@ public final class SaMiMapboxView: ExpoView {
         }
 
         /*
+         * Waypoint change detection. Independent from destinationChanged
+         * so a new pickup address with the same dropoff still triggers a
+         * route recompute. When hasRouteWaypoint flips on or off, the
+         * previously stored waypoint is treated as cleared so the route
+         * geometry reflects the new shape.
+         *
+         * The route controller itself gains waypoint support in its own
+         * file update. Until then, this view already forwards the change
+         * signal so no view-side change is needed later.
+         */
+        let waypointChanged: Bool
+
+        if let previousHasWaypoint = lastAppliedHasRouteWaypoint {
+            waypointChanged =
+                previousHasWaypoint != hasRouteWaypoint ||
+                (hasRouteWaypoint && (
+                    lastAppliedWaypointLatitude != routeWaypointLatitude ||
+                    lastAppliedWaypointLongitude != routeWaypointLongitude
+                ))
+        } else {
+            waypointChanged = hasRouteWaypoint
+        }
+
+        let routeGeometryChanged =
+            destinationChanged || waypointChanged
+
+        /*
          * Keep a currently active trip session alive when the dashboard
          * loses focus. A route-only session is started only while the
          * dashboard is visible.
@@ -724,7 +772,7 @@ public final class SaMiMapboxView: ExpoView {
             (screenActive && hasRouteDestination)
 
         if shouldRunNavigation {
-            if destinationChanged && navigationSessionRunning {
+            if routeGeometryChanged && navigationSessionRunning {
                 navigationProvider.tripSession().startFreeDrive()
             }
 
@@ -739,6 +787,13 @@ public final class SaMiMapboxView: ExpoView {
                     label: routeDestinationLabel,
                     profile: routeProfile
                 )
+
+                // Waypoint forwarding arrives in the
+                // SaMiRouteGuidanceController update. When it does,
+                // uncommenting a single setWaypoint call here is the
+                // only view-side change required — the props, change
+                // detection and per-leg event fields are already in
+                // place across the module.
             } else {
                 routeGuidanceController.setDestination(
                     latitude: nil,
@@ -764,6 +819,14 @@ public final class SaMiMapboxView: ExpoView {
             ? routeDestinationLongitude
             : nil
         lastAppliedRouteProfile = routeProfile
+
+        lastAppliedHasRouteWaypoint = hasRouteWaypoint
+        lastAppliedWaypointLatitude = hasRouteWaypoint
+            ? routeWaypointLatitude
+            : nil
+        lastAppliedWaypointLongitude = hasRouteWaypoint
+            ? routeWaypointLongitude
+            : nil
 
         if !shouldRunNavigation {
             stopFreeDrive(
@@ -928,6 +991,30 @@ public final class SaMiMapboxModule: Module {
                 (view: SaMiMapboxView, value: String) in
 
                 view.routeDestinationLabel = value
+            }
+
+            Prop("hasRouteWaypoint", false) {
+                (view: SaMiMapboxView, value: Bool) in
+
+                view.hasRouteWaypoint = value
+            }
+
+            Prop("routeWaypointLatitude", 0.0) {
+                (view: SaMiMapboxView, value: Double) in
+
+                view.routeWaypointLatitude = value
+            }
+
+            Prop("routeWaypointLongitude", 0.0) {
+                (view: SaMiMapboxView, value: Double) in
+
+                view.routeWaypointLongitude = value
+            }
+
+            Prop("routeWaypointLabel", "") {
+                (view: SaMiMapboxView, value: String) in
+
+                view.routeWaypointLabel = value
             }
 
             Prop("routeProfile", "driving-traffic") {

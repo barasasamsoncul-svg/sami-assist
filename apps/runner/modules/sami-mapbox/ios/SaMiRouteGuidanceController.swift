@@ -12,6 +12,19 @@ import UIKit
 /// route progress, rerouting and spoken instructions. It uses a Maps SDK
 /// polyline annotation for the route line so the module does not need
 /// MapboxNavigationUIKit.
+///
+/// Route modes:
+///   • Single-leg (default): destination only. Route = origin → destination.
+///   • Two-leg with waypoint: destination + waypoint. Route =
+///     origin → waypoint → destination. Per-leg summaries are emitted
+///     via `waypointLeg` / `destinationLeg` in the route event.
+///
+/// `waypointLeg` and `destinationLeg` are only present when a waypoint
+/// is active. Without a waypoint, the totals `routeDistanceMeters` and
+/// `routeDurationSeconds` describe the whole route (unchanged behavior).
+///
+/// Totals persist across progress updates so screens can display a
+/// stable ETA pill without re-requesting the route.
 @MainActor
 internal final class SaMiRouteGuidanceController {
 
@@ -33,6 +46,8 @@ internal final class SaMiRouteGuidanceController {
 
     private var destination: CLLocationCoordinate2D?
     private var destinationLabel = ""
+    private var waypoint: CLLocationCoordinate2D?
+    private var waypointLabel = ""
     private var routingProfile = "driving-traffic"
     private var latestOrigin: CLLocationCoordinate2D?
     private var activeRoute = false
@@ -42,6 +57,18 @@ internal final class SaMiRouteGuidanceController {
     private var lastSpokenInstruction = ""
     private var voiceMuted = false
     private var disposed = false
+
+    // ── Cached totals and per-leg summaries ─────────────────────────
+    //
+    // These survive across progress updates so the incoming screen's
+    // ETA pill keeps showing a stable "5 min (1 km)" / "~14 km total
+    // trip" instead of flickering back to "Calculating route…" on
+    // every progress event.
+
+    private var activeRouteTotalDistanceMeters: Double?
+    private var activeRouteTotalDurationSeconds: Double?
+    private var activeWaypointLeg: [String: Double]?
+    private var activeDestinationLeg: [String: Double]?
 
     private var routeProgressSubscription: AnyCancellable?
 
@@ -88,6 +115,10 @@ internal final class SaMiRouteGuidanceController {
     /// Sets or clears the active errand destination.
     ///
     /// `profile` must be `cycling` or `driving-traffic`.
+    ///
+    /// When a waypoint has also been set, the resulting route is
+    /// origin → waypoint → destination. When no waypoint is set, the
+    /// route is origin → destination (unchanged behavior).
     func setDestination(
         latitude: Double?,
         longitude: Double?,
@@ -96,20 +127,10 @@ internal final class SaMiRouteGuidanceController {
     ) {
         guard !disposed else { return }
 
-        let nextCoordinate: CLLocationCoordinate2D?
-        if let latitude,
-           let longitude,
-           latitude.isFinite,
-           longitude.isFinite,
-           (-90.0...90.0).contains(latitude),
-           (-180.0...180.0).contains(longitude) {
-            nextCoordinate = CLLocationCoordinate2D(
-                latitude: latitude,
-                longitude: longitude
-            )
-        } else {
-            nextCoordinate = nil
-        }
+        let nextCoordinate = makeCoordinate(
+            latitude: latitude,
+            longitude: longitude
+        )
 
         let normalizedProfile = profile == "cycling"
             ? "cycling"
@@ -133,11 +154,7 @@ internal final class SaMiRouteGuidanceController {
             return
         }
 
-        requestGeneration += 1
-        requestInFlight = false
-        activeRoute = false
-        lastRequestAttemptAt = 0
-        lastSpokenInstruction = ""
+        invalidateActiveRoute()
 
         destination = nextCoordinate
         routingProfile = normalizedProfile
@@ -160,6 +177,67 @@ internal final class SaMiRouteGuidanceController {
 
         // SaMiMapboxView starts or restarts free drive after checking the
         // location permission and maintaining the native session subscription.
+        requestRouteWhenReady()
+    }
+
+    /// Sets or clears the waypoint (pickup, in the incoming errand preview).
+    ///
+    /// When both a waypoint and a destination are set, the route becomes
+    /// origin → waypoint → destination and the event payload gains
+    /// `waypointLeg` and `destinationLeg` breakdowns.
+    ///
+    /// Waypoint is ignored when no destination is set (matches the
+    /// `SaMiMapboxViewProps` contract).
+    func setWaypoint(
+        latitude: Double?,
+        longitude: Double?,
+        label: String
+    ) {
+        guard !disposed else { return }
+
+        let nextCoordinate = makeCoordinate(
+            latitude: latitude,
+            longitude: longitude
+        )
+
+        let unchanged: Bool
+        if let current = waypoint, let next = nextCoordinate {
+            unchanged =
+                current.latitude == next.latitude &&
+                current.longitude == next.longitude
+        } else {
+            unchanged = waypoint == nil && nextCoordinate == nil
+        }
+
+        waypointLabel = label.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+
+        if unchanged {
+            return
+        }
+
+        invalidateActiveRoute()
+
+        waypoint = nextCoordinate
+
+        clearRenderedRoute()
+        voiceController.speechSynthesizer.stopSpeaking()
+
+        // Waypoint alone does not start a route. If no destination is set,
+        // return to idle. If a destination exists, re-request with the new
+        // waypoint in the coordinate chain.
+        guard destination != nil else {
+            emitRouteEvent(status: "idle")
+            return
+        }
+
+        emitRouteEvent(
+            status: latestOrigin == nil
+                ? "waiting_for_location"
+                : "requesting"
+        )
+
         requestRouteWhenReady()
     }
 
@@ -197,6 +275,51 @@ internal final class SaMiRouteGuidanceController {
             )
             self.routeLineManager = nil
         }
+
+        activeRouteTotalDistanceMeters = nil
+        activeRouteTotalDurationSeconds = nil
+        activeWaypointLeg = nil
+        activeDestinationLeg = nil
+    }
+
+    // MARK: - Helpers
+
+    private func makeCoordinate(
+        latitude: Double?,
+        longitude: Double?
+    ) -> CLLocationCoordinate2D? {
+        guard let latitude,
+              let longitude,
+              latitude.isFinite,
+              longitude.isFinite,
+              (-90.0...90.0).contains(latitude),
+              (-180.0...180.0).contains(longitude) else {
+            return nil
+        }
+        return CLLocationCoordinate2D(
+            latitude: latitude,
+            longitude: longitude
+        )
+    }
+
+    private var hasActiveWaypoint: Bool {
+        waypoint != nil && destination != nil
+    }
+
+    /// Invalidates any in-flight request and clears cached route totals.
+    /// Called by both setDestination and setWaypoint so both entry points
+    /// share the same reset semantics.
+    private func invalidateActiveRoute() {
+        requestGeneration += 1
+        requestInFlight = false
+        activeRoute = false
+        lastRequestAttemptAt = 0
+        lastSpokenInstruction = ""
+
+        activeRouteTotalDistanceMeters = nil
+        activeRouteTotalDurationSeconds = nil
+        activeWaypointLeg = nil
+        activeDestinationLeg = nil
     }
 
     // MARK: - Route progress and instructions
@@ -247,6 +370,15 @@ internal final class SaMiRouteGuidanceController {
             stepProgress.userDistanceToUpcomingIntersection ??
             stepProgress.distanceRemaining
 
+        /*
+         * Emit with cached totals and per-leg summaries preserved.
+         *
+         * Without this, progress updates would overwrite the "active"
+         * event from activateRoute and the incoming screen's ETA pill
+         * would flicker back to "Calculating route…". Cached values
+         * are set once in activateRoute and cleared in
+         * invalidateActiveRoute / dispose / clearDestination.
+         */
         emitRouteEvent(
             status: "active",
             nextInstruction: primaryText ?? spokenText,
@@ -254,6 +386,10 @@ internal final class SaMiRouteGuidanceController {
             stepDistanceRemainingMeters: distanceToManeuver,
             stepDurationRemainingSeconds: stepProgress.durationRemaining,
             stepFractionTraveled: stepProgress.fractionTraveled,
+            routeDistanceMeters: activeRouteTotalDistanceMeters,
+            routeDurationSeconds: activeRouteTotalDurationSeconds,
+            waypointLeg: activeWaypointLeg,
+            destinationLeg: activeDestinationLeg,
             distanceRemainingMeters: progress.distanceRemaining,
             durationRemainingSeconds: progress.durationRemaining,
             fractionTraveled: progress.fractionTraveled,
@@ -295,8 +431,25 @@ internal final class SaMiRouteGuidanceController {
             ? .cycling
             : .automobileAvoidingTraffic
 
+        /*
+         * Coordinate chain:
+         *   • Without waypoint: [origin, destination]
+         *   • With waypoint:    [origin, waypoint, destination]
+         *
+         * Mapbox Directions computes one route with N legs. For the
+         * two-waypoint case, leg 0 is origin → waypoint and leg 1 is
+         * waypoint → destination, which is exactly the shape we need
+         * for the per-leg summaries in the route event.
+         */
+        let coordinates: [CLLocationCoordinate2D]
+        if hasActiveWaypoint, let waypoint {
+            coordinates = [origin, waypoint, target]
+        } else {
+            coordinates = [origin, target]
+        }
+
         let routeOptions = NavigationRouteOptions(
-            coordinates: [origin, target],
+            coordinates: coordinates,
             profileIdentifier: profileIdentifier
         )
         routeOptions.locale = Locale(identifier: "en")
@@ -336,7 +489,9 @@ internal final class SaMiRouteGuidanceController {
     private func activateRoute(_ routes: NavigationRoutes) {
         guard !disposed else { return }
 
-        let coordinates = routes.mainRoute.route.shape?.coordinates ?? []
+        let route = routes.mainRoute.route
+        let coordinates = route.shape?.coordinates ?? []
+
         guard coordinates.count >= 2 else {
             activeRoute = false
             emitRouteEvent(
@@ -351,6 +506,24 @@ internal final class SaMiRouteGuidanceController {
         activeRoute = true
         lastSpokenInstruction = ""
 
+        /*
+         * Cache totals for reuse by handleRouteProgress.
+         * Both totals and per-leg summaries are emitted once on "active"
+         * and then repeated by every progress event so the incoming
+         * screen's ETA pill stays stable.
+         */
+        activeRouteTotalDistanceMeters = route.distance
+        activeRouteTotalDurationSeconds = route.expectedTravelTime
+
+        if hasActiveWaypoint,
+           route.legs.count >= 2 {
+            activeWaypointLeg = makeLegSummary(route.legs[0])
+            activeDestinationLeg = makeLegSummary(route.legs[1])
+        } else {
+            activeWaypointLeg = nil
+            activeDestinationLeg = nil
+        }
+
         navigation.tripSession().startActiveGuidance(
             with: routes,
             startLegIndex: 0
@@ -358,10 +531,23 @@ internal final class SaMiRouteGuidanceController {
 
         emitRouteEvent(
             status: "active",
-            distanceRemainingMeters: routes.mainRoute.route.distance,
-            durationRemainingSeconds: routes.mainRoute.route.expectedTravelTime,
+            routeDistanceMeters: activeRouteTotalDistanceMeters,
+            routeDurationSeconds: activeRouteTotalDurationSeconds,
+            waypointLeg: activeWaypointLeg,
+            destinationLeg: activeDestinationLeg,
+            distanceRemainingMeters: activeRouteTotalDistanceMeters,
+            durationRemainingSeconds: activeRouteTotalDurationSeconds,
             fractionTraveled: 0
         )
+    }
+
+    /// Builds a per-leg summary from a MapboxDirections leg.
+    /// The payload matches `SaMiRouteLegSummary` in TypeScript.
+    private func makeLegSummary(_ leg: RouteLeg) -> [String: Double] {
+        return [
+            "durationSeconds": leg.expectedTravelTime,
+            "distanceMeters": leg.distance
+        ]
     }
 
     // MARK: - Route line
@@ -411,6 +597,10 @@ internal final class SaMiRouteGuidanceController {
         stepDistanceRemainingMeters: Double? = nil,
         stepDurationRemainingSeconds: Double? = nil,
         stepFractionTraveled: Double? = nil,
+        routeDistanceMeters: Double? = nil,
+        routeDurationSeconds: Double? = nil,
+        waypointLeg: [String: Double]? = nil,
+        destinationLeg: [String: Double]? = nil,
         distanceRemainingMeters: Double? = nil,
         durationRemainingSeconds: Double? = nil,
         fractionTraveled: Double? = nil,
@@ -432,6 +622,18 @@ internal final class SaMiRouteGuidanceController {
         }
         if let stepFractionTraveled {
             event["stepFractionTraveled"] = stepFractionTraveled
+        }
+        if let routeDistanceMeters {
+            event["routeDistanceMeters"] = routeDistanceMeters
+        }
+        if let routeDurationSeconds {
+            event["routeDurationSeconds"] = routeDurationSeconds
+        }
+        if let waypointLeg {
+            event["waypointLeg"] = waypointLeg
+        }
+        if let destinationLeg {
+            event["destinationLeg"] = destinationLeg
         }
         if let distanceRemainingMeters {
             event["distanceRemainingMeters"] = distanceRemainingMeters

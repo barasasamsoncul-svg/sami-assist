@@ -101,6 +101,11 @@ class SaMiMapboxModule : Module() {
             Prop("locationPulsingEnabled", false) { view: SaMiMapboxView, value: Boolean ->
                 view.setLocationPulsingEnabled(value)
             }
+
+            // ── Single-leg route ─────────────────────────────────────
+            //
+            // Destination is the final stop. Clearing hasRouteDestination
+            // returns the map to a preview-only state.
             Prop("hasRouteDestination", false) { view: SaMiMapboxView, value: Boolean ->
                 view.setHasRouteDestination(value)
             }
@@ -113,6 +118,32 @@ class SaMiMapboxModule : Module() {
             Prop("routeDestinationLabel", "") { view: SaMiMapboxView, value: String ->
                 view.setRouteDestinationLabel(value)
             }
+
+            // ── Waypoint (optional second leg) ────────────────────────
+            //
+            // When hasRouteWaypoint && hasRouteDestination, the route
+            // becomes origin → waypoint → destination. This is what the
+            // incoming errand preview uses so the map renders the full
+            // pickup → dropoff journey, not just the run to pickup.
+            //
+            // Waypoint is ignored without a destination — matches the
+            // TypeScript contract in SaMiMapbox.types.ts. The renderer
+            // forwards these values to SaMiRouteGuidanceController,
+            // which emits per-leg summaries (`waypointLeg` /
+            // `destinationLeg`) in the route event.
+            Prop("hasRouteWaypoint", false) { view: SaMiMapboxView, value: Boolean ->
+                view.setHasRouteWaypoint(value)
+            }
+            Prop("routeWaypointLatitude", 0.0) { view: SaMiMapboxView, value: Double ->
+                view.setRouteWaypointLatitude(value)
+            }
+            Prop("routeWaypointLongitude", 0.0) { view: SaMiMapboxView, value: Double ->
+                view.setRouteWaypointLongitude(value)
+            }
+            Prop("routeWaypointLabel", "") { view: SaMiMapboxView, value: String ->
+                view.setRouteWaypointLabel(value)
+            }
+
             Prop("routeProfile", "driving-traffic") { view: SaMiMapboxView, value: String ->
                 view.setRouteProfile(value)
             }

@@ -19,6 +19,23 @@ internal object SaMiMapboxDefaults {
  * attachment gets a fresh MapView because the prior view-tree lifecycle owner
  * may be destroyed when Android sleeps, locks, or replaces the host window.
  * SaMi preserves camera state across that native view replacement.
+ *
+ * Route rendering — two modes:
+ *
+ *   1. Single-leg (default)
+ *      Set `hasRouteDestination` + `routeDestination*`. The map draws
+ *      origin → destination and emits `routeDurationSeconds` /
+ *      `routeDistanceMeters` for the whole route.
+ *
+ *   2. Two-leg with waypoint
+ *      Additionally set `hasRouteWaypoint` + `routeWaypoint*`. The map
+ *      draws origin → waypoint → destination and emits both the total
+ *      summary AND per-leg `waypointLeg` / `destinationLeg` breakdowns.
+ *      Used by the incoming errand preview so the map shows the full
+ *      pickup → dropoff journey, not just the run to pickup.
+ *
+ * The waypoint is ignored when `hasRouteDestination` is false. That matches
+ * the TypeScript contract in `SaMiMapbox.types.ts`.
  */
 class SaMiMapboxView(
     context: Context,
@@ -150,6 +167,12 @@ class SaMiMapboxView(
     fun setLocationPulsingEnabled(value: Boolean) {
         updateConfig { it.copy(locationPulsingEnabled = value) }
     }
+
+    // ── Single-leg route ─────────────────────────────────────────────
+    //
+    // Destination is the final stop. Setting `hasRouteDestination = false`
+    // clears any active route and returns the map to a preview-only state.
+
     fun setHasRouteDestination(value: Boolean) {
         updateConfig { it.copy(hasRouteDestination = value) }
     }
@@ -162,6 +185,34 @@ class SaMiMapboxView(
     fun setRouteDestinationLabel(value: String) {
         updateConfig { it.copy(routeDestinationLabel = value) }
     }
+
+    // ── Waypoint (optional second leg) ────────────────────────────────
+    //
+    // When `hasRouteWaypoint` is true AND `hasRouteDestination` is true,
+    // the route becomes origin → waypoint → destination. This is what the
+    // incoming errand preview uses so the map renders the full
+    // pickup → dropoff journey, not just the run to pickup.
+    //
+    // Waypoint is ignored when `hasRouteDestination` is false — matches
+    // the TypeScript contract in SaMiMapbox.types.ts.
+    //
+    // The renderer forwards these to SaMiRouteGuidanceController, which
+    // emits per-leg summaries (`waypointLeg` / `destinationLeg`) in the
+    // route event.
+
+    fun setHasRouteWaypoint(value: Boolean) {
+        updateConfig { it.copy(hasRouteWaypoint = value) }
+    }
+    fun setRouteWaypointLatitude(value: Double) {
+        updateConfig { it.copy(routeWaypointLatitude = value) }
+    }
+    fun setRouteWaypointLongitude(value: Double) {
+        updateConfig { it.copy(routeWaypointLongitude = value) }
+    }
+    fun setRouteWaypointLabel(value: String) {
+        updateConfig { it.copy(routeWaypointLabel = value) }
+    }
+
     fun setRouteProfile(value: String) {
         updateConfig { it.copy(routeProfile = value) }
     }
