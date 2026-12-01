@@ -48,7 +48,6 @@ function validCoordinates(
   );
 }
 
-/** Great-circle distance in metres. Fallback until the API returns road distance. */
 function haversineMeters(
   lat1: number,
   lon1: number,
@@ -67,13 +66,11 @@ function haversineMeters(
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
-/**
- * Total trip distance pickup → dropoff.
- * 1. Prefer an explicit distance field on the job (server-side road distance).
- * 2. Fall back to haversine (straight line) so the card never shows "—"
- *    when coordinates are present.
- */
-function getTotalTripDistanceMeters(job: RunnerJob): number | null {
+/** Pickup → dropoff distance. Prefers server value; falls back to haversine. */
+function getTotalTripDistanceMeters(job: RunnerJob): {
+  meters: number;
+  estimated: boolean;
+} | null {
   const record = job as unknown as Record<string, unknown>;
 
   const fromServer =
@@ -83,7 +80,7 @@ function getTotalTripDistanceMeters(job: RunnerJob): number | null {
     record.total_distance_meters;
 
   if (typeof fromServer === "number" && Number.isFinite(fromServer)) {
-    return fromServer;
+    return { meters: fromServer, estimated: false };
   }
 
   const pickup = job.pickupCoordinates;
@@ -96,12 +93,15 @@ function getTotalTripDistanceMeters(job: RunnerJob): number | null {
   );
 
   if (pickupOk && dropoffOk) {
-    return haversineMeters(
-      pickup!.latitude!,
-      pickup!.longitude!,
-      dropoff!.latitude!,
-      dropoff!.longitude!,
-    );
+    return {
+      meters: haversineMeters(
+        pickup!.latitude!,
+        pickup!.longitude!,
+        dropoff!.latitude!,
+        dropoff!.longitude!,
+      ),
+      estimated: true,
+    };
   }
 
   return null;
@@ -175,18 +175,16 @@ function formatDuration(seconds: number): string {
   if (minutes < 1) return "<1 min";
   if (minutes < 60) return `${minutes} min`;
   const hours = Math.floor(minutes / 60);
-  const remainingMinutes = minutes % 60;
-  if (remainingMinutes === 0) return `${hours} hr`;
-  return `${hours} hr ${remainingMinutes} min`;
+  const remaining = minutes % 60;
+  if (remaining === 0) return `${hours} hr`;
+  return `${hours} hr ${remaining} min`;
 }
 
 function formatDistance(meters: number): string {
   if (!Number.isFinite(meters) || meters < 0) return "—";
-  if (meters < 1000) return `${Math.round(meters)}m`;
-  const kilometres = Math.round((meters / 1000) * 10) / 10;
-  return `${Number.isInteger(kilometres)
-    ? kilometres
-    : kilometres.toFixed(1)} km`;
+  if (meters < 1000) return `${Math.round(meters)} m`;
+  const km = Math.round((meters / 1000) * 10) / 10;
+  return `${Number.isInteger(km) ? km : km.toFixed(1)} km`;
 }
 
 // ── Component ──────────────────────────────────────────────────────
@@ -222,11 +220,8 @@ export function IncomingErrandScreen({ dashboard }: Props) {
 
   const hasAutoDeclinedRef = useRef(false);
 
-  // Fixed 40%, clamped for tiny and huge screens.
-  const panelHeight = Math.min(
-    Math.max(screenHeight * 0.4, 300),
-    380,
-  );
+  // 40% cap — content-driven height, no bottom gap
+  const cardMaxHeight = screenHeight * 0.4;
 
   const pickup = job?.pickupCoordinates;
   const pickupValid = validCoordinates(pickup?.latitude, pickup?.longitude);
@@ -270,17 +265,22 @@ export function IncomingErrandScreen({ dashboard }: Props) {
       ? "Route unavailable"
       : "Calculating route…";
 
+  // "5 min (1 km)" — pickup distance only, no label
+  const pickupDistanceText =
+    etaLabel && distanceToPickupLabel
+      ? `${etaLabel} (${distanceToPickupLabel})`
+      : routeState.status === "error"
+        ? "Route unavailable"
+        : null;
+
   const payment = getPaymentInfo(job!);
   const categoryIcon = getCategoryIcon(job!);
   const vehicleLabel = getVehicleLabel(runner?.vehicleType);
 
-  const totalTripDistanceMeters = job
-    ? getTotalTripDistanceMeters(job)
+  const tripDistance = job ? getTotalTripDistanceMeters(job) : null;
+  const tripDistanceLabel = tripDistance
+    ? `${tripDistance.estimated ? "~" : ""}${formatDistance(tripDistance.meters)}`
     : null;
-  const totalTripLabel =
-    totalTripDistanceMeters != null
-      ? formatDistance(totalTripDistanceMeters)
-      : null;
 
   const isUrgent =
     secondsRemaining > 0 &&
@@ -291,7 +291,6 @@ export function IncomingErrandScreen({ dashboard }: Props) {
     secondsRemaining / INITIAL_COUNTDOWN_SECONDS,
   );
 
-  // Reset on new errand.
   useEffect(() => {
     if (!job?.id) return;
     setRouteState({ status: "idle" });
@@ -300,7 +299,6 @@ export function IncomingErrandScreen({ dashboard }: Props) {
     hasAutoDeclinedRef.current = false;
   }, [job?.id]);
 
-  // Countdown + auto-decline.
   useEffect(() => {
     if (!job) return;
 
@@ -319,7 +317,6 @@ export function IncomingErrandScreen({ dashboard }: Props) {
     return () => clearTimeout(timer);
   }, [secondsRemaining, job, incomingErrandBusy, declineIncomingErrand]);
 
-  // Block hardware back during offer.
   useEffect(() => {
     const subscription = BackHandler.addEventListener(
       "hardwareBackPress",
@@ -440,19 +437,18 @@ export function IncomingErrandScreen({ dashboard }: Props) {
         </View>
       </View>
 
-      {/* CARD — fixed 40%, content flows naturally, no dead space */}
+      {/* CARD — content-driven height, capped at 40%, no bottom gap */}
       <View
         style={[
           styles.card,
           {
-            height: panelHeight,
+            maxHeight: cardMaxHeight,
             backgroundColor: colors.surface,
             borderColor: colors.border,
-            paddingBottom: Math.max(insets.bottom, 14),
+            paddingBottom: Math.max(insets.bottom, 12),
           },
         ]}
       >
-        {/* Countdown bar */}
         <View
           style={[
             styles.countdownTrack,
@@ -471,7 +467,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
         </View>
 
         <View style={styles.cardInner}>
-          {/* Row 1 · Category pill + vehicle · countdown */}
+          {/* Row 1 · Category + vehicle · timer */}
           <View style={styles.headerRow}>
             <View style={styles.headerLeft}>
               <View
@@ -532,7 +528,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
             </View>
           </View>
 
-          {/* Row 2 · Amount + payment badge */}
+          {/* Row 2 · Amount · payment */}
           <View style={styles.amountRow}>
             <Text
               style={[styles.amount, { color: colors.text }]}
@@ -564,41 +560,17 @@ export function IncomingErrandScreen({ dashboard }: Props) {
             </View>
           </View>
 
-          {/* Row 3 · Trip distance caption (replaces "Your earnings") */}
-          <View style={styles.captionRow}>
-            <Ionicons
-              name="map-outline"
-              size={13}
-              color={colors.textMuted}
-            />
+          {/* Row 3 · Pickup distance — no label */}
+          {pickupDistanceText ? (
             <Text
-              style={[styles.caption, { color: colors.textMuted }]}
+              style={[styles.pickupDistance, { color: colors.text }]}
               numberOfLines={1}
             >
-              {totalTripLabel ? (
-                <>
-                  <Text
-                    style={[
-                      styles.captionStrong,
-                      { color: colors.text },
-                    ]}
-                  >
-                    {totalTripLabel}
-                  </Text>
-                  {" total trip"}
-                </>
-              ) : (
-                "Trip distance unavailable"
-              )}
+              {pickupDistanceText}
             </Text>
-          </View>
+          ) : null}
 
-          {/* Divider */}
-          <View
-            style={[styles.divider, { backgroundColor: colors.border }]}
-          />
-
-          {/* Route block */}
+          {/* Route block · pickup → trip distance → dropoff */}
           <View style={styles.routeBlock}>
             <View style={styles.dotColumn}>
               <View
@@ -622,10 +594,10 @@ export function IncomingErrandScreen({ dashboard }: Props) {
             </View>
 
             <View style={styles.routeContent}>
-              <View style={styles.routeItem}>
+              <View style={styles.stopBlock}>
                 <Text
                   style={[
-                    styles.routeLabel,
+                    styles.stopLabel,
                     { color: colors.textMuted },
                   ]}
                 >
@@ -633,7 +605,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
                 </Text>
                 <Text
                   style={[
-                    styles.routeAddress,
+                    styles.stopAddress,
                     { color: colors.text },
                   ]}
                   numberOfLines={1}
@@ -642,10 +614,25 @@ export function IncomingErrandScreen({ dashboard }: Props) {
                 </Text>
               </View>
 
-              <View style={styles.routeItem}>
+              {tripDistanceLabel ? (
+                <View style={styles.tripDistanceRow}>
+                  <Text
+                    style={[
+                      styles.tripDistanceText,
+                      { color: colors.textMuted },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {tripDistanceLabel}
+                    {tripDistance?.estimated ? " estimated" : ""}
+                  </Text>
+                </View>
+              ) : null}
+
+              <View style={styles.stopBlock}>
                 <Text
                   style={[
-                    styles.routeLabel,
+                    styles.stopLabel,
                     { color: colors.textMuted },
                   ]}
                 >
@@ -653,7 +640,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
                 </Text>
                 <Text
                   style={[
-                    styles.routeAddress,
+                    styles.stopAddress,
                     { color: colors.text },
                   ]}
                   numberOfLines={1}
@@ -691,7 +678,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
             </View>
           ) : null}
 
-          {/* Actions — natural flow, no auto-margin */}
+          {/* Actions — flush at bottom, no spacer */}
           <View style={styles.actions}>
             <Pressable
               accessibilityRole="button"
@@ -793,6 +780,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
 
+  // Card — NO fixed height. Content drives. 40% cap.
   card: {
     position: "absolute",
     left: 0,
@@ -803,7 +791,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 24,
     borderWidth: 1,
     borderBottomWidth: 0,
-    paddingTop: 14,
+    paddingTop: 12,
     elevation: 20,
     shadowColor: "#000000",
     shadowOffset: { width: 0, height: -6 },
@@ -826,10 +814,10 @@ const styles = StyleSheet.create({
 
   cardInner: {
     paddingHorizontal: 16,
-    gap: 10,
+    gap: 8,
   },
 
-  // Header row
+  // Row 1
   headerRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -850,15 +838,15 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 5,
     paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 8,
+    paddingVertical: 4,
+    borderRadius: 7,
     flexShrink: 0,
   },
 
   categoryPillText: {
     fontSize: 10,
     fontWeight: "900",
-    letterSpacing: 0.6,
+    letterSpacing: 0.5,
   },
 
   vehicleText: {
@@ -872,7 +860,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
     paddingHorizontal: 9,
-    paddingVertical: 5,
+    paddingVertical: 4,
     borderRadius: 999,
     flexShrink: 0,
   },
@@ -883,7 +871,7 @@ const styles = StyleSheet.create({
     fontWeight: "900",
   },
 
-  // Amount row
+  // Row 2
   amountRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -892,10 +880,10 @@ const styles = StyleSheet.create({
   },
 
   amount: {
-    fontSize: 32,
-    lineHeight: 36,
+    fontSize: 30,
+    lineHeight: 34,
     fontWeight: "900",
-    letterSpacing: -0.8,
+    letterSpacing: -0.7,
     flexShrink: 1,
   },
 
@@ -904,8 +892,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 5,
     paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 8,
+    paddingVertical: 4,
+    borderRadius: 7,
     borderWidth: 1,
     flexShrink: 0,
   },
@@ -915,29 +903,11 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
 
-  // Caption — total trip distance
-  captionRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    marginTop: -2,
-  },
-
-  caption: {
-    fontSize: 12,
-    fontWeight: "600",
-    flexShrink: 1,
-  },
-
-  captionStrong: {
+  // Row 3 — pickup distance
+  pickupDistance: {
     fontSize: 12.5,
-    fontWeight: "900",
-    letterSpacing: 0.1,
-  },
-
-  divider: {
-    height: 1,
-    marginVertical: 2,
+    fontWeight: "800",
+    marginTop: -2,
   },
 
   // Route block
@@ -945,14 +915,14 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "stretch",
     gap: 10,
-    paddingVertical: 2,
+    marginTop: 2,
   },
 
   dotColumn: {
     width: 10,
     alignItems: "center",
-    paddingTop: 6,
-    paddingBottom: 6,
+    justifyContent: "space-between",
+    paddingVertical: 4,
   },
 
   routeDot: {
@@ -964,30 +934,42 @@ const styles = StyleSheet.create({
   routeLine: {
     width: 2,
     flex: 1,
-    marginVertical: 4,
+    minHeight: 6,
+    marginVertical: 3,
     borderRadius: 1,
   },
 
   routeContent: {
     flex: 1,
-    gap: 10,
     minWidth: 0,
+    justifyContent: "space-between",
+    gap: 8,
   },
 
-  routeItem: {
+  stopBlock: {
     gap: 1,
   },
 
-  routeLabel: {
+  stopLabel: {
     fontSize: 9.5,
     fontWeight: "800",
     letterSpacing: 0.8,
   },
 
-  routeAddress: {
+  stopAddress: {
     fontSize: 13.5,
     lineHeight: 18,
     fontWeight: "600",
+  },
+
+  tripDistanceRow: {
+    paddingVertical: 2,
+  },
+
+  tripDistanceText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+    letterSpacing: 0.2,
   },
 
   // Error
@@ -1012,7 +994,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    marginTop: 2,
+    marginTop: 4,
   },
 
   acceptButton: {
