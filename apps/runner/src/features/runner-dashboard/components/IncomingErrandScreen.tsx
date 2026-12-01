@@ -257,15 +257,15 @@ export function IncomingErrandScreen({ dashboard }: Props) {
   // Pickup leg — prefers waypointLeg when the map is drawing a two-leg route.
   // Falls back to the top-level route summary for single-leg routes.
   const pickupLeg =
-    routeState.waypointLeg ??
-    (routeState.routeDurationSeconds != null &&
-    routeState.routeDistanceMeters != null
-      ? {
-          durationSeconds: routeState.routeDurationSeconds,
-          distanceMeters: routeState.routeDistanceMeters,
-        }
-      : null);
-
+  routeState.waypointLeg ??
+  (!hasBothStops &&
+  routeState.routeDurationSeconds != null &&
+  routeState.routeDistanceMeters != null
+    ? {
+        durationSeconds: routeState.routeDurationSeconds,
+        distanceMeters: routeState.routeDistanceMeters,
+      }
+    : null);
   const hasRouteSummary =
     pickupLeg != null &&
     Number.isFinite(pickupLeg.durationSeconds) &&
