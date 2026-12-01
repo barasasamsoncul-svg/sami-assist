@@ -30,6 +30,8 @@ type IoniconName = keyof typeof Ionicons.glyphMap;
 const INITIAL_COUNTDOWN_SECONDS = 20;
 const URGENT_THRESHOLD_SECONDS = 5;
 
+// ── Helpers ────────────────────────────────────────────────────────
+
 function validCoordinates(
   latitude: number | null | undefined,
   longitude: number | null | undefined,
@@ -44,6 +46,65 @@ function validCoordinates(
     longitude >= -180 &&
     longitude <= 180
   );
+}
+
+/** Great-circle distance in metres. Fallback until the API returns road distance. */
+function haversineMeters(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number,
+): number {
+  const R = 6371000;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+/**
+ * Total trip distance pickup → dropoff.
+ * 1. Prefer an explicit distance field on the job (server-side road distance).
+ * 2. Fall back to haversine (straight line) so the card never shows "—"
+ *    when coordinates are present.
+ */
+function getTotalTripDistanceMeters(job: RunnerJob): number | null {
+  const record = job as unknown as Record<string, unknown>;
+
+  const fromServer =
+    record.tripDistanceMeters ??
+    record.totalDistanceMeters ??
+    record.trip_distance_meters ??
+    record.total_distance_meters;
+
+  if (typeof fromServer === "number" && Number.isFinite(fromServer)) {
+    return fromServer;
+  }
+
+  const pickup = job.pickupCoordinates;
+  const dropoff = job.destinationCoordinates;
+
+  const pickupOk = validCoordinates(pickup?.latitude, pickup?.longitude);
+  const dropoffOk = validCoordinates(
+    dropoff?.latitude,
+    dropoff?.longitude,
+  );
+
+  if (pickupOk && dropoffOk) {
+    return haversineMeters(
+      pickup!.latitude!,
+      pickup!.longitude!,
+      dropoff!.latitude!,
+      dropoff!.longitude!,
+    );
+  }
+
+  return null;
 }
 
 function getTaskLabel(job: RunnerJob): string {
@@ -83,23 +144,18 @@ function getPaymentInfo(job: RunnerJob): {
 
   const normalized = String(raw ?? "").toLowerCase().trim();
 
-  if (normalized.includes("cash")) {
+  if (normalized.includes("cash"))
     return { label: "Cash", icon: "cash-outline" };
-  }
   if (
     normalized.includes("prepaid") ||
     normalized.includes("in_app") ||
     normalized.includes("paid") ||
     normalized === "card"
-  ) {
+  )
     return { label: "Paid in app", icon: "card-outline" };
-  }
-  if (
-    normalized.includes("mpesa") ||
-    normalized.includes("m-pesa")
-  ) {
+  if (normalized.includes("mpesa") || normalized.includes("m-pesa"))
     return { label: "M-Pesa", icon: "phone-portrait-outline" };
-  }
+
   return { label: "Cash", icon: "cash-outline" };
 }
 
@@ -133,6 +189,8 @@ function formatDistance(meters: number): string {
     : kilometres.toFixed(1)} km`;
 }
 
+// ── Component ──────────────────────────────────────────────────────
+
 export function IncomingErrandScreen({ dashboard }: Props) {
   const { height: screenHeight } = useWindowDimensions();
 
@@ -164,10 +222,11 @@ export function IncomingErrandScreen({ dashboard }: Props) {
 
   const hasAutoDeclinedRef = useRef(false);
 
-  // Content-driven height — floor 280pt, cap 48% of screen.
-  // No fixed height, so no dead space and nothing squeezed.
-  const cardMinHeight = 280;
-  const cardMaxHeight = screenHeight * 0.48;
+  // Fixed 40%, clamped for tiny and huge screens.
+  const panelHeight = Math.min(
+    Math.max(screenHeight * 0.4, 300),
+    380,
+  );
 
   const pickup = job?.pickupCoordinates;
   const pickupValid = validCoordinates(pickup?.latitude, pickup?.longitude);
@@ -199,13 +258,13 @@ export function IncomingErrandScreen({ dashboard }: Props) {
     ? formatDuration(routeState.routeDurationSeconds!)
     : null;
 
-  const distanceLabel = hasRouteSummary
+  const distanceToPickupLabel = hasRouteSummary
     ? formatDistance(routeState.routeDistanceMeters!)
     : null;
 
   const etaPillText = etaLabel
-    ? distanceLabel
-      ? `${etaLabel} · ${distanceLabel}`
+    ? distanceToPickupLabel
+      ? `${etaLabel} · ${distanceToPickupLabel}`
       : etaLabel
     : routeState.status === "error"
       ? "Route unavailable"
@@ -214,6 +273,14 @@ export function IncomingErrandScreen({ dashboard }: Props) {
   const payment = getPaymentInfo(job!);
   const categoryIcon = getCategoryIcon(job!);
   const vehicleLabel = getVehicleLabel(runner?.vehicleType);
+
+  const totalTripDistanceMeters = job
+    ? getTotalTripDistanceMeters(job)
+    : null;
+  const totalTripLabel =
+    totalTripDistanceMeters != null
+      ? formatDistance(totalTripDistanceMeters)
+      : null;
 
   const isUrgent =
     secondsRemaining > 0 &&
@@ -224,6 +291,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
     secondsRemaining / INITIAL_COUNTDOWN_SECONDS,
   );
 
+  // Reset on new errand.
   useEffect(() => {
     if (!job?.id) return;
     setRouteState({ status: "idle" });
@@ -232,6 +300,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
     hasAutoDeclinedRef.current = false;
   }, [job?.id]);
 
+  // Countdown + auto-decline.
   useEffect(() => {
     if (!job) return;
 
@@ -250,6 +319,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
     return () => clearTimeout(timer);
   }, [secondsRemaining, job, incomingErrandBusy, declineIncomingErrand]);
 
+  // Block hardware back during offer.
   useEffect(() => {
     const subscription = BackHandler.addEventListener(
       "hardwareBackPress",
@@ -294,7 +364,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.paper }]}>
-      {/* MAP — pickup route only, unchanged behavior */}
+      {/* MAP — pickup route only, unchanged */}
       <SaMiMapboxView
         key={job.id}
         style={StyleSheet.absoluteFill}
@@ -370,20 +440,19 @@ export function IncomingErrandScreen({ dashboard }: Props) {
         </View>
       </View>
 
-      {/* CARD — content-driven height, no animations, no dead space */}
+      {/* CARD — fixed 40%, content flows naturally, no dead space */}
       <View
         style={[
           styles.card,
           {
-            minHeight: cardMinHeight,
-            maxHeight: cardMaxHeight,
+            height: panelHeight,
             backgroundColor: colors.surface,
             borderColor: colors.border,
             paddingBottom: Math.max(insets.bottom, 14),
           },
         ]}
       >
-        {/* Countdown bar across top */}
+        {/* Countdown bar */}
         <View
           style={[
             styles.countdownTrack,
@@ -402,9 +471,9 @@ export function IncomingErrandScreen({ dashboard }: Props) {
         </View>
 
         <View style={styles.cardInner}>
-          {/* Row 1 · Category pill · vehicle · countdown badge */}
+          {/* Row 1 · Category pill + vehicle · countdown */}
           <View style={styles.headerRow}>
-            <View style={styles.categoryGroup}>
+            <View style={styles.headerLeft}>
               <View
                 style={[
                   styles.categoryPill,
@@ -421,6 +490,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
                     styles.categoryPillText,
                     { color: colors.brand },
                   ]}
+                  numberOfLines={1}
                 >
                   {getTaskLabel(job)}
                 </Text>
@@ -494,22 +564,41 @@ export function IncomingErrandScreen({ dashboard }: Props) {
             </View>
           </View>
 
-          {/* Row 3 · Caption with distance */}
-          <Text
-            style={[styles.caption, { color: colors.textMuted }]}
-            numberOfLines={1}
-          >
-            Your earnings
-            {distanceLabel ? ` · ${distanceLabel} to pickup` : ""}
-            {etaLabel && !distanceLabel ? ` · ${etaLabel} away` : ""}
-          </Text>
+          {/* Row 3 · Trip distance caption (replaces "Your earnings") */}
+          <View style={styles.captionRow}>
+            <Ionicons
+              name="map-outline"
+              size={13}
+              color={colors.textMuted}
+            />
+            <Text
+              style={[styles.caption, { color: colors.textMuted }]}
+              numberOfLines={1}
+            >
+              {totalTripLabel ? (
+                <>
+                  <Text
+                    style={[
+                      styles.captionStrong,
+                      { color: colors.text },
+                    ]}
+                  >
+                    {totalTripLabel}
+                  </Text>
+                  {" total trip"}
+                </>
+              ) : (
+                "Trip distance unavailable"
+              )}
+            </Text>
+          </View>
 
           {/* Divider */}
           <View
             style={[styles.divider, { backgroundColor: colors.border }]}
           />
 
-          {/* Route block — dots + connector + addresses */}
+          {/* Route block */}
           <View style={styles.routeBlock}>
             <View style={styles.dotColumn}>
               <View
@@ -602,7 +691,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
             </View>
           ) : null}
 
-          {/* Actions */}
+          {/* Actions — natural flow, no auto-margin */}
           <View style={styles.actions}>
             <Pressable
               accessibilityRole="button"
@@ -667,6 +756,8 @@ export function IncomingErrandScreen({ dashboard }: Props) {
   );
 }
 
+// ── Styles ─────────────────────────────────────────────────────────
+
 const styles = StyleSheet.create({
   root: {
     flex: 1,
@@ -712,7 +803,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 24,
     borderWidth: 1,
     borderBottomWidth: 0,
-    paddingTop: 16,
+    paddingTop: 14,
     elevation: 20,
     shadowColor: "#000000",
     shadowOffset: { width: 0, height: -6 },
@@ -735,7 +826,7 @@ const styles = StyleSheet.create({
 
   cardInner: {
     paddingHorizontal: 16,
-    gap: 12,
+    gap: 10,
   },
 
   // Header row
@@ -746,7 +837,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
 
-  categoryGroup: {
+  headerLeft: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
@@ -824,16 +915,29 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
 
+  // Caption — total trip distance
+  captionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    marginTop: -2,
+  },
+
   caption: {
     fontSize: 12,
     fontWeight: "600",
-    marginTop: -4,
+    flexShrink: 1,
+  },
+
+  captionStrong: {
+    fontSize: 12.5,
+    fontWeight: "900",
+    letterSpacing: 0.1,
   },
 
   divider: {
     height: 1,
-    marginTop: 4,
-    marginBottom: 4,
+    marginVertical: 2,
   },
 
   // Route block
@@ -841,7 +945,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "stretch",
     gap: 10,
-    paddingVertical: 4,
+    paddingVertical: 2,
   },
 
   dotColumn: {
@@ -866,7 +970,7 @@ const styles = StyleSheet.create({
 
   routeContent: {
     flex: 1,
-    gap: 12,
+    gap: 10,
     minWidth: 0,
   },
 
@@ -894,7 +998,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
     paddingHorizontal: 9,
-    paddingVertical: 6,
+    paddingVertical: 5,
   },
 
   errorText: {
