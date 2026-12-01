@@ -224,18 +224,8 @@ export function IncomingErrandScreen({ dashboard }: Props) {
 
   const hasAutoDeclinedRef = useRef(false);
 
-
   const pickup = job?.pickupCoordinates;
-  const dropoff = job?.destinationCoordinates;
-
   const pickupValid = validCoordinates(pickup?.latitude, pickup?.longitude);
-  const dropoffValid = validCoordinates(
-    dropoff?.latitude,
-    dropoff?.longitude,
-  );
-
-  const hasBothStops = pickupValid && dropoffValid;
-  const hasRouteTarget = hasBothStops || pickupValid;
 
   const runnerValid = validCoordinates(
     location?.latitude,
@@ -254,29 +244,18 @@ export function IncomingErrandScreen({ dashboard }: Props) {
       ? pickup!.longitude!
       : displayCoordinates.longitude;
 
-  // Pickup leg — prefers waypointLeg when the map is drawing a two-leg route.
-  // Falls back to the top-level route summary for single-leg routes.
-  const pickupLeg =
-    routeState.waypointLeg ??
-    (routeState.routeDurationSeconds != null &&
-    routeState.routeDistanceMeters != null
-      ? {
-          durationSeconds: routeState.routeDurationSeconds,
-          distanceMeters: routeState.routeDistanceMeters,
-        }
-      : null);
-
   const hasRouteSummary =
-    pickupLeg != null &&
-    Number.isFinite(pickupLeg.durationSeconds) &&
-    Number.isFinite(pickupLeg.distanceMeters);
+    typeof routeState.routeDurationSeconds === "number" &&
+    Number.isFinite(routeState.routeDurationSeconds) &&
+    typeof routeState.routeDistanceMeters === "number" &&
+    Number.isFinite(routeState.routeDistanceMeters);
 
   const etaLabel = hasRouteSummary
-    ? formatDuration(pickupLeg!.durationSeconds)
+    ? formatDuration(routeState.routeDurationSeconds!)
     : null;
 
   const distanceToPickupLabel = hasRouteSummary
-    ? formatDistance(pickupLeg!.distanceMeters)
+    ? formatDistance(routeState.routeDistanceMeters!)
     : null;
 
   const etaPillText = etaLabel
@@ -299,20 +278,10 @@ export function IncomingErrandScreen({ dashboard }: Props) {
   const categoryIcon = getCategoryIcon(job!);
   const vehicleLabel = getVehicleLabel(runner?.vehicleType);
 
-  // Trip leg — prefers destinationLeg (exact road) from the native two-leg
-  // route; falls back to server value then haversine.
-  const destinationLeg = routeState.destinationLeg ?? null;
-
   const tripDistance = job ? getTotalTripDistanceMeters(job) : null;
-
-  const isTripEstimate =
-    destinationLeg == null && Boolean(tripDistance?.estimated);
-
-  const tripDistanceLabel = destinationLeg
-    ? formatDistance(destinationLeg.distanceMeters)
-    : tripDistance
-      ? `${isTripEstimate ? "~" : ""}${formatDistance(tripDistance.meters)}`
-      : null;
+  const tripDistanceLabel = tripDistance
+    ? `${tripDistance.estimated ? "~" : ""}${formatDistance(tripDistance.meters)}`
+    : null;
 
   const isUrgent =
     secondsRemaining > 0 &&
@@ -393,7 +362,13 @@ export function IncomingErrandScreen({ dashboard }: Props) {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.paper }]}>
-      {/* MAP */}
+      {/*
+        MAP — Google-Maps-style preview.
+        Route = origin → pickup (one leg).
+        Camera = navigation mode → bearing follows the runner's course,
+        higher zoom, runner visible above the card, route goes "up".
+        No waypoint, no full journey, no turn-by-turn.
+      */}
       <SaMiMapboxView
         key={job.id}
         style={StyleSheet.absoluteFill}
@@ -403,8 +378,8 @@ export function IncomingErrandScreen({ dashboard }: Props) {
         mapStyleURL={mapStyleURL}
         initialLatitude={mapCenterLatitude}
         initialLongitude={mapCenterLongitude}
-        initialZoom={14.5}
-        initialBearing={0}
+        initialZoom={17.5}
+        initialBearing={location?.bearing ?? 0}
         showUserLocation={runnerValid}
         hasUserLocation={runnerValid}
         userLatitude={
@@ -423,31 +398,13 @@ export function IncomingErrandScreen({ dashboard }: Props) {
         hasUserBearing={Boolean(runnerValid && location?.bearing != null)}
         screenActive={mapScreenActive}
         navigationActive={false}
-        cameraMode="follow"
+        cameraMode="navigation"
         puckBearing="course"
         locationPulsingEnabled={false}
-        hasRouteDestination={hasRouteTarget}
-        routeDestinationLatitude={
-          hasBothStops
-            ? dropoff!.latitude!
-            : pickupValid
-              ? pickup!.latitude!
-              : 0
-        }
-        routeDestinationLongitude={
-          hasBothStops
-            ? dropoff!.longitude!
-            : pickupValid
-              ? pickup!.longitude!
-              : 0
-        }
-        routeDestinationLabel={
-          hasBothStops ? job.destinationLabel : job.pickupLabel
-        }
-        hasRouteWaypoint={hasBothStops}
-        routeWaypointLatitude={pickupValid ? pickup!.latitude! : 0}
-        routeWaypointLongitude={pickupValid ? pickup!.longitude! : 0}
-        routeWaypointLabel={job.pickupLabel}
+        hasRouteDestination={pickupValid}
+        routeDestinationLatitude={pickupValid ? pickup!.latitude! : 0}
+        routeDestinationLongitude={pickupValid ? pickup!.longitude! : 0}
+        routeDestinationLabel={job.pickupLabel}
         routeProfile={routeProfile}
         voiceGuidanceMuted={true}
         onMapReady={() => setMapError("")}
@@ -480,7 +437,6 @@ export function IncomingErrandScreen({ dashboard }: Props) {
                     : colors.text,
               },
             ]}
-        
           >
             {etaPillText}
           </Text>
@@ -681,7 +637,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
                     numberOfLines={1}
                   >
                     {tripDistanceLabel}
-                    {isTripEstimate ? " estimated" : ""}
+                    {tripDistance?.estimated ? " estimated" : ""}
                   </Text>
                 </View>
               ) : null}
@@ -814,7 +770,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
   );
 }
 
-// ── Styles ─────────────────────────────────────────────────────────
+// ── Styles — BYTE-IDENTICAL ────────────────────────────────────────
 
 const styles = StyleSheet.create({
   root: {
@@ -851,7 +807,6 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
 
-  // Card — NO fixed height. Content drives. 40% cap.
   card: {
     position: "absolute",
     left: 0,
@@ -888,7 +843,6 @@ const styles = StyleSheet.create({
     gap: 8,
   },
 
-  // Row 1
   headerRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -942,7 +896,6 @@ const styles = StyleSheet.create({
     fontWeight: "900",
   },
 
-  // Row 2
   amountRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -974,7 +927,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
 
-  // Row 3 — pickup distance
   pickupDistance: {
     fontSize: 15,
     fontWeight: "800",
@@ -988,7 +940,6 @@ const styles = StyleSheet.create({
     borderRadius: 1,
   },
 
-  // Route block
   routeBlock: {
     flexDirection: "row",
     alignItems: "stretch",
@@ -1050,7 +1001,6 @@ const styles = StyleSheet.create({
     letterSpacing: 0.2,
   },
 
-  // Error
   errorRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1067,7 +1017,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
 
-  // Actions
   actions: {
     flexDirection: "row",
     alignItems: "center",
