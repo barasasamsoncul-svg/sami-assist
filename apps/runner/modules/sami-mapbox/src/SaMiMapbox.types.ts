@@ -1,3 +1,4 @@
+
 import type { StyleProp, ViewStyle } from "react-native";
 
 export type SaMiMapRenderSurface = "texture";
@@ -50,7 +51,19 @@ export type SaMiMapTapEvent = {
 export type SaMiMapLocationEvent = {
   latitude: number;
   longitude: number;
+
+  /** GPS direction of travel. */
   bearing: number | null;
+
+  /** Independent device compass heading. */
+  compassHeading?: number | null;
+
+  /** Expo compass calibration status. */
+  compassCalibration?: number | null;
+
+  /** Timestamp of the most recent compass reading, in milliseconds. */
+  compassTimestamp?: number | null;
+
   speedMetersPerSecond: number | null;
   horizontalAccuracyMeters: number | null;
   timestamp: number;
@@ -185,10 +198,31 @@ export type SaMiMapboxViewProps = {
   hasUserLocation?: boolean;
   userLatitude?: number;
   userLongitude?: number;
+
+  /** GPS direction of travel, not device compass orientation. */
   userBearing?: number;
+
+  /** True when `userBearing` contains a valid GPS course. */
+  hasUserBearing?: boolean;
+
   userSpeedMetersPerSecond?: number;
   userHorizontalAccuracyMeters?: number;
-  hasUserBearing?: boolean;
+
+  /**
+   * Independent device compass heading in degrees.
+   * This is not the GPS direction of travel.
+   */
+  userCompassHeading?: number;
+
+  /** True when `userCompassHeading` contains a valid heading. */
+  hasUserCompassHeading?: boolean;
+
+  /** Expo compass calibration status associated with the heading. */
+  userCompassCalibration?: number;
+
+  /** Timestamp of the compass reading, in milliseconds. */
+  userCompassTimestamp?: number;
+
   recenterRequestId?: number;
 
   // ── Location UI ───────────────────────────────────────────────────

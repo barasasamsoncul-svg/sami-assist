@@ -1,3 +1,4 @@
+
 package com.sami.runner.mapbox
 
 import android.content.Context
@@ -15,38 +16,23 @@ internal object SaMiMapboxDefaults {
 }
 
 /**
- * Expo native view that hosts one Mapbox MapView directly. Each native-window
- * attachment gets a fresh MapView because the prior view-tree lifecycle owner
- * may be destroyed when Android sleeps, locks, or replaces the host window.
- * SaMi preserves camera state across that native view replacement.
+ * Expo native view that hosts one Mapbox MapView directly.
  *
- * Route rendering — two modes:
+ * Each native-window attachment gets a fresh MapView because the previous
+ * view-tree lifecycle owner may be destroyed when Android sleeps, locks,
+ * or replaces the host window. SaMi preserves camera state across replacement.
  *
- *   1. Single-leg (default)
- *      Set `hasRouteDestination` + `routeDestination*`. The map draws
- *      origin → destination and emits `routeDurationSeconds` /
- *      `routeDistanceMeters` for the whole route.
+ * Route rendering supports:
+ * 1. Single-leg routes: origin → destination.
+ * 2. Waypoint routes: origin → waypoint → destination.
  *
- *   2. Two-leg with waypoint
- *      Additionally set `hasRouteWaypoint` + `routeWaypoint*`. The map
- *      draws origin → waypoint → destination and emits both the total
- *      summary AND per-leg `waypointLeg` / `destinationLeg` breakdowns.
- *      Used by the incoming errand preview so the map shows the full
- *      pickup → dropoff journey, not just the run to pickup.
- *
- * The waypoint is ignored when `hasRouteDestination` is false. That matches
- * the TypeScript contract in `SaMiMapbox.types.ts`.
+ * Camera presentation remains strictly 2D.
  */
 class SaMiMapboxView(
     context: Context,
     appContext: AppContext,
 ) : ExpoView(context, appContext) {
 
-    /**
-     * This ExpoView owns a native MapView child. Yoga still controls this
-     * ExpoView's outer bounds, while Android measures and lays out its child
-     * after MapView is inserted or requests layout.
-     */
     override val shouldUseAndroidLayout: Boolean = true
 
     val onMapReady by EventDispatcher()
@@ -72,9 +58,15 @@ class SaMiMapboxView(
         onError = { message -> onMapError(mapOf("message" to message)) },
         onCameraChanged = { payload -> onCameraChanged(payload) },
         onMapTap = { payload -> onMapTap(payload) },
-        onNavigationStatusChanged = { payload -> onNavigationStatusChanged(payload) },
-        onRouteChanged = { payload -> onRouteChanged(toEventPayload(payload)) },
-        onVoiceInstructionChanged = { payload -> onVoiceInstructionChanged(toEventPayload(payload)) },
+        onNavigationStatusChanged = { payload ->
+            onNavigationStatusChanged(payload)
+        },
+        onRouteChanged = { payload ->
+            onRouteChanged(toEventPayload(payload))
+        },
+        onVoiceInstructionChanged = { payload ->
+            onVoiceInstructionChanged(toEventPayload(payload))
+        },
     )
 
     init {
@@ -89,7 +81,11 @@ class SaMiMapboxView(
 
     fun setMapStyle(value: String) {
         updateConfig {
-            it.copy(mapStyleURL = value.trim().ifBlank { SaMiMapboxDefaults.DAY_STYLE })
+            it.copy(
+                mapStyleURL = value.trim().ifBlank {
+                    SaMiMapboxDefaults.DAY_STYLE
+                },
+            )
         }
     }
 
@@ -109,13 +105,17 @@ class SaMiMapboxView(
         updateConfig { it.copy(initialBearing = value) }
     }
 
-    fun setRenderSurface(@Suppress("UNUSED_PARAMETER") value: String) {
+    fun setRenderSurface(
+        @Suppress("UNUSED_PARAMETER") value: String,
+    ) {
         updateConfig { it.copy(renderSurface = "texture") }
     }
 
+    // ── SaMi location ────────────────────────────────────────────────
+
     /**
-     * Receives location fixes from SaMi Location. This view never starts its own
-     * device-location provider or Navigation SDK trip session.
+     * Receives location fixes from SaMi Location.
+     * This view never starts its own device-location provider.
      */
     fun setShowUserLocation(value: Boolean) {
         updateConfig { it.copy(showUserLocation = value) }
@@ -133,102 +133,160 @@ class SaMiMapboxView(
         updateConfig { it.copy(userLongitude = value) }
     }
 
+    /** GPS direction of travel. */
     fun setUserBearing(value: Double) {
         updateConfig { it.copy(userBearing = value) }
     }
 
     fun setUserSpeedMetersPerSecond(value: Double) {
-        updateConfig { it.copy(userSpeedMetersPerSecond = value) }
+        updateConfig {
+            it.copy(userSpeedMetersPerSecond = value)
+        }
     }
 
     fun setUserHorizontalAccuracyMeters(value: Double) {
-        updateConfig { it.copy(userHorizontalAccuracyMeters = value) }
+        updateConfig {
+            it.copy(userHorizontalAccuracyMeters = value)
+        }
     }
 
     fun setHasUserBearing(value: Boolean) {
         updateConfig { it.copy(hasUserBearing = value) }
     }
 
+    // ── Independent device compass ───────────────────────────────────
+
+    /** Device orientation in degrees, separate from GPS course. */
+    fun setUserCompassHeading(value: Double) {
+        updateConfig {
+            it.copy(userCompassHeading = value)
+        }
+    }
+
+    /** Indicates whether the supplied device heading is valid. */
+    fun setHasUserCompassHeading(value: Boolean) {
+        updateConfig {
+            it.copy(hasUserCompassHeading = value)
+        }
+    }
+
+    /** Expo compass calibration status (0–3). */
+    fun setUserCompassCalibration(value: Double) {
+        updateConfig {
+            it.copy(userCompassCalibration = value)
+        }
+    }
+
+    /** Time of the compass reading, in milliseconds. */
+    fun setUserCompassTimestamp(value: Double) {
+        updateConfig {
+            it.copy(userCompassTimestamp = value)
+        }
+    }
+
     fun setRecenterRequestId(value: Int) {
         updateConfig { it.copy(recenterRequestId = value) }
     }
-    fun setShowCompass(@Suppress("UNUSED_PARAMETER") value: Boolean) = Unit
-    fun setShowScaleBar(@Suppress("UNUSED_PARAMETER") value: Boolean) = Unit
+
+    // ── Map controls ─────────────────────────────────────────────────
+
+    fun setShowCompass(
+        @Suppress("UNUSED_PARAMETER") value: Boolean,
+    ) = Unit
+
+    fun setShowScaleBar(
+        @Suppress("UNUSED_PARAMETER") value: Boolean,
+    ) = Unit
+
     fun setScreenActive(value: Boolean) {
         updateConfig { it.copy(screenActive = value) }
     }
+
     fun setNavigationActive(value: Boolean) {
         updateConfig { it.copy(navigationActive = value) }
     }
+
     fun setCameraMode(value: String) {
         updateConfig { it.copy(cameraMode = value) }
     }
-    fun setPuckBearing(@Suppress("UNUSED_PARAMETER") value: String) = Unit
+
+    fun setPuckBearing(
+        @Suppress("UNUSED_PARAMETER") value: String,
+    ) = Unit
+
     fun setLocationPulsingEnabled(value: Boolean) {
         updateConfig { it.copy(locationPulsingEnabled = value) }
     }
 
     // ── Single-leg route ─────────────────────────────────────────────
-    //
-    // Destination is the final stop. Setting `hasRouteDestination = false`
-    // clears any active route and returns the map to a preview-only state.
 
     fun setHasRouteDestination(value: Boolean) {
         updateConfig { it.copy(hasRouteDestination = value) }
     }
+
     fun setRouteDestinationLatitude(value: Double) {
-        updateConfig { it.copy(routeDestinationLatitude = value) }
+        updateConfig {
+            it.copy(routeDestinationLatitude = value)
+        }
     }
+
     fun setRouteDestinationLongitude(value: Double) {
-        updateConfig { it.copy(routeDestinationLongitude = value) }
+        updateConfig {
+            it.copy(routeDestinationLongitude = value)
+        }
     }
+
     fun setRouteDestinationLabel(value: String) {
         updateConfig { it.copy(routeDestinationLabel = value) }
     }
 
-    // ── Waypoint (optional second leg) ────────────────────────────────
-    //
-    // When `hasRouteWaypoint` is true AND `hasRouteDestination` is true,
-    // the route becomes origin → waypoint → destination. This is what the
-    // incoming errand preview uses so the map renders the full
-    // pickup → dropoff journey, not just the run to pickup.
-    //
-    // Waypoint is ignored when `hasRouteDestination` is false — matches
-    // the TypeScript contract in SaMiMapbox.types.ts.
-    //
-    // The renderer forwards these to SaMiRouteGuidanceController, which
-    // emits per-leg summaries (`waypointLeg` / `destinationLeg`) in the
-    // route event.
+    // ── Waypoint (optional second leg) ───────────────────────────────
 
     fun setHasRouteWaypoint(value: Boolean) {
         updateConfig { it.copy(hasRouteWaypoint = value) }
     }
+
     fun setRouteWaypointLatitude(value: Double) {
-        updateConfig { it.copy(routeWaypointLatitude = value) }
+        updateConfig {
+            it.copy(routeWaypointLatitude = value)
+        }
     }
+
     fun setRouteWaypointLongitude(value: Double) {
-        updateConfig { it.copy(routeWaypointLongitude = value) }
+        updateConfig {
+            it.copy(routeWaypointLongitude = value)
+        }
     }
+
     fun setRouteWaypointLabel(value: String) {
         updateConfig { it.copy(routeWaypointLabel = value) }
     }
 
+    // ── Route and voice settings ──────────────────────────────────────
+
     fun setRouteProfile(value: String) {
         updateConfig { it.copy(routeProfile = value) }
     }
+
     fun setVoiceGuidanceMuted(value: Boolean) {
         updateConfig { it.copy(voiceGuidanceMuted = value) }
     }
 
     /**
-     * Expo EventDispatcher accepts non-null values only. Optional fields from
-     * Mapbox route/voice controllers are omitted when they have no value.
+     * Expo EventDispatcher accepts non-null values only.
+     * Optional route/voice fields are omitted when they have no value.
      */
-    private fun toEventPayload(payload: Map<String, Any?>): Map<String, Any> {
+    private fun toEventPayload(
+        payload: Map<String, Any?>,
+    ): Map<String, Any> {
         val safePayload = mutableMapOf<String, Any>()
+
         payload.forEach { (key, value) ->
-            if (value != null) safePayload[key] = value
+            if (value != null) {
+                safePayload[key] = value
+            }
         }
+
         return safePayload
     }
 

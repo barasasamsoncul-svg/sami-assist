@@ -1,4 +1,5 @@
-﻿import { Pressable, StyleSheet, Text, View } from "react-native";
+﻿
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { SaMiMapboxView } from "../../../../modules/sami-mapbox/src";
 import { styles } from "../styles";
@@ -89,6 +90,13 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
       ? "follow"
       : "free";
 
+  const hasCompassHeading = Boolean(
+    location?.compassHeading != null &&
+    Number.isFinite(location.compassHeading) &&
+    location.compassHeading >= 0 &&
+    location.compassHeading < 360,
+  );
+
   return (
     <>
       {mapboxShouldRender ? (
@@ -112,6 +120,18 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
             location?.horizontalAccuracyMeters ?? 0
           }
           hasUserBearing={location?.bearing != null}
+          userCompassHeading={
+  hasCompassHeading
+    ? (location?.compassHeading ?? undefined)
+    : undefined
+}
+          hasUserCompassHeading={hasCompassHeading}
+          userCompassCalibration={
+            location?.compassCalibration ?? undefined
+          }
+          userCompassTimestamp={
+            location?.compassTimestamp ?? undefined
+          }
           recenterRequestId={mapRecenterRequestId}
           showCompass
           showScaleBar={false}

@@ -378,8 +378,8 @@ export function IncomingErrandScreen({ dashboard }: Props) {
         mapStyleURL={mapStyleURL}
         initialLatitude={mapCenterLatitude}
         initialLongitude={mapCenterLongitude}
-        initialZoom={17.5}
-        initialBearing={location?.bearing ?? 0}
+        initialZoom={15.5}
+        initialBearing={0}
         showUserLocation={runnerValid}
         hasUserLocation={runnerValid}
         userLatitude={
@@ -398,7 +398,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
         hasUserBearing={Boolean(runnerValid && location?.bearing != null)}
         screenActive={mapScreenActive}
         navigationActive={false}
-        cameraMode="navigation"
+        cameraMode="free"
         puckBearing="course"
         locationPulsingEnabled={false}
         hasRouteDestination={pickupValid}

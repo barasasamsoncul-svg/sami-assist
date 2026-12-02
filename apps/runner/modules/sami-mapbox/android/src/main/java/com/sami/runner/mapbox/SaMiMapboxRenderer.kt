@@ -1,3 +1,4 @@
+
 package com.sami.runner.mapbox
 
 import android.content.Context
@@ -43,6 +44,14 @@ internal data class SaMiMapboxConfig(
     val userLongitude: Double = SaMiMapboxDefaults.DEFAULT_LONGITUDE,
     val userBearing: Double = 0.0,
     val hasUserBearing: Boolean = false,
+
+    // Independent device compass information.
+    // These values are separate from GPS course / userBearing.
+    val userCompassHeading: Double = 0.0,
+    val hasUserCompassHeading: Boolean = false,
+    val userCompassCalibration: Double = -1.0,
+    val userCompassTimestamp: Double = 0.0,
+
     val cameraMode: String = "free",
     val locationPulsingEnabled: Boolean = false,
     val recenterRequestId: Int = 0,
@@ -496,8 +505,6 @@ internal class SaMiMapboxRenderer(
         }
 
         // 3. Camera ownership hand-off — MUST precede route setters.
-        //    When cameraMode is "follow" / "navigation", the route
-        //    controller is told to stop fitting previews immediately.
         routeGuidanceController?.setCameraMode(config.cameraMode)
 
         // 4. Route targets
@@ -550,7 +557,7 @@ internal class SaMiMapboxRenderer(
             label = config.routeWaypointLabel,
         )
 
-        // 5. Navigation-active state (may flip previewCameraFitted)
+        // 5. Navigation-active state
         routeGuidanceController?.setNavigationActive(
             config.navigationActive,
         )
@@ -976,10 +983,37 @@ internal class SaMiMapboxRenderer(
         val bearing = input.initialBearing.takeIf { it.isFinite() } ?: 0.0
         val style = input.mapStyleURL.trim().ifBlank { SaMiMapboxDefaults.DAY_STYLE }
         val surface = "texture"
-        val userLatitude = input.userLatitude.takeIf { it.isFinite() && it in -90.0..90.0 } ?: SaMiMapboxDefaults.DEFAULT_LATITUDE
-        val userLongitude = input.userLongitude.takeIf { it.isFinite() && it in -180.0..180.0 } ?: SaMiMapboxDefaults.DEFAULT_LONGITUDE
-        val userBearing = input.userBearing.takeIf { it.isFinite() && it >= 0.0 && it < 360.0 } ?: 0.0
-        val cameraMode = input.cameraMode.takeIf { it == "free" || it == "follow" || it == "navigation" } ?: "free"
+        val userLatitude = input.userLatitude.takeIf {
+            it.isFinite() && it in -90.0..90.0
+        } ?: SaMiMapboxDefaults.DEFAULT_LATITUDE
+        val userLongitude = input.userLongitude.takeIf {
+            it.isFinite() && it in -180.0..180.0
+        } ?: SaMiMapboxDefaults.DEFAULT_LONGITUDE
+        val userBearing = input.userBearing.takeIf {
+            it.isFinite() && it >= 0.0 && it < 360.0
+        } ?: 0.0
+
+        val userCompassHeading = input.userCompassHeading.takeIf {
+            it.isFinite() && it >= 0.0 && it < 360.0
+        } ?: 0.0
+
+        val hasUserCompassHeading =
+            input.hasUserCompassHeading &&
+                input.userCompassHeading.isFinite() &&
+                input.userCompassHeading >= 0.0 &&
+                input.userCompassHeading < 360.0
+
+        val userCompassCalibration = input.userCompassCalibration.takeIf {
+            it.isFinite() && it in 0.0..3.0
+        } ?: -1.0
+
+        val userCompassTimestamp = input.userCompassTimestamp.takeIf {
+            it.isFinite() && it > 0.0
+        } ?: 0.0
+
+        val cameraMode = input.cameraMode.takeIf {
+            it == "free" || it == "follow" || it == "navigation"
+        } ?: "free"
 
         return input.copy(
             accessToken = input.accessToken.trim(),
@@ -993,6 +1027,10 @@ internal class SaMiMapboxRenderer(
             userLatitude = userLatitude,
             userLongitude = userLongitude,
             userBearing = userBearing,
+            hasUserCompassHeading = hasUserCompassHeading,
+            userCompassHeading = userCompassHeading,
+            userCompassCalibration = userCompassCalibration,
+            userCompassTimestamp = userCompassTimestamp,
             cameraMode = cameraMode,
         )
     }

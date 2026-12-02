@@ -1,3 +1,4 @@
+
 package com.sami.runner.mapbox
 
 import expo.modules.kotlin.modules.Module
@@ -22,6 +23,8 @@ class SaMiMapboxModule : Module() {
                 "onVoiceInstructionChanged",
                 "onMapDiagnostic",
             )
+
+            // ── Map configuration ────────────────────────────────────
 
             Prop("accessToken", "") { view: SaMiMapboxView, value: String ->
                 view.setAccessToken(value)
@@ -51,105 +54,149 @@ class SaMiMapboxModule : Module() {
                 view.setRenderSurface(value)
             }
 
-            // Location props inject fixes from SaMi Location into the Mapbox
-            // puck. They do not start another device-location source or trip session.
+            // ── SaMi location ────────────────────────────────────────
+            //
+            // These properties inject SaMi Location fixes into Mapbox.
+            // They do not start another GPS source or trip session.
+
             Prop("showUserLocation", false) { view: SaMiMapboxView, value: Boolean ->
                 view.setShowUserLocation(value)
             }
+
             Prop("hasUserLocation", false) { view: SaMiMapboxView, value: Boolean ->
                 view.setHasUserLocation(value)
             }
+
             Prop("userLatitude", -1.2921) { view: SaMiMapboxView, value: Double ->
                 view.setUserLatitude(value)
             }
+
             Prop("userLongitude", 36.8219) { view: SaMiMapboxView, value: Double ->
                 view.setUserLongitude(value)
             }
+
+            /** GPS direction of travel. */
             Prop("userBearing", 0.0) { view: SaMiMapboxView, value: Double ->
                 view.setUserBearing(value)
             }
+
             Prop("userSpeedMetersPerSecond", 0.0) { view: SaMiMapboxView, value: Double ->
                 view.setUserSpeedMetersPerSecond(value)
             }
+
             Prop("userHorizontalAccuracyMeters", 0.0) { view: SaMiMapboxView, value: Double ->
                 view.setUserHorizontalAccuracyMeters(value)
             }
+
             Prop("hasUserBearing", false) { view: SaMiMapboxView, value: Boolean ->
                 view.setHasUserBearing(value)
             }
+
+            // ── Independent device compass ───────────────────────────
+            //
+            // Compass heading is separate from GPS course.
+            // The location controller will consume these values in
+            // a later step. This registration only transports them.
+
+            Prop("userCompassHeading", 0.0) { view: SaMiMapboxView, value: Double ->
+                view.setUserCompassHeading(value)
+            }
+
+            Prop("hasUserCompassHeading", false) { view: SaMiMapboxView, value: Boolean ->
+                view.setHasUserCompassHeading(value)
+            }
+
+            Prop("userCompassCalibration", -1.0) { view: SaMiMapboxView, value: Double ->
+                view.setUserCompassCalibration(value)
+            }
+
+            Prop("userCompassTimestamp", 0.0) { view: SaMiMapboxView, value: Double ->
+                view.setUserCompassTimestamp(value)
+            }
+
             Prop("recenterRequestId", 0) { view: SaMiMapboxView, value: Int ->
                 view.setRecenterRequestId(value)
             }
+
+            // ── Map controls ─────────────────────────────────────────
+
             Prop("showCompass", true) { view: SaMiMapboxView, value: Boolean ->
                 view.setShowCompass(value)
             }
+
             Prop("showScaleBar", false) { view: SaMiMapboxView, value: Boolean ->
                 view.setShowScaleBar(value)
             }
+
             Prop("screenActive", true) { view: SaMiMapboxView, value: Boolean ->
                 view.setScreenActive(value)
             }
+
+            // ── Navigation ────────────────────────────────────────────
+
             Prop("navigationActive", false) { view: SaMiMapboxView, value: Boolean ->
                 view.setNavigationActive(value)
             }
+
             Prop("cameraMode", "free") { view: SaMiMapboxView, value: String ->
                 view.setCameraMode(value)
             }
+
             Prop("puckBearing", "course") { view: SaMiMapboxView, value: String ->
                 view.setPuckBearing(value)
             }
+
             Prop("locationPulsingEnabled", false) { view: SaMiMapboxView, value: Boolean ->
                 view.setLocationPulsingEnabled(value)
             }
 
             // ── Single-leg route ─────────────────────────────────────
-            //
-            // Destination is the final stop. Clearing hasRouteDestination
-            // returns the map to a preview-only state.
+
             Prop("hasRouteDestination", false) { view: SaMiMapboxView, value: Boolean ->
                 view.setHasRouteDestination(value)
             }
+
             Prop("routeDestinationLatitude", 0.0) { view: SaMiMapboxView, value: Double ->
                 view.setRouteDestinationLatitude(value)
             }
+
             Prop("routeDestinationLongitude", 0.0) { view: SaMiMapboxView, value: Double ->
                 view.setRouteDestinationLongitude(value)
             }
+
             Prop("routeDestinationLabel", "") { view: SaMiMapboxView, value: String ->
                 view.setRouteDestinationLabel(value)
             }
 
-            // ── Waypoint (optional second leg) ────────────────────────
-            //
-            // When hasRouteWaypoint && hasRouteDestination, the route
-            // becomes origin → waypoint → destination. This is what the
-            // incoming errand preview uses so the map renders the full
-            // pickup → dropoff journey, not just the run to pickup.
-            //
-            // Waypoint is ignored without a destination — matches the
-            // TypeScript contract in SaMiMapbox.types.ts. The renderer
-            // forwards these values to SaMiRouteGuidanceController,
-            // which emits per-leg summaries (`waypointLeg` /
-            // `destinationLeg`) in the route event.
+            // ── Waypoint (optional second leg) ───────────────────────
+
             Prop("hasRouteWaypoint", false) { view: SaMiMapboxView, value: Boolean ->
                 view.setHasRouteWaypoint(value)
             }
+
             Prop("routeWaypointLatitude", 0.0) { view: SaMiMapboxView, value: Double ->
                 view.setRouteWaypointLatitude(value)
             }
+
             Prop("routeWaypointLongitude", 0.0) { view: SaMiMapboxView, value: Double ->
                 view.setRouteWaypointLongitude(value)
             }
+
             Prop("routeWaypointLabel", "") { view: SaMiMapboxView, value: String ->
                 view.setRouteWaypointLabel(value)
             }
 
+            // ── Route and voice settings ──────────────────────────────
+
             Prop("routeProfile", "driving-traffic") { view: SaMiMapboxView, value: String ->
                 view.setRouteProfile(value)
             }
+
             Prop("voiceGuidanceMuted", false) { view: SaMiMapboxView, value: Boolean ->
                 view.setVoiceGuidanceMuted(value)
             }
+
+            // ── Lifecycle ─────────────────────────────────────────────
 
             OnViewDidUpdateProps { view: SaMiMapboxView ->
                 view.applyUpdatedProps()

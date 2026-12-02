@@ -1,3 +1,4 @@
+
 package com.sami.runner.mapbox
 
 import com.mapbox.geojson.Point
@@ -18,27 +19,20 @@ import kotlin.math.sqrt
 /**
  * Connects SaMi's single Expo Location stream to Mapbox.
  *
- * Camera behavior — Google-Maps-style in every mode:
+ * Heading policy:
+ * - Reliable GPS course is preferred while moving.
+ * - A fresh, calibrated device compass is used when stationary
+ *   or when GPS course is unavailable.
+ * - Stale or invalid compass readings are ignored.
  *
- * • follow mode:
- *   Follows the puck north-up, keeps the Runner above the
- *   bottom card, does not rotate with course.
+ * Camera behavior:
+ * - Follow mode: north-up camera.
+ * - Navigation mode: follows the Runner and rotates using the
+ *   selected heading source.
+ * - Free mode: route preview owns the camera.
  *
- * • navigation mode:
- *   Follows the puck with bearing = course. Zoom adapts to
- *   speed (17.3 at rest → 15.3 at highway speed). Runner sits
- *   above the bottom card, route extends forward.
- *
- * • free mode:
- *   No camera control. Route preview owns the frame.
- *
- * The same controller handles incoming-errand preview
- * (cameraMode="navigation", navigationActive=false), active
- * navigation (navigationActive=true), and idle dashboard follow
- * (cameraMode="follow"). No camera takeover between modes beyond
- * the first tick.
- *
- * This controller never starts a second GPS provider.
+ * Camera pitch is always zero. This controller never starts
+ * another device GPS or compass provider.
  */
 internal class SaMiMapboxLocationController(
     private val mapView: MapView,
@@ -64,7 +58,8 @@ internal class SaMiMapboxLocationController(
     }
 
     fun update(config: SaMiMapboxConfig) {
-        val enabled = config.showUserLocation && config.hasUserLocation
+        val enabled =
+            config.showUserLocation && config.hasUserLocation
 
         mapView.location.updateSettings {
             puckBearing = PuckBearing.COURSE
@@ -91,22 +86,41 @@ internal class SaMiMapboxLocationController(
             .takeIf { it.isFinite() && it >= 0.0 }
             ?: 0.0
 
-        val bearing = if (
+        val gpsCourse = if (
             config.hasUserBearing &&
-            config.userBearing.isFinite()
+            config.userBearing.isFinite() &&
+            config.userBearing >= 0.0 &&
+            config.userBearing < 360.0
         ) {
             normalizeBearing(config.userBearing)
         } else {
             null
         }
 
-        // Keep Mapbox's puck and Navigation SDK provider synchronized with
-        // SaMi's single location stream, regardless of whether the map is
-        // currently visible.
+        val compassHeading = freshCompassHeading(config)
+
+        /*
+         * Select the bearing supplied to Mapbox's 2D location puck.
+         *
+         * Moving: GPS course has priority.
+         * Stationary: calibrated device compass has priority.
+         * Fallback: retain GPS course when compass is unavailable.
+         */
+        val puckBearing = when {
+            speed >= MIN_HEADING_SPEED_METERS_PER_SECOND &&
+                gpsCourse != null -> gpsCourse
+
+            compassHeading != null -> compassHeading
+
+            else -> gpsCourse
+        }
+
+        // Keep Mapbox's puck synchronized with SaMi's single location
+        // stream. No device location provider is created here.
         provider.update(
             latitude = latitude,
             longitude = longitude,
-            bearing = bearing,
+            bearing = puckBearing,
         )
 
         if (!config.screenActive || !mapView.isAttachedToWindow) return
@@ -115,22 +129,21 @@ internal class SaMiMapboxLocationController(
             lastRecenterRequestId != config.recenterRequestId
 
         val navigationCamera =
-            config.navigationActive || config.cameraMode == "navigation"
+            config.navigationActive ||
+                config.cameraMode == "navigation"
 
         val followCamera =
-            navigationCamera || config.cameraMode == "follow"
+            navigationCamera ||
+                config.cameraMode == "follow"
 
-        // A mode change always takes over the camera immediately, even if
-        // no new fix has arrived. This is what makes the transition from
-        // wide preview → Google-Maps follow feel instant instead of
-        // waiting for the next tick.
+        // A mode change takes over camera ownership immediately.
         val modeChanged = lastCameraMode != config.cameraMode
+
         if (modeChanged) {
             lastCameraMode = config.cameraMode
         }
 
-        // In free mode, the route-fit camera owns the frame. Do not
-        // override it unless the screen explicitly asked for a recenter.
+        // In free mode, the route-fit camera owns the frame.
         if (!followCamera && !explicitRecenter) return
 
         val currentCamera = try {
@@ -144,16 +157,31 @@ internal class SaMiMapboxLocationController(
             return
         }
 
-        val currentBearing = normalizeBearing(currentCamera.bearing)
+        val currentBearing =
+            normalizeBearing(currentCamera.bearing)
 
-        // Rotate with GPS course only when moving. Below walking speed,
-        // course is noise and rotating would feel jittery.
+        /*
+         * Navigation camera orientation policy:
+         *
+         * 1. Use GPS course while moving at a reliable speed.
+         * 2. Otherwise use a fresh calibrated compass heading.
+         * 3. If neither is reliable, retain the current camera bearing.
+         *
+         * Follow mode intentionally remains north-up.
+         */
+        val navigationHeading = when {
+            speed >= MIN_HEADING_SPEED_METERS_PER_SECOND &&
+                gpsCourse != null -> gpsCourse
+
+            compassHeading != null -> compassHeading
+
+            else -> null
+        }
+
         val targetBearing = if (
-            navigationCamera &&
-            bearing != null &&
-            speed >= MIN_HEADING_SPEED_METERS_PER_SECOND
+            navigationCamera && navigationHeading != null
         ) {
-            bearing
+            navigationHeading
         } else {
             currentBearing
         }
@@ -164,12 +192,17 @@ internal class SaMiMapboxLocationController(
             else -> currentCamera.zoom
         }
 
-        val locationMoved = hasMovedEnough(latitude, longitude)
+        val locationMoved =
+            hasMovedEnough(latitude, longitude)
 
         val headingChanged =
             navigationCamera &&
-                abs(shortestAngleDifference(currentBearing, targetBearing)) >=
-                MIN_HEADING_CHANGE_DEGREES
+                abs(
+                    shortestAngleDifference(
+                        currentBearing,
+                        targetBearing,
+                    ),
+                ) >= MIN_HEADING_CHANGE_DEGREES
 
         val zoomChanged =
             navigationCamera &&
@@ -205,7 +238,12 @@ internal class SaMiMapboxLocationController(
         try {
             val cameraOptions = CameraOptions.Builder()
                 .center(Point.fromLngLat(longitude, latitude))
-                .zoom(targetZoom.coerceIn(MIN_NAVIGATION_ZOOM, MAX_NAVIGATION_ZOOM))
+                .zoom(
+                    targetZoom.coerceIn(
+                        MIN_NAVIGATION_ZOOM,
+                        MAX_NAVIGATION_ZOOM,
+                    ),
+                )
                 .bearing(targetBearing)
                 .pitch(0.0)
                 .padding(viewportPadding)
@@ -238,14 +276,60 @@ internal class SaMiMapboxLocationController(
     }
 
     /**
-     * Speed-based zoom matched to Google Maps:
-     *   • At rest            → 17.3  (neighborhood detail)
-     *   • Slow city (20 km/h) → ~16.8
-     *   • Urban (40 km/h)     → ~16.3
-     *   • Suburban (70 km/h)  → ~15.8
-     *   • Highway (90 km/h)   → 15.3
+     * Returns a compass heading only when:
+     * - The heading is explicitly marked valid.
+     * - The value is a finite angle from 0 through 359.999...
+     * - The reading is recent.
+     * - Expo reports at least medium calibration.
      */
-    private fun navigationZoom(speedMetersPerSecond: Double): Double {
+    private fun freshCompassHeading(
+        config: SaMiMapboxConfig,
+    ): Double? {
+        if (!config.hasUserCompassHeading) return null
+
+        val heading = config.userCompassHeading
+        val timestamp = config.userCompassTimestamp
+        val calibration = config.userCompassCalibration
+
+        if (
+            !heading.isFinite() ||
+            heading < 0.0 ||
+            heading >= 360.0
+        ) {
+            return null
+        }
+
+        if (!timestamp.isFinite() || timestamp <= 0.0) {
+            return null
+        }
+
+        if (
+            !calibration.isFinite() ||
+            calibration < MIN_COMPASS_CALIBRATION
+        ) {
+            return null
+        }
+
+        val age = System.currentTimeMillis() - timestamp
+
+        if (age < 0L || age > MAX_COMPASS_AGE_MS) {
+            return null
+        }
+
+        return normalizeBearing(heading)
+    }
+
+    /**
+     * Speed-based zoom:
+     * - At rest: 17.3
+     * - Slow city: 16.8
+     * - Urban: 16.3
+     * - Suburban: 15.8
+     * - Highway: 15.3
+     */
+    private fun navigationZoom(
+        speedMetersPerSecond: Double,
+    ): Double {
         return when {
             speedMetersPerSecond < 2.5 -> 17.3
             speedMetersPerSecond < 7.0 -> 16.8
@@ -256,28 +340,10 @@ internal class SaMiMapboxLocationController(
     }
 
     /**
-     * Google Maps-style viewport padding.
+     * Positions the Runner above the bottom card while retaining
+     * enough visible map area for the forward route.
      *
-     * FollowPuck centers the puck inside (top, H - bottom). We want the
-     * puck at roughly 40-45% from the top so the route extends upward
-     * into the upper half of the screen, and the card stays out of the
-     * puck's way.
-     *
-     *     topPadding + (H - bottomPadding - topPadding) / 2 = puckY
-     *
-     * Solving for puckY ≈ 0.42H:
-     *     topPadding - bottomPadding = -0.16H
-     *     topPadding = bottomPadding - 0.16H
-     *
-     * With bottomPadding = card (0.42H) + 24dp breathing:
-     *     topPadding ≈ 0.26H + 24dp
-     *
-     * The old code used a fixed topPadding of 72dp, which combined with
-     * a 340-470dp bottomPadding pushed the puck into the top third of
-     * the screen. That is not Google Maps behavior. The ratios below
-     * keep the puck near the card, with route visible above.
-     *
-     * Padding values are in pixels, as required by Mapbox EdgeInsets.
+     * All EdgeInsets values are pixels.
      */
     private fun navigationViewportPadding(): EdgeInsets {
         val width = mapView.width.toDouble()
@@ -294,16 +360,12 @@ internal class SaMiMapboxLocationController(
 
         val screenHeightDp = height / density
 
-        // Card height as a fraction of the screen. The incoming errand
-        // card is roughly 40% of the viewport on standard phones; active
-        // navigation keeps the same card. Both render the puck above it.
-        val panelHeightDp = (screenHeightDp * PREVIEW_PANEL_RATIO).coerceIn(
-            PREVIEW_PANEL_MIN_HEIGHT_DP,
-            PREVIEW_PANEL_MAX_HEIGHT_DP,
-        )
+        val panelHeightDp =
+            (screenHeightDp * PREVIEW_PANEL_RATIO).coerceIn(
+                PREVIEW_PANEL_MIN_HEIGHT_DP,
+                PREVIEW_PANEL_MAX_HEIGHT_DP,
+            )
 
-        // Top padding is a fraction of the screen, not a fixed dp value.
-        // This scales correctly on both compact phones and tall tablets.
         val topPadding = height * TOP_PADDING_RATIO
 
         val horizontalPadding = minOf(
@@ -314,14 +376,15 @@ internal class SaMiMapboxLocationController(
         val desiredBottomPadding =
             (panelHeightDp + PANEL_EXTRA_PADDING_DP) * density
 
-        // Keep some usable map area on shorter devices.
-        val minimumVisibleMapHeight = height * MIN_VISIBLE_MAP_RATIO
-        val maximumBottomPadding =
-            (height - topPadding - minimumVisibleMapHeight).coerceAtLeast(0.0)
+        val minimumVisibleMapHeight =
+            height * MIN_VISIBLE_MAP_RATIO
 
-        val bottomPadding = desiredBottomPadding.coerceAtMost(
-            maximumBottomPadding,
-        )
+        val maximumBottomPadding =
+            (height - topPadding - minimumVisibleMapHeight)
+                .coerceAtLeast(0.0)
+
+        val bottomPadding =
+            desiredBottomPadding.coerceAtMost(maximumBottomPadding)
 
         return EdgeInsets(
             topPadding,
@@ -338,7 +401,10 @@ internal class SaMiMapboxLocationController(
         val previousLatitude = lastCameraLatitude
         val previousLongitude = lastCameraLongitude
 
-        if (previousLatitude == null || previousLongitude == null) {
+        if (
+            previousLatitude == null ||
+            previousLongitude == null
+        ) {
             return true
         }
 
@@ -369,22 +435,28 @@ internal class SaMiMapboxLocationController(
                 sin(deltaLon / 2.0) * sin(deltaLon / 2.0)
 
         val safeA = a.coerceIn(0.0, 1.0)
-        val c = 2.0 * atan2(sqrt(safeA), sqrt(1.0 - safeA))
+        val c = 2.0 * atan2(
+            sqrt(safeA),
+            sqrt(1.0 - safeA),
+        )
 
         return earthRadiusMeters * c
     }
 
     private fun normalizeBearing(value: Double): Double {
         val normalized = value % 360.0
-        return if (normalized < 0.0) normalized + 360.0 else normalized
+        return if (normalized < 0.0) {
+            normalized + 360.0
+        } else {
+            normalized
+        }
     }
 
     private fun shortestAngleDifference(
         from: Double,
         to: Double,
     ): Double {
-        val difference = (to - from + 540.0) % 360.0 - 180.0
-        return difference
+        return (to - from + 540.0) % 360.0 - 180.0
     }
 
     fun dispose() {
@@ -403,40 +475,41 @@ internal class SaMiMapboxLocationController(
     }
 
     private companion object {
-        // ── Camera movement gating ───────────────────────────────────────
+        // ── Camera movement gating ───────────────────────────────────
+
         const val MIN_CAMERA_MOVEMENT_METERS = 1.5
         const val MIN_CAMERA_UPDATE_INTERVAL_MS = 350L
 
+        // GPS course is trusted only above this speed.
         const val MIN_HEADING_SPEED_METERS_PER_SECOND = 1.0
+
         const val MIN_HEADING_CHANGE_DEGREES = 3.0
         const val MIN_ZOOM_CHANGE = 0.20
 
         const val MIN_NAVIGATION_ZOOM = 14.5
         const val MAX_NAVIGATION_ZOOM = 18.0
 
-        // ── Animation duration ───────────────────────────────────────────
-        //
-        // Google Maps uses ~350-400ms transitions. The old 520ms felt
-        // sluggish on every follow tick.
+        // ── Compass validation ────────────────────────────────────────
+
+        // Expo calibration: 0 unknown, 1 low, 2 medium, 3 high.
+        const val MIN_COMPASS_CALIBRATION = 2.0
+
+        // Reject readings older than 2.5 seconds.
+        const val MAX_COMPASS_AGE_MS = 2_500L
+
+        // ── Animation duration ────────────────────────────────────────
+
         const val FOLLOW_ANIMATION_MS = 400L
         const val RECENTER_ANIMATION_MS = 600L
         const val MODE_CHANGE_ANIMATION_MS = 500L
 
-        // ── Viewport padding ─────────────────────────────────────────────
-        //
-        // Card height (as a fraction of screen) matched to the incoming
-        // errand card. The old 0.52 overshot by ~50%, pushing the puck
-        // into the top third of the screen.
+        // ── Viewport padding ──────────────────────────────────────────
+
         const val PREVIEW_PANEL_RATIO = 0.42
         const val PREVIEW_PANEL_MIN_HEIGHT_DP = 300.0
         const val PREVIEW_PANEL_MAX_HEIGHT_DP = 380.0
         const val PANEL_EXTRA_PADDING_DP = 24.0
 
-        // Top padding as a fraction of screen. Combined with the bottom
-        // padding above, this positions the puck at ~42-45% from the
-        // top with route visible ahead. Google Maps shows the puck at
-        // ~55-60% (smaller card); 40-45% is the closest we can get
-        // while keeping a 40% card clear.
         const val TOP_PADDING_RATIO = 0.26
 
         const val HORIZONTAL_PADDING_DP = 24.0
