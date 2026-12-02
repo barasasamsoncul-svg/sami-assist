@@ -28,7 +28,7 @@ import com.mapbox.navigation.ui.maps.route.line.api.MapboxRouteLineView
 import com.mapbox.navigation.ui.maps.route.line.model.MapboxRouteLineApiOptions
 import com.mapbox.navigation.ui.maps.route.line.model.MapboxRouteLineViewOptions
 import com.mapbox.navigation.ui.maps.route.line.model.RouteLineColorResources
-
+import com.mapbox.navigation.base.trip.model.RouteProgressState
 /**
  * Manages real Mapbox Navigation SDK route guidance for SaMi Runner.
  *
@@ -274,7 +274,16 @@ internal class SaMiRouteGuidanceController(
         // Arrival fires once per route, the moment Mapbox reports the
         // route is complete. Subsequent ticks emit the flag as false
         // so screens don't show the arrival banner repeatedly.
-        val arrivalNotice = progress.routeIsComplete && !arrivalEmitted
+       val currentLegIndex = progress.currentLegProgress?.legIndex
+val finalLegIndex = progress.navigationRoute.directionsRoute.legs()?.lastIndex
+
+val routeIsComplete =
+    progress.currentState == RouteProgressState.COMPLETE &&
+    currentLegIndex != null &&
+    finalLegIndex != null &&
+    currentLegIndex == finalLegIndex
+
+val arrivalNotice = routeIsComplete && !arrivalEmitted
         if (arrivalNotice) {
             arrivalEmitted = true
         }
@@ -306,7 +315,7 @@ internal class SaMiRouteGuidanceController(
                 "stepDistanceRemainingMeters" to currentStepProgress?.distanceRemaining,
                 "stepDurationRemainingSeconds" to currentStepProgress?.durationRemaining,
                 "stepFractionTraveled" to currentStepProgress?.fractionTraveled,
-                "routeProgressState" to if (progress.routeIsComplete) "complete" else progress.currentState.name,
+                "routeProgressState" to if (routeIsComplete) "complete" else progress.currentState.name,
             )
         )
     }
