@@ -1,5 +1,15 @@
 package com.sami.runner.mapbox
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
 
+import com.mapbox.maps.extension.style.layers.properties.generated.IconAnchor
+import com.mapbox.maps.plugin.annotation.annotations
+import com.mapbox.maps.plugin.annotation.generated.PointAnnotation
+import com.mapbox.maps.plugin.annotation.generated.PointAnnotationManager
+import com.mapbox.maps.plugin.annotation.generated.PointAnnotationOptions
+import com.mapbox.maps.plugin.annotation.generated.createPointAnnotationManager
 import android.content.Context
 import android.graphics.Color
 
@@ -127,6 +137,21 @@ internal class SaMiRouteGuidanceController(
     // every sync so the controller knows whether it owns the frame.
     private var cameraMode = "free"
 
+// Explicit preview intent. "free" camera mode is also used by
+// non-incoming screens, so it must not be used to infer offer preview.
+private var routePreviewMode = "default"
+
+// ── Incoming pickup marker ────────────────────────────────────────
+
+private var pickupAnnotationManager: PointAnnotationManager? = null
+private var pickupAnnotation: PointAnnotation? = null
+
+private var pickupMarkerLatitude: Double? = null
+private var pickupMarkerLongitude: Double? = null
+
+private val pickupMarkerBitmap: Bitmap by lazy {
+    createPickupMarkerBitmap()
+}
     // ── Arrival detection ────────────────────────────────────────────
     //
     // Fires once per route activation. Reset on new destination,
@@ -193,6 +218,39 @@ internal class SaMiRouteGuidanceController(
             previewCameraFitted = true
         }
     }
+
+/**
+ * Selects route presentation without changing camera ownership.
+ *
+ * "incoming" means this is an offer preview and only the shortest
+ * available road route should be activated. "default" preserves
+ * the full route set for existing map experiences.
+ */
+fun setRoutePreviewMode(mode: String) {
+    if (disposed) return
+
+    val normalized = if (mode == "incoming") "incoming" else "default"
+
+    if (routePreviewMode == normalized) return
+
+    routePreviewMode = normalized
+
+    if (normalized == "incoming") {
+        syncPickupMarker()
+
+        if (!navigationActive && latestRoutes.size > 1) {
+            val shortest = selectShortestRoute(latestRoutes)
+            val currentNavigation = navigation
+
+            if (shortest != null && currentNavigation != null) {
+                currentNavigation.setNavigationRoutes(listOf(shortest))
+            }
+        }
+    } else {
+        removePickupMarker()
+    }
+}
+
 
     /* ------------------------------------------------------------------ */
     /* NAVIGATION MODE                                                    */
@@ -398,8 +456,11 @@ val arrivalNotice = routeIsComplete && !arrivalEmitted
         requestGeneration += 1
         cancelPendingRequest()
 
-        destination = point
-        routingProfile = normalizedProfile
+      destination = point
+routingProfile = normalizedProfile
+
+// Keep the incoming pickup marker synchronized with the destination.
+syncPickupMarker()
         routeActive = false
         latestRoutes = emptyList()
         lastRequestAttemptAt = 0L
@@ -464,7 +525,7 @@ val arrivalNotice = routeIsComplete && !arrivalEmitted
         if (disposed) return
         val style = mapView.mapboxMap.style ?: return
         routeLineView.initializeLayers(style)
-
+        refreshPickupMarkerForStyle()
         if (latestRoutes.isNotEmpty()) {
             renderRoutes(latestRoutes)
         } else {
@@ -544,6 +605,178 @@ val arrivalNotice = routeIsComplete && !arrivalEmitted
             "distanceMeters" to distance,
         )
     }
+
+/* ------------------------------------------------------------------ */
+/* INCOMING PICKUP MARKER                                             */
+/* ------------------------------------------------------------------ */
+
+private fun syncPickupMarker() {
+    if (disposed) return
+
+    if (routePreviewMode != "incoming") {
+        removePickupMarker()
+        return
+    }
+
+    val target = destination
+
+    if (target == null) {
+        removePickupMarker()
+        return
+    }
+
+    // Annotation managers must be created after the map style loads.
+    if (mapView.mapboxMap.style == null) return
+
+    try {
+        val manager = pickupAnnotationManager
+            ?: mapView.annotations.createPointAnnotationManager().also {
+                pickupAnnotationManager = it
+            }
+
+        val latitude = target.latitude()
+        val longitude = target.longitude()
+
+        val markerAlreadyAtTarget =
+            pickupAnnotation != null &&
+                pickupMarkerLatitude == latitude &&
+                pickupMarkerLongitude == longitude
+
+        if (markerAlreadyAtTarget) return
+
+        removePickupMarker()
+
+        val options = PointAnnotationOptions()
+            .withPoint(target)
+            .withIconImage(pickupMarkerBitmap)
+            .withIconAnchor(IconAnchor.BOTTOM)
+            .withIconSize(PICKUP_MARKER_ICON_SIZE)
+
+        pickupAnnotation = manager.create(options)
+
+        pickupMarkerLatitude = latitude
+        pickupMarkerLongitude = longitude
+
+    } catch (error: Exception) {
+        diagnostics.warning(
+            code = "pickup_marker_creation_failed",
+            message = error.message
+                ?: "The incoming pickup marker could not be created.",
+        )
+    }
+}
+
+private fun removePickupMarker() {
+    val annotation = pickupAnnotation
+    val manager = pickupAnnotationManager
+
+    if (annotation != null && manager != null) {
+        runCatching {
+            manager.delete(annotation)
+        }
+    }
+
+    pickupAnnotation = null
+    pickupMarkerLatitude = null
+    pickupMarkerLongitude = null
+}
+
+/**
+ * Recreates the annotation manager after a Mapbox style reload.
+ */
+private fun refreshPickupMarkerForStyle() {
+    disposePickupMarkerManager()
+    syncPickupMarker()
+}
+
+private fun disposePickupMarkerManager() {
+    removePickupMarker()
+
+    val manager = pickupAnnotationManager
+    pickupAnnotationManager = null
+
+    if (manager != null) {
+        runCatching {
+            mapView.annotations.removeAnnotationManager(manager)
+        }
+    }
+}
+
+/**
+ * Creates a red destination pin with a white outline and centre.
+ * Its pointed bottom is anchored at the actual pickup coordinate.
+ */
+private fun createPickupMarkerBitmap(): Bitmap {
+    val bitmap = Bitmap.createBitmap(
+        PICKUP_MARKER_BITMAP_WIDTH,
+        PICKUP_MARKER_BITMAP_HEIGHT,
+        Bitmap.Config.ARGB_8888,
+    )
+
+    bitmap.density = Bitmap.DENSITY_NONE
+
+    val canvas = Canvas(bitmap)
+
+    val outerPath = Path().apply {
+        moveTo(48f, 116f)
+        cubicTo(39f, 103f, 10f, 70f, 10f, 42f)
+        cubicTo(10f, 20f, 27f, 4f, 48f, 4f)
+        cubicTo(69f, 4f, 86f, 20f, 86f, 42f)
+        cubicTo(86f, 70f, 57f, 103f, 48f, 116f)
+        close()
+    }
+
+    val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.BLACK
+        setShadowLayer(
+            6f,
+            0f,
+            3f,
+            Color.argb(105, 0, 0, 0),
+        )
+    }
+
+    val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.FILL
+    }
+
+    val redPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(218, 45, 45)
+        style = Paint.Style.FILL
+    }
+
+    canvas.drawPath(outerPath, shadowPaint)
+    canvas.drawPath(outerPath, whitePaint)
+
+    val innerPath = Path().apply {
+        moveTo(48f, 105f)
+        cubicTo(40f, 93f, 17f, 67f, 17f, 42f)
+        cubicTo(17f, 24f, 30f, 11f, 48f, 11f)
+        cubicTo(66f, 11f, 79f, 24f, 79f, 42f)
+        cubicTo(79f, 67f, 56f, 93f, 48f, 105f)
+        close()
+    }
+
+    canvas.drawPath(innerPath, redPaint)
+
+    // White centre makes the destination immediately recognizable.
+    canvas.drawCircle(
+        48f,
+        42f,
+        14f,
+        whitePaint,
+    )
+
+    canvas.drawCircle(
+        48f,
+        42f,
+        6f,
+        redPaint,
+    )
+
+    return bitmap
+}
 
     /* ------------------------------------------------------------------ */
     /* INCOMING ROUTE PREVIEW CAMERA                                      */
@@ -738,7 +971,14 @@ val arrivalNotice = routeIsComplete && !arrivalEmitted
                         return
                     }
 
-                    currentNavigation.setNavigationRoutes(routes)
+                    val routesToActivate =
+    if (routePreviewMode == "incoming" && !navigationActive) {
+        selectShortestRoute(routes)?.let(::listOf) ?: routes.take(1)
+    } else {
+        routes
+    }
+
+currentNavigation.setNavigationRoutes(routesToActivate)
                 }
 
                 override fun onFailure(
@@ -775,6 +1015,33 @@ val arrivalNotice = routeIsComplete && !arrivalEmitted
         pendingRouteRequestId = requestId
     }
 
+/**
+ * Chooses the shortest road-distance option supplied by Mapbox.
+ * Duration is used only as a deterministic tie-breaker. If distance
+ * metadata is unavailable, retain the first valid Mapbox route.
+ */
+private fun selectShortestRoute(
+    routes: List<NavigationRoute>,
+): NavigationRoute? {
+    if (routes.isEmpty()) return null
+
+    return routes
+        .filter { route ->
+            val distance = route.directionsRoute.distance()
+            distance != null && distance.isFinite() && distance > 0.0
+        }
+        .minWithOrNull(
+            compareBy<NavigationRoute> {
+                it.directionsRoute.distance() ?: Double.POSITIVE_INFINITY
+            }.thenBy {
+                it.directionsRoute.duration()
+                    ?.takeIf { duration -> duration.isFinite() && duration >= 0.0 }
+                    ?: Double.POSITIVE_INFINITY
+            }
+        )
+        ?: routes.firstOrNull()
+}
+
     /* ------------------------------------------------------------------ */
     /* CANCEL REQUEST                                                     */
     /* ------------------------------------------------------------------ */
@@ -808,6 +1075,7 @@ val arrivalNotice = routeIsComplete && !arrivalEmitted
         if (disposed) return
 
         disposed = true
+        disposePickupMarkerManager()
         requestGeneration += 1
         detach()
 
@@ -848,6 +1116,9 @@ val arrivalNotice = routeIsComplete && !arrivalEmitted
     private companion object {
         const val ROUTE_RETRY_INTERVAL_MS = 30_000L
         const val POLYLINE_PRECISION = 6
+        const val PICKUP_MARKER_BITMAP_WIDTH = 96
+        const val PICKUP_MARKER_BITMAP_HEIGHT = 120
+        const val PICKUP_MARKER_ICON_SIZE = 1.0
 
         // Aligned with SaMiMapboxLocationController so the preview fit
         // and the follow camera use the same visual geometry.

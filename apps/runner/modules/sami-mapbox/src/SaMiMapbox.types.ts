@@ -1,4 +1,3 @@
-
 import type { StyleProp, ViewStyle } from "react-native";
 
 export type SaMiMapRenderSurface = "texture";
@@ -6,6 +5,7 @@ export type SaMiMapRenderSurface = "texture";
 export type SaMiMapCameraMode = "free" | "follow" | "navigation";
 export type SaMiPuckBearing = "course" | "heading";
 export type SaMiRouteProfile = "driving-traffic" | "cycling";
+export type SaMiRoutePreviewMode = "default" | "incoming";
 
 // ── Map lifecycle ─────────────────────────────────────────────────────
 
@@ -116,8 +116,7 @@ export type SaMiRouteChangedEvent = {
 
   /**
    * Origin → waypoint leg. Present only when the map is rendering a
-   * waypoint route (e.g. the incoming errand preview from the Runner's
-   * current position to pickup).
+   * waypoint route.
    *
    * Screens should prefer this leg's values when displaying the
    * "to pickup" ETA and distance. Fall back to `routeDurationSeconds` /
@@ -127,12 +126,10 @@ export type SaMiRouteChangedEvent = {
 
   /**
    * Waypoint → final destination leg. Present only when the map is
-   * rendering a waypoint route (e.g. pickup → dropoff on the incoming
-   * errand preview).
+   * rendering a waypoint route.
    *
-   * This is the road distance and duration of the actual errand trip
-   * after the Runner reaches pickup. Fall back to a client-side
-   * haversine estimate when this field is absent.
+   * This is the road distance and duration of the route after the
+   * Runner reaches the waypoint.
    */
   destinationLeg?: SaMiRouteLegSummary | null;
 
@@ -162,9 +159,9 @@ export type SaMiVoiceInstructionChangedEvent = {
 /**
  * Public SaMi Maps view contract.
  *
- * Route rendering — two modes:
+ * Route rendering:
  *
- *   1. Single-leg (default)
+ *   1. Single-leg
  *      Set `hasRouteDestination` + `routeDestination*`. The map draws
  *      origin → destination and emits `routeDurationSeconds` /
  *      `routeDistanceMeters` for the whole route.
@@ -173,8 +170,8 @@ export type SaMiVoiceInstructionChangedEvent = {
  *      Additionally set `hasRouteWaypoint` + `routeWaypoint*`. The map
  *      draws origin → waypoint → destination and emits both the total
  *      summary AND per-leg `waypointLeg` / `destinationLeg` breakdowns.
- *      Used by the incoming errand preview so the map shows the full
- *      pickup → dropoff journey, not just the run to pickup.
+ *
+ * The incoming offer preview is single-leg: Runner → pickup.
  *
  * Camera presentation remains strictly 2D.
  */
@@ -242,6 +239,15 @@ export type SaMiMapboxViewProps = {
   puckBearing?: SaMiPuckBearing;
   /** Enables the Mapbox puck pulse while the Runner is sharing location. */
   locationPulsingEnabled?: boolean;
+
+  /**
+   * Controls preview-only route presentation.
+   *
+   * "incoming" selects the shortest-distance route from Mapbox's available
+   * alternatives and enables the incoming pickup marker. The default keeps
+   * existing route-selection behavior for all other map experiences.
+   */
+  routePreviewMode?: SaMiRoutePreviewMode;
 
   // ── Single-leg route ──────────────────────────────────────────────
   /** Final destination; null/false clears the active route. */

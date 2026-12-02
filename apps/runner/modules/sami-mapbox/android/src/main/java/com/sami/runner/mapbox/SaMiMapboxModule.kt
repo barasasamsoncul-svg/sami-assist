@@ -1,4 +1,3 @@
-
 package com.sami.runner.mapbox
 
 import expo.modules.kotlin.modules.Module
@@ -95,8 +94,6 @@ class SaMiMapboxModule : Module() {
             // ── Independent device compass ───────────────────────────
             //
             // Compass heading is separate from GPS course.
-            // The location controller will consume these values in
-            // a later step. This registration only transports them.
 
             Prop("userCompassHeading", 0.0) { view: SaMiMapboxView, value: Double ->
                 view.setUserCompassHeading(value)
@@ -132,7 +129,7 @@ class SaMiMapboxModule : Module() {
                 view.setScreenActive(value)
             }
 
-            // ── Navigation ────────────────────────────────────────────
+            // ── Navigation and preview ────────────────────────────────
 
             Prop("navigationActive", false) { view: SaMiMapboxView, value: Boolean ->
                 view.setNavigationActive(value)
@@ -140,6 +137,10 @@ class SaMiMapboxModule : Module() {
 
             Prop("cameraMode", "free") { view: SaMiMapboxView, value: String ->
                 view.setCameraMode(value)
+            }
+
+            Prop("routePreviewMode", "default") { view: SaMiMapboxView, value: String ->
+                view.setRoutePreviewMode(value)
             }
 
             Prop("puckBearing", "course") { view: SaMiMapboxView, value: String ->

@@ -1,4 +1,3 @@
-
 package com.sami.runner.mapbox
 
 import android.content.Context
@@ -208,6 +207,24 @@ class SaMiMapboxView(
 
     fun setCameraMode(value: String) {
         updateConfig { it.copy(cameraMode = value) }
+    }
+
+    /**
+     * Controls route presentation independently of camera ownership.
+     *
+     * "incoming" enables the incoming-offer route policy.
+     * "default" preserves the existing route behavior.
+     */
+    fun setRoutePreviewMode(value: String) {
+        updateConfig {
+            it.copy(
+                routePreviewMode = if (value == "incoming") {
+                    "incoming"
+                } else {
+                    "default"
+                },
+            )
+        }
     }
 
     fun setPuckBearing(

@@ -1,10 +1,17 @@
-
 package com.sami.runner.mapbox
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
 
 import com.mapbox.geojson.Point
 import com.mapbox.maps.CameraOptions
 import com.mapbox.maps.EdgeInsets
+import com.mapbox.maps.ImageHolder
 import com.mapbox.maps.MapView
+import com.mapbox.maps.plugin.LocationPuck2D
 import com.mapbox.maps.plugin.PuckBearing
 import com.mapbox.maps.plugin.animation.MapAnimationOptions.Companion.mapAnimationOptions
 import com.mapbox.maps.plugin.animation.easeTo
@@ -25,6 +32,11 @@ import kotlin.math.sqrt
  *   or when GPS course is unavailable.
  * - Stale or invalid compass readings are ignored.
  *
+ * Incoming preview location marker:
+ * - Uses a larger custom 2D directional arrow.
+ * - The arrow rotates using the bearing supplied by SaMi Location.
+ * - White outline improves visibility against different road surfaces.
+ *
  * Camera behavior:
  * - Follow mode: north-up camera.
  * - Navigation mode: follows the Runner and rotates using the
@@ -40,6 +52,20 @@ internal class SaMiMapboxLocationController(
 ) {
     private val provider = SaMiMapboxLocationProvider()
 
+    private val defaultLocationPuck =
+        createDefault2DPuck(withBearing = true)
+
+    /**
+     * Custom bearing image used only for incoming errand previews.
+     * The image points north by default; Mapbox rotates it using
+     * PuckBearing.COURSE and the bearing supplied by SaMi Location.
+     */
+    private val incomingRunnerPuck = LocationPuck2D(
+        bearingImage = ImageHolder.from(
+            createIncomingRunnerArrowBitmap(),
+        ),
+    )
+
     private var lastCameraLatitude: Double? = null
     private var lastCameraLongitude: Double? = null
     private var lastCameraUpdateAt = 0L
@@ -50,7 +76,7 @@ internal class SaMiMapboxLocationController(
         mapView.location.setLocationProvider(provider)
 
         mapView.location.updateSettings {
-            locationPuck = createDefault2DPuck(withBearing = true)
+            locationPuck = defaultLocationPuck
             puckBearing = PuckBearing.COURSE
             puckBearingEnabled = true
             enabled = false
@@ -61,7 +87,15 @@ internal class SaMiMapboxLocationController(
         val enabled =
             config.showUserLocation && config.hasUserLocation
 
+        val selectedPuck =
+            if (config.routePreviewMode == "incoming") {
+                incomingRunnerPuck
+            } else {
+                defaultLocationPuck
+            }
+
         mapView.location.updateSettings {
+            locationPuck = selectedPuck
             puckBearing = PuckBearing.COURSE
             puckBearingEnabled = true
             pulsingEnabled = config.locationPulsingEnabled
@@ -276,6 +310,86 @@ internal class SaMiMapboxLocationController(
     }
 
     /**
+     * Creates a large, flat directional arrow for the incoming
+     * offer preview. Its bearing is handled by Mapbox's 2D puck.
+     *
+     * It is deliberately drawn as a bitmap in code so no additional
+     * Android GPS provider, 3D model or external image asset is needed.
+     */
+    private fun createIncomingRunnerArrowBitmap(): Bitmap {
+        val bitmap = Bitmap.createBitmap(
+            RUNNER_ARROW_BITMAP_SIZE,
+            RUNNER_ARROW_BITMAP_SIZE,
+            Bitmap.Config.ARGB_8888,
+        )
+
+        val canvas = Canvas(bitmap)
+
+        val outerPath = Path().apply {
+            moveTo(48f, 4f)
+            lineTo(91f, 83f)
+            lineTo(53f, 67f)
+            lineTo(48f, 94f)
+            lineTo(43f, 67f)
+            lineTo(5f, 83f)
+            close()
+        }
+
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            setShadowLayer(
+                5f,
+                0f,
+                3f,
+                Color.argb(95, 0, 0, 0),
+            )
+        }
+
+        val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        }
+
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(23, 105, 218)
+            style = Paint.Style.FILL
+        }
+
+        // Draw a slight shadow, followed by the white outer silhouette.
+        canvas.drawPath(outerPath, shadowPaint)
+        canvas.drawPath(outerPath, outlinePaint)
+
+        // Inset blue arrow preserves a clean white border.
+        val innerPath = Path().apply {
+            moveTo(48f, 14f)
+            lineTo(79f, 73f)
+            lineTo(55f, 62f)
+            lineTo(48f, 81f)
+            lineTo(41f, 62f)
+            lineTo(17f, 73f)
+            close()
+        }
+
+        canvas.drawPath(innerPath, fillPaint)
+
+        // Small white centre mark makes the runner's exact location
+        // easier to identify without obscuring the arrow direction.
+        val centrePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        }
+
+        canvas.drawCircle(
+            48f,
+            53f,
+            5f,
+            centrePaint,
+        )
+
+        return bitmap
+    }
+
+    /**
      * Returns a compass heading only when:
      * - The heading is explicitly marked valid.
      * - The value is a finite angle from 0 through 359.999...
@@ -475,6 +589,9 @@ internal class SaMiMapboxLocationController(
     }
 
     private companion object {
+        // ── Runner marker ────────────────────────────────────────────
+        const val RUNNER_ARROW_BITMAP_SIZE = 96
+
         // ── Camera movement gating ───────────────────────────────────
 
         const val MIN_CAMERA_MOVEMENT_METERS = 1.5
@@ -489,7 +606,7 @@ internal class SaMiMapboxLocationController(
         const val MIN_NAVIGATION_ZOOM = 14.5
         const val MAX_NAVIGATION_ZOOM = 18.0
 
-        // ── Compass validation ────────────────────────────────────────
+        // ── Compass validation ───────────────────────────────────────
 
         // Expo calibration: 0 unknown, 1 low, 2 medium, 3 high.
         const val MIN_COMPASS_CALIBRATION = 2.0

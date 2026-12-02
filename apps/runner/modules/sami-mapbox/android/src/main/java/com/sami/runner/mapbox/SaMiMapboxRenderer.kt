@@ -53,6 +53,7 @@ internal data class SaMiMapboxConfig(
     val userCompassTimestamp: Double = 0.0,
 
     val cameraMode: String = "free",
+    val routePreviewMode: String = "default",
     val locationPulsingEnabled: Boolean = false,
     val recenterRequestId: Int = 0,
     val userSpeedMetersPerSecond: Double = 0.0,
@@ -504,8 +505,10 @@ internal class SaMiMapboxRenderer(
             tripSessionStarted = false
         }
 
-        // 3. Camera ownership hand-off — MUST precede route setters.
-        routeGuidanceController?.setCameraMode(config.cameraMode)
+        // 3. Camera ownership and route-preview policy.
+// Both must be set before destination and origin updates.
+routeGuidanceController?.setCameraMode(config.cameraMode)
+routeGuidanceController?.setRoutePreviewMode(config.routePreviewMode)
 
         // 4. Route targets
         val destination = if (
@@ -1015,6 +1018,10 @@ internal class SaMiMapboxRenderer(
             it == "free" || it == "follow" || it == "navigation"
         } ?: "free"
 
+val routePreviewMode = input.routePreviewMode.takeIf {
+    it == "default" || it == "incoming"
+} ?: "default"
+
         return input.copy(
             accessToken = input.accessToken.trim(),
             mapStyleURL = style,
@@ -1032,6 +1039,7 @@ internal class SaMiMapboxRenderer(
             userCompassCalibration = userCompassCalibration,
             userCompassTimestamp = userCompassTimestamp,
             cameraMode = cameraMode,
+            routePreviewMode = routePreviewMode,
         )
     }
 

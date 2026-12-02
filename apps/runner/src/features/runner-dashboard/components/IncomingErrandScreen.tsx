@@ -362,12 +362,13 @@ export function IncomingErrandScreen({ dashboard }: Props) {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.paper }]}>
-      {/*
-        MAP — Google-Maps-style preview.
-        Route = origin → pickup (one leg).
-        Camera = navigation mode → bearing follows the runner's course,
-        higher zoom, runner visible above the card, route goes "up".
-        No waypoint, no full journey, no turn-by-turn.
+            {/*
+        INCOMING ERRAND MAP PREVIEW
+        Route: Runner → pickup only.
+        Route policy: shortest available road-distance route.
+        Camera: one-time full-route framing, strictly 2D.
+        Interaction: manual pan and pinch-to-zoom enabled.
+        No automatic runner following or navigation session.
       */}
       <SaMiMapboxView
         key={job.id}
@@ -399,6 +400,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
         screenActive={mapScreenActive}
         navigationActive={false}
         cameraMode="free"
+        routePreviewMode="incoming"
         puckBearing="course"
         locationPulsingEnabled={false}
         hasRouteDestination={pickupValid}
