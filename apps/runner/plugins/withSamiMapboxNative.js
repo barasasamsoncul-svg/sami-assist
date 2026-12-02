@@ -366,8 +366,13 @@ function withMapboxNdkAndEasSigning(config) {
 
     const newline = String.fromCharCode(10);
 
-    contents = addEasCompatibleReleaseSigning(contents, newline);
-    contents = addMapboxAutoValueAnnotations(contents, newline);
+    // Only inject SaMi's custom local signing configuration
+// when this is NOT an EAS cloud build.
+if (process.env.EAS_BUILD_RUNNER !== "eas-build") {
+  contents = addEasCompatibleReleaseSigning(contents, newline);
+}
+
+contents = addMapboxAutoValueAnnotations(contents, newline);
 
     mod.modResults.contents = contents;
 
