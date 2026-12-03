@@ -1,4 +1,5 @@
 package com.sami.runner.mapbox
+import android.util.Log
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -656,14 +657,13 @@ private fun syncPickupMarker() {
 
         pickupMarkerLatitude = latitude
         pickupMarkerLongitude = longitude
-
-    } catch (error: Exception) {
-        diagnostics.warning(
-            code = "pickup_marker_creation_failed",
-            message = error.message
-                ?: "The incoming pickup marker could not be created.",
-        )
-    }
+} catch (error: Exception) {
+    Log.w(
+        "SaMiPickupMarker",
+        "The incoming pickup marker could not be created.",
+        error,
+    )
+}
 }
 
 private fun removePickupMarker() {
