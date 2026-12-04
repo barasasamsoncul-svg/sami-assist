@@ -63,7 +63,10 @@ private val followingFrameTransitionOptions =
     private var disposed = false
 
     private var cameraState = NavigationCameraState.IDLE
-
+    // Speed-driven zoom state for dashboard free-drive following.
+private var latestSpeedMetersPerSecond = 0.0
+private var smoothedFreeDriveZoom: Double? = null
+private var lastZoomUpdateAtMillis = 0L
 private val cameraStateObserver =
     NavigationCameraStateChangedObserver { state ->
         cameraState = state
@@ -114,7 +117,107 @@ onCameraStateChanged(cameraState)
         followingOptions.maximizeViewableGeometryWhenPitchZero = false
 
         viewportDataSource.evaluate()
+        
     }
+
+/**
+ * Receives speed from SaMi's existing location pipeline.
+ *
+ * Free-drive mode uses a smoothed speed-to-zoom curve.
+ * Active route guidance leaves zoom calculation to Mapbox.
+ */
+fun updateSpeed(speedMetersPerSecond: Double) {
+    if (disposed) return
+
+    latestSpeedMetersPerSecond =
+        speedMetersPerSecond.takeIf {
+            it.isFinite() && it >= 0.0
+        } ?: 0.0
+
+    updateFollowingZoomOverride()
+    viewportDataSource.evaluate()
+}
+
+/**
+ * Calculates a target zoom level from runner speed.
+ *
+ * Lower speed = closer view.
+ * Higher speed = wider road visibility.
+ *
+ * The curve is interpolated rather than using abrupt zoom steps.
+ */
+private fun calculateSpeedZoom(speed: Double): Double {
+    val safeSpeed = speed.coerceIn(0.0, 35.0)
+
+    return when {
+        safeSpeed <= 5.0 ->
+            17.2 - (safeSpeed / 5.0) * 0.35
+
+        safeSpeed <= 12.0 ->
+            16.85 - ((safeSpeed - 5.0) / 7.0) * 0.75
+
+        safeSpeed <= 22.0 ->
+            16.1 - ((safeSpeed - 12.0) / 10.0) * 0.8
+
+        else ->
+            (15.3 - ((safeSpeed - 22.0) / 13.0) * 0.5)
+                .coerceAtLeast(14.8)
+    }
+}
+
+/**
+ * Applies the free-drive zoom override.
+ *
+ * When a route is active, Mapbox's own viewport calculations
+ * control zoom so upcoming maneuvers remain correctly framed.
+ *
+ * No direct Mapbox camera animation is performed here.
+ */
+private fun updateFollowingZoomOverride() {
+    if (disposed) return
+
+    if (hasRoute) {
+        viewportDataSource.followingZoomPropertyOverride(null)
+        return
+    }
+
+    val targetZoom = calculateSpeedZoom(
+        latestSpeedMetersPerSecond,
+    )
+
+    val now = System.currentTimeMillis()
+
+    val previousZoom =
+        smoothedFreeDriveZoom
+            ?: runCatching {
+                mapView.mapboxMap.cameraState.zoom
+            }.getOrDefault(targetZoom)
+
+    val elapsedMillis =
+        if (lastZoomUpdateAtMillis == 0L) {
+            0.0
+        } else {
+            (now - lastZoomUpdateAtMillis)
+                .coerceIn(0L, 5_000L)
+                .toDouble()
+        }
+
+    val alpha =
+        if (lastZoomUpdateAtMillis == 0L) {
+            1.0
+        } else {
+            (elapsedMillis / (1_000.0 + elapsedMillis))
+                .coerceIn(0.12, 0.65)
+        }
+
+    val nextZoom =
+        previousZoom + (targetZoom - previousZoom) * alpha
+
+    smoothedFreeDriveZoom = nextZoom
+    lastZoomUpdateAtMillis = now
+
+    viewportDataSource.followingZoomPropertyOverride(nextZoom)
+}
 
     /**
      * Supplies the enhanced location produced by the Navigation SDK.
@@ -128,8 +231,8 @@ onCameraStateChanged(cameraState)
         hasLocation = true
 
         viewportDataSource.onLocationChanged(location)
+        updateFollowingZoomOverride()
         viewportDataSource.evaluate()
-
         requestFollowingWhenReady()
     }
 

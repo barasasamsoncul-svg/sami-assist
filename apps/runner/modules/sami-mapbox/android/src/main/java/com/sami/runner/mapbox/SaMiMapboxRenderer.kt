@@ -637,6 +637,11 @@ private fun dispatchNavigationStatus(mode: String) {
 
         // 4. NavigationCamera owns both dashboard follow and active guidance.
         // Incoming previews remain under route-preview camera control.
+        // Feed current SaMi speed into the navigation viewport.
+// NavigationCamera remains the only camera animation owner.
+navigationCameraController?.updateSpeed(
+    config.userSpeedMetersPerSecond,
+)
         navigationCameraController?.setNavigationEnabled(
             cameraNavigationEnabled,
         )
