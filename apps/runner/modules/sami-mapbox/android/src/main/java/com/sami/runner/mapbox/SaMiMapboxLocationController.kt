@@ -12,6 +12,10 @@ import com.mapbox.maps.CameraOptions
 import com.mapbox.maps.EdgeInsets
 import com.mapbox.maps.ImageHolder
 import com.mapbox.maps.MapView
+import com.mapbox.common.Cancelable
+import com.mapbox.android.gestures.MoveGestureDetector
+import com.mapbox.maps.plugin.gestures.OnMoveListener
+import com.mapbox.maps.plugin.gestures.gestures
 import com.mapbox.maps.plugin.LocationPuck2D
 import com.mapbox.maps.plugin.PuckBearing
 import com.mapbox.maps.plugin.animation.MapAnimationOptions.Companion.mapAnimationOptions
@@ -77,15 +81,51 @@ internal class SaMiMapboxLocationController(
     private var latestConfig: SaMiMapboxConfig? = null
     private var matchedLocationFix: MatchedLocationFix? = null
 
+    private data class NavigationMotionSample(
+        val latitude: Double,
+        val longitude: Double,
+        val timestampMillis: Long,
+        val movementBearing: Double?,
+    )
+
+    private var previousNavigationMotionSample: NavigationMotionSample? = null
+    private var consistentNavigationMotionFixes = 0
+    private var navigationMovementConfirmed = false
+
     private var lastCameraLatitude: Double? = null
     private var lastCameraLongitude: Double? = null
     private var lastCameraUpdateAt = 0L
     private var lastRecenterRequestId = 0
     private var lastCameraMode: String? = null
 
+    // Navigation follow yields to deliberate map exploration. The override
+    // remains active after finger-up so GPS updates cannot snap the map back.
+    private var manualNavigationCameraOverride = false
+    private var navigationCameraRequested = false
+    private var cameraEaseCancelable: Cancelable? = null
+
     // The shared map view is resized as the errand sheet expands/collapses.
     // Invalidate the previous camera fix so the next live location update
     // reapplies the navigation framing for the new viewport dimensions.
+    private val mapPanGestureListener = object : OnMoveListener {
+        override fun onMoveBegin(detector: MoveGestureDetector) {
+            if (navigationCameraRequested) {
+                // Stop the current follow animation before Mapbox applies the
+                // user's finger movement to the camera.
+                cameraEaseCancelable?.cancel()
+                cameraEaseCancelable = null
+                manualNavigationCameraOverride = true
+            }
+        }
+
+        // false lets Mapbox perform the user's pan normally.
+        override fun onMove(detector: MoveGestureDetector): Boolean = false
+
+        override fun onMoveEnd(detector: MoveGestureDetector) {
+            // Deliberately keep follow paused until the recenter action.
+        }
+    }
+
     private val mapLayoutChangeListener = View.OnLayoutChangeListener {
         _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
         val newWidth = right - left
@@ -96,14 +136,20 @@ internal class SaMiMapboxLocationController(
         if (newWidth > 0 && newHeight > 0 &&
             (newWidth != oldWidth || newHeight != oldHeight)
         ) {
-            lastCameraLatitude = null
-            lastCameraLongitude = null
-            lastCameraUpdateAt = 0L
+            // The errand sheet changes the map viewport while it expands or
+            // collapses. Never turn those layout frames into camera recenter
+            // requests during navigation; wait for confirmed Runner movement.
+            if (lastCameraMode != "navigation") {
+                lastCameraLatitude = null
+                lastCameraLongitude = null
+                lastCameraUpdateAt = 0L
+            }
         }
     }
 
     init {
         mapView.addOnLayoutChangeListener(mapLayoutChangeListener)
+        mapView.gestures.addOnMoveListener(mapPanGestureListener)
         mapView.location.setLocationProvider(provider)
 
         mapView.location.updateSettings {
@@ -115,6 +161,8 @@ internal class SaMiMapboxLocationController(
     }
 
     fun update(config: SaMiMapboxConfig) {
+        navigationCameraRequested =
+            config.navigationActive || config.cameraMode == "navigation"
         latestConfig = config
         val navigationSessionActive =
             config.navigationActive || config.cameraMode == "navigation"
@@ -163,6 +211,21 @@ internal class SaMiMapboxLocationController(
             .takeIf { it.isFinite() && it >= 0.0 }
             ?: 0.0
 
+        val navigationCameraSession =
+            config.navigationActive || config.cameraMode == "navigation"
+        val movementConfirmed = if (navigationCameraSession) {
+            updateNavigationMovementConfidence(
+                latitude = latitude,
+                longitude = longitude,
+                speedMetersPerSecond = speed,
+                horizontalAccuracyMeters = config.userHorizontalAccuracyMeters,
+                nowMillis = System.currentTimeMillis(),
+            )
+        } else {
+            resetNavigationMovementConfidence()
+            false
+        }
+
         val matchedBearing = matchedLocation?.bearing?.takeIf {
             it.isFinite() && it >= 0.0 && it < 360.0
         }
@@ -187,6 +250,12 @@ internal class SaMiMapboxLocationController(
          * Fallback: retain GPS course when compass is unavailable.
          */
         val puckBearing = when {
+            navigationCameraSession && movementConfirmed &&
+                speed >= MIN_HEADING_SPEED_METERS_PER_SECOND &&
+                gpsCourse != null -> gpsCourse
+
+            navigationCameraSession -> null
+
             speed >= MIN_HEADING_SPEED_METERS_PER_SECOND &&
                 gpsCourse != null -> gpsCourse
 
@@ -208,6 +277,10 @@ internal class SaMiMapboxLocationController(
         val explicitRecenter =
             lastRecenterRequestId != config.recenterRequestId
 
+        if (explicitRecenter) {
+            manualNavigationCameraOverride = false
+        }
+
         val navigationCamera =
             config.navigationActive ||
                 config.cameraMode == "navigation"
@@ -221,10 +294,26 @@ internal class SaMiMapboxLocationController(
 
         if (modeChanged) {
             lastCameraMode = config.cameraMode
+            manualNavigationCameraOverride = false
+        }
+
+        // A user pan takes camera ownership for this navigation view. This
+        // prevents automatic GPS/matcher updates from fighting the gesture.
+        if (navigationCamera && manualNavigationCameraOverride && !explicitRecenter) {
+            return
         }
 
         // In free mode, the route-fit camera owns the frame.
         if (!followCamera && !explicitRecenter) return
+
+        if (
+            navigationCamera &&
+            !movementConfirmed &&
+            !modeChanged &&
+            !explicitRecenter
+        ) {
+            return
+        }
 
         val currentCamera = try {
             mapView.mapboxMap.cameraState
@@ -249,13 +338,16 @@ internal class SaMiMapboxLocationController(
          *
          * Follow mode intentionally remains north-up.
          */
-        val navigationHeading = when {
-            speed >= MIN_HEADING_SPEED_METERS_PER_SECOND &&
-                gpsCourse != null -> gpsCourse
-
-            compassHeading != null -> compassHeading
-
-            else -> null
+        // In navigation mode, rotate only after real movement is confirmed.
+        // A stationary compass is intentionally not allowed to spin the map.
+        val navigationHeading = if (
+            movementConfirmed &&
+                speed >= MIN_HEADING_SPEED_METERS_PER_SECOND &&
+                gpsCourse != null
+        ) {
+            gpsCourse
+        } else {
+            null
         }
 
         val targetBearing = if (
@@ -267,16 +359,22 @@ internal class SaMiMapboxLocationController(
         }
 
         val targetZoom = when {
-            navigationCamera -> navigationZoom(speed)
+            navigationCamera && (movementConfirmed || modeChanged || explicitRecenter) ->
+                navigationZoom(speed)
+            navigationCamera -> currentCamera.zoom
             explicitRecenter -> currentCamera.zoom.coerceAtLeast(15.5)
             else -> currentCamera.zoom
         }
 
-        val locationMoved =
+        val locationMoved = if (navigationCamera) {
+            movementConfirmed && hasMovedEnough(latitude, longitude)
+        } else {
             hasMovedEnough(latitude, longitude)
+        }
 
         val headingChanged =
             navigationCamera &&
+                movementConfirmed &&
                 abs(
                     shortestAngleDifference(
                         currentBearing,
@@ -286,6 +384,7 @@ internal class SaMiMapboxLocationController(
 
         val zoomChanged =
             navigationCamera &&
+                (movementConfirmed || modeChanged || explicitRecenter) &&
                 abs(currentCamera.zoom - targetZoom) >= MIN_ZOOM_CHANGE
 
         if (
@@ -329,7 +428,8 @@ internal class SaMiMapboxLocationController(
                 .padding(viewportPadding)
                 .build()
 
-            mapView.mapboxMap.easeTo(
+            cameraEaseCancelable?.cancel()
+            cameraEaseCancelable = mapView.mapboxMap.easeTo(
                 cameraOptions,
                 mapAnimationOptions {
                     duration(
@@ -353,6 +453,144 @@ internal class SaMiMapboxLocationController(
                     ?: "Map camera could not follow the latest SaMi location fix.",
             )
         }
+    }
+
+    /**
+     * Confirms actual travel before allowing the navigation camera to follow.
+     * A single GPS jump or compass fluctuation is not enough: the Runner must
+     * produce three directionally consistent movement samples with usable
+     * location accuracy. This is specifically used by accepted-errand
+     * navigation; the incoming preview's one-time route fit is unchanged.
+     */
+    private fun updateNavigationMovementConfidence(
+        latitude: Double,
+        longitude: Double,
+        speedMetersPerSecond: Double,
+        horizontalAccuracyMeters: Double,
+        nowMillis: Long,
+    ): Boolean {
+        if (!latitude.isFinite() || latitude !in -90.0..90.0) {
+            resetNavigationMovementConfidence()
+            return false
+        }
+        if (!longitude.isFinite() || longitude !in -180.0..180.0) {
+            resetNavigationMovementConfidence()
+            return false
+        }
+
+        // Reject clearly poor fixes. Zero means accuracy was not supplied.
+        if (
+            horizontalAccuracyMeters.isFinite() &&
+            horizontalAccuracyMeters > 0.0 &&
+            horizontalAccuracyMeters > MAX_NAVIGATION_HORIZONTAL_ACCURACY_METERS
+        ) {
+            resetNavigationMovementConfidence()
+            return false
+        }
+
+        val previous = previousNavigationMotionSample
+        if (previous == null) {
+            previousNavigationMotionSample = NavigationMotionSample(
+                latitude, longitude, nowMillis, null,
+            )
+            consistentNavigationMotionFixes = 0
+            navigationMovementConfirmed = false
+            return false
+        }
+
+        val elapsedMillis = nowMillis - previous.timestampMillis
+        if (elapsedMillis < MIN_MOTION_SAMPLE_INTERVAL_MS) {
+            return navigationMovementConfirmed
+        }
+        if (elapsedMillis > MAX_MOTION_SAMPLE_GAP_MS) {
+            previousNavigationMotionSample = NavigationMotionSample(
+                latitude, longitude, nowMillis, null,
+            )
+            consistentNavigationMotionFixes = 0
+            navigationMovementConfirmed = false
+            return false
+        }
+
+        val displacementMeters = distanceMeters(
+            previous.latitude,
+            previous.longitude,
+            latitude,
+            longitude,
+        )
+        val elapsedSeconds = elapsedMillis / 1000.0
+        val measuredSpeed = displacementMeters / elapsedSeconds
+        val speedSignalIsMoving = speedMetersPerSecond >= MIN_CONFIRMED_MOVEMENT_SPEED_MPS
+        val displacementSignalIsMoving = measuredSpeed >= MIN_CONFIRMED_MOVEMENT_SPEED_MPS
+
+        val maximumPlausibleDisplacement = maxOf(
+            12.0,
+            maxOf(speedMetersPerSecond, measuredSpeed) * elapsedSeconds * 2.5 + 8.0,
+        )
+
+        if (
+            displacementMeters < MIN_CONSISTENT_DISPLACEMENT_METERS ||
+            displacementMeters > maximumPlausibleDisplacement ||
+            (!speedSignalIsMoving && !displacementSignalIsMoving)
+        ) {
+            previousNavigationMotionSample = NavigationMotionSample(
+                latitude, longitude, nowMillis, null,
+            )
+            consistentNavigationMotionFixes = 0
+            navigationMovementConfirmed = false
+            return false
+        }
+
+        val movementBearing = bearingBetween(
+            previous.latitude,
+            previous.longitude,
+            latitude,
+            longitude,
+        )
+        val directionIsConsistent = previous.movementBearing == null ||
+            abs(
+                shortestAngleDifference(
+                    previous.movementBearing,
+                    movementBearing,
+                ),
+            ) <= MAX_CONSECUTIVE_MOVEMENT_BEARING_DELTA_DEGREES
+
+        consistentNavigationMotionFixes = if (directionIsConsistent) {
+            consistentNavigationMotionFixes + 1
+        } else {
+            1
+        }
+
+        previousNavigationMotionSample = NavigationMotionSample(
+            latitude,
+            longitude,
+            nowMillis,
+            movementBearing,
+        )
+        navigationMovementConfirmed =
+            consistentNavigationMotionFixes >= REQUIRED_CONSISTENT_MOVEMENT_FIXES
+
+        return navigationMovementConfirmed
+    }
+
+    private fun resetNavigationMovementConfidence() {
+        previousNavigationMotionSample = null
+        consistentNavigationMotionFixes = 0
+        navigationMovementConfirmed = false
+    }
+
+    private fun bearingBetween(
+        latitudeA: Double,
+        longitudeA: Double,
+        latitudeB: Double,
+        longitudeB: Double,
+    ): Double {
+        val latA = Math.toRadians(latitudeA)
+        val latB = Math.toRadians(latitudeB)
+        val deltaLongitude = Math.toRadians(longitudeB - longitudeA)
+        val y = sin(deltaLongitude) * cos(latB)
+        val x = cos(latA) * sin(latB) -
+            sin(latA) * cos(latB) * cos(deltaLongitude)
+        return normalizeBearing(Math.toDegrees(atan2(y, x)))
     }
 
     /**
@@ -639,6 +877,11 @@ internal class SaMiMapboxLocationController(
 
     fun dispose() {
         mapView.removeOnLayoutChangeListener(mapLayoutChangeListener)
+        cameraEaseCancelable?.cancel()
+        cameraEaseCancelable = null
+        runCatching {
+            mapView.gestures.removeOnMoveListener(mapPanGestureListener)
+        }
 
         runCatching {
             mapView.location.updateSettings {
@@ -650,10 +893,13 @@ internal class SaMiMapboxLocationController(
 
         latestConfig = null
         matchedLocationFix = null
+        resetNavigationMovementConfidence()
         lastCameraLatitude = null
         lastCameraLongitude = null
         lastCameraUpdateAt = 0L
         lastCameraMode = null
+        manualNavigationCameraOverride = false
+        navigationCameraRequested = false
     }
 
     private companion object {
@@ -662,12 +908,19 @@ internal class SaMiMapboxLocationController(
 
         // ── Camera movement gating ───────────────────────────────────
 
-        const val MIN_CAMERA_MOVEMENT_METERS = 3.5
-        const val MIN_CAMERA_UPDATE_INTERVAL_MS = 750L
+        const val MIN_CAMERA_MOVEMENT_METERS = 5.0
+        const val MIN_CAMERA_UPDATE_INTERVAL_MS = 1_100L
 
         // Ignore low-speed GPS course jitter; the matched point and fresh
         // calibrated compass provide the fallback when moving slowly.
-        const val MIN_HEADING_SPEED_METERS_PER_SECOND = 1.5
+        const val MIN_HEADING_SPEED_METERS_PER_SECOND = 1.8
+        const val MIN_CONFIRMED_MOVEMENT_SPEED_MPS = 1.5
+        const val MIN_CONSISTENT_DISPLACEMENT_METERS = 2.0
+        const val MIN_MOTION_SAMPLE_INTERVAL_MS = 500L
+        const val MAX_MOTION_SAMPLE_GAP_MS = 2_800L
+        const val MAX_NAVIGATION_HORIZONTAL_ACCURACY_METERS = 25.0
+        const val MAX_CONSECUTIVE_MOVEMENT_BEARING_DELTA_DEGREES = 55.0
+        const val REQUIRED_CONSISTENT_MOVEMENT_FIXES = 3
 
         const val MIN_HEADING_CHANGE_DEGREES = 8.0
         const val MIN_ZOOM_CHANGE = 0.20
@@ -686,7 +939,7 @@ internal class SaMiMapboxLocationController(
 
         // ── Animation duration ────────────────────────────────────────
 
-        const val FOLLOW_ANIMATION_MS = 700L
+        const val FOLLOW_ANIMATION_MS = 650L
         const val RECENTER_ANIMATION_MS = 600L
         const val MODE_CHANGE_ANIMATION_MS = 500L
 
