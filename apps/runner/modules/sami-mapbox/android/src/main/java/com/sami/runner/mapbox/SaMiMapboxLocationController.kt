@@ -50,12 +50,13 @@ internal class SaMiMapboxLocationController(
         ),
     )
 
-    private data class MatchedLocationFix(
-        val latitude: Double,
-        val longitude: Double,
-        val bearing: Double?,
-        val receivedAtMillis: Long,
-    )
+  private data class MatchedLocationFix(
+    val latitude: Double,
+    val longitude: Double,
+    val bearing: Double?,
+    val speedMetersPerSecond: Double?,
+    val receivedAtMillis: Long,
+)
 private var latestConfig: SaMiMapboxConfig? = null
 private var matchedLocationFix: MatchedLocationFix? = null
 
@@ -164,9 +165,13 @@ if (
             return
         }
 
-       val speed = config.userSpeedMetersPerSecond
-    .takeIf { it.isFinite() && it >= 0.0 }
-    ?: 0.0
+       val speed = (
+    matchedLocation?.speedMetersPerSecond
+        ?: config.userSpeedMetersPerSecond.takeIf {
+            it.isFinite() && it >= 0.0
+        }
+        ?: 0.0
+)
 
 val matchedBearing = matchedLocation?.bearing?.takeIf {
     it.isFinite() && it >= 0.0 && it < 360.0
@@ -198,7 +203,7 @@ provider.update(
     longitude = longitude,
     bearing = puckBearing,
 )
-
+    }
     /**
      * Receives the Navigation SDK's enhanced position, which is snapped
      * to the active route or road network when Mapbox can confidently
@@ -206,11 +211,12 @@ provider.update(
      *
      * This updates the location puck only. It does not move the camera.
      */
-    fun updateMatchedLocation(
-        latitude: Double,
-        longitude: Double,
-        bearing: Double?,
-    ) {
+   fun updateMatchedLocation(
+    latitude: Double,
+    longitude: Double,
+    bearing: Double?,
+    speedMetersPerSecond: Double?,
+){
         if (!latitude.isFinite() || latitude !in -90.0..90.0) return
         if (!longitude.isFinite() || longitude !in -180.0..180.0) return
 
@@ -223,21 +229,64 @@ provider.update(
         val safeBearing = bearing?.takeIf {
             it.isFinite() && it >= 0.0 && it < 360.0
         }
-
-        matchedLocationFix = MatchedLocationFix(
-            latitude = latitude,
-            longitude = longitude,
-            bearing = safeBearing,
-            receivedAtMillis = System.currentTimeMillis(),
-        )
+        val safeSpeed = speedMetersPerSecond?.takeIf {
+    it.isFinite() && it >= 0.0
+}matchedLocationFix = MatchedLocationFix(
+    latitude = latitude,
+    longitude = longitude,
+    bearing = safeBearing,
+    speedMetersPerSecond = safeSpeed,
+    receivedAtMillis = System.currentTimeMillis(),
+)
 
         // Reapply the current display configuration using the enhanced fix.
         // Camera following is handled separately by NavigationCamera.
         update(config)
     }
 
-    /**
+        /**
      * Returns a compass heading only when:
+     * - The heading is explicitly marked valid.
+     * - The value is a finite angle from 0 through 359.999...
+     * - The reading is recent.
+     * - Expo reports at least medium calibration.
+     */
+    private fun freshCompassHeading(
+        config: SaMiMapboxConfig,
+    ): Double? {
+        if (!config.hasUserCompassHeading) return null
+
+        val heading = config.userCompassHeading
+        val timestamp = config.userCompassTimestamp
+        val calibration = config.userCompassCalibration
+
+        if (
+            !heading.isFinite() ||
+            heading < 0.0 ||
+            heading >= 360.0
+        ) {
+            return null
+        }
+
+        if (!timestamp.isFinite() || timestamp <= 0.0) {
+            return null
+        }
+
+        if (
+            !calibration.isFinite() ||
+            calibration < MIN_COMPASS_CALIBRATION
+        ) {
+            return null
+        }
+
+        val age = System.currentTimeMillis() - timestamp
+
+        if (age < 0L || age > MAX_COMPASS_AGE_MS) {
+            return null
+        }
+
+        return normalizeBearing(heading)
+    }
      * - The heading is explicitly marked valid.
      * - The value is a finite angle from 0 through 359.999...
      * - The reading is recent.
@@ -435,4 +484,5 @@ private companion object {
     const val MIN_COMPASS_CALIBRATION = 2.0
     const val MAX_COMPASS_AGE_MS = 2_500L
     const val MATCHED_LOCATION_MAX_AGE_MS = 2_500L
+   }
 }

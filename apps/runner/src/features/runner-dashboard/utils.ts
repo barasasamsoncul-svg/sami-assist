@@ -27,11 +27,25 @@ export function isRestrictedAccount(status?: string): boolean {
 export function isSessionError(message: string): boolean {
   return /HTTP 401|session has expired|no valid runner session|sign in again|unauthorized/i.test(message);
 }
+export function formatRouteDistance(
+  distanceMeters?: number | null,
+): string | null {
+  if (
+    distanceMeters == null ||
+    !Number.isFinite(distanceMeters) ||
+    distanceMeters < 0
+  ) {
+    return null;
+  }
 
-export function formatRouteDistance(distanceMeters?: number | null): string | null {
-  if (distanceMeters == null || !Number.isFinite(distanceMeters) || distanceMeters < 0) return null;
-  if (distanceMeters < 1000) return `${Math.round(distanceMeters)} m`;
-  return `${(distanceMeters / 1000).toFixed(distanceMeters < 10000 ? 1 : 0)} km`;
+  if (distanceMeters < 1000) {
+    const roundedMeters = Math.ceil(distanceMeters / 10) * 10;
+    return `${roundedMeters} m`;
+  }
+
+  const kilometres = Math.round(distanceMeters / 100) / 10;
+
+  return `${kilometres.toFixed(1).replace(/\.0$/, "")} km`;
 }
 
 export function formatRouteDuration(durationSeconds?: number | null): string | null {

@@ -40,7 +40,9 @@ import com.mapbox.navigation.ui.maps.route.line.model.MapboxRouteLineApiOptions
 import com.mapbox.navigation.ui.maps.route.line.model.MapboxRouteLineViewOptions
 import com.mapbox.navigation.ui.maps.route.line.model.RouteLineColorResources
 import com.mapbox.navigation.base.trip.model.RouteProgressState
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
 /**
  * Manages real Mapbox Navigation SDK route guidance for SaMi Runner.
@@ -129,6 +131,23 @@ internal class SaMiRouteGuidanceController(
     private var routingProfile = DirectionsCriteria.PROFILE_DRIVING_TRAFFIC
     private var latestOrigin: Point? = null
     private var latestRoutes: List<NavigationRoute> = emptyList()
+    private data class RouteGeometryCache(
+    val encodedGeometry: String,
+    val coordinates: List<Point>,
+    val cumulativeDistancesMeters: DoubleArray,
+    val totalDistanceMeters: Double,
+)
+
+private data class RouteProjection(
+    val alongRouteMeters: Double,
+    val remainingRouteMeters: Double,
+    val deviationMeters: Double,
+    val segmentBearingDegrees: Double,
+)
+
+private var activeRouteGeometry: RouteGeometryCache? = null
+private var latestMatchedPoint: Point? = null
+private var latestRouteProjection: RouteProjection? = null
     private var pendingRouteRequestId: Long? = null
     private var requestGeneration = 0
     private var lastRequestAttemptAt = 0L
@@ -295,6 +314,8 @@ fun setRoutePreviewMode(mode: String) {
             val routes = result.navigationRoutes
             if (routes.isEmpty()) {
                 latestRoutes = emptyList()
+                activeRouteGeometry = null
+                latestRouteProjection = null
                 clearLegCaches()
                 routeActive = false
                 arrivalEmitted = false
@@ -305,8 +326,18 @@ fun setRoutePreviewMode(mode: String) {
                 return
             }
 
-            latestRoutes = routes
-            routeActive = true
+           latestRoutes = routes
+activeRouteGeometry = routeGeometryFor(routes.firstOrNull())
+latestRouteProjection = latestMatchedPoint?.let { point ->
+    activeRouteGeometry?.let { geometry ->
+        projectPointOntoRoute(
+            point = point,
+            geometry = geometry,
+            expectedAlongRouteMeters = null,
+        )
+    }
+}
+routeActive = true
             // Fresh route = new arrival opportunity.
             arrivalEmitted = false
             populateLegCaches(routes.firstOrNull()?.directionsRoute)
@@ -337,7 +368,22 @@ fun setRoutePreviewMode(mode: String) {
         val bannerInstructions = progress.bannerInstructions
 
         val routeSummary = latestRoutes.firstOrNull()?.directionsRoute
+         // Project the latest Mapbox-matched position onto the active route.
+// SDK distanceTraveled provides a continuity hint when the route
+// contains nearby parallel sections, loops or intersections.
+val routeGeometry = routeGeometryFor(progress.navigationRoute)
 
+val projectedPosition = latestMatchedPoint?.let { matchedPoint ->
+    routeGeometry?.let { geometry ->
+        projectPointOntoRoute(
+            point = matchedPoint,
+            geometry = geometry,
+            expectedAlongRouteMeters = progress.distanceTraveled.toDouble(),
+        )
+    }
+}
+
+latestRouteProjection = projectedPosition
         // Arrival fires once per route, the moment Mapbox reports the
         // route is complete. Subsequent ticks emit the flag as false
         // so screens don't show the arrival banner repeatedly.
@@ -372,6 +418,12 @@ val arrivalNotice = routeIsComplete && !arrivalEmitted
                 // exactly the way Google Maps shows "You've arrived"
                 // when you reach the destination.
                 "arrivalNotice" to arrivalNotice,
+                 
+                 // Explicit projection onto the currently active route.
+                  "routeProjectionAlongMeters" to projectedPosition?.alongRouteMeters,
+                   "routeProjectionRemainingMeters" to projectedPosition?.remainingRouteMeters,
+                   "routeProjectionDeviationMeters" to projectedPosition?.deviationMeters,
+                   "routeProjectionBearingDegrees" to projectedPosition?.segmentBearingDegrees,
 
                 // Remaining navigation values.
                 "distanceRemainingMeters" to progress.distanceRemaining,
@@ -510,6 +562,8 @@ syncPickupMarker()
         waypoint = point
         routeActive = false
         latestRoutes = emptyList()
+        activeRouteGeometry = null
+        latestRouteProjection = null
         lastRequestAttemptAt = 0L
         previewCameraFitted = cameraMode != "free"
         arrivalEmitted = false
@@ -1004,6 +1058,8 @@ private fun createPickupMarkerBitmap(): Bitmap {
                     pendingRouteRequestId = null
                     routeActive = false
                     latestRoutes = emptyList()
+                    activeRouteGeometry = null
+                    latestRouteProjection = null
                     clearLegCaches()
 
                     emitRouteEvent(
@@ -1109,6 +1165,202 @@ fun selectAlternativeRouteAt(tapPoint: Point): Boolean {
     currentNavigation.setNavigationRoutes(reorderedRoutes)
     return true
 }
+/**
+ * Decodes and caches the currently selected route geometry.
+ *
+ * The cache is invalidated automatically when Mapbox changes
+ * the active route geometry.
+ */
+private fun routeGeometryFor(
+    route: NavigationRoute?,
+): RouteGeometryCache? {
+    val encodedGeometry =
+        route?.directionsRoute?.geometry()?.trim().orEmpty()
+
+    if (encodedGeometry.isBlank()) return null
+
+    activeRouteGeometry
+        ?.takeIf { it.encodedGeometry == encodedGeometry }
+        ?.let { return it }
+
+    val coordinates = try {
+        LineString.fromPolyline(
+            encodedGeometry,
+            POLYLINE_PRECISION,
+        ).coordinates()
+    } catch (_: Exception) {
+        return null
+    }
+
+    if (coordinates.size < 2) return null
+
+    val cumulativeDistances = DoubleArray(coordinates.size)
+
+    for (index in 1..coordinates.lastIndex) {
+        cumulativeDistances[index] =
+            cumulativeDistances[index - 1] +
+                distanceBetweenRoutePointsMeters(
+                    coordinates[index - 1],
+                    coordinates[index],
+                )
+    }
+
+    val totalDistance = cumulativeDistances.last()
+
+    if (!totalDistance.isFinite() || totalDistance <= 0.0) {
+        return null
+    }
+
+    return RouteGeometryCache(
+        encodedGeometry = encodedGeometry,
+        coordinates = coordinates,
+        cumulativeDistancesMeters = cumulativeDistances,
+        totalDistanceMeters = totalDistance,
+    ).also {
+        activeRouteGeometry = it
+    }
+}
+
+/**
+ * Projects a matched location onto the active route polyline.
+ *
+ * expectedAlongRouteMeters is supplied by Mapbox RouteProgress.
+ * It helps distinguish nearby or parallel route sections and
+ * avoids selecting a geographically close but incorrect segment.
+ *
+ * This calculates route geometry projection only. It does not
+ * initiate rerouting or change Navigation SDK route state.
+ */
+private fun projectPointOntoRoute(
+    point: Point,
+    geometry: RouteGeometryCache,
+    expectedAlongRouteMeters: Double?,
+): RouteProjection? {
+    if (
+        !point.latitude().isFinite() ||
+        !point.longitude().isFinite() ||
+        geometry.coordinates.size < 2
+    ) {
+        return null
+    }
+
+    val latitudeRadians = Math.toRadians(point.latitude())
+
+    val metersPerLatitudeDegree =
+        Math.PI / 180.0 * EARTH_RADIUS_METERS
+
+    val metersPerLongitudeDegree =
+        metersPerLatitudeDegree *
+            kotlin.math.abs(cos(latitudeRadians))
+                .coerceAtLeast(0.000001)
+
+    val expectedDistance = expectedAlongRouteMeters
+        ?.takeIf { it.isFinite() && it >= 0.0 }
+        ?.coerceIn(0.0, geometry.totalDistanceMeters)
+
+    var bestScore = Double.POSITIVE_INFINITY
+    var bestProjection: RouteProjection? = null
+
+    for (index in 0 until geometry.coordinates.lastIndex) {
+        val start = geometry.coordinates[index]
+        val end = geometry.coordinates[index + 1]
+
+        // Express the segment relative to the matched location.
+        // East is X; north is Y.
+        val startX =
+            (start.longitude() - point.longitude()) *
+                metersPerLongitudeDegree
+
+        val startY =
+            (start.latitude() - point.latitude()) *
+                metersPerLatitudeDegree
+
+        val endX =
+            (end.longitude() - point.longitude()) *
+                metersPerLongitudeDegree
+
+        val endY =
+            (end.latitude() - point.latitude()) *
+                metersPerLatitudeDegree
+
+        val deltaX = endX - startX
+        val deltaY = endY - startY
+
+        val segmentLengthSquared =
+            deltaX * deltaX + deltaY * deltaY
+
+        if (segmentLengthSquared <= 0.000001) continue
+
+        // Closest point on this segment, constrained to [start, end].
+        val fraction = (
+            -(startX * deltaX + startY * deltaY) /
+                segmentLengthSquared
+            ).coerceIn(0.0, 1.0)
+
+        val closestX = startX + fraction * deltaX
+        val closestY = startY + fraction * deltaY
+
+        val deviationMeters =
+            kotlin.math.hypot(closestX, closestY)
+
+        val segmentLengthMeters =
+            geometry.cumulativeDistancesMeters[index + 1] -
+                geometry.cumulativeDistancesMeters[index]
+
+        val alongRouteMeters =
+            geometry.cumulativeDistancesMeters[index] +
+                segmentLengthMeters * fraction
+
+        // Prefer the part of the route consistent with the SDK's
+        // distance-travelled estimate when parallel sections exist.
+        val continuityPenalty = expectedDistance?.let {
+            kotlin.math.abs(alongRouteMeters - it) * 0.08
+        } ?: 0.0
+
+        val score = deviationMeters + continuityPenalty
+
+        if (score >= bestScore) continue
+
+        val segmentBearing = (
+            Math.toDegrees(atan2(deltaX, deltaY)) + 360.0
+            ) % 360.0
+
+        bestScore = score
+
+        bestProjection = RouteProjection(
+            alongRouteMeters = alongRouteMeters,
+            remainingRouteMeters = (
+                geometry.totalDistanceMeters - alongRouteMeters
+                ).coerceAtLeast(0.0),
+            deviationMeters = deviationMeters,
+            segmentBearingDegrees = segmentBearing,
+        )
+    }
+
+    return bestProjection
+}
+
+/**
+ * Great-circle approximation for short route segments.
+ */
+private fun distanceBetweenRoutePointsMeters(
+    start: Point,
+    end: Point,
+): Double {
+    val meanLatitudeRadians = Math.toRadians(
+        (start.latitude() + end.latitude()) / 2.0,
+    )
+
+    val deltaX =
+        Math.toRadians(end.longitude() - start.longitude()) *
+            cos(meanLatitudeRadians)
+
+    val deltaY =
+        Math.toRadians(end.latitude() - start.latitude())
+
+    return sqrt(deltaX * deltaX + deltaY * deltaY) *
+        EARTH_RADIUS_METERS
+}
 
 private fun distanceFromPointToRouteMeters(
     point: Point,
@@ -1160,8 +1412,22 @@ private fun distanceFromPointToRouteMeters(
  * The progress observer continues to provide the route-step progress updates.
  */
 fun updateMatchedLocation(point: Point) {
-    if (disposed || !routeActive) return
+    if (disposed) return
+
+    latestMatchedPoint = point
     latestOrigin = point
+
+    if (!routeActive) return
+
+    val geometry = routeGeometryFor(latestRoutes.firstOrNull())
+
+    latestRouteProjection = geometry?.let {
+        projectPointOntoRoute(
+            point = point,
+            geometry = it,
+            expectedAlongRouteMeters = null,
+        )
+    }
 
     val update = routeLineApi.updateTraveledRouteLine(point)
     mapView.post {
@@ -1217,6 +1483,9 @@ fun updateMatchedLocation(point: Point) {
         destination = null
         latestOrigin = null
         latestRoutes = emptyList()
+        activeRouteGeometry = null
+        latestMatchedPoint = null
+        latestRouteProjection = null
         routeActive = false
         previewCameraFitted = false
         arrivalEmitted = false
@@ -1268,5 +1537,6 @@ fun updateMatchedLocation(point: Point) {
 
         const val PREVIEW_MAX_ZOOM = 16.5
         const val PREVIEW_CAMERA_ANIMATION_MS = 650L
+        const val EARTH_RADIUS_METERS = 6_371_000.0
     }
 }

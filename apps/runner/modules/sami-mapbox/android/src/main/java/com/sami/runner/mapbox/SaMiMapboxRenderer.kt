@@ -157,13 +157,16 @@ private var lastNavigationCameraRecenterRequestId = 0
             val point = Point.fromLngLat(enhanced.longitude, enhanced.latitude)
              // Feed the NavigationCamera with Mapbox's enhanced road-matched fix.
                navigationCameraController?.updateLocation(enhanced)
-            locationController?.updateMatchedLocation(
-                latitude = enhanced.latitude,
-                longitude = enhanced.longitude,
-                bearing = enhanced.bearing?.takeIf {
-                    it.isFinite() && it >= 0.0 && it < 360.0
-                },
-            )
+         locationController?.updateMatchedLocation(
+    latitude = enhanced.latitude,
+    longitude = enhanced.longitude,
+    bearing = enhanced.bearing?.takeIf {
+        it.isFinite() && it >= 0.0 && it < 360.0
+    },
+    speedMetersPerSecond = enhanced.speed?.takeIf {
+        it.isFinite() && it >= 0.0
+    },
+)
             routeGuidanceController?.updateMatchedLocation(point)
         }
     }

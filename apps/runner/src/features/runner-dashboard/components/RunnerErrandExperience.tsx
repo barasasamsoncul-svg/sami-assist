@@ -81,13 +81,25 @@ function formatRouteDuration(seconds: number | null | undefined): string {
     : `${hours} hr ${remaining} min`;
 }
 
-function formatRouteDistance(meters: number | null | undefined): string {
-  if (typeof meters !== "number" || !Number.isFinite(meters) || meters < 0) {
-    return "Distance pending";
+export function formatRouteDistance(
+  distanceMeters?: number | null,
+): string | null {
+  if (
+    distanceMeters == null ||
+    !Number.isFinite(distanceMeters) ||
+    distanceMeters < 0
+  ) {
+    return null;
   }
-  if (meters < 1000) return `${Math.round(meters)} m`;
-  const kilometres = Math.round((meters / 1000) * 10) / 10;
-  return `${Number.isInteger(kilometres) ? kilometres : kilometres.toFixed(1)} km`;
+
+  if (distanceMeters < 1000) {
+    const roundedMeters = Math.ceil(distanceMeters / 10) * 10;
+    return `${roundedMeters} m`;
+  }
+
+  const kilometres = Math.round(distanceMeters / 100) / 10;
+
+  return `${kilometres.toFixed(1).replace(/\.0$/, "")} km`;
 }
 
 function formatArrivalTime(now: number, durationSeconds: number | null | undefined): string {
