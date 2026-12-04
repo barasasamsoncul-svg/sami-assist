@@ -64,7 +64,7 @@ function formatElapsedTime(elapsedMilliseconds: number): string {
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
   const two = (value: number) => String(value).padStart(2, "0");
-  return \`\${two(hours)}:\${two(minutes)}:\${two(seconds)}\`;
+  return `${two(hours)}:${two(minutes)}:${two(seconds)}`;
 }
 
 function formatRouteDuration(seconds: number | null | undefined): string {
@@ -73,21 +73,21 @@ function formatRouteDuration(seconds: number | null | undefined): string {
   }
   const minutes = Math.ceil(seconds / 60);
   if (minutes < 1) return "<1 min";
-  if (minutes < 60) return \`\${minutes} min\`;
+  if (minutes < 60) return `${minutes} min`;
   const hours = Math.floor(minutes / 60);
   const remaining = minutes % 60;
   return remaining === 0
-    ? \`\${hours} hr\`
-    : \`\${hours} hr \${remaining} min\`;
+    ? `${hours} hr`
+    : `${hours} hr ${remaining} min`;
 }
 
 function formatRouteDistance(meters: number | null | undefined): string {
   if (typeof meters !== "number" || !Number.isFinite(meters) || meters < 0) {
     return "Distance pending";
   }
-  if (meters < 1000) return \`\${Math.round(meters)} m\`;
+  if (meters < 1000) return `${Math.round(meters)} m`;
   const kilometres = Math.round((meters / 1000) * 10) / 10;
-  return \`\${Number.isInteger(kilometres) ? kilometres : kilometres.toFixed(1)} km\`;
+  return `${Number.isInteger(kilometres) ? kilometres : kilometres.toFixed(1)} km`;
 }
 
 function formatArrivalTime(now: number, durationSeconds: number | null | undefined): string {
@@ -108,10 +108,10 @@ function formatRunnerPayout(amount: number | null, currency: string): string {
   if (amount === null || !Number.isFinite(amount)) return "Awaiting payout";
   const currencyLabel =
     currency.trim().toUpperCase() === "KES" ? "KSh" : currency.trim();
-  return \`\${currencyLabel} \${amount.toLocaleString("en-KE", {
+  return `${currencyLabel} ${amount.toLocaleString("en-KE", {
     minimumFractionDigits: 0,
     maximumFractionDigits: 2,
-  })}\`;
+  })}`;
 }
 
 export function RunnerErrandExperience({
@@ -191,7 +191,7 @@ export function RunnerErrandExperience({
   const summarySecondary =
     isWaitingAtPickup || stage === "completion_submitted"
       ? ""
-      : \`\${navigationDistanceLabel} · \${arrivalTimeLabel}\`;
+      : `${navigationDistanceLabel} · ${arrivalTimeLabel}`;
 
   const customerName = job?.customerName?.trim() ?? "";
   const customerRating =
