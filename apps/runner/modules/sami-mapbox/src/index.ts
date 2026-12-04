@@ -46,6 +46,7 @@ export type {
   SaMiMapLocationEvent,
 
   // ── Navigation ─────────────────────────────────────────────────────
+  SaMiNavigationCameraState,
   SaMiNavigationStatusEvent,
   SaMiRouteChangedEvent,
   SaMiVoiceInstructionChangedEvent,

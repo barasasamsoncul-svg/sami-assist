@@ -72,9 +72,17 @@ export type SaMiMapLocationEvent = {
 
 // ── Navigation & routing ──────────────────────────────────────────────
 
+export type SaMiNavigationCameraState =
+  | "IDLE"
+  | "TRANSITION_TO_FOLLOWING"
+  | "FOLLOWING"
+  | "TRANSITION_TO_OVERVIEW"
+  | "OVERVIEW";
+
 export type SaMiNavigationStatusEvent = {
   active: boolean;
   mode: "free_drive" | "active_guidance" | "idle";
+  cameraState?: SaMiNavigationCameraState;
 };
 
 export type SaMiRouteStatus =

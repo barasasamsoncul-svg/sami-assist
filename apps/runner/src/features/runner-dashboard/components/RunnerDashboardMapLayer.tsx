@@ -72,6 +72,8 @@ export function RunnerDashboardMapLayer({
     setMapReady,
     setMapError,
     setNavigationMode,
+    navigationCameraState,
+    setNavigationCameraState,
     setRouteState,
     setVoiceInstruction,
     routeProfile,
@@ -217,10 +219,16 @@ export function RunnerDashboardMapLayer({
             setMapError(event.nativeEvent.message);
           }}
           onNavigationStatusChanged={(event) => {
-            setNavigationMode(
-              event.nativeEvent.mode as NavigationMode,
-            );
-          }}
+  setNavigationMode(
+    event.nativeEvent.mode as NavigationMode,
+  );
+
+  const cameraState = event.nativeEvent.cameraState;
+
+  if (cameraState) {
+    setNavigationCameraState(cameraState);
+  }
+}}
           onRouteChanged={(event) => {
             setRouteState(event.nativeEvent);
           }}
@@ -288,7 +296,9 @@ export function RunnerDashboardMapLayer({
         </View>
       ) : null}
       {/* Compass / recenter control sits above the active errand sheet. */}
-      {!showIncomingErrand ? (
+      {!showIncomingErrand &&
+navigationCameraState !== "FOLLOWING" &&
+navigationCameraState !== "TRANSITION_TO_FOLLOWING" ? (
         <Animated.View
           style={[
             styles.mapControls,

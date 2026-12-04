@@ -10,6 +10,7 @@ import {
   subscribeToRunnerLocation,
 } from "@/location/runner-location-service";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+
 import {
   acceptRunnerJob,
   clearRunnerSession,
@@ -39,6 +40,7 @@ import {
 } from "./utils";
 import type {
   SaMiCameraEvent,
+  SaMiNavigationCameraState,
   SaMiRouteChangedEvent,
   SaMiRouteProfile,
   SaMiVoiceInstructionChangedEvent,
@@ -115,6 +117,8 @@ export function useRunnerDashboard() {
 
   const [navigationMode, setNavigationMode] =
     useState<NavigationMode>("idle");
+    const [navigationCameraState, setNavigationCameraState] =
+  useState<SaMiNavigationCameraState>("IDLE");
 
   const [routeState, setRouteState] =
     useState<SaMiRouteChangedEvent>({
@@ -1390,9 +1394,10 @@ export function useRunnerDashboard() {
     setMapRecenterRequestId,
     location,
     currentLocationName,
-
     navigationMode,
     setNavigationMode,
+    navigationCameraState,
+    setNavigationCameraState,
     routeState,
     setRouteState,
     voiceInstruction,

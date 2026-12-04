@@ -13,7 +13,7 @@ import com.mapbox.navigation.ui.maps.camera.data.MapboxNavigationViewportDataSou
 import com.mapbox.navigation.ui.maps.camera.lifecycle.NavigationBasicGesturesHandler
 import com.mapbox.navigation.ui.maps.camera.state.NavigationCameraState
 import com.mapbox.navigation.ui.maps.camera.state.NavigationCameraStateChangedObserver
-
+import com.mapbox.navigation.ui.maps.camera.transition.NavigationCameraTransitionOptions
 /**
  * Owns navigation camera behavior for one MapView lifecycle.
  *
@@ -27,6 +27,7 @@ import com.mapbox.navigation.ui.maps.camera.state.NavigationCameraStateChangedOb
  */
 internal class SaMiNavigationCameraController(
     private val mapView: MapView,
+    private val onCameraStateChanged: (NavigationCameraState) -> Unit = {},
 ) {
     private val viewportDataSource =
         MapboxNavigationViewportDataSource(mapView.mapboxMap)
@@ -46,7 +47,15 @@ internal class SaMiNavigationCameraController(
      */
     private val navigationGesturesHandler =
         NavigationBasicGesturesHandler(navigationCamera)
+    private val followingStateTransitionOptions =
+    NavigationCameraTransitionOptions.Builder()
+        .maxDuration(1_200L)
+        .build()
 
+private val followingFrameTransitionOptions =
+    NavigationCameraTransitionOptions.Builder()
+        .maxDuration(750L)
+        .build()
     private var navigationEnabled = false
     private var hasLocation = false
     private var hasRoute = false
@@ -55,10 +64,11 @@ internal class SaMiNavigationCameraController(
 
     private var cameraState = NavigationCameraState.IDLE
 
-    private val cameraStateObserver =
-        NavigationCameraStateChangedObserver { state ->
-            cameraState = state
-        }
+private val cameraStateObserver =
+    NavigationCameraStateChangedObserver { state ->
+        cameraState = state
+        onCameraStateChanged(state)
+    }
 
     init {
         configureFollowingViewport()
@@ -70,8 +80,9 @@ internal class SaMiNavigationCameraController(
         navigationCamera.registerNavigationCameraStateChangeObserver(
             cameraStateObserver,
         )
+    // Publish the initial IDLE state as well as subsequent transitions.
+onCameraStateChanged(cameraState)
     }
-
     /**
      * Configures the 2D following frame.
      *
@@ -186,20 +197,23 @@ internal class SaMiNavigationCameraController(
         requestFollowingWhenReady()
     }
 
-    private fun requestFollowingWhenReady() {
-        if (
-            disposed ||
-            !navigationEnabled ||
-            !hasLocation ||
-            !followAfterNextLocation
-        ) {
-            return
-        }
-
-        followAfterNextLocation = false
-
-        navigationCamera.requestNavigationCameraToFollowing()
+ private fun requestFollowingWhenReady() {
+    if (
+        disposed ||
+        !navigationEnabled ||
+        !hasLocation ||
+        !followAfterNextLocation
+    ) {
+        return
     }
+
+    followAfterNextLocation = false
+
+    navigationCamera.requestNavigationCameraToFollowing(
+        followingStateTransitionOptions,
+        followingFrameTransitionOptions,
+    )
+}
 
     fun currentCameraState(): NavigationCameraState = cameraState
 

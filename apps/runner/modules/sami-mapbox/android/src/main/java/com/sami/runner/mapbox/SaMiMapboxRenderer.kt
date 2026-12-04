@@ -133,7 +133,7 @@ internal class SaMiMapboxRenderer(
 private var locationController: SaMiMapboxLocationController? = null
 private var routeGuidanceController: SaMiRouteGuidanceController? = null
 private var navigationCameraController: SaMiNavigationCameraController? = null
-
+private var navigationCameraState = "IDLE"
 private var lastNavigationCameraRecenterRequestId = 0
     private val voiceGuidanceController = SaMiVoiceGuidanceController(context) { payload ->
         onVoiceInstructionChanged(payload)
@@ -226,7 +226,15 @@ navigationCameraController?.setNavigationEnabled(false)
             routeGuidanceController?.detach()
             voiceGuidanceController.detach()
             this@SaMiMapboxRenderer.mapboxNavigation = null
-            onNavigationStatusChanged(mapOf("active" to false, "mode" to "idle"))
+           navigationCameraState = "IDLE"
+
+onNavigationStatusChanged(
+    mapOf(
+        "active" to false,
+        "mode" to "idle",
+        "cameraState" to navigationCameraState,
+    ),
+)
         }
     }
 
@@ -547,6 +555,32 @@ navigationCameraController?.setNavigationEnabled(false)
      * mode), step 3 lands first so the arriving route event already
      * knows not to grab the camera.
      */
+
+     private fun currentNavigationModeFromConfig(): String {
+    val hasDestination =
+        config.hasRouteDestination &&
+            config.routeDestinationLatitude.isFinite() &&
+            config.routeDestinationLatitude in -90.0..90.0 &&
+            config.routeDestinationLongitude.isFinite() &&
+            config.routeDestinationLongitude in -180.0..180.0
+
+    return when {
+        hasDestination -> "active_guidance"
+        config.navigationActive -> "free_drive"
+        else -> "idle"
+    }
+}
+
+private fun dispatchNavigationStatus(mode: String) {
+    onNavigationStatusChanged(
+        mapOf(
+            "active" to config.navigationActive,
+            "mode" to mode,
+            "cameraState" to navigationCameraState,
+        ),
+    )
+}
+
     private fun syncNavigationState() {
         val navigation = mapboxNavigation ?: return
 
@@ -561,45 +595,63 @@ navigationCameraController?.setNavigationEnabled(false)
             )
         }
 
-        // 2. Trip session lifecycle
-        if (config.navigationActive && !tripSessionStarted) {
+       
+        // 2. Determine whether the map needs Navigation SDK location tracking.
+        //
+        // "follow"       = dashboard free-drive following
+        // "navigation"   = accepted-errand turn-by-turn navigation
+        // navigationActive also keeps the trip session alive when the
+        // runner is actively tracking an errand.
+        //
+        // "free" incoming previews deliberately do not start a trip session.
+        val cameraNavigationEnabled =
+            config.navigationActive ||
+                config.cameraMode == "follow" ||
+                config.cameraMode == "navigation"
+
+        // 3. Trip session lifecycle.
+        //
+        // Follow mode uses a free-drive Navigation SDK session so the
+        // NavigationCamera receives enhanced, road-matched locations.
+        // SaMiMapboxNavigationLocationProviderHolder remains the only
+        // hardware location source.
+        if (cameraNavigationEnabled && !tripSessionStarted) {
             runCatching { navigation.startTripSession() }
                 .onSuccess { tripSessionStarted = true }
                 .onFailure { error ->
                     diagnostics.error(
                         code = "navigation_trip_session_start_failed",
-                        message = error.message ?: "Navigation tracking could not be started.",
+                        message = error.message
+                            ?: "Navigation tracking could not be started.",
                         surface = config.renderSurface,
                     )
-                    onError(error.message ?: "Navigation tracking could not be started.")
+                    onError(
+                        error.message
+                            ?: "Navigation tracking could not be started.",
+                    )
                 }
-        } else if (!config.navigationActive && tripSessionStarted) {
+        } else if (!cameraNavigationEnabled && tripSessionStarted) {
             runCatching { navigation.stopTripSession() }
             tripSessionStarted = false
         }
 
-// 2A. NavigationCamera lifecycle.
-// Dashboard follow and active errand navigation use the official
-// camera. Incoming route preview remains under preview camera control.
-val cameraNavigationEnabled =
-    config.navigationActive ||
-        config.cameraMode == "navigation"
+        // 4. NavigationCamera owns both dashboard follow and active guidance.
+        // Incoming previews remain under route-preview camera control.
+        navigationCameraController?.setNavigationEnabled(
+            cameraNavigationEnabled,
+        )
 
-navigationCameraController?.setNavigationEnabled(
-    cameraNavigationEnabled,
-)
+        // 5. Explicit recenter resumes FOLLOWING after manual exploration.
+        if (
+            lastNavigationCameraRecenterRequestId !=
+            config.recenterRequestId
+        ) {
+            lastNavigationCameraRecenterRequestId =
+                config.recenterRequestId
 
-// The existing Recenter control increments this request ID.
-// Recenter explicitly returns the NavigationCamera to FOLLOWING.
-if (
-    lastNavigationCameraRecenterRequestId !=
-    config.recenterRequestId
-) {
-    lastNavigationCameraRecenterRequestId =
-        config.recenterRequestId
+            navigationCameraController?.recenter()
+        }
 
-    navigationCameraController?.recenter()
-}
 
         // 3. Camera ownership and route-preview policy.
 // Both must be set before destination and origin updates.
@@ -671,17 +723,14 @@ routeGuidanceController?.setRoutePreviewMode(config.routePreviewMode)
         // 7. Voice mute
         voiceGuidanceController.setMuted(config.voiceGuidanceMuted)
 
-        // 8. Status
-        onNavigationStatusChanged(
-            mapOf(
-                "active" to config.navigationActive,
-                "mode" to when {
-                    destination != null -> "active_guidance"
-                    config.navigationActive -> "free_drive"
-                    else -> "idle"
-                },
-            ),
-        )
+       // 8. Status
+dispatchNavigationStatus(
+    mode = when {
+        destination != null -> "active_guidance"
+        config.navigationActive -> "free_drive"
+        else -> "idle"
+    },
+)
     }
 
     private fun createMapView() {
@@ -736,7 +785,13 @@ routeGuidanceController?.setRoutePreviewMode(config.routePreviewMode)
 
 // One NavigationCamera instance belongs to this MapView lifecycle.
 navigationCameraController =
-    SaMiNavigationCameraController(createdMapView)
+    SaMiNavigationCameraController(createdMapView) { state ->
+        navigationCameraState = state.name
+
+        dispatchNavigationStatus(
+            mode = currentNavigationModeFromConfig(),
+        )
+    }
 
 locationController =
     SaMiMapboxLocationController(createdMapView, diagnostics)
