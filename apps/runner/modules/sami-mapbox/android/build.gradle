@@ -1,3 +1,4 @@
+
 plugins {
     id 'com.android.library'
     id 'expo-module-gradle-plugin'
@@ -25,17 +26,22 @@ android {
 }
 
 dependencies {
-    // Official Mapbox Maps SDK (NDK 27 / 16 KB page-size compatible).
-    implementation 'com.mapbox.maps:android-ndk27:11.35.0'
+    // Mapbox Maps SDK - NDK 27 / 16 KB page-size compatible.
+    implementation 'com.mapbox.maps:android-ndk27:11.36.0'
 
-    // Official Mapbox Navigation SDK core and primary navigation session API.
-    implementation 'com.mapbox.navigationcore:android-ndk27:3.35.0'
-    implementation 'com.mapbox.navigationcore:navigation-ndk27:3.35.0'
+    // Navigation SDK core.
+    implementation 'com.mapbox.navigationcore:android-ndk27:3.36.0'
+    implementation 'com.mapbox.navigationcore:navigation-ndk27:3.36.0'
 
-    // Custom SaMi navigation UI: camera, route line, maneuvers and trip progress.
-    implementation 'com.mapbox.navigationcore:ui-maps-ndk27:3.35.0'
-    implementation 'com.mapbox.navigationcore:tripdata-ndk27:3.35.0'
+    // Official NavigationCamera, viewport and route-line components.
+    implementation 'com.mapbox.navigationcore:ui-maps-ndk27:3.36.0'
 
-    // Spoken turn-by-turn instructions.
-    implementation 'com.mapbox.navigationcore:voice-ndk27:3.35.0'
+    // Official navigation UI and lane-guidance components.
+    implementation 'com.mapbox.navigationcore:ui-components-ndk27:3.36.0'
+
+    // Maneuver and trip progress data.
+    implementation 'com.mapbox.navigationcore:tripdata-ndk27:3.36.0'
+
+    // Spoken turn-by-turn guidance.
+    implementation 'com.mapbox.navigationcore:voice-ndk27:3.36.0'
 }

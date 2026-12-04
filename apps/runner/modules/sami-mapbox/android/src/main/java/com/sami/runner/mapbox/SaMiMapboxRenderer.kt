@@ -22,6 +22,8 @@ import com.mapbox.navigation.core.trip.session.LocationObserver
 import com.mapbox.navigation.base.options.NavigationOptions
 import com.mapbox.navigation.core.lifecycle.MapboxNavigationApp
 import com.mapbox.navigation.core.lifecycle.MapboxNavigationObserver
+import com.mapbox.navigation.core.directions.session.RoutesObserver
+import com.mapbox.navigation.core.trip.session.RouteProgressObserver
 import com.mapbox.geojson.Point
 import com.mapbox.maps.CameraOptions
 import com.mapbox.maps.MapInitOptions
@@ -127,9 +129,12 @@ internal class SaMiMapboxRenderer(
 
     private var mapView: MapView? = null
     private var restoredCamera: CameraOptions? = null
-    private var styleController: SaMiMapboxStyleController? = null
-    private var locationController: SaMiMapboxLocationController? = null
-    private var routeGuidanceController: SaMiRouteGuidanceController? = null
+   private var styleController: SaMiMapboxStyleController? = null
+private var locationController: SaMiMapboxLocationController? = null
+private var routeGuidanceController: SaMiRouteGuidanceController? = null
+private var navigationCameraController: SaMiNavigationCameraController? = null
+
+private var lastNavigationCameraRecenterRequestId = 0
     private val voiceGuidanceController = SaMiVoiceGuidanceController(context) { payload ->
         onVoiceInstructionChanged(payload)
     }
@@ -150,7 +155,8 @@ internal class SaMiMapboxRenderer(
         ) {
             val enhanced = locationMatcherResult.enhancedLocation
             val point = Point.fromLngLat(enhanced.longitude, enhanced.latitude)
-
+             // Feed the NavigationCamera with Mapbox's enhanced road-matched fix.
+               navigationCameraController?.updateLocation(enhanced)
             locationController?.updateMatchedLocation(
                 latitude = enhanced.latitude,
                 longitude = enhanced.longitude,
@@ -162,13 +168,39 @@ internal class SaMiMapboxRenderer(
         }
     }
 
+/**
+ * Keeps the NavigationCamera viewport synchronized with the
+ * currently selected route, including alternative-route changes
+ * and Mapbox rerouting.
+ */
+private val navigationCameraRoutesObserver = RoutesObserver { result ->
+    navigationCameraController?.updateRoute(
+        result.navigationRoutes.firstOrNull(),
+    )
+}
+
+/**
+ * Supplies live route progress to the viewport engine.
+ * This allows framing to adapt to remaining route geometry
+ * and approaching manoeuvres.
+ */
+private val navigationCameraRouteProgressObserver =
+    RouteProgressObserver { progress ->
+        navigationCameraController?.updateRouteProgress(progress)
+    }
+
     private val navigationObserver = object : MapboxNavigationObserver {
         override fun onAttached(mapboxNavigation: MapboxNavigation) {
             this@SaMiMapboxRenderer.mapboxNavigation = mapboxNavigation
             routeGuidanceController?.attach(mapboxNavigation)
             voiceGuidanceController.attach(mapboxNavigation)
-            mapboxNavigation.registerLocationObserver(navigationLocationObserver)
-            syncNavigationState()
+           mapboxNavigation.registerLocationObserver(navigationLocationObserver)
+mapboxNavigation.registerRoutesObserver(navigationCameraRoutesObserver)
+mapboxNavigation.registerRouteProgressObserver(
+    navigationCameraRouteProgressObserver,
+)
+
+syncNavigationState()
         }
 
         override fun onDetached(mapboxNavigation: MapboxNavigation) {
@@ -176,6 +208,19 @@ internal class SaMiMapboxRenderer(
             runCatching {
                 mapboxNavigation.unregisterLocationObserver(navigationLocationObserver)
             }
+            runCatching {
+    mapboxNavigation.unregisterRoutesObserver(
+        navigationCameraRoutesObserver,
+    )
+}
+
+runCatching {
+    mapboxNavigation.unregisterRouteProgressObserver(
+        navigationCameraRouteProgressObserver,
+    )
+}
+
+navigationCameraController?.setNavigationEnabled(false)
             runCatching { mapboxNavigation.stopTripSession() }
             tripSessionStarted = false
             routeGuidanceController?.detach()
@@ -533,6 +578,29 @@ internal class SaMiMapboxRenderer(
             tripSessionStarted = false
         }
 
+// 2A. NavigationCamera lifecycle.
+// Dashboard follow and active errand navigation use the official
+// camera. Incoming route preview remains under preview camera control.
+val cameraNavigationEnabled =
+    config.navigationActive ||
+        config.cameraMode == "navigation"
+
+navigationCameraController?.setNavigationEnabled(
+    cameraNavigationEnabled,
+)
+
+// The existing Recenter control increments this request ID.
+// Recenter explicitly returns the NavigationCamera to FOLLOWING.
+if (
+    lastNavigationCameraRecenterRequestId !=
+    config.recenterRequestId
+) {
+    lastNavigationCameraRecenterRequestId =
+        config.recenterRequestId
+
+    navigationCameraController?.recenter()
+}
+
         // 3. Camera ownership and route-preview policy.
 // Both must be set before destination and origin updates.
 routeGuidanceController?.setCameraMode(config.cameraMode)
@@ -664,13 +732,28 @@ routeGuidanceController?.setRoutePreviewMode(config.routePreviewMode)
 
             createdMapView.addRendererSetupErrorListener(rendererSetupErrorListener)
             createdMapView.addOnLayoutChangeListener(layoutChangeListener)
-            configureMapControls(createdMapView)
-            locationController = SaMiMapboxLocationController(createdMapView, diagnostics)
-            routeGuidanceController = SaMiRouteGuidanceController(
-                context = context,
-                mapView = createdMapView,
-                onRouteEvent = onRouteChanged,
-            )
+           configureMapControls(createdMapView)
+
+// One NavigationCamera instance belongs to this MapView lifecycle.
+navigationCameraController =
+    SaMiNavigationCameraController(createdMapView)
+
+locationController =
+    SaMiMapboxLocationController(createdMapView, diagnostics)
+
+routeGuidanceController = SaMiRouteGuidanceController(
+    context = context,
+    mapView = createdMapView,
+    onRouteEvent = onRouteChanged,
+)
+
+// Restore the active route if Navigation was attached before
+// the native MapView was created.
+mapboxNavigation?.getNavigationRoutes()
+    ?.firstOrNull()
+    ?.let { route ->
+        navigationCameraController?.updateRoute(route)
+    }
             mapboxNavigation?.let { routeGuidanceController?.attach(it) }
             voiceGuidanceController.let { controller -> mapboxNavigation?.let(controller::attach) }
             subscribeToMapEvents(createdMapView, mapGeneration)
@@ -962,9 +1045,13 @@ routeGuidanceController?.setRoutePreviewMode(config.routePreviewMode)
         subscriptions.clear()
 
         val currentMapView = mapView
-        mapView = null
-        styleController = null
-        locationController?.dispose()
+mapView = null
+
+navigationCameraController?.dispose()
+navigationCameraController = null
+
+styleController = null
+locationController?.dispose()
         locationController = null
         routeGuidanceController?.dispose()
         routeGuidanceController = null
