@@ -15,6 +15,12 @@ import com.mapbox.maps.MapView
 import com.mapbox.common.Cancelable
 import com.mapbox.android.gestures.MoveGestureDetector
 import com.mapbox.maps.plugin.gestures.OnMoveListener
+import com.mapbox.maps.plugin.gestures.OnRotateListener
+import com.mapbox.maps.plugin.gestures.OnScaleListener
+import com.mapbox.maps.plugin.gestures.OnShoveListener
+import com.mapbox.android.gestures.RotateGestureDetector
+import com.mapbox.android.gestures.StandardScaleGestureDetector
+import com.mapbox.android.gestures.ShoveGestureDetector
 import com.mapbox.maps.plugin.gestures.gestures
 import com.mapbox.maps.plugin.LocationPuck2D
 import com.mapbox.maps.plugin.PuckBearing
@@ -48,8 +54,9 @@ import kotlin.math.sqrt
  *   selected heading source.
  * - Free mode: route preview owns the camera.
  *
- * Camera pitch is always zero. This controller never starts
- * another device GPS or compass provider.
+ * Follow and preview remain flat; active navigation uses a fixed,
+ * gentle perspective pitch without extruded 3D buildings. This controller
+ * never starts another device GPS or compass provider.
  */
 internal class SaMiMapboxLocationController(
     private val mapView: MapView,
@@ -103,6 +110,14 @@ internal class SaMiMapboxLocationController(
     private var manualNavigationCameraOverride = false
     private var navigationCameraRequested = false
     private var cameraEaseCancelable: Cancelable? = null
+    private var smoothedNavigationBearing: Double? = null
+
+    private fun yieldNavigationCameraToGesture() {
+        if (!navigationCameraRequested) return
+        cameraEaseCancelable?.cancel()
+        cameraEaseCancelable = null
+        manualNavigationCameraOverride = true
+    }
 
     // The shared map view is resized as the errand sheet expands/collapses.
     // Invalidate the previous camera fix so the next live location update
@@ -110,11 +125,8 @@ internal class SaMiMapboxLocationController(
     private val mapPanGestureListener = object : OnMoveListener {
         override fun onMoveBegin(detector: MoveGestureDetector) {
             if (navigationCameraRequested) {
-                // Stop the current follow animation before Mapbox applies the
-                // user's finger movement to the camera.
-                cameraEaseCancelable?.cancel()
-                cameraEaseCancelable = null
-                manualNavigationCameraOverride = true
+                // Let the native map own the camera while the user explores.
+                yieldNavigationCameraToGesture()
             }
         }
 
@@ -124,6 +136,30 @@ internal class SaMiMapboxLocationController(
         override fun onMoveEnd(detector: MoveGestureDetector) {
             // Deliberately keep follow paused until the recenter action.
         }
+    }
+
+    private val mapRotateGestureListener = object : OnRotateListener {
+        override fun onRotateBegin(detector: RotateGestureDetector) {
+            yieldNavigationCameraToGesture()
+        }
+        override fun onRotate(detector: RotateGestureDetector) = Unit
+        override fun onRotateEnd(detector: RotateGestureDetector) = Unit
+    }
+
+    private val mapScaleGestureListener = object : OnScaleListener {
+        override fun onScaleBegin(detector: StandardScaleGestureDetector) {
+            yieldNavigationCameraToGesture()
+        }
+        override fun onScale(detector: StandardScaleGestureDetector) = Unit
+        override fun onScaleEnd(detector: StandardScaleGestureDetector) = Unit
+    }
+
+    private val mapShoveGestureListener = object : OnShoveListener {
+        override fun onShoveBegin(detector: ShoveGestureDetector) {
+            yieldNavigationCameraToGesture()
+        }
+        override fun onShove(detector: ShoveGestureDetector) = Unit
+        override fun onShoveEnd(detector: ShoveGestureDetector) = Unit
     }
 
     private val mapLayoutChangeListener = View.OnLayoutChangeListener {
@@ -150,6 +186,19 @@ internal class SaMiMapboxLocationController(
     init {
         mapView.addOnLayoutChangeListener(mapLayoutChangeListener)
         mapView.gestures.addOnMoveListener(mapPanGestureListener)
+        mapView.gestures.addOnRotateListener(mapRotateGestureListener)
+        mapView.gestures.addOnScaleListener(mapScaleGestureListener)
+        mapView.gestures.addOnShoveListener(mapShoveGestureListener)
+        mapView.gestures.updateSettings {
+            scrollEnabled = true
+            scrollDecelerationEnabled = true
+            pinchToZoomEnabled = true
+            pinchToZoomDecelerationEnabled = true
+            rotateEnabled = true
+            rotateDecelerationEnabled = true
+            pitchEnabled = true
+            quickZoomEnabled = true
+        }
         mapView.location.setLocationProvider(provider)
 
         mapView.location.updateSettings {
@@ -329,6 +378,12 @@ internal class SaMiMapboxLocationController(
         val currentBearing =
             normalizeBearing(currentCamera.bearing)
 
+        // Recenter and mode changes should resume from the user's current
+        // camera orientation, not a stale pre-gesture smoothing value.
+        if (explicitRecenter || modeChanged) {
+            smoothedNavigationBearing = currentBearing
+        }
+
         /*
          * Navigation camera orientation policy:
          *
@@ -350,12 +405,14 @@ internal class SaMiMapboxLocationController(
             null
         }
 
-        val targetBearing = if (
-            navigationCamera && navigationHeading != null
-        ) {
-            navigationHeading
+        val targetBearing = if (navigationCamera && navigationHeading != null) {
+            val previousBearing = smoothedNavigationBearing ?: currentBearing
+            val headingDelta = shortestAngleDifference(previousBearing, navigationHeading)
+            normalizeBearing(
+                previousBearing + headingDelta * NAVIGATION_BEARING_SMOOTHING_FACTOR,
+            ).also { smoothedNavigationBearing = it }
         } else {
-            currentBearing
+            currentBearing.also { smoothedNavigationBearing = it }
         }
 
         val targetZoom = when {
@@ -424,7 +481,7 @@ internal class SaMiMapboxLocationController(
                     ),
                 )
                 .bearing(targetBearing)
-                .pitch(0.0)
+                .pitch(if (navigationCamera) NAVIGATION_CAMERA_PITCH_DEGREES else 0.0)
                 .padding(viewportPadding)
                 .build()
 
@@ -458,7 +515,7 @@ internal class SaMiMapboxLocationController(
     /**
      * Confirms actual travel before allowing the navigation camera to follow.
      * A single GPS jump or compass fluctuation is not enough: the Runner must
-     * produce three directionally consistent movement samples with usable
+     * produce two directionally consistent movement samples with usable
      * location accuracy. This is specifically used by accepted-errand
      * navigation; the incoming preview's one-time route fit is unchanged.
      */
@@ -751,11 +808,11 @@ internal class SaMiMapboxLocationController(
 
     /**
      * Speed-based zoom:
-     * - At rest: 17.3
-     * - Slow city: 16.8
-     * - Urban: 16.3
-     * - Suburban: 15.8
-     * - Highway: 15.3
+     * - At rest: 18.0
+     * - Slow city: 17.7
+     * - Urban: 17.3
+     * - Suburban: 16.9
+     * - Highway: 16.5
      */
     private fun navigationZoom(
         speedMetersPerSecond: Double,
@@ -763,11 +820,11 @@ internal class SaMiMapboxLocationController(
         // Keep the runner close enough to read intersections and road labels.
         // Gradually widen the view as speed rises, like a turn-by-turn map.
         return when {
-            speedMetersPerSecond < 2.5 -> 17.2
-            speedMetersPerSecond < 7.0 -> 16.8
-            speedMetersPerSecond < 13.0 -> 16.3
-            speedMetersPerSecond < 22.0 -> 15.9
-            else -> 15.5
+            speedMetersPerSecond < 2.5 -> 18.0
+            speedMetersPerSecond < 7.0 -> 17.7
+            speedMetersPerSecond < 13.0 -> 17.3
+            speedMetersPerSecond < 22.0 -> 16.9
+            else -> 16.5
         }
     }
 
@@ -877,6 +934,10 @@ internal class SaMiMapboxLocationController(
 
     fun dispose() {
         mapView.removeOnLayoutChangeListener(mapLayoutChangeListener)
+        runCatching { mapView.gestures.removeOnMoveListener(mapPanGestureListener) }
+        runCatching { mapView.gestures.removeOnRotateListener(mapRotateGestureListener) }
+        runCatching { mapView.gestures.removeOnScaleListener(mapScaleGestureListener) }
+        runCatching { mapView.gestures.removeOnShoveListener(mapShoveGestureListener) }
         cameraEaseCancelable?.cancel()
         cameraEaseCancelable = null
         runCatching {
@@ -909,7 +970,7 @@ internal class SaMiMapboxLocationController(
         // ── Camera movement gating ───────────────────────────────────
 
         const val MIN_CAMERA_MOVEMENT_METERS = 3.0
-        const val MIN_CAMERA_UPDATE_INTERVAL_MS = 500L
+        const val MIN_CAMERA_UPDATE_INTERVAL_MS = 750L
 
         // Ignore low-speed GPS course jitter; the matched point and fresh
         // calibrated compass provide the fallback when moving slowly.
@@ -922,11 +983,13 @@ internal class SaMiMapboxLocationController(
         const val MAX_CONSECUTIVE_MOVEMENT_BEARING_DELTA_DEGREES = 55.0
         const val REQUIRED_CONSISTENT_MOVEMENT_FIXES = 2
 
-        const val MIN_HEADING_CHANGE_DEGREES = 3.0
+        const val MIN_HEADING_CHANGE_DEGREES = 2.5
+        const val NAVIGATION_BEARING_SMOOTHING_FACTOR = 0.32
         const val MIN_ZOOM_CHANGE = 0.20
 
-        const val MIN_NAVIGATION_ZOOM = 14.5
-        const val MAX_NAVIGATION_ZOOM = 18.0
+        const val MIN_NAVIGATION_ZOOM = 16.0
+        const val MAX_NAVIGATION_ZOOM = 18.5
+        const val NAVIGATION_CAMERA_PITCH_DEGREES = 45.0
 
         // ── Compass validation ───────────────────────────────────────
 
@@ -939,7 +1002,7 @@ internal class SaMiMapboxLocationController(
 
         // ── Animation duration ────────────────────────────────────────
 
-        const val FOLLOW_ANIMATION_MS = 350L
+        const val FOLLOW_ANIMATION_MS = 650L
         const val RECENTER_ANIMATION_MS = 600L
         const val MODE_CHANGE_ANIMATION_MS = 500L
 
@@ -947,12 +1010,12 @@ internal class SaMiMapboxLocationController(
 
         // Navigation viewport framing
 
-        // Keeps the runner around the lower fifth of the visible map,
-        // similar to a dedicated turn-by-turn navigation camera.
-        // Keep the runner in the lower third, with a clear forward view.
-        const val NAVIGATION_TOP_LOOKAHEAD_RATIO = 0.58
+        // Keeps the runner in the lower third of the map viewport,
+        // with enough forward space to read upcoming intersections.
+        const val NAVIGATION_TOP_LOOKAHEAD_RATIO = 0.48
         const val NAVIGATION_BOTTOM_SAFE_RATIO = 0.04
 
         const val HORIZONTAL_PADDING_DP = 24.0
-        const val MAX_HORIZONTAL_PADDING_RATIO = 0.10    }
+        const val MAX_HORIZONTAL_PADDING_RATIO = 0.10
+    }
 }
