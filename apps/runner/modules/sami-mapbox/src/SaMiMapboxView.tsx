@@ -15,7 +15,7 @@ function SaMiMapboxView(props: SaMiMapboxViewProps) {
       style={props.style}
       accessToken={accessToken}
       mapStyleURL={
-        props.mapStyleURL ?? "mapbox://styles/mapbox/navigation-day-v1"
+        props.mapStyleURL ?? "mapbox://styles/mapbox/streets-v12"
       }
       initialLatitude={props.initialLatitude ?? -1.2921}
       initialLongitude={props.initialLongitude ?? 36.8219}

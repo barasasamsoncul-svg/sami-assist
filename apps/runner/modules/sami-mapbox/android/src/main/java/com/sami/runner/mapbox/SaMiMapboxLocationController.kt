@@ -908,21 +908,21 @@ internal class SaMiMapboxLocationController(
 
         // ── Camera movement gating ───────────────────────────────────
 
-        const val MIN_CAMERA_MOVEMENT_METERS = 5.0
-        const val MIN_CAMERA_UPDATE_INTERVAL_MS = 1_100L
+        const val MIN_CAMERA_MOVEMENT_METERS = 3.0
+        const val MIN_CAMERA_UPDATE_INTERVAL_MS = 500L
 
         // Ignore low-speed GPS course jitter; the matched point and fresh
         // calibrated compass provide the fallback when moving slowly.
-        const val MIN_HEADING_SPEED_METERS_PER_SECOND = 1.8
-        const val MIN_CONFIRMED_MOVEMENT_SPEED_MPS = 1.5
-        const val MIN_CONSISTENT_DISPLACEMENT_METERS = 2.0
+        const val MIN_HEADING_SPEED_METERS_PER_SECOND = 1.2
+        const val MIN_CONFIRMED_MOVEMENT_SPEED_MPS = 1.0
+        const val MIN_CONSISTENT_DISPLACEMENT_METERS = 1.5
         const val MIN_MOTION_SAMPLE_INTERVAL_MS = 500L
         const val MAX_MOTION_SAMPLE_GAP_MS = 2_800L
         const val MAX_NAVIGATION_HORIZONTAL_ACCURACY_METERS = 25.0
         const val MAX_CONSECUTIVE_MOVEMENT_BEARING_DELTA_DEGREES = 55.0
-        const val REQUIRED_CONSISTENT_MOVEMENT_FIXES = 3
+        const val REQUIRED_CONSISTENT_MOVEMENT_FIXES = 2
 
-        const val MIN_HEADING_CHANGE_DEGREES = 8.0
+        const val MIN_HEADING_CHANGE_DEGREES = 3.0
         const val MIN_ZOOM_CHANGE = 0.20
 
         const val MIN_NAVIGATION_ZOOM = 14.5
@@ -939,7 +939,7 @@ internal class SaMiMapboxLocationController(
 
         // ── Animation duration ────────────────────────────────────────
 
-        const val FOLLOW_ANIMATION_MS = 650L
+        const val FOLLOW_ANIMATION_MS = 350L
         const val RECENTER_ANIMATION_MS = 600L
         const val MODE_CHANGE_ANIMATION_MS = 500L
 
@@ -950,7 +950,7 @@ internal class SaMiMapboxLocationController(
         // Keeps the runner around the lower fifth of the visible map,
         // similar to a dedicated turn-by-turn navigation camera.
         // Keep the runner in the lower third, with a clear forward view.
-        const val NAVIGATION_TOP_LOOKAHEAD_RATIO = 0.40
+        const val NAVIGATION_TOP_LOOKAHEAD_RATIO = 0.58
         const val NAVIGATION_BOTTOM_SAFE_RATIO = 0.04
 
         const val HORIZONTAL_PADDING_DP = 24.0

@@ -47,8 +47,8 @@ import type { RunnerDashboardSection } from "@/components/RunnerDashboardChrome"
 
 const ACTIVE_STATUSES = ["accepted", "in_progress", "completion_submitted"];
 const TRACKING_STATUSES = ["accepted", "in_progress"];
-const MAPBOX_DAY_STYLE = "mapbox://styles/mapbox/navigation-day-v1";
-const MAPBOX_NIGHT_STYLE = "mapbox://styles/mapbox/navigation-night-v1";
+const MAPBOX_DAY_STYLE = "mapbox://styles/mapbox/streets-v12";
+const MAPBOX_NIGHT_STYLE = "mapbox://styles/mapbox/dark-v11";
 
 export function useRunnerDashboard() {
   const isDashboardFocused = useIsFocused();
