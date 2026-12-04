@@ -1,4 +1,5 @@
-import { View } from "react-native";
+import { Animated, View } from "react-native";
+import { useEffect, useRef } from "react";
 
 import { SaMiRunnerDashboardChrome } from "@/components/RunnerDashboardChrome";
 
@@ -12,30 +13,6 @@ import { IncomingErrandScreen } from "./components/IncomingErrandScreen";
 
 export default function RunnerDashboardView() {
   const dashboard = useRunnerDashboard();
-
-  // Incoming errand:
-  // show only the full-page Google map preview and offer details.
-  // Do not render dashboard overlays or workspace.
-  if (
-    dashboard.showIncomingErrand &&
-    dashboard.incomingErrand
-  ) {
-    return (
-      <IncomingErrandScreen
-        dashboard={dashboard}
-      />
-    );
-  }
-
-  // Existing active errand experience remains unchanged.
-  if (dashboard.activeJob) {
-    return (
-      <RunnerErrandExperience
-        dashboard={dashboard}
-      />
-    );
-  }
-
   const {
     colors,
     insets,
@@ -51,13 +28,23 @@ export default function RunnerDashboardView() {
     setWorkspaceExpanded,
     toggleAvailability,
     jobs,
+    activeJob,
     activeRouteTarget,
     error,
   } = dashboard;
 
-  const showWorkspace =
-    Boolean(runner) || !dashboard.loading;
+  // Keep the same Mapbox native view mounted while the incoming card changes
+  // into the accepted errand sheet. Both share this sheet-height animation.
+  const errandPanelHeight = useRef(new Animated.Value(0)).current;
 
+  useEffect(() => {
+    errandPanelHeight.setValue(0);
+  }, [activeJob?.id, errandPanelHeight]);
+
+  const hasIncomingErrand = Boolean(
+    dashboard.showIncomingErrand && dashboard.incomingErrand,
+  );
+  const showWorkspace = Boolean(runner) || !dashboard.loading;
   const workspaceDashboard = {
     ...dashboard,
     mapError: "",
@@ -72,41 +59,51 @@ export default function RunnerDashboardView() {
     >
       <RunnerDashboardMapLayer
         dashboard={dashboard}
+        errandPanelHeight={activeJob ? errandPanelHeight : undefined}
       />
 
-      {showWorkspace ? (
-        <RunnerDashboardWorkspace
-          dashboard={workspaceDashboard}
+      {hasIncomingErrand ? (
+        <IncomingErrandScreen dashboard={dashboard} />
+      ) : activeJob ? (
+        <RunnerErrandExperience
+          dashboard={dashboard}
+          panelHeight={errandPanelHeight}
         />
-      ) : null}
+      ) : (
+        <>
+          {showWorkspace ? (
+            <RunnerDashboardWorkspace
+              dashboard={workspaceDashboard}
+            />
+          ) : null}
 
-      {authorized ? (
-        <SaMiRunnerDashboardChrome
-          topInset={insets.top}
-          bottomInset={insets.bottom}
-          isOnline={isOnline}
-          statusLabel={onlineLabel}
-          authorized={Boolean(authorized)}
-          canChangeAvailability={canChangeAvailability}
-          availabilityBusy={availabilityBusy}
-          locationLabel={
-            currentLocationName ||
-            runner?.serviceArea ||
-            locationQualityLabel
-          }
-          expanded={workspaceExpanded}
-          onExpandedChange={setWorkspaceExpanded}
-          onToggleAvailability={() =>
-            void toggleAvailability()
-          }
-          onOpenSection={dashboard.openDashboardSection}
-          offersCount={jobs.offers.length}
-          activeErrand={false}
-          hasActiveRoute={Boolean(activeRouteTarget)}
-          error={error}
-          mapError={undefined}
-        />
-      ) : null}
+          {authorized ? (
+            <SaMiRunnerDashboardChrome
+              topInset={insets.top}
+              bottomInset={insets.bottom}
+              isOnline={isOnline}
+              statusLabel={onlineLabel}
+              authorized={Boolean(authorized)}
+              canChangeAvailability={canChangeAvailability}
+              availabilityBusy={availabilityBusy}
+              locationLabel={
+                currentLocationName ||
+                runner?.serviceArea ||
+                locationQualityLabel
+              }
+              expanded={workspaceExpanded}
+              onExpandedChange={setWorkspaceExpanded}
+              onToggleAvailability={() => void toggleAvailability()}
+              onOpenSection={dashboard.openDashboardSection}
+              offersCount={jobs.offers.length}
+              activeErrand={false}
+              hasActiveRoute={Boolean(activeRouteTarget)}
+              error={error}
+              mapError={undefined}
+            />
+          ) : null}
+        </>
+      )}
     </View>
   );
 }

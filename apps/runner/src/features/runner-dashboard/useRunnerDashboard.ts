@@ -188,8 +188,14 @@ export function useRunnerDashboard() {
   const activeRouteTarget = useMemo<ActiveRouteTarget | null>(() => {
     if (!activeJob) return null;
 
-    const isPickupStage = activeJob.status === "accepted";
-    const isDeliveryStage = activeJob.status === "in_progress";
+    const stage = activeJob.errandStage ?? null;
+    const isPickupStage =
+      stage === "accepted" ||
+      stage === "pickup_en_route" ||
+      (!stage && activeJob.status === "accepted");
+    const isDeliveryStage =
+      stage === "delivery_in_progress" ||
+      (!stage && activeJob.status === "in_progress");
 
     if (!isPickupStage && !isDeliveryStage) {
       return null;
@@ -198,7 +204,6 @@ export function useRunnerDashboard() {
     const coordinates = isPickupStage
       ? activeJob.pickupCoordinates
       : activeJob.destinationCoordinates;
-
     const latitude = coordinates?.latitude;
     const longitude = coordinates?.longitude;
 
@@ -257,9 +262,15 @@ export function useRunnerDashboard() {
     incomingErrand && authorized && !activeJob,
   );
 
-  const activeJobNeedsRoute =
-    activeJob?.status === "accepted" ||
-    activeJob?.status === "in_progress";
+  const activeJobNeedsRoute = Boolean(
+    activeJob &&
+      (
+        activeJob.errandStage === "accepted" ||
+        activeJob.errandStage === "pickup_en_route" ||
+        activeJob.errandStage === "delivery_in_progress" ||
+        (!activeJob.errandStage && activeJob.status !== "completion_submitted")
+      ),
+  );
 
   const routeCoordinatesMissing =
     Boolean(activeJobNeedsRoute && !activeRouteTarget);
@@ -311,6 +322,7 @@ export function useRunnerDashboard() {
   }, [
     activeJob?.id,
     activeJob?.status,
+    activeJob?.errandStage,
     incomingErrand?.id,
   ]);
 

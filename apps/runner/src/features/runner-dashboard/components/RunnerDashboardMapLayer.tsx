@@ -1,5 +1,5 @@
 ﻿
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { SaMiMapboxView } from "../../../../modules/sami-mapbox/src";
 import { styles } from "../styles";
@@ -10,15 +10,20 @@ import type { NavigationMode } from "../types";
 
 type Props = {
   dashboard: ReturnType<typeof useRunnerDashboard>;
+  errandPanelHeight?: Animated.Value;
 };
 
-export function RunnerDashboardMapLayer({ dashboard }: Props) {
+export function RunnerDashboardMapLayer({
+  dashboard,
+  errandPanelHeight,
+}: Props) {
   const {
     colors,
     mode,
     insets,
     authorized,
     activeRouteTarget,
+    activeJob,
     incomingRouteTarget,
     showIncomingErrand,
     activeJobIsTrackable,
@@ -66,7 +71,7 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
   );
 
   const mapboxShouldRender = Boolean(
-    activeJobIsTrackable || showIncomingErrand,
+    activeJob || activeJobIsTrackable || showIncomingErrand,
   );
 
   const routeTarget = activeRouteTarget ?? (
@@ -81,14 +86,17 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
   const mapNavigationActive = Boolean(
     navigationActive &&
       activeJobIsTrackable &&
+      activeRouteTarget &&
       !incomingPreviewActive,
   );
 
   const mapCameraMode = activeRouteTarget
     ? "navigation"
-    : navigationActive || cameraFollowing || incomingPreviewActive
-      ? "follow"
-      : "free";
+    : incomingPreviewActive
+      ? "free"
+      : navigationActive || cameraFollowing
+        ? "follow"
+        : "free";
 
   const hasCompassHeading = Boolean(
     location?.compassHeading != null &&
@@ -100,6 +108,12 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
   return (
     <>
       {mapboxShouldRender ? (
+        <Animated.View
+          style={[
+            StyleSheet.absoluteFill,
+            errandPanelHeight ? { bottom: errandPanelHeight } : undefined,
+          ]}
+        >
         <SaMiMapboxView
           style={StyleSheet.absoluteFill}
           accessToken={
@@ -147,6 +161,7 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
           routeDestinationLongitude={routeTarget?.longitude ?? 0}
           routeDestinationLabel={routeTarget?.label ?? ""}
           routeProfile={routeProfile}
+          routePreviewMode={incomingPreviewActive ? "incoming" : "default"}
           voiceGuidanceMuted={voiceGuidanceMuted}
           onMapReady={() => {
             setMapReady(true);
@@ -172,6 +187,7 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
             setVoiceInstruction(event.nativeEvent);
           }}
         />
+        </Animated.View>
       ) : (
         <RunnerDashboardGoogleMap
           location={location}
@@ -384,32 +400,60 @@ export function RunnerDashboardMapLayer({ dashboard }: Props) {
         </View>
       ) : null}
 
-      {/* MAP CONTROLS */}
-      <View
-        style={[
-          styles.mapControls,
-          {
-            right: 16,
-            bottom: insets.bottom + (
-              workspaceExpanded ? 410 : 134
-            ),
-            display: workspaceExpanded ? "none" : "flex",
-          },
-        ]}
-      >
-        <IconButton
-          icon="locate"
-          label="Center map on my location"
-          onPress={() => {
-            setCameraFollowing(true);
-            void locateMe();
-          }}
-          busy={locationBusy}
-          color={colors.navy}
-          backgroundColor={colors.surface}
-          borderColor={colors.border}
-        />
-      </View>
+      {/* Compass / recenter control sits above the active errand sheet. */}
+      {!showIncomingErrand ? (
+        <Animated.View
+          style={[
+            styles.mapControls,
+            {
+              right: 16,
+              bottom: errandPanelHeight ?? insets.bottom + (
+                workspaceExpanded ? 410 : 134
+              ),
+              marginBottom: errandPanelHeight ? 12 : 0,
+              display: workspaceExpanded && !errandPanelHeight ? "none" : "flex",
+            },
+          ]}
+        >
+          {activeJob ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Recenter navigation compass"
+              onPress={() => {
+                setCameraFollowing(true);
+                void locateMe();
+              }}
+              style={({ pressed }) => [
+                styles.mapControlsCompass,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                  opacity: pressed ? 0.75 : 1,
+                },
+              ]}
+            >
+              <Ionicons
+                name="compass-outline"
+                size={25}
+                color={colors.navy}
+              />
+            </Pressable>
+          ) : (
+            <IconButton
+              icon="locate"
+              label="Center map on my location"
+              onPress={() => {
+                setCameraFollowing(true);
+                void locateMe();
+              }}
+              busy={locationBusy}
+              color={colors.navy}
+              backgroundColor={colors.surface}
+              borderColor={colors.border}
+            />
+          )}
+        </Animated.View>
+      ) : null}
 
       {/* LOCATION QUALITY — intentionally hidden from dashboard chrome */}
       <View

@@ -17,11 +17,6 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
-import {
-  SaMiMapboxView,
-  type SaMiRouteChangedEvent,
-} from "../../../../modules/sami-mapbox/src";
-
 import type { RunnerJob } from "@/api";
 import type { useRunnerDashboard } from "../useRunnerDashboard";
 
@@ -206,43 +201,17 @@ export function IncomingErrandScreen({ dashboard }: Props) {
     declineIncomingErrand,
     location,
     runner,
-    mapStyleURL,
-    routeProfile,
-    mapScreenActive,
-    displayCoordinates,
+    routeState,
+    mapError,
   } = dashboard;
 
   const job = incomingErrand;
 
-  const [routeState, setRouteState] = useState<SaMiRouteChangedEvent>({
-    status: "idle",
-  });
-  const [mapError, setMapError] = useState("");
   const [secondsRemaining, setSecondsRemaining] = useState(
     INITIAL_COUNTDOWN_SECONDS,
   );
 
   const hasAutoDeclinedRef = useRef(false);
-
-  const pickup = job?.pickupCoordinates;
-  const pickupValid = validCoordinates(pickup?.latitude, pickup?.longitude);
-
-  const runnerValid = validCoordinates(
-    location?.latitude,
-    location?.longitude,
-  );
-
-  const mapCenterLatitude = runnerValid
-    ? location!.latitude
-    : pickupValid
-      ? pickup!.latitude!
-      : displayCoordinates.latitude;
-
-  const mapCenterLongitude = runnerValid
-    ? location!.longitude
-    : pickupValid
-      ? pickup!.longitude!
-      : displayCoordinates.longitude;
 
   const hasRouteSummary =
     typeof routeState.routeDurationSeconds === "number" &&
@@ -294,8 +263,6 @@ export function IncomingErrandScreen({ dashboard }: Props) {
 
   useEffect(() => {
     if (!job?.id) return;
-    setRouteState({ status: "idle" });
-    setMapError("");
     setSecondsRemaining(INITIAL_COUNTDOWN_SECONDS);
     hasAutoDeclinedRef.current = false;
   }, [job?.id]);
@@ -361,59 +328,10 @@ export function IncomingErrandScreen({ dashboard }: Props) {
       : colors.brand;
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.paper }]}>
-            {/*
-        INCOMING ERRAND MAP PREVIEW
-        Route: Runner → pickup only.
-        Route policy: shortest available road-distance route.
-        Camera: one-time full-route framing, strictly 2D.
-        Interaction: manual pan and pinch-to-zoom enabled.
-        No automatic runner following or navigation session.
-      */}
-      <SaMiMapboxView
-        key={job.id}
-        style={StyleSheet.absoluteFill}
-        accessToken={
-          process.env.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN?.trim() ?? ""
-        }
-        mapStyleURL={mapStyleURL}
-        initialLatitude={mapCenterLatitude}
-        initialLongitude={mapCenterLongitude}
-        initialZoom={15.5}
-        initialBearing={0}
-        showUserLocation={runnerValid}
-        hasUserLocation={runnerValid}
-        userLatitude={
-          runnerValid ? location!.latitude : mapCenterLatitude
-        }
-        userLongitude={
-          runnerValid ? location!.longitude : mapCenterLongitude
-        }
-        userBearing={location?.bearing ?? 0}
-        userSpeedMetersPerSecond={
-          location?.speedMetersPerSecond ?? 0
-        }
-        userHorizontalAccuracyMeters={
-          location?.horizontalAccuracyMeters ?? 0
-        }
-        hasUserBearing={Boolean(runnerValid && location?.bearing != null)}
-        screenActive={mapScreenActive}
-        navigationActive={false}
-        cameraMode="free"
-        routePreviewMode="incoming"
-        puckBearing="course"
-        locationPulsingEnabled={false}
-        hasRouteDestination={pickupValid}
-        routeDestinationLatitude={pickupValid ? pickup!.latitude! : 0}
-        routeDestinationLongitude={pickupValid ? pickup!.longitude! : 0}
-        routeDestinationLabel={job.pickupLabel}
-        routeProfile={routeProfile}
-        voiceGuidanceMuted={true}
-        onMapReady={() => setMapError("")}
-        onMapError={(event) => setMapError(event.nativeEvent.message)}
-        onRouteChanged={(event) => setRouteState(event.nativeEvent)}
-      />
-
+    <View
+      pointerEvents="box-none"
+      style={[styles.root, { backgroundColor: "transparent" }]}
+    >
       {/* Floating ETA pill */}
       <View
         style={[styles.etaPillWrap, { top: insets.top + 14 }]}

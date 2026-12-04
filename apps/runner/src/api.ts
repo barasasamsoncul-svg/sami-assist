@@ -107,6 +107,10 @@ export type RunnerJob = {
   runnerPayoutAmount: number | null;
   currency: string;
   status: string;
+  errandStage?: string | null;
+  pickupArrivedAt?: string | null;
+  deliveryStartedAt?: string | null;
+  customerRating?: number | null;
   offerExpiresAt?: string | null;
 };
 
