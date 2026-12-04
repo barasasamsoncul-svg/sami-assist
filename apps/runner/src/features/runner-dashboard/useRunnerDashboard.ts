@@ -186,7 +186,7 @@ export function useRunnerDashboard() {
    * Completion-submitted errands do not keep an active route.
    */
   const activeRouteTarget = useMemo<ActiveRouteTarget | null>(() => {
-    if (!activeJob) return null;
+    if (!activeJob || activeJob.status === "completion_submitted") return null;
 
     const stage = activeJob.errandStage ?? null;
     const isPickupStage =
@@ -264,6 +264,7 @@ export function useRunnerDashboard() {
 
   const activeJobNeedsRoute = Boolean(
     activeJob &&
+      activeJob.status !== "completion_submitted" &&
       (
         activeJob.errandStage === "accepted" ||
         activeJob.errandStage === "pickup_en_route" ||
