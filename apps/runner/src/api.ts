@@ -95,6 +95,7 @@ export type RunnerJob = {
   title: string;
   category: string;
   description: string;
+  customerName?: string | null;
 
   pickupLabel: string;
   pickupCoordinates: RunnerCoordinates;

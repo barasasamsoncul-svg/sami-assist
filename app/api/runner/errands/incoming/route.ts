@@ -13,6 +13,7 @@ type IncomingErrandRow = {
   title: string;
   category: string;
   description: string;
+  customer_name: string | null;
 
   pickup_label: string;
   pickup_latitude: number | null;
@@ -48,6 +49,7 @@ function shapeIncomingErrand(row: IncomingErrandRow) {
     title: row.title,
     category: row.category,
     description: row.description,
+    customerName: row.customer_name?.trim() || null,
 
     pickupLabel: row.pickup_label,
     pickupCoordinates: {
@@ -86,6 +88,7 @@ export async function GET(request: Request) {
          j.title,
          j.category,
          j.description,
+         j.source_projection->>'customerName' AS customer_name,
 
          j.pickup_label,
          j.pickup_latitude,

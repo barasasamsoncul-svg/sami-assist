@@ -637,6 +637,7 @@ async function assignErrand(request: Request) {
         JSON.stringify({
           source: "admin_assignment",
           customerErrandRef: errand.id,
+          customerName: cleanText(errand.customer_name, 120) || null,
           customerCategory: errand.category,
           runnerServiceType: serviceType,
           assignedByAdminId: auth.user.id,

@@ -1,24 +1,26 @@
 import {
   ActivityIndicator,
+  Animated,
   BackHandler,
+  PanResponder,
   Pressable,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from "react-native";
-import { useEffect, useMemo, useState } from "react";
+
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
+
 import { SaMiMapboxView } from "../../../../modules/sami-mapbox/src";
 import type { RunnerJob } from "@/api";
 import type { useRunnerDashboard } from "../useRunnerDashboard";
-import { money, titleCase } from "../utils";
 import { updateRunnerErrandStage } from "../errand-actions";
 
 type Dashboard = ReturnType<typeof useRunnerDashboard>;
 
 type ErrandStage =
-  | "incoming"
   | "accepted"
   | "pickup_en_route"
   | "pickup_arrived"
@@ -26,40 +28,36 @@ type ErrandStage =
   | "completion_submitted";
 
 type RunnerErrandJob = RunnerJob & {
-  taskType?: string | null;
-  errandType?: string | null;
   errandStage?: string | null;
   pickupArrivedAt?: string | null;
   deliveryStartedAt?: string | null;
+  customerName?: string | null;
+  customerRating?: number | null;
 };
 
 type Props = {
   dashboard: Dashboard;
 };
 
-const DAY_MAP_STYLE = "mapbox://styles/mapbox/streets-v12";
-const NIGHT_MAP_STYLE = "mapbox://styles/mapbox/dark-v11";
-
 function getInitialStage(job: RunnerErrandJob): ErrandStage {
   if (job.status === "completion_submitted") {
     return "completion_submitted";
   }
 
-  const stage = job.errandStage;
+  switch (job.errandStage) {
+    case "pickup_en_route":
+    case "pickup_arrived":
+    case "delivery_in_progress":
+      return job.errandStage;
 
-  if (
-    stage === "pickup_en_route" ||
-    stage === "pickup_arrived" ||
-    stage === "delivery_in_progress"
-  ) {
-    return stage;
+    case "accepted":
+      return "accepted";
+
+    default:
+      return job.status === "in_progress"
+        ? "delivery_in_progress"
+        : "accepted";
   }
-
-  if (job.status === "in_progress") {
-    return "delivery_in_progress";
-  }
-
-  return "accepted";
 }
 
 function formatElapsedTime(elapsedMilliseconds: number): string {
@@ -72,16 +70,91 @@ function formatElapsedTime(elapsedMilliseconds: number): string {
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
 
-  const two = (value: number) =>
-    String(value).padStart(2, "0");
+  const two = (value: number) => String(value).padStart(2, "0");
 
-  return (
-    two(hours) +
-    ":" +
-    two(minutes) +
-    ":" +
-    two(seconds)
+  return `${two(hours)}:${two(minutes)}:${two(seconds)}`;
+}
+
+function formatRouteDuration(
+  seconds: number | null | undefined,
+): string {
+  if (
+    typeof seconds !== "number" ||
+    !Number.isFinite(seconds) ||
+    seconds < 0
+  ) {
+    return "Calculating...";
+  }
+
+  const minutes = Math.ceil(seconds / 60);
+
+  if (minutes < 1) return "<1 min";
+  if (minutes < 60) return `${minutes} min`;
+
+  const hours = Math.floor(minutes / 60);
+  const remaining = minutes % 60;
+
+  return remaining === 0
+    ? `${hours} hr`
+    : `${hours} hr ${remaining} min`;
+}
+
+function formatRouteDistance(
+  meters: number | null | undefined,
+): string {
+  if (
+    typeof meters !== "number" ||
+    !Number.isFinite(meters) ||
+    meters < 0
+  ) {
+    return "Distance pending";
+  }
+
+  if (meters < 1000) return `${Math.round(meters)} m`;
+
+  const kilometres = Math.round((meters / 1000) * 10) / 10;
+
+  return `${Number.isInteger(kilometres) ? kilometres : kilometres.toFixed(1)} km`;
+}
+
+function formatArrivalTime(
+  now: number,
+  durationSeconds: number | null | undefined,
+): string {
+  if (
+    typeof durationSeconds !== "number" ||
+    !Number.isFinite(durationSeconds) ||
+    durationSeconds < 0
+  ) {
+    return "ETA pending";
+  }
+
+  return new Date(now + durationSeconds * 1000).toLocaleTimeString(
+    "en-KE",
+    {
+      hour: "numeric",
+      minute: "2-digit",
+    },
   );
+}
+
+function formatRunnerPayout(
+  amount: number | null,
+  currency: string,
+): string {
+  if (amount === null || !Number.isFinite(amount)) {
+    return "Awaiting payout";
+  }
+
+  const currencyLabel =
+    currency.trim().toUpperCase() === "KES"
+      ? "KSh"
+      : currency.trim();
+
+  return `${currencyLabel} ${amount.toLocaleString("en-KE", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  })}`;
 }
 
 function validCoordinates(
@@ -100,91 +173,6 @@ function validCoordinates(
   );
 }
 
-function getIncomingTaskLabel(job: RunnerErrandJob): string {
-  const taskText = [
-    job.taskType,
-    job.errandType,
-    job.title,
-    job.category,
-    job.description,
-  ]
-    .filter(
-      (value) =>
-        typeof value === "string" &&
-        value.trim().length > 0,
-    )
-    .join(" ")
-    .toLowerCase()
-    .replace(/[_-]+/g, " ");
-
-  return /\b(shop|shopping)\b/.test(taskText)
-    ? "SHOP & DELIVER"
-    : "PICK UP & DELIVER";
-}
-
-function formatVehicleLabel(value?: string | null): string {
-  const vehicle = value?.trim().toLowerCase();
-
-  if (!vehicle) return "MOTORBIKE";
-
-  if (
-    vehicle === "motorbike" ||
-    vehicle === "motor cycle"
-  ) {
-    return "MOTORBIKE";
-  }
-
-  if (vehicle === "bike" || vehicle === "bicycle") {
-    return "BIKE";
-  }
-
-  if (vehicle === "vehicle" || vehicle === "car") {
-    return "VEHICLE";
-  }
-
-  return titleCase(vehicle).toUpperCase();
-}
-
-function formatIncomingPayout(
-  value: number | null,
-  currency: string,
-): string {
-  if (value === null || !Number.isFinite(value)) {
-    return "Awaiting payout";
-  }
-
-  const currencyLabel =
-    currency.toUpperCase() === "KES"
-      ? "KSh"
-      : currency;
-
-  return (
-    currencyLabel +
-    " " +
-    value.toLocaleString("en-KE", {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 2,
-    })
-  );
-}
-
-function formatPickupEstimate(
-  duration: string | null,
-  distance: string | null,
-): string {
-  if (!duration || !distance) {
-    return "Calculating pickup route...";
-  }
-
-  const normalizedDuration = duration.replace(
-    /^(\d+) min$/,
-    (_match, value: string) =>
-      value + " " + (Number(value) === 1 ? "min" : "mins"),
-  );
-
-  return normalizedDuration + " (" + distance + ")";
-}
-
 export function RunnerErrandExperience({
   dashboard,
 }: Props) {
@@ -193,14 +181,8 @@ export function RunnerErrandExperience({
   const {
     colors,
     insets,
-    mode,
     appIsActive,
-    incomingErrand,
     activeJob,
-    incomingErrandBusy,
-    incomingErrandError,
-    acceptIncomingErrand,
-    declineIncomingErrand,
     location,
     mapRecenterRequestId,
     routeProfile,
@@ -213,15 +195,11 @@ export function RunnerErrandExperience({
     loadDashboard,
   } = dashboard;
 
-  const job = (activeJob ?? incomingErrand) as
-    | RunnerErrandJob
-    | null;
+  // Incoming offers are exclusively handled by IncomingErrandScreen.
+  // This screen is mounted only when an errand has already been accepted.
+  const job = activeJob as RunnerErrandJob | null;
 
-  const isIncoming = Boolean(incomingErrand && !activeJob);
-
-  const [localStage, setLocalStage] =
-    useState<ErrandStage | null>(null);
-
+  const [localStage, setLocalStage] = useState<ErrandStage | null>(null);
   const [localPickupArrivedAt, setLocalPickupArrivedAt] =
     useState<string | null>(null);
 
@@ -230,15 +208,17 @@ export function RunnerErrandExperience({
   const [mapError, setMapError] = useState("");
   const [now, setNow] = useState(Date.now());
 
-  const serverStage = useMemo<ErrandStage>(() => {
-    if (!job) return "incoming";
-    if (isIncoming) return "incoming";
-    return getInitialStage(job);
-  }, [job, isIncoming]);
+  const [panelExpanded, setPanelExpanded] = useState(false);
+  const panelExpandedRef = useRef(false);
+  const panelStartProgress = useRef(0);
+  const panelProgress = useRef(new Animated.Value(0)).current;
 
-  const stage = isIncoming
-    ? "incoming"
-    : localStage ?? serverStage;
+  const serverStage = useMemo<ErrandStage>(
+    () => (job ? getInitialStage(job) : "accepted"),
+    [job],
+  );
+
+  const stage = localStage ?? serverStage;
 
   const pickupArrivedAt =
     localPickupArrivedAt ?? job?.pickupArrivedAt ?? null;
@@ -255,20 +235,118 @@ export function RunnerErrandExperience({
 
   const waitingLabel = formatElapsedTime(waitingElapsed);
 
+  // The bottom sheet has two heights. It is expanded only by a vertical
+  // swipe, and the map viewport resizes above it instead of being covered.
+  const collapsedPanelHeight = Math.max(116, 104 + insets.bottom);
+
+  const expandedPanelHeight = Math.min(
+    Math.max(screenHeight * 0.43, 350),
+    450,
+  );
+
+  const panelTravel = Math.max(
+    1,
+    expandedPanelHeight - collapsedPanelHeight,
+  );
+
+  const panelHeight = panelProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [collapsedPanelHeight, expandedPanelHeight],
+  });
+
+  const panelPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+
+        onMoveShouldSetPanResponder: (_event, gesture) =>
+          Math.abs(gesture.dy) > 14 &&
+          Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.2,
+
+        onPanResponderGrant: () => {
+          panelProgress.stopAnimation((value) => {
+            panelStartProgress.current = value;
+          });
+        },
+
+        onPanResponderMove: (_event, gesture) => {
+          const nextProgress = Math.max(
+            0,
+            Math.min(
+              1,
+              panelStartProgress.current -
+                gesture.dy / panelTravel,
+            ),
+          );
+
+          panelProgress.setValue(nextProgress);
+        },
+
+        onPanResponderRelease: (_event, gesture) => {
+          const currentProgress = Math.max(
+            0,
+            Math.min(
+              1,
+              panelStartProgress.current -
+                gesture.dy / panelTravel,
+            ),
+          );
+
+          const shouldExpand =
+            gesture.dy < -48 || gesture.vy < -0.45
+              ? true
+              : gesture.dy > 48 || gesture.vy > 0.45
+                ? false
+                : currentProgress >= 0.5;
+
+          panelExpandedRef.current = shouldExpand;
+          setPanelExpanded(shouldExpand);
+
+          Animated.spring(panelProgress, {
+            toValue: shouldExpand ? 1 : 0,
+            speed: 20,
+            bounciness: 3,
+            useNativeDriver: false,
+          }).start();
+        },
+
+        onPanResponderTerminate: () => {
+          Animated.spring(panelProgress, {
+            toValue: panelExpandedRef.current ? 1 : 0,
+            speed: 20,
+            bounciness: 3,
+            useNativeDriver: false,
+          }).start();
+        },
+      }),
+    [panelProgress, panelTravel],
+  );
+
   useEffect(() => {
     setLocalStage(null);
     setLocalPickupArrivedAt(null);
     setActionError("");
-  }, [job?.id]);
+    panelExpandedRef.current = false;
+    setPanelExpanded(false);
+    panelProgress.setValue(0);
+  }, [job?.id, panelProgress]);
 
   useEffect(() => {
-    if (stage !== "pickup_arrived") return;
+    const interval =
+      stage === "pickup_arrived"
+        ? 1000
+        : stage === "pickup_en_route" ||
+            stage === "delivery_in_progress"
+          ? 30000
+          : null;
+
+    if (interval === null) return;
 
     setNow(Date.now());
 
     const timer = setInterval(() => {
       setNow(Date.now());
-    }, 1000);
+    }, interval);
 
     return () => clearInterval(timer);
   }, [stage, pickupArrivedAt]);
@@ -287,7 +365,11 @@ export function RunnerErrandExperience({
       <View
         style={[
           styles.root,
-          { backgroundColor: colors.paper },
+          {
+            backgroundColor: colors.paper,
+            alignItems: "center",
+            justifyContent: "center",
+          },
         ]}
       >
         <ActivityIndicator color={colors.blue} size="large" />
@@ -310,12 +392,12 @@ export function RunnerErrandExperience({
   );
 
   const routeToPickup =
-    stage === "incoming" ||
-    stage === "accepted" ||
-    stage === "pickup_en_route";
+    stage === "accepted" || stage === "pickup_en_route";
 
-  const routeToDelivery =
-    stage === "delivery_in_progress";
+  const routeToDelivery = stage === "delivery_in_progress";
+
+  const showingDropoff =
+    routeToDelivery || stage === "completion_submitted";
 
   const routeTarget =
     routeToPickup && pickupValid
@@ -343,21 +425,6 @@ export function RunnerErrandExperience({
         ? "follow"
         : "free";
 
-  const panelHeight = isIncoming
-    ? Math.min(
-        Math.max(screenHeight * 0.5, 350),
-        470,
-      )
-    : Math.min(
-        Math.max(screenHeight * 0.275, 220),
-        285,
-      );
-
-  const mapStyleURL =
-    mode === "dark"
-      ? NIGHT_MAP_STYLE
-      : DAY_MAP_STYLE;
-
   const mapCenterLatitude =
     location?.latitude ??
     (pickupValid ? pickup.latitude! : -1.2921);
@@ -367,7 +434,6 @@ export function RunnerErrandExperience({
     (pickupValid ? pickup.longitude! : 36.8219);
 
   const stageTitle = {
-    incoming: "New errand",
     accepted: "Errand accepted",
     pickup_en_route: "On the way to pickup",
     pickup_arrived: "Arrived at pickup",
@@ -375,25 +441,65 @@ export function RunnerErrandExperience({
     completion_submitted: "Awaiting confirmation",
   }[stage];
 
-  const routeLabel = routeToDelivery
+  const routeLabel = showingDropoff
     ? job.destinationLabel
     : job.pickupLabel;
 
   const isBusy =
-    actionBusy ||
-    Boolean(dashboard.jobBusyId) ||
-    Boolean(incomingErrandBusy);
+    actionBusy || Boolean(dashboard.jobBusyId);
 
   const showManeuver =
-    guidanceActive &&
-    routeState.status !== "idle";
+    guidanceActive && routeState.status !== "idle";
 
-  // These figures come from the live road route to the pickup.
-  // They are not the total pickup-to-customer errand distance.
-  const pickupEstimate = formatPickupEstimate(
-    dashboard.routeRemainingTime,
-    dashboard.routeRemainingDistance,
+  const arrivalSeconds =
+    routeState.durationRemainingSeconds ??
+    routeState.routeDurationSeconds;
+
+  const navigationTimeLabel =
+    dashboard.routeRemainingTime !== "—"
+      ? dashboard.routeRemainingTime
+      : formatRouteDuration(arrivalSeconds);
+
+  const navigationDistanceLabel =
+    dashboard.routeRemainingDistance !== "—"
+      ? dashboard.routeRemainingDistance
+      : formatRouteDistance(
+          routeState.distanceRemainingMeters ??
+            routeState.routeDistanceMeters,
+        );
+
+  const arrivalTimeLabel = formatArrivalTime(
+    now,
+    arrivalSeconds,
   );
+
+  const isWaitingAtPickup = stage === "pickup_arrived";
+
+  const summaryPrimary =
+    stage === "completion_submitted"
+      ? "Submitted"
+      : isWaitingAtPickup
+        ? waitingLabel
+        : navigationTimeLabel;
+
+  const summarySecondary =
+    stage === "completion_submitted"
+      ? "AWAITING CONFIRMATION"
+      : isWaitingAtPickup
+        ? "WAITING AT PICKUP"
+        : `${navigationDistanceLabel} · ${arrivalTimeLabel}`;
+
+  const customerName =
+    job.customerName?.trim() || "Customer details pending";
+
+  const customerRating =
+    typeof job.customerRating === "number" &&
+    Number.isFinite(job.customerRating) &&
+    job.customerRating >= 0
+      ? job.customerRating
+      : null;
+
+  const showRunnerPayout = stage === "accepted";
 
   async function runStageAction(
     action:
@@ -414,15 +520,11 @@ export function RunnerErrandExperience({
       );
 
       if (result.errandStage) {
-        setLocalStage(
-          result.errandStage as ErrandStage,
-        );
+        setLocalStage(result.errandStage as ErrandStage);
       }
 
       if (result.pickupArrivedAt) {
-        setLocalPickupArrivedAt(
-          result.pickupArrivedAt,
-        );
+        setLocalPickupArrivedAt(result.pickupArrivedAt);
         setNow(Date.now());
       }
 
@@ -438,38 +540,6 @@ export function RunnerErrandExperience({
       );
     } finally {
       setActionBusy(false);
-    }
-  }
-
-  async function handleAccept() {
-    if (isBusy) return;
-
-    setActionError("");
-
-    try {
-      await acceptIncomingErrand();
-    } catch (cause) {
-      setActionError(
-        cause instanceof Error
-          ? cause.message
-          : "This errand could not be accepted.",
-      );
-    }
-  }
-
-  async function handleDecline() {
-    if (isBusy) return;
-
-    setActionError("");
-
-    try {
-      await declineIncomingErrand();
-    } catch (cause) {
-      setActionError(
-        cause instanceof Error
-          ? cause.message
-          : "This errand could not be declined.",
-      );
     }
   }
 
@@ -500,8 +570,7 @@ export function RunnerErrandExperience({
         return {
           label: "COMPLETE ERRAND",
           icon: "checkmark-circle" as const,
-          action: () =>
-            void runStageAction("submit_completion"),
+          action: () => void runStageAction("submit_completion"),
         };
 
       default:
@@ -518,97 +587,133 @@ export function RunnerErrandExperience({
         { backgroundColor: colors.paper },
       ]}
     >
-      <SaMiMapboxView
-        style={StyleSheet.absoluteFill}
-        accessToken={
-          process.env.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN?.trim() ?? ""
-        }
-        mapStyleURL={mapStyleURL}
-        initialLatitude={mapCenterLatitude}
-        initialLongitude={mapCenterLongitude}
-        initialZoom={15.5}
-        initialBearing={0}
-        showUserLocation={Boolean(location)}
-        hasUserLocation={Boolean(location)}
-        userLatitude={location?.latitude ?? mapCenterLatitude}
-        userLongitude={location?.longitude ?? mapCenterLongitude}
-        userBearing={location?.bearing ?? 0}
-        userSpeedMetersPerSecond={
-          location?.speedMetersPerSecond ?? 0
-        }
-        userHorizontalAccuracyMeters={
-          location?.horizontalAccuracyMeters ?? 0
-        }
-        hasUserBearing={location?.bearing != null}
-        recenterRequestId={mapRecenterRequestId}
-        showCompass={false}
-        showScaleBar={false}
-        screenActive={appIsActive}
-        navigationActive={guidanceActive}
-        cameraMode={cameraMode}
-        puckBearing="course"
-        locationPulsingEnabled={Boolean(location)}
-        hasRouteDestination={Boolean(routeTarget)}
-        routeDestinationLatitude={
-          routeTarget?.latitude ?? 0
-        }
-        routeDestinationLongitude={
-          routeTarget?.longitude ?? 0
-        }
-        routeDestinationLabel={routeTarget?.label ?? ""}
-        routeProfile={routeProfile}
-        voiceGuidanceMuted={voiceGuidanceMuted}
-        onMapReady={() => setMapError("")}
-        onMapError={(event) => {
-          setMapError(event.nativeEvent.message);
-        }}
-        onCameraChanged={(event) => {
-          rememberMapCamera(event.nativeEvent);
-        }}
-        onRouteChanged={(event) => {
-          setRouteState(event.nativeEvent);
-        }}
-        onVoiceInstructionChanged={(event) => {
-          setVoiceInstruction(event.nativeEvent);
-        }}
-      />
+      {/* The map occupies only the space above the sheet. */}
+      <Animated.View
+        style={[
+          styles.mapViewport,
+          { bottom: panelHeight },
+        ]}
+      >
+        <SaMiMapboxView
+          style={StyleSheet.absoluteFill}
+          accessToken={
+            process.env.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN?.trim() ?? ""
+          }
+          mapStyleURL={dashboard.mapStyleURL}
+          initialLatitude={mapCenterLatitude}
+          initialLongitude={mapCenterLongitude}
+          initialZoom={15.5}
+          initialBearing={0}
+          showUserLocation={Boolean(location)}
+          hasUserLocation={Boolean(location)}
+          userLatitude={location?.latitude ?? mapCenterLatitude}
+          userLongitude={location?.longitude ?? mapCenterLongitude}
+          userBearing={location?.bearing ?? 0}
+          userSpeedMetersPerSecond={
+            location?.speedMetersPerSecond ?? 0
+          }
+          userHorizontalAccuracyMeters={
+            location?.horizontalAccuracyMeters ?? 0
+          }
+          hasUserBearing={location?.bearing != null}
+          recenterRequestId={mapRecenterRequestId}
+          showCompass={false}
+          showScaleBar={false}
+          screenActive={appIsActive}
+          navigationActive={guidanceActive}
+          cameraMode={cameraMode}
+          puckBearing="course"
+          locationPulsingEnabled={Boolean(location)}
+          hasRouteDestination={Boolean(routeTarget)}
+          routeDestinationLatitude={routeTarget?.latitude ?? 0}
+          routeDestinationLongitude={routeTarget?.longitude ?? 0}
+          routeDestinationLabel={routeTarget?.label ?? ""}
+          routeProfile={routeProfile}
+          voiceGuidanceMuted={voiceGuidanceMuted}
+          onMapReady={() => setMapError("")}
+          onMapError={(event) => {
+            setMapError(event.nativeEvent.message);
+          }}
+          onCameraChanged={(event) => {
+            rememberMapCamera(event.nativeEvent);
+          }}
+          onRouteChanged={(event) => {
+            setRouteState(event.nativeEvent);
+          }}
+          onVoiceInstructionChanged={(event) => {
+            setVoiceInstruction(event.nativeEvent);
+          }}
+        />
+      </Animated.View>
 
-      {!isIncoming ? (
+      {/* Persistent top overlay: menu, current stage, call and voice. */}
+      <View
+        pointerEvents="box-none"
+        style={[
+          styles.mapHeader,
+          { top: insets.top + 10 },
+        ]}
+      >
         <View
-          pointerEvents="box-none"
           style={[
-            styles.mapHeader,
-            { top: insets.top + 10 },
+            styles.mapControlButton,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+            },
+          ]}
+          accessibilityLabel="Menu"
+        >
+          <Ionicons name="menu" size={24} color={colors.text} />
+        </View>
+
+        <View
+          style={[
+            styles.stagePill,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+            },
           ]}
         >
           <View
             style={[
-              styles.stagePill,
+              styles.stageDot,
+              {
+                backgroundColor:
+                  stage === "completion_submitted"
+                    ? colors.success
+                    : colors.blue,
+              },
+            ]}
+          />
+          <Text
+            style={[
+              styles.stagePillText,
+              { color: colors.text },
+            ]}
+            numberOfLines={1}
+          >
+            {stageTitle.toUpperCase()}
+          </Text>
+        </View>
+
+        <View style={styles.mapHeaderActions}>
+          <View
+            style={[
+              styles.mapControlButton,
               {
                 backgroundColor: colors.surface,
                 borderColor: colors.border,
               },
             ]}
+            accessibilityLabel="Call customer"
           >
-            <View
-              style={[
-                styles.stageDot,
-                {
-                  backgroundColor:
-                    stage === "completion_submitted"
-                      ? colors.success
-                      : colors.blue,
-                },
-              ]}
+            <Ionicons
+              name="call-outline"
+              size={21}
+              color={colors.text}
             />
-            <Text
-              style={[
-                styles.stagePillText,
-                { color: colors.text },
-              ]}
-            >
-              {stageTitle.toUpperCase()}
-            </Text>
           </View>
 
           {guidanceActive ? (
@@ -647,367 +752,184 @@ export function RunnerErrandExperience({
             </Pressable>
           ) : null}
         </View>
-      ) : null}
+      </View>
 
+      {/* Live road instruction. This remains above the moving sheet. */}
       {showManeuver ? (
         <View
           style={[
             styles.maneuverCard,
             {
-              top: insets.top + 58,
-              backgroundColor: colors.surface,
-              borderColor: colors.border,
+              top: insets.top + 62,
+              backgroundColor: colors.brand,
+              borderColor: colors.brand,
             },
           ]}
         >
-          <Text
-            style={[
-              styles.maneuverEyebrow,
-              { color: colors.textMuted },
-            ]}
-          >
-            {routeToDelivery ? "TO CUSTOMER" : "TO PICKUP"}
-          </Text>
+          <View style={styles.maneuverIconWrap}>
+            <Ionicons
+              name="navigate"
+              color="#FFFFFF"
+              size={38}
+            />
+          </View>
 
-          <Text
-            style={[
-              styles.maneuverText,
-              { color: colors.text },
-            ]}
-            numberOfLines={2}
-          >
-            {routeState.status === "active"
-              ? routeState.nextInstruction ||
-                "Continue along the highlighted route"
-              : routeState.status === "error"
-                ? routeState.message ||
-                  "Route calculation failed"
-                : "Calculating the road route..."}
-          </Text>
-
-          <View style={styles.maneuverMetrics}>
-            <Text
-              style={[
-                styles.metricText,
-                { color: colors.textMuted },
-              ]}
-            >
-              {dashboard.routeRemainingDistance || "—"}
+          <View style={styles.maneuverCopy}>
+            <Text style={styles.maneuverDistance}>
+              {dashboard.nextManeuverDistance || "Next turn"}
             </Text>
 
             <Text
-              style={[
-                styles.metricText,
-                { color: colors.textMuted },
-              ]}
+              style={styles.maneuverText}
+              numberOfLines={2}
             >
-              {dashboard.routeRemainingTime || "—"}
+              {routeState.status === "error"
+                ? routeState.message || "Route unavailable"
+                : dashboard.routeInstruction}
             </Text>
           </View>
         </View>
       ) : null}
 
-      {/* Bottom errand panel */}
-      <View
+      {/* Expandable panel: swipe up to expand, swipe down to collapse. */}
+      <Animated.View
         style={[
           styles.panel,
           {
             height: panelHeight,
             backgroundColor: colors.surface,
             borderColor: colors.border,
-            // The incoming card reaches the physical bottom edge.
-            paddingBottom: isIncoming
-              ? 0
-              : Math.max(insets.bottom, 14),
+            paddingBottom: Math.max(insets.bottom, 12),
           },
         ]}
+        {...panelPanResponder.panHandlers}
       >
-        {!isIncoming ? (
-          <View
+        <View
+          style={[
+            styles.handle,
+            { backgroundColor: colors.borderStrong },
+          ]}
+        />
+
+        {/* This summary is the entire collapsed panel content. */}
+        <View style={styles.sheetSummary}>
+          <Text
             style={[
-              styles.handle,
-              { backgroundColor: colors.borderStrong },
+              styles.sheetSummaryPrimary,
+              { color: colors.text },
             ]}
-          />
-        ) : null}
+            numberOfLines={1}
+          >
+            {summaryPrimary}
+          </Text>
 
-        {isIncoming ? (
-          <>
-            {/* Task type and transport */}
-            <View style={styles.incomingTopRow}>
-              <Text
-                style={[
-                  styles.incomingTaskLabel,
-                  { color: colors.text },
-                ]}
-                numberOfLines={1}
-              >
-                {getIncomingTaskLabel(job)}
-              </Text>
+          <Text
+            style={[
+              styles.sheetSummarySecondary,
+              { color: colors.textMuted },
+            ]}
+            numberOfLines={1}
+          >
+            {summarySecondary}
+          </Text>
+        </View>
 
-              <View
-                style={[
-                  styles.vehiclePill,
-                  { backgroundColor: colors.brand },
-                ]}
-              >
-                <Text style={styles.vehicleLabel}>
-                  {formatVehicleLabel(
-                    dashboard.runner?.vehicleType,
-                  )}
+        {panelExpanded ? (
+          <View style={styles.sheetDetails}>
+            <View style={styles.detailAddressRow}>
+              <Ionicons
+                name="location"
+                size={22}
+                color={colors.blue}
+              />
+
+              <View style={styles.detailAddressCopy}>
+                <Text
+                  style={[
+                    styles.detailAddressLabel,
+                    { color: colors.textMuted },
+                  ]}
+                >
+                  {showingDropoff
+                    ? "DROP-OFF LOCATION"
+                    : "PICKUP LOCATION"}
+                </Text>
+
+                <Text
+                  style={[
+                    styles.detailAddressValue,
+                    { color: colors.text },
+                  ]}
+                  numberOfLines={2}
+                >
+                  {routeLabel}
                 </Text>
               </View>
             </View>
 
-            {/* Runner payout */}
-            <Text
-              style={[
-                styles.incomingPayout,
-                { color: colors.text },
-              ]}
-              numberOfLines={1}
-            >
-              {formatIncomingPayout(
-                job.runnerPayoutAmount,
-                job.currency,
-              )}
-            </Text>
-
-            {/* Time and distance to pickup only */}
-            <View style={styles.pickupEtaRow}>
+            <View style={styles.customerRow}>
               <Ionicons
-                name="time-outline"
-                size={19}
+                name="person-circle-outline"
+                size={25}
                 color={colors.iconMuted}
               />
 
               <Text
                 style={[
-                  styles.pickupEtaText,
-                  { color: colors.textMuted },
+                  styles.customerNameText,
+                  { color: colors.text },
                 ]}
                 numberOfLines={1}
               >
-                {pickupEstimate}
+                {customerName}
               </Text>
-            </View>
 
-            {/* Pickup and customer destination */}
-            <View
-              style={[
-                styles.routeSummary,
-                { borderColor: colors.border },
-              ]}
-            >
-              <View style={styles.routeRow}>
-                <View
-                  style={[
-                    styles.routeMarker,
-                    { backgroundColor: colors.success },
-                  ]}
-                />
-
-                <View style={styles.routeCopy}>
+              {customerRating !== null ? (
+                <View style={styles.customerRating}>
+                  <Ionicons
+                    name="star"
+                    size={14}
+                    color={colors.amber}
+                  />
                   <Text
                     style={[
-                      styles.routeLabel,
-                      { color: colors.textMuted },
-                    ]}
-                  >
-                    PICK UP
-                  </Text>
-
-                  <Text
-                    style={[
-                      styles.routeValue,
+                      styles.customerRatingText,
                       { color: colors.text },
                     ]}
-                    numberOfLines={2}
                   >
-                    {job.pickupLabel}
+                    {customerRating.toFixed(1)}
                   </Text>
                 </View>
-              </View>
+              ) : null}
+            </View>
 
+            {showRunnerPayout ? (
               <View
                 style={[
-                  styles.routeConnector,
-                  { borderColor: colors.borderStrong },
-                ]}
-              />
-
-              <View style={styles.routeRow}>
-                <View
-                  style={[
-                    styles.routeMarker,
-                    { backgroundColor: colors.blue },
-                  ]}
-                />
-
-                <View style={styles.routeCopy}>
-                  <Text
-                    style={[
-                      styles.routeLabel,
-                      { color: colors.textMuted },
-                    ]}
-                  >
-                    DROP OFF
-                  </Text>
-
-                  <Text
-                    style={[
-                      styles.routeValue,
-                      { color: colors.text },
-                    ]}
-                    numberOfLines={2}
-                  >
-                    {job.destinationLabel}
-                  </Text>
-                </View>
-              </View>
-            </View>
-
-            {/* Request errors appear above the decision buttons */}
-            {actionError ||
-            incomingErrandError ||
-            mapError ? (
-              <Text
-                style={[
-                  styles.errorText,
-                  { color: colors.danger },
-                ]}
-                numberOfLines={2}
-              >
-                {actionError ||
-                  incomingErrandError ||
-                  mapError}
-              </Text>
-            ) : null}
-
-            {/* Actions stay at the bottom of the request card */}
-            <View style={styles.incomingActions}>
-              <Pressable
-                disabled={isBusy}
-                onPress={() => void handleAccept()}
-                style={({ pressed }) => [
-                  styles.primaryButton,
-                  {
-                    backgroundColor: colors.brand,
-                    opacity:
-                      isBusy || pressed ? 0.75 : 1,
-                  },
+                  styles.earningsRow,
+                  { borderColor: colors.border },
                 ]}
               >
-                {incomingErrandBusy === "accept" ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.primaryButtonText}>
-                    ACCEPT
-                  </Text>
-                )}
-              </Pressable>
-
-              <Pressable
-                disabled={isBusy}
-                onPress={() => void handleDecline()}
-                style={({ pressed }) => [
-                  styles.secondaryButton,
-                  styles.incomingDeclineButton,
-                  {
-                    borderColor: colors.borderStrong,
-                    backgroundColor: colors.surface,
-                    opacity:
-                      isBusy || pressed ? 0.65 : 1,
-                  },
-                ]}
-              >
-                {incomingErrandBusy === "decline" ? (
-                  <ActivityIndicator color={colors.text} />
-                ) : (
-                  <Text
-                    style={[
-                      styles.secondaryButtonText,
-                      { color: colors.text },
-                    ]}
-                  >
-                    DECLINE
-                  </Text>
-                )}
-              </Pressable>
-            </View>
-          </>
-        ) : (
-          <>
-            <View style={styles.compactHeader}>
-              <View style={styles.compactTitleBlock}>
                 <Text
                   style={[
-                    styles.eyebrow,
+                    styles.earningsLabel,
                     { color: colors.textMuted },
                   ]}
                 >
-                  {stageTitle.toUpperCase()}
+                  NET PAYOUT · TAX INCLUDED
                 </Text>
 
                 <Text
                   style={[
-                    styles.compactTitle,
-                    { color: colors.text },
+                    styles.earningsValue,
+                    { color: colors.success },
                   ]}
                   numberOfLines={1}
                 >
-                  {job.title}
-                </Text>
-
-                <Text
-                  style={[
-                    styles.compactSubtitle,
-                    { color: colors.textMuted },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {stage === "pickup_arrived"
-                    ? "Pickup waiting time"
-                    : stage === "completion_submitted"
-                      ? "Submitted successfully"
-                      : routeLabel}
-                </Text>
-              </View>
-
-              <Text
-                style={[
-                  styles.compactPayout,
-                  { color: colors.success },
-                ]}
-                numberOfLines={1}
-              >
-                {money(
-                  job.runnerPayoutAmount,
-                  job.currency,
-                )}
-              </Text>
-            </View>
-
-            {stage === "pickup_arrived" ? (
-              <View style={styles.waitingBlock}>
-                <Text
-                  style={[
-                    styles.waitingLabel,
-                    { color: colors.textMuted },
-                  ]}
-                >
-                  WAITING TIME
-                </Text>
-
-                <Text
-                  style={[
-                    styles.waitingClock,
-                    { color: colors.text },
-                  ]}
-                >
-                  {pickupArrivedAt
-                    ? waitingLabel
-                    : "--:--:--"}
+                  {formatRunnerPayout(
+                    job.runnerPayoutAmount,
+                    job.currency,
+                  )}
                 </Text>
               </View>
             ) : null}
@@ -1021,7 +943,7 @@ export function RunnerErrandExperience({
               >
                 <Ionicons
                   name="time-outline"
-                  size={20}
+                  size={19}
                   color={colors.success}
                 />
 
@@ -1041,7 +963,7 @@ export function RunnerErrandExperience({
                 disabled={isBusy}
                 onPress={action.action}
                 style={({ pressed }) => [
-                  styles.compactPrimaryButton,
+                  styles.sheetActionButton,
                   {
                     backgroundColor: colors.brand,
                     opacity:
@@ -1066,24 +988,21 @@ export function RunnerErrandExperience({
                 )}
               </Pressable>
             ) : null}
-          </>
-        )}
 
-        {!isIncoming &&
-        (actionError || incomingErrandError || mapError) ? (
-          <Text
-            style={[
-              styles.errorText,
-              { color: colors.danger },
-            ]}
-            numberOfLines={2}
-          >
-            {actionError ||
-              incomingErrandError ||
-              mapError}
-          </Text>
+            {actionError || mapError ? (
+              <Text
+                style={[
+                  styles.errorText,
+                  { color: colors.danger },
+                ]}
+                numberOfLines={2}
+              >
+                {actionError || mapError}
+              </Text>
+            ) : null}
+          </View>
         ) : null}
-      </View>
+      </Animated.View>
     </View>
   );
 }
@@ -1094,23 +1013,49 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
 
+  mapViewport: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+  },
+
   mapHeader: {
     position: "absolute",
-    left: 14,
-    right: 14,
+    left: 12,
+    right: 12,
     zIndex: 10,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 8,
+  },
+
+  mapHeaderActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+
+  mapControlButton: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    elevation: 5,
   },
 
   stagePill: {
     minHeight: 38,
+    maxWidth: "50%",
     paddingHorizontal: 13,
     borderRadius: 20,
     borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
     gap: 8,
     elevation: 5,
   },
@@ -1124,7 +1069,7 @@ const styles = StyleSheet.create({
   stagePillText: {
     fontSize: 10,
     fontWeight: "900",
-    letterSpacing: 0.75,
+    letterSpacing: 0.65,
   },
 
   mapIconButton: {
@@ -1139,37 +1084,43 @@ const styles = StyleSheet.create({
 
   maneuverCard: {
     position: "absolute",
-    left: 14,
-    right: 14,
+    left: 12,
+    right: 12,
     zIndex: 9,
-    padding: 12,
-    borderRadius: 16,
+    minHeight: 88,
+    paddingHorizontal: 15,
+    paddingVertical: 12,
+    borderRadius: 17,
     borderWidth: 1,
-    elevation: 7,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    elevation: 8,
   },
 
-  maneuverEyebrow: {
-    fontSize: 9,
-    fontWeight: "900",
-    letterSpacing: 0.8,
+  maneuverIconWrap: {
+    width: 48,
+    height: 48,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  maneuverCopy: {
+    flex: 1,
+    gap: 4,
+  },
+
+  maneuverDistance: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "700",
   },
 
   maneuverText: {
-    marginTop: 4,
-    fontSize: 15,
-    lineHeight: 20,
+    color: "#FFFFFF",
+    fontSize: 18,
+    lineHeight: 23,
     fontWeight: "800",
-  },
-
-  maneuverMetrics: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginTop: 7,
-  },
-
-  metricText: {
-    fontSize: 11,
-    fontWeight: "700",
   },
 
   panel: {
@@ -1178,14 +1129,15 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     zIndex: 20,
-    borderTopLeftRadius: 26,
-    borderTopRightRadius: 26,
+    borderTopLeftRadius: 25,
+    borderTopRightRadius: 25,
     borderWidth: 1,
     borderBottomWidth: 0,
-    paddingHorizontal: 17,
-    paddingTop: 10,
+    paddingHorizontal: 18,
+    paddingTop: 9,
+    overflow: "hidden",
     elevation: 18,
-    shadowColor: "#000",
+    shadowColor: "#000000",
     shadowOffset: { width: 0, height: -5 },
     shadowOpacity: 0.16,
     shadowRadius: 15,
@@ -1196,146 +1148,119 @@ const styles = StyleSheet.create({
     width: 42,
     height: 4,
     borderRadius: 4,
-    marginBottom: 12,
+    marginBottom: 8,
   },
 
-  incomingTopRow: {
+  sheetSummary: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingTop: 2,
+    paddingBottom: 10,
+    gap: 3,
+  },
+
+  sheetSummaryPrimary: {
+    fontSize: 29,
+    lineHeight: 35,
+    fontWeight: "900",
+    fontVariant: ["tabular-nums"],
+    textAlign: "center",
+  },
+
+  sheetSummarySecondary: {
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: "700",
+    textAlign: "center",
+  },
+
+  sheetDetails: {
+    gap: 12,
+    paddingTop: 5,
+    paddingHorizontal: 2,
+  },
+
+  detailAddressRow: {
+    minHeight: 51,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+  },
+
+  detailAddressCopy: {
+    flex: 1,
+    gap: 3,
+  },
+
+  detailAddressLabel: {
+    fontSize: 9,
+    fontWeight: "900",
+    letterSpacing: 0.75,
+  },
+
+  detailAddressValue: {
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: "800",
+  },
+
+  customerRow: {
+    minHeight: 35,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+
+  customerNameText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: "800",
+  },
+
+  customerRating: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+  },
+
+  customerRatingText: {
+    fontSize: 12,
+    fontWeight: "900",
+  },
+
+  earningsRow: {
+    minHeight: 55,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
-    marginBottom: 7,
   },
 
-  incomingTaskLabel: {
+  earningsLabel: {
     flex: 1,
-    fontSize: 13,
-    fontWeight: "900",
-    letterSpacing: 0.45,
-  },
-
-  vehiclePill: {
-    minHeight: 30,
-    borderRadius: 16,
-    paddingHorizontal: 13,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  vehicleLabel: {
-    color: "#FFFFFF",
-    fontSize: 10,
-    fontWeight: "900",
-    letterSpacing: 0.65,
-  },
-
-  incomingPayout: {
-    fontSize: 29,
-    lineHeight: 35,
-    fontWeight: "900",
-    marginBottom: 2,
-  },
-
-  pickupEtaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginBottom: 11,
-  },
-
-  pickupEtaText: {
-    fontSize: 13,
-    fontWeight: "800",
-  },
-
-  eyebrow: {
     fontSize: 9,
     fontWeight: "900",
-    letterSpacing: 0.85,
+    letterSpacing: 0.55,
   },
 
-  routeSummary: {
-    borderWidth: 1,
-    borderRadius: 15,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 10,
-    gap: 7,
-  },
-
-  routeRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    minHeight: 35,
-  },
-
-  routeMarker: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-  },
-
-  routeCopy: {
-    flex: 1,
-    gap: 2,
-  },
-
-  routeLabel: {
-    fontSize: 8,
+  earningsValue: {
+    fontSize: 21,
     fontWeight: "900",
-    letterSpacing: 0.6,
   },
 
-  routeValue: {
-    fontSize: 12,
-    fontWeight: "800",
-  },
-
-  routeConnector: {
-    height: 7,
-    borderLeftWidth: 1,
-    borderStyle: "dashed",
-    marginLeft: 4,
-  },
-
-  incomingActions: {
+  sheetActionButton: {
+    minHeight: 54,
+    width: "100%",
+    borderRadius: 15,
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
     gap: 10,
-    marginTop: "auto",
-  },
-
-  incomingDeclineButton: {
-    flex: 1,
-    minWidth: 0,
-  },
-
-  secondaryButton: {
-    minHeight: 54,
-    minWidth: 104,
-    borderRadius: 15,
-    borderWidth: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    paddingHorizontal: 15,
-  },
-
-  secondaryButtonText: {
-    fontSize: 11,
-    fontWeight: "900",
-    letterSpacing: 0.6,
-  },
-
-  primaryButton: {
-    flex: 1,
-    minHeight: 54,
-    borderRadius: 15,
-    justifyContent: "center",
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 9,
     paddingHorizontal: 16,
+    marginTop: 1,
   },
 
   primaryButtonText: {
@@ -1345,65 +1270,6 @@ const styles = StyleSheet.create({
     letterSpacing: 0.7,
   },
 
-  compactHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginBottom: 10,
-  },
-
-  compactTitleBlock: {
-    flex: 1,
-    gap: 2,
-  },
-
-  compactTitle: {
-    fontSize: 17,
-    fontWeight: "900",
-  },
-
-  compactSubtitle: {
-    fontSize: 11,
-    fontWeight: "700",
-  },
-
-  compactPayout: {
-    fontSize: 12,
-    fontWeight: "900",
-  },
-
-  compactPrimaryButton: {
-    minHeight: 54,
-    width: "100%",
-    alignSelf: "center",
-    borderRadius: 15,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 10,
-    paddingHorizontal: 16,
-    marginTop: "auto",
-  },
-
-  waitingBlock: {
-    alignItems: "center",
-    justifyContent: "center",
-    marginVertical: 2,
-  },
-
-  waitingLabel: {
-    fontSize: 9,
-    fontWeight: "900",
-    letterSpacing: 0.9,
-  },
-
-  waitingClock: {
-    fontSize: 27,
-    fontWeight: "900",
-    fontVariant: ["tabular-nums"],
-    marginTop: 1,
-  },
-
   confirmationNotice: {
     borderRadius: 13,
     paddingVertical: 10,
@@ -1411,7 +1277,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 9,
-    marginTop: 8,
   },
 
   confirmationText: {
@@ -1425,6 +1290,5 @@ const styles = StyleSheet.create({
     fontSize: 10,
     lineHeight: 14,
     fontWeight: "700",
-    marginTop: 6,
   },
 });
