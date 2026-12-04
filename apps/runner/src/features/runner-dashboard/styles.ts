@@ -184,6 +184,16 @@ export const styles = StyleSheet.create({
     fontWeight: "600",
   },
 
+  mapControlsCompass: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    elevation: 6,
+  },
+
   mapControls: {
     position: "absolute",
     zIndex: 8,
