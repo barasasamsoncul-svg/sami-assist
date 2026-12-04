@@ -8,6 +8,12 @@ import type { useRunnerDashboard } from "../useRunnerDashboard";
 import { RunnerDashboardGoogleMap } from "./RunnerDashboardGoogleMap";
 import type { NavigationMode } from "../types";
 
+function normalizeManeuverInstruction(instruction: string) {
+  return instruction
+    .replace(/\b(?:bear|slight)\s+(right|left)\b/gi, (_match, direction: string) => "Turn " + direction.toLowerCase())
+    .trim();
+}
+
 function getManeuverIconName(instruction: string) {
   const value = instruction.toLowerCase();
 
@@ -128,7 +134,7 @@ export function RunnerDashboardMapLayer({
 
   const maneuverInstructionLabel =
     routeState.status === "active"
-      ? routeState.nextInstruction?.trim() || routeState.secondaryInstruction?.trim() || " "
+      ? normalizeManeuverInstruction(routeState.nextInstruction?.trim() || routeState.secondaryInstruction?.trim() || " ")
       : routeState.status === "error"
         ? routeState.message || "Route unavailable"
         : "Calculating route…";
