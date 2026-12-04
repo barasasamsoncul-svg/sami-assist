@@ -86,6 +86,16 @@ internal class SaMiMapboxLocationController(
     }
 
     /**
+     * The puck and NavigationCamera must consume the same enhanced fix
+     * whenever the Navigation SDK trip session is used for camera following.
+     * Incoming route previews stay on the raw SaMi location stream.
+     */
+    private fun usesEnhancedLocation(config: SaMiMapboxConfig): Boolean =
+        config.navigationActive ||
+            config.cameraMode == "follow" ||
+            config.cameraMode == "navigation"
+
+    /**
      * Applies the latest SaMi location and display configuration.
      *
      * A recent Navigation SDK matched fix takes priority over the raw
@@ -94,8 +104,7 @@ internal class SaMiMapboxLocationController(
     fun update(config: SaMiMapboxConfig) {
         latestConfig = config
 
-        val navigationSessionActive =
-            config.navigationActive || config.cameraMode == "navigation"
+        val navigationSessionActive = usesEnhancedLocation(config)
 
         val now = System.currentTimeMillis()
 
@@ -205,7 +214,7 @@ internal class SaMiMapboxLocationController(
 
         val config = latestConfig ?: return
 
-        if (!config.navigationActive && config.cameraMode != "navigation") {
+        if (!usesEnhancedLocation(config)) {
             return
         }
 
