@@ -1,4 +1,4 @@
-package com.sami.runner.mapbox
+﻿package com.sami.runner.mapbox
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -67,6 +67,16 @@ internal class SaMiMapboxLocationController(
         ),
     )
 
+    private data class MatchedLocationFix(
+        val latitude: Double,
+        val longitude: Double,
+        val bearing: Double?,
+        val receivedAtMillis: Long,
+    )
+
+    private var latestConfig: SaMiMapboxConfig? = null
+    private var matchedLocationFix: MatchedLocationFix? = null
+
     private var lastCameraLatitude: Double? = null
     private var lastCameraLongitude: Double? = null
     private var lastCameraUpdateAt = 0L
@@ -105,6 +115,14 @@ internal class SaMiMapboxLocationController(
     }
 
     fun update(config: SaMiMapboxConfig) {
+        latestConfig = config
+        val navigationSessionActive =
+            config.navigationActive || config.cameraMode == "navigation"
+        val matchedLocation = matchedLocationFix?.takeIf {
+            navigationSessionActive &&
+                System.currentTimeMillis() - it.receivedAtMillis <= MATCHED_LOCATION_MAX_AGE_MS
+        }
+
         val enabled =
             config.showUserLocation && config.hasUserLocation
 
@@ -129,8 +147,8 @@ internal class SaMiMapboxLocationController(
 
         if (!enabled) return
 
-        val latitude = config.userLatitude
-        val longitude = config.userLongitude
+        val latitude = matchedLocation?.latitude ?: config.userLatitude
+        val longitude = matchedLocation?.longitude ?: config.userLongitude
 
         if (
             !latitude.isFinite() ||
@@ -145,7 +163,10 @@ internal class SaMiMapboxLocationController(
             .takeIf { it.isFinite() && it >= 0.0 }
             ?: 0.0
 
-        val gpsCourse = if (
+        val matchedBearing = matchedLocation?.bearing?.takeIf {
+            it.isFinite() && it >= 0.0 && it < 360.0
+        }
+        val gpsCourse = matchedBearing ?: if (
             config.hasUserBearing &&
             config.userBearing.isFinite() &&
             config.userBearing >= 0.0 &&
@@ -415,6 +436,38 @@ internal class SaMiMapboxLocationController(
     }
 
     /**
+     * Receives the Navigation SDK's enhanced position, which is snapped to
+     * the active route or the road network when Mapbox can confidently match it.
+     * SaMi Location remains the only hardware location source.
+     */
+    fun updateMatchedLocation(
+        latitude: Double,
+        longitude: Double,
+        bearing: Double?,
+    ) {
+        if (!latitude.isFinite() || latitude !in -90.0..90.0) return
+        if (!longitude.isFinite() || longitude !in -180.0..180.0) return
+
+        val config = latestConfig ?: return
+        if (!config.navigationActive && config.cameraMode != "navigation") return
+
+        val safeBearing = bearing?.takeIf {
+            it.isFinite() && it >= 0.0 && it < 360.0
+        }
+
+        matchedLocationFix = MatchedLocationFix(
+            latitude = latitude,
+            longitude = longitude,
+            bearing = safeBearing,
+            receivedAtMillis = System.currentTimeMillis(),
+        )
+
+        // Re-run the normal camera path using the matched fix. This preserves
+        // all existing screen/lifecycle gates and keeps the puck and camera aligned.
+        update(config)
+    }
+
+    /**
      * Returns a compass heading only when:
      * - The heading is explicitly marked valid.
      * - The value is a finite angle from 0 through 359.999...
@@ -469,12 +522,14 @@ internal class SaMiMapboxLocationController(
     private fun navigationZoom(
         speedMetersPerSecond: Double,
     ): Double {
+        // Keep the runner close enough to read intersections and road labels.
+        // Gradually widen the view as speed rises, like a turn-by-turn map.
         return when {
-            speedMetersPerSecond < 2.5 -> 16.3
-            speedMetersPerSecond < 7.0 -> 16.0
-            speedMetersPerSecond < 13.0 -> 15.7
-            speedMetersPerSecond < 22.0 -> 15.4
-            else -> 15.1
+            speedMetersPerSecond < 2.5 -> 17.2
+            speedMetersPerSecond < 7.0 -> 16.8
+            speedMetersPerSecond < 13.0 -> 16.3
+            speedMetersPerSecond < 22.0 -> 15.9
+            else -> 15.5
         }
     }
 
@@ -593,6 +648,8 @@ internal class SaMiMapboxLocationController(
 
         provider.clear()
 
+        latestConfig = null
+        matchedLocationFix = null
         lastCameraLatitude = null
         lastCameraLongitude = null
         lastCameraUpdateAt = 0L
@@ -605,13 +662,14 @@ internal class SaMiMapboxLocationController(
 
         // ── Camera movement gating ───────────────────────────────────
 
-        const val MIN_CAMERA_MOVEMENT_METERS = 1.5
-        const val MIN_CAMERA_UPDATE_INTERVAL_MS = 350L
+        const val MIN_CAMERA_MOVEMENT_METERS = 3.5
+        const val MIN_CAMERA_UPDATE_INTERVAL_MS = 750L
 
-        // GPS course is trusted only above this speed.
-        const val MIN_HEADING_SPEED_METERS_PER_SECOND = 1.0
+        // Ignore low-speed GPS course jitter; the matched point and fresh
+        // calibrated compass provide the fallback when moving slowly.
+        const val MIN_HEADING_SPEED_METERS_PER_SECOND = 1.5
 
-        const val MIN_HEADING_CHANGE_DEGREES = 3.0
+        const val MIN_HEADING_CHANGE_DEGREES = 8.0
         const val MIN_ZOOM_CHANGE = 0.20
 
         const val MIN_NAVIGATION_ZOOM = 14.5
@@ -624,10 +682,11 @@ internal class SaMiMapboxLocationController(
 
         // Reject readings older than 2.5 seconds.
         const val MAX_COMPASS_AGE_MS = 2_500L
+        const val MATCHED_LOCATION_MAX_AGE_MS = 2_500L
 
         // ── Animation duration ────────────────────────────────────────
 
-        const val FOLLOW_ANIMATION_MS = 400L
+        const val FOLLOW_ANIMATION_MS = 700L
         const val RECENTER_ANIMATION_MS = 600L
         const val MODE_CHANGE_ANIMATION_MS = 500L
 
@@ -637,7 +696,8 @@ internal class SaMiMapboxLocationController(
 
         // Keeps the runner around the lower fifth of the visible map,
         // similar to a dedicated turn-by-turn navigation camera.
-        const val NAVIGATION_TOP_LOOKAHEAD_RATIO = 0.66
+        // Keep the runner in the lower third, with a clear forward view.
+        const val NAVIGATION_TOP_LOOKAHEAD_RATIO = 0.40
         const val NAVIGATION_BOTTOM_SAFE_RATIO = 0.04
 
         const val HORIZONTAL_PADDING_DP = 24.0

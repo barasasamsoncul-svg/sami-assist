@@ -1,4 +1,4 @@
-
+﻿
 package com.sami.runner.mapbox
 
 import android.content.Context
@@ -13,9 +13,12 @@ import com.mapbox.bindgen.ExpectedFactory
 import com.mapbox.common.Cancelable
 import com.mapbox.common.MapboxOptions
 import com.mapbox.common.location.DeviceLocationProviderFactory
+import com.mapbox.common.location.Location
 import com.mapbox.navigation.base.options.LocationOptions
 import com.mapbox.navigation.base.options.LocationOptions.LocationProviderType
 import com.mapbox.navigation.core.MapboxNavigation
+import com.mapbox.navigation.core.trip.session.LocationMatcherResult
+import com.mapbox.navigation.core.trip.session.LocationObserver
 import com.mapbox.navigation.base.options.NavigationOptions
 import com.mapbox.navigation.core.lifecycle.MapboxNavigationApp
 import com.mapbox.navigation.core.lifecycle.MapboxNavigationObserver
@@ -26,6 +29,7 @@ import com.mapbox.maps.MapView
 import com.mapbox.maps.plugin.Plugin
 import com.mapbox.maps.renderer.RendererSetupErrorListener
 import com.mapbox.maps.plugin.attribution.attribution
+import com.mapbox.maps.plugin.compass.compass
 import com.mapbox.maps.plugin.gestures.gestures
 import com.mapbox.maps.plugin.logo.logo
 
@@ -138,16 +142,40 @@ internal class SaMiMapboxRenderer(
 
     private var lastRouteKey: String? = null
 
+    private val navigationLocationObserver = object : LocationObserver {
+        override fun onNewRawLocation(rawLocation: Location) = Unit
+
+        override fun onNewLocationMatcherResult(
+            locationMatcherResult: LocationMatcherResult,
+        ) {
+            val enhanced = locationMatcherResult.enhancedLocation
+            val point = Point.fromLngLat(enhanced.longitude, enhanced.latitude)
+
+            locationController?.updateMatchedLocation(
+                latitude = enhanced.latitude,
+                longitude = enhanced.longitude,
+                bearing = enhanced.bearing?.takeIf {
+                    it.isFinite() && it >= 0.0 && it < 360.0
+                },
+            )
+            routeGuidanceController?.updateMatchedLocation(point)
+        }
+    }
+
     private val navigationObserver = object : MapboxNavigationObserver {
         override fun onAttached(mapboxNavigation: MapboxNavigation) {
             this@SaMiMapboxRenderer.mapboxNavigation = mapboxNavigation
             routeGuidanceController?.attach(mapboxNavigation)
             voiceGuidanceController.attach(mapboxNavigation)
+            mapboxNavigation.registerLocationObserver(navigationLocationObserver)
             syncNavigationState()
         }
 
         override fun onDetached(mapboxNavigation: MapboxNavigation) {
             if (this@SaMiMapboxRenderer.mapboxNavigation !== mapboxNavigation) return
+            runCatching {
+                mapboxNavigation.unregisterLocationObserver(navigationLocationObserver)
+            }
             runCatching { mapboxNavigation.stopTripSession() }
             tripSessionStarted = false
             routeGuidanceController?.detach()
@@ -681,6 +709,25 @@ routeGuidanceController?.setRoutePreviewMode(config.routePreviewMode)
         SaMiMapboxCameraController.applyTwoDimensionalGesturePolicy(nativeMapView)
         nativeMapView.logo.enabled = true
         nativeMapView.attribution.enabled = true
+
+        // The MapView extends under the Android status bar. Move only the
+        // built-in Mapbox compass below the system icons; do not move the
+        // SaMi manoeuvre banner or the separate recenter control.
+        val density = nativeMapView.resources.displayMetrics.density
+            .takeIf { it.isFinite() && it > 0f } ?: 1f
+        val statusBarResource = nativeMapView.resources.getIdentifier(
+            "status_bar_height",
+            "dimen",
+            "android",
+        )
+        val statusBarHeightPx = if (statusBarResource > 0) {
+            nativeMapView.resources.getDimensionPixelSize(statusBarResource).toFloat()
+        } else {
+            24f * density
+        }
+        nativeMapView.compass.updateSettings {
+            marginTop = statusBarHeightPx + (14f * density)
+        }
     }
 
     private fun subscribeToMapEvents(
@@ -758,6 +805,9 @@ routeGuidanceController?.setRoutePreviewMode(config.routePreviewMode)
             if (generation == mapGeneration && !disposed) {
                 nativeMapView.post {
                     if (generation != mapGeneration || disposed) return@post
+                    // If the tap is close to a displayed alternative route,
+                    // make it the primary route before forwarding the map tap.
+                    routeGuidanceController?.selectAlternativeRouteAt(point)
                     onMapTap(
                         mapOf(
                             "latitude" to point.latitude(),

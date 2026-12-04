@@ -1,4 +1,4 @@
-package com.sami.runner.mapbox
+﻿package com.sami.runner.mapbox
 import android.util.Log
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -40,6 +40,8 @@ import com.mapbox.navigation.ui.maps.route.line.model.MapboxRouteLineApiOptions
 import com.mapbox.navigation.ui.maps.route.line.model.MapboxRouteLineViewOptions
 import com.mapbox.navigation.ui.maps.route.line.model.RouteLineColorResources
 import com.mapbox.navigation.base.trip.model.RouteProgressState
+import kotlin.math.cos
+import kotlin.math.sqrt
 /**
  * Manages real Mapbox Navigation SDK route guidance for SaMi Runner.
  *
@@ -94,7 +96,9 @@ internal class SaMiRouteGuidanceController(
                 RouteLineColorResources.Builder()
                     .routeDefaultColor(Color.parseColor("#287DFF"))
                     .routeCasingColor(Color.parseColor("#00143D"))
-                    .routeLineTraveledColor(Color.parseColor("#75B5FF"))
+                    // Fully hide the already-travelled segment. A blue
+                    // travelled color leaves a visible trace behind the Runner.
+                    .routeLineTraveledColor(Color.TRANSPARENT)
                     .routeLowCongestionColor(Color.parseColor("#4A9BFF"))
                     .routeModerateCongestionColor(Color.parseColor("#287DFF"))
                     .routeHeavyCongestionColor(Color.parseColor("#1B60CF"))
@@ -141,6 +145,7 @@ internal class SaMiRouteGuidanceController(
 // Explicit preview intent. "free" camera mode is also used by
 // non-incoming screens, so it must not be used to infer offer preview.
 private var routePreviewMode = "default"
+private var manualRouteSelection = false
 
 // ── Incoming pickup marker ────────────────────────────────────────
 
@@ -246,13 +251,12 @@ fun setRoutePreviewMode(mode: String) {
 
     // Both incoming preview and accepted pickup navigation use the same
     // shortest Mapbox road route so the route does not jump on acceptance.
-    if (normalized != "default" && latestRoutes.size > 1) {
-        val shortest = selectShortestRoute(latestRoutes)
-        val currentNavigation = navigation
-
-        if (shortest != null && currentNavigation != null) {
-            currentNavigation.setNavigationRoutes(listOf(shortest))
-        }
+    if (
+        normalized != "default" &&
+        !manualRouteSelection &&
+        latestRoutes.size > 1
+    ) {
+        navigation?.setNavigationRoutes(prioritizeShortestRoute(latestRoutes))
     }
 }
 
@@ -462,7 +466,8 @@ val arrivalNotice = routeIsComplete && !arrivalEmitted
         cancelPendingRequest()
 
       destination = point
-routingProfile = normalizedProfile
+      routingProfile = normalizedProfile
+      manualRouteSelection = false
 
 // Keep the incoming pickup marker synchronized with the destination.
 syncPickupMarker()
@@ -976,13 +981,18 @@ private fun createPickupMarkerBitmap(): Bitmap {
                     }
 
                     val routesToActivate =
-    if (routePreviewMode == "incoming" || routePreviewMode == "pickup") {
-        selectShortestRoute(routes)?.let(::listOf) ?: routes.take(1)
-    } else {
-        routes
-    }
+                        if (
+                            (routePreviewMode == "incoming" || routePreviewMode == "pickup") &&
+                            !manualRouteSelection
+                        ) {
+                            prioritizeShortestRoute(routes)
+                        } else {
+                            routes
+                        }
 
-currentNavigation.setNavigationRoutes(routesToActivate)
+                    // Keep the selected shortest route first, but retain all
+                    // Mapbox alternatives so the Runner can inspect and tap them.
+                    currentNavigation.setNavigationRoutes(routesToActivate)
                 }
 
                 override fun onFailure(
@@ -1044,6 +1054,122 @@ private fun selectShortestRoute(
             }
         )
         ?: routes.firstOrNull()
+}
+
+/**
+ * Put the shortest road-distance candidate first without discarding the
+ * remaining alternatives. Route distances come from traffic-aware Directions.
+ */
+private fun prioritizeShortestRoute(
+    routes: List<NavigationRoute>,
+): List<NavigationRoute> {
+    val shortest = selectShortestRoute(routes) ?: return routes
+    return listOf(shortest) + routes.filterNot { it == shortest }
+}
+
+/**
+ * Select an alternative when the map is tapped close to its drawn geometry.
+ * Taps on shared/overlapping route sections are ignored because they cannot
+ * identify a unique road choice reliably.
+ */
+fun selectAlternativeRouteAt(tapPoint: Point): Boolean {
+    if (disposed || latestRoutes.size < 2) return false
+
+    val camera = runCatching { mapView.mapboxMap.cameraState }.getOrNull() ?: return false
+    val density = mapView.resources.displayMetrics.density
+        .takeIf { it.isFinite() && it > 0f }
+        ?.toDouble() ?: 1.0
+    val latitudeScale = cos(Math.toRadians(tapPoint.latitude())).coerceAtLeast(0.1)
+    val metersPerPixel =
+        156543.03392 * latitudeScale / Math.pow(2.0, camera.zoom)
+    val hitRadiusMeters = (20.0 * density * metersPerPixel).coerceIn(12.0, 60.0)
+
+    val ranked = latestRoutes.mapIndexedNotNull { index, route ->
+        val distance = distanceFromPointToRouteMeters(tapPoint, route)
+        if (distance.isFinite()) index to distance else null
+    }.sortedBy { it.second }
+
+    val nearest = ranked.firstOrNull() ?: return false
+    if (nearest.second > hitRadiusMeters) return false
+
+    val secondNearest = ranked.getOrNull(1)
+    if (secondNearest != null && secondNearest.second - nearest.second < 5.0) {
+        return false
+    }
+
+    if (nearest.first == 0) return true
+
+    val selected = latestRoutes[nearest.first]
+    val reorderedRoutes = listOf(selected) + latestRoutes.filterIndexed { index, _ ->
+        index != nearest.first
+    }
+
+    val currentNavigation = navigation ?: return false
+    manualRouteSelection = true
+    currentNavigation.setNavigationRoutes(reorderedRoutes)
+    return true
+}
+
+private fun distanceFromPointToRouteMeters(
+    point: Point,
+    route: NavigationRoute,
+): Double {
+    val encodedGeometry = route.directionsRoute.geometry()?.trim().orEmpty()
+    if (encodedGeometry.isBlank()) return Double.POSITIVE_INFINITY
+
+    val coordinates = try {
+        LineString.fromPolyline(encodedGeometry, POLYLINE_PRECISION).coordinates()
+    } catch (_: Exception) {
+        return Double.POSITIVE_INFINITY
+    }
+    if (coordinates.size < 2) return Double.POSITIVE_INFINITY
+
+    val latitudeMetersPerDegree = 111_132.0
+    val longitudeMetersPerDegree =
+        111_320.0 * cos(Math.toRadians(point.latitude())).coerceAtLeast(0.1)
+    var minimumDistance = Double.POSITIVE_INFINITY
+
+    for (index in 0 until coordinates.lastIndex) {
+        val start = coordinates[index]
+        val end = coordinates[index + 1]
+        val startX = (start.longitude() - point.longitude()) * longitudeMetersPerDegree
+        val startY = (start.latitude() - point.latitude()) * latitudeMetersPerDegree
+        val endX = (end.longitude() - point.longitude()) * longitudeMetersPerDegree
+        val endY = (end.latitude() - point.latitude()) * latitudeMetersPerDegree
+        val deltaX = endX - startX
+        val deltaY = endY - startY
+        val lengthSquared = deltaX * deltaX + deltaY * deltaY
+        val fraction = if (lengthSquared <= 0.000001) {
+            0.0
+        } else {
+            (-(startX * deltaX + startY * deltaY) / lengthSquared).coerceIn(0.0, 1.0)
+        }
+        val closestX = startX + fraction * deltaX
+        val closestY = startY + fraction * deltaY
+        minimumDistance = minOf(
+            minimumDistance,
+            sqrt(closestX * closestX + closestY * closestY),
+        )
+    }
+
+    return minimumDistance
+}
+
+/**
+ * Feeds Mapbox's vanishing-route-line API with the map-matched position.
+ * The progress observer continues to provide the route-step progress updates.
+ */
+fun updateMatchedLocation(point: Point) {
+    if (disposed || !routeActive) return
+    latestOrigin = point
+
+    val update = routeLineApi.updateTraveledRouteLine(point)
+    mapView.post {
+        if (disposed) return@post
+        mapView.mapboxMap.style?.let { style ->
+            routeLineView.renderRouteLineUpdate(style, update)
+        }
+    }
 }
 
     /* ------------------------------------------------------------------ */
