@@ -1019,7 +1019,7 @@ routeGuidanceController?.setRoutePreviewMode(config.routePreviewMode)
         } ?: "free"
 
 val routePreviewMode = input.routePreviewMode.takeIf {
-    it == "default" || it == "incoming"
+    it == "default" || it == "incoming" || it == "pickup"
 } ?: "default"
 
         return input.copy(

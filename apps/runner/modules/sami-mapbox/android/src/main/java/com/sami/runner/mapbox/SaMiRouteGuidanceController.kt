@@ -222,15 +222,17 @@ private val pickupMarkerBitmap: Bitmap by lazy {
 
 /**
  * Selects route presentation without changing camera ownership.
- *
- * "incoming" means this is an offer preview and only the shortest
- * available road route should be activated. "default" preserves
- * the full route set for existing map experiences.
+ * "incoming" previews the pickup with its offer marker. "pickup" keeps
+ * the same shortest road route after acceptance while removing that marker.
  */
 fun setRoutePreviewMode(mode: String) {
     if (disposed) return
 
-    val normalized = if (mode == "incoming") "incoming" else "default"
+    val normalized = when (mode) {
+        "incoming" -> "incoming"
+        "pickup" -> "pickup"
+        else -> "default"
+    }
 
     if (routePreviewMode == normalized) return
 
@@ -238,17 +240,19 @@ fun setRoutePreviewMode(mode: String) {
 
     if (normalized == "incoming") {
         syncPickupMarker()
-
-        if (!navigationActive && latestRoutes.size > 1) {
-            val shortest = selectShortestRoute(latestRoutes)
-            val currentNavigation = navigation
-
-            if (shortest != null && currentNavigation != null) {
-                currentNavigation.setNavigationRoutes(listOf(shortest))
-            }
-        }
     } else {
         removePickupMarker()
+    }
+
+    // Both incoming preview and accepted pickup navigation use the same
+    // shortest Mapbox road route so the route does not jump on acceptance.
+    if (normalized != "default" && latestRoutes.size > 1) {
+        val shortest = selectShortestRoute(latestRoutes)
+        val currentNavigation = navigation
+
+        if (shortest != null && currentNavigation != null) {
+            currentNavigation.setNavigationRoutes(listOf(shortest))
+        }
     }
 }
 
@@ -972,7 +976,7 @@ private fun createPickupMarkerBitmap(): Bitmap {
                     }
 
                     val routesToActivate =
-    if (routePreviewMode == "incoming" && !navigationActive) {
+    if (routePreviewMode == "incoming" || routePreviewMode == "pickup") {
         selectShortestRoute(routes)?.let(::listOf) ?: routes.take(1)
     } else {
         routes

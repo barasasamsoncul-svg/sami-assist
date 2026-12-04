@@ -5,7 +5,7 @@ export type SaMiMapRenderSurface = "texture";
 export type SaMiMapCameraMode = "free" | "follow" | "navigation";
 export type SaMiPuckBearing = "course" | "heading";
 export type SaMiRouteProfile = "driving-traffic" | "cycling";
-export type SaMiRoutePreviewMode = "default" | "incoming";
+export type SaMiRoutePreviewMode = "default" | "incoming" | "pickup";
 
 // ── Map lifecycle ─────────────────────────────────────────────────────
 

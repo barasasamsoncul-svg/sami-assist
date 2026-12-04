@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.view.View
 
 import com.mapbox.geojson.Point
 import com.mapbox.maps.CameraOptions
@@ -72,7 +73,27 @@ internal class SaMiMapboxLocationController(
     private var lastRecenterRequestId = 0
     private var lastCameraMode: String? = null
 
+    // The shared map view is resized as the errand sheet expands/collapses.
+    // Invalidate the previous camera fix so the next live location update
+    // reapplies the navigation framing for the new viewport dimensions.
+    private val mapLayoutChangeListener = View.OnLayoutChangeListener {
+        _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+        val newWidth = right - left
+        val newHeight = bottom - top
+        val oldWidth = oldRight - oldLeft
+        val oldHeight = oldBottom - oldTop
+
+        if (newWidth > 0 && newHeight > 0 &&
+            (newWidth != oldWidth || newHeight != oldHeight)
+        ) {
+            lastCameraLatitude = null
+            lastCameraLongitude = null
+            lastCameraUpdateAt = 0L
+        }
+    }
+
     init {
+        mapView.addOnLayoutChangeListener(mapLayoutChangeListener)
         mapView.location.setLocationProvider(provider)
 
         mapView.location.updateSettings {
@@ -88,7 +109,11 @@ internal class SaMiMapboxLocationController(
             config.showUserLocation && config.hasUserLocation
 
         val selectedPuck =
-            if (config.routePreviewMode == "incoming") {
+            if (
+                config.routePreviewMode == "incoming" ||
+                config.routePreviewMode == "pickup" ||
+                config.cameraMode == "navigation"
+            ) {
                 incomingRunnerPuck
             } else {
                 defaultLocationPuck
@@ -445,11 +470,11 @@ internal class SaMiMapboxLocationController(
         speedMetersPerSecond: Double,
     ): Double {
         return when {
-            speedMetersPerSecond < 2.5 -> 17.3
-            speedMetersPerSecond < 7.0 -> 16.8
-            speedMetersPerSecond < 13.0 -> 16.3
-            speedMetersPerSecond < 22.0 -> 15.8
-            else -> 15.3
+            speedMetersPerSecond < 2.5 -> 16.3
+            speedMetersPerSecond < 7.0 -> 16.0
+            speedMetersPerSecond < 13.0 -> 15.7
+            speedMetersPerSecond < 22.0 -> 15.4
+            else -> 15.1
         }
     }
 
@@ -472,33 +497,17 @@ internal class SaMiMapboxLocationController(
             ?.toDouble()
             ?: 1.0
 
-        val screenHeightDp = height / density
-
-        val panelHeightDp =
-            (screenHeightDp * PREVIEW_PANEL_RATIO).coerceIn(
-                PREVIEW_PANEL_MIN_HEIGHT_DP,
-                PREVIEW_PANEL_MAX_HEIGHT_DP,
-            )
-
-        val topPadding = height * TOP_PADDING_RATIO
+        // The MapView is already resized to end above the expandable sheet.
+        // Do not reserve a second fake bottom panel inside that viewport.
+        // A large top look-ahead inset positions the 2D runner puck low in
+        // the map, leaving most of the screen to show the real road ahead.
+        val topPadding = height * NAVIGATION_TOP_LOOKAHEAD_RATIO
+        val bottomPadding = height * NAVIGATION_BOTTOM_SAFE_RATIO
 
         val horizontalPadding = minOf(
             HORIZONTAL_PADDING_DP * density,
             width * MAX_HORIZONTAL_PADDING_RATIO,
         )
-
-        val desiredBottomPadding =
-            (panelHeightDp + PANEL_EXTRA_PADDING_DP) * density
-
-        val minimumVisibleMapHeight =
-            height * MIN_VISIBLE_MAP_RATIO
-
-        val maximumBottomPadding =
-            (height - topPadding - minimumVisibleMapHeight)
-                .coerceAtLeast(0.0)
-
-        val bottomPadding =
-            desiredBottomPadding.coerceAtMost(maximumBottomPadding)
 
         return EdgeInsets(
             topPadding,
@@ -574,6 +583,8 @@ internal class SaMiMapboxLocationController(
     }
 
     fun dispose() {
+        mapView.removeOnLayoutChangeListener(mapLayoutChangeListener)
+
         runCatching {
             mapView.location.updateSettings {
                 enabled = false
@@ -622,15 +633,13 @@ internal class SaMiMapboxLocationController(
 
         // ── Viewport padding ──────────────────────────────────────────
 
-        const val PREVIEW_PANEL_RATIO = 0.42
-        const val PREVIEW_PANEL_MIN_HEIGHT_DP = 300.0
-        const val PREVIEW_PANEL_MAX_HEIGHT_DP = 380.0
-        const val PANEL_EXTRA_PADDING_DP = 24.0
+        // Navigation viewport framing
 
-        const val TOP_PADDING_RATIO = 0.26
+        // Keeps the runner around the lower fifth of the visible map,
+        // similar to a dedicated turn-by-turn navigation camera.
+        const val NAVIGATION_TOP_LOOKAHEAD_RATIO = 0.66
+        const val NAVIGATION_BOTTOM_SAFE_RATIO = 0.04
 
         const val HORIZONTAL_PADDING_DP = 24.0
-        const val MAX_HORIZONTAL_PADDING_RATIO = 0.10
-        const val MIN_VISIBLE_MAP_RATIO = 0.14
-    }
+        const val MAX_HORIZONTAL_PADDING_RATIO = 0.10    }
 }

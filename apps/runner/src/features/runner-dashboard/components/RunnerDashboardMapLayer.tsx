@@ -8,6 +8,17 @@ import type { useRunnerDashboard } from "../useRunnerDashboard";
 import { RunnerDashboardGoogleMap } from "./RunnerDashboardGoogleMap";
 import type { NavigationMode } from "../types";
 
+function getManeuverIconName(instruction: string) {
+  const value = instruction.toLowerCase();
+
+  if (/u[\s-]?turn|turn around/.test(value)) return "return-down-back";
+  if (/roundabout|rotary/.test(value)) return "refresh";
+  if (/\bmerge\b/.test(value)) return "git-merge";
+  if (/\bleft\b/.test(value)) return "return-up-back";
+  if (/\bright\b/.test(value)) return "return-up-forward";
+
+  return "arrow-up";
+}
 type Props = {
   dashboard: ReturnType<typeof useRunnerDashboard>;
   errandPanelHeight?: Animated.Value;
@@ -27,15 +38,15 @@ export function RunnerDashboardMapLayer({
     incomingRouteTarget,
     showIncomingErrand,
     activeJobIsTrackable,
-    routePanelStatusText,
+
     routeState,
-    routeInstruction,
-    routeSecondaryInstruction,
+
+
     voiceGuidanceMuted,
-    setVoiceGuidanceMuted,
+
     nextManeuverDistance,
-    routeRemainingDistance,
-    routeRemainingTime,
+
+
     location,
     locationQualityLabel,
     locationAccuracyLabel,
@@ -97,6 +108,30 @@ export function RunnerDashboardMapLayer({
       : navigationActive || cameraFollowing
         ? "follow"
         : "free";
+
+  // Keep the selected shortest pickup route through acceptance. The native
+  // controller removes the incoming pickup marker but retains that same road.
+  const mapRoutePreviewMode = incomingPreviewActive
+    ? "incoming"
+    : activeRouteTarget?.stage === "pickup"
+      ? "pickup"
+      : "default";
+
+  const maneuverDistanceLabel =
+    routeState.status === "active" &&
+    nextManeuverDistance &&
+    nextManeuverDistance !== "—"
+      ? nextManeuverDistance
+      : routeState.status === "error"
+        ? "Route unavailable"
+        : "…";
+
+  const maneuverInstructionLabel =
+    routeState.status === "active"
+      ? routeState.nextInstruction?.trim() || routeState.secondaryInstruction?.trim() || " "
+      : routeState.status === "error"
+        ? routeState.message || "Route unavailable"
+        : "Calculating route…";
 
   const hasCompassHeading = Boolean(
     location?.compassHeading != null &&
@@ -161,7 +196,7 @@ export function RunnerDashboardMapLayer({
           routeDestinationLongitude={routeTarget?.longitude ?? 0}
           routeDestinationLabel={routeTarget?.label ?? ""}
           routeProfile={routeProfile}
-          routePreviewMode={incomingPreviewActive ? "incoming" : "default"}
+          routePreviewMode={mapRoutePreviewMode}
           voiceGuidanceMuted={voiceGuidanceMuted}
           onMapReady={() => {
             setMapReady(true);
@@ -207,199 +242,45 @@ export function RunnerDashboardMapLayer({
         />
       )}
 
-      {/* TURN-BY-TURN MANEUVER CARD
-          Only show this after an errand has been accepted.
-          The incoming pickup preview does not show active guidance. */}
+      {/* Turn instruction: live Mapbox step distance and instruction. */}
       {authorized && activeRouteTarget ? (
         <View
+          pointerEvents="none"
           style={[
             styles.maneuverCard,
             {
-              top: insets.top + 77,
-              backgroundColor: colors.surface,
-              borderColor: colors.border,
+              top: insets.top + 10,
+              backgroundColor: colors.navy,
+              borderColor: colors.navy,
             },
           ]}
         >
           <View style={styles.maneuverMainRow}>
-            <View
-              style={[
-                styles.maneuverIcon,
-                { backgroundColor: colors.blueSoft },
-              ]}
-            >
+            <View style={styles.maneuverIcon}>
               <Ionicons
-                name="navigate"
-                size={25}
-                color={colors.blue}
+                name={getManeuverIconName(maneuverInstructionLabel)}
+                size={48}
+                color="#FFFFFF"
               />
             </View>
 
             <View style={styles.maneuverCopy}>
               <Text
-                style={[
-                  styles.maneuverEyebrow,
-                  { color: colors.textMuted },
-                ]}
+                style={styles.maneuverDistance}
+                numberOfLines={1}
               >
-                {routePanelStatusText}
+                {maneuverDistanceLabel}
               </Text>
-
               <Text
-                style={[
-                  styles.maneuverInstruction,
-                  { color: colors.text },
-                ]}
+                style={styles.maneuverInstruction}
                 numberOfLines={2}
               >
-                {routeState.status === "active"
-                  ? routeInstruction
-                  : routeState.status === "error"
-                    ? routeState.message ||
-                      "Route could not be calculated"
-                    : routeState.status === "requesting"
-                      ? "Finding the best route..."
-                      : "Waiting for your GPS position..."}
+                {maneuverInstructionLabel}
               </Text>
-
-              {routeState.status === "active" &&
-              routeSecondaryInstruction ? (
-                <Text
-                  style={[
-                    styles.maneuverSecondary,
-                    { color: colors.textMuted },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {routeSecondaryInstruction}
-                </Text>
-              ) : null}
             </View>
-
-            <Pressable
-              accessibilityRole="switch"
-              accessibilityState={{
-                checked: !voiceGuidanceMuted,
-              }}
-              accessibilityLabel={
-                voiceGuidanceMuted
-                  ? "Unmute voice navigation"
-                  : "Mute voice navigation"
-              }
-              onPress={() => {
-                setVoiceGuidanceMuted((current) => !current);
-              }}
-              style={({ pressed }) => [
-                styles.voiceToggle,
-                {
-                  backgroundColor: voiceGuidanceMuted
-                    ? colors.paper
-                    : colors.blueSoft,
-                  borderColor: colors.border,
-                  opacity: pressed ? 0.7 : 1,
-                },
-              ]}
-            >
-              <Ionicons
-                name={
-                  voiceGuidanceMuted
-                    ? "volume-mute-outline"
-                    : "volume-high-outline"
-                }
-                size={21}
-                color={
-                  voiceGuidanceMuted
-                    ? colors.textMuted
-                    : colors.blue
-                }
-              />
-            </Pressable>
           </View>
-
-          {routeState.status === "active" ? (
-            <View
-              style={[
-                styles.maneuverMetrics,
-                { borderTopColor: colors.border },
-              ]}
-            >
-              <View style={styles.maneuverMetric}>
-                <Text
-                  style={[
-                    styles.maneuverMetricLabel,
-                    { color: colors.textMuted },
-                  ]}
-                >
-                  NEXT TURN
-                </Text>
-
-                <Text
-                  style={[
-                    styles.maneuverMetricValue,
-                    { color: colors.text },
-                  ]}
-                >
-                  {nextManeuverDistance
-                    ? `In ${nextManeuverDistance}`
-                    : "Following route"}
-                </Text>
-              </View>
-
-              <View style={styles.maneuverMetric}>
-                <Text
-                  style={[
-                    styles.maneuverMetricLabel,
-                    { color: colors.textMuted },
-                  ]}
-                >
-                  REMAINING
-                </Text>
-
-                <Text
-                  style={[
-                    styles.maneuverMetricValue,
-                    { color: colors.text },
-                  ]}
-                >
-                  {routeRemainingDistance ?? "Calculating"}
-                </Text>
-              </View>
-
-              <View style={styles.maneuverMetric}>
-                <Text
-                  style={[
-                    styles.maneuverMetricLabel,
-                    { color: colors.textMuted },
-                  ]}
-                >
-                  ETA
-                </Text>
-
-                <Text
-                  style={[
-                    styles.maneuverMetricValue,
-                    { color: colors.text },
-                  ]}
-                >
-                  {routeRemainingTime ?? "Calculating"}
-                </Text>
-              </View>
-            </View>
-          ) : null}
-
-          {voiceGuidanceMuted ? (
-            <Text
-              style={[
-                styles.mutedGuidanceText,
-                { color: colors.textMuted },
-              ]}
-            >
-              Voice guidance is muted. Visual directions remain active.
-            </Text>
-          ) : null}
         </View>
       ) : null}
-
       {/* Compass / recenter control sits above the active errand sheet. */}
       {!showIncomingErrand ? (
         <Animated.View

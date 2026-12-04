@@ -93,97 +93,54 @@ export const styles = StyleSheet.create({
 
   maneuverCard: {
     position: "absolute",
-    left: 14,
-    right: 14,
-    zIndex: 9,
-    borderRadius: 17,
+    left: 10,
+    right: 10,
+    zIndex: 12,
+    borderRadius: 18,
     borderWidth: 1,
-    padding: 12,
-    gap: 10,
-    elevation: 8,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.16,
-    shadowRadius: 8,
+    paddingHorizontal: 18,
+    paddingVertical: 15,
+    elevation: 12,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.22,
+    shadowRadius: 10,
   },
 
   maneuverMainRow: {
+    minHeight: 76,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 16,
   },
 
   maneuverIcon: {
-    width: 43,
-    height: 43,
-    borderRadius: 13,
+    width: 64,
+    height: 64,
     alignItems: "center",
     justifyContent: "center",
   },
 
   maneuverCopy: {
     flex: 1,
+    minWidth: 0,
     gap: 3,
   },
 
-  maneuverEyebrow: {
-    fontSize: 8,
-    fontWeight: "900",
-    letterSpacing: 0.9,
-    textTransform: "uppercase",
+  maneuverDistance: {
+    color: "#FFFFFF",
+    fontSize: 27,
+    lineHeight: 32,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
   },
 
   maneuverInstruction: {
-    fontSize: 15,
-    lineHeight: 19,
-    fontWeight: "900",
+    color: "#FFFFFF",
+    fontSize: 18,
+    lineHeight: 23,
+    fontWeight: "700",
   },
-
-  maneuverSecondary: {
-    fontSize: 10,
-    lineHeight: 14,
-    fontWeight: "600",
-  },
-
-  voiceToggle: {
-    width: 39,
-    height: 39,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  maneuverMetrics: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: 9,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    gap: 8,
-  },
-
-  maneuverMetric: {
-    flex: 1,
-    gap: 3,
-  },
-
-  maneuverMetricLabel: {
-    fontSize: 8,
-    fontWeight: "900",
-    letterSpacing: 0.6,
-  },
-
-  maneuverMetricValue: {
-    fontSize: 11,
-    fontWeight: "900",
-  },
-
-  mutedGuidanceText: {
-    fontSize: 9,
-    lineHeight: 13,
-    fontWeight: "600",
-  },
-
   mapControlsCompass: {
     width: 48,
     height: 48,
