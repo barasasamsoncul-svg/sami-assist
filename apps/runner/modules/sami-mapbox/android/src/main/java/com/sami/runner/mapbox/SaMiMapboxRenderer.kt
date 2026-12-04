@@ -167,7 +167,15 @@ private var lastNavigationCameraRecenterRequestId = 0
         it.isFinite() && it >= 0.0
     },
 )
-            routeGuidanceController?.updateMatchedLocation(point)
+            routeGuidanceController?.updateMatchedLocation(
+    point = point,
+    bearingDegrees = enhanced.bearing?.takeIf {
+        it.isFinite() && it >= 0.0 && it < 360.0
+    },
+    speedMetersPerSecond = enhanced.speed?.takeIf {
+        it.isFinite() && it >= 0.0
+    },
+)
         }
     }
 

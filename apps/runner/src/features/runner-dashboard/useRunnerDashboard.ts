@@ -297,8 +297,10 @@ export function useRunnerDashboard() {
   const nextManeuverDistance =
     formatRouteDistance(routeState.stepDistanceRemainingMeters);
 
-  const routeRemainingDistance =
-    formatRouteDistance(routeState.distanceRemainingMeters);
+  const routeRemainingDistance = formatRouteDistance(
+  routeState.routeProjectionRemainingMeters ??
+    routeState.distanceRemainingMeters,
+);
 
   const routeRemainingTime =
     formatRouteDuration(routeState.durationRemainingSeconds);

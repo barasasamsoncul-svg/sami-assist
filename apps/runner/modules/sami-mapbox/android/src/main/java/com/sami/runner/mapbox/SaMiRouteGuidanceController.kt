@@ -148,6 +148,27 @@ private data class RouteProjection(
 private var activeRouteGeometry: RouteGeometryCache? = null
 private var latestMatchedPoint: Point? = null
 private var latestRouteProjection: RouteProjection? = null
+private enum class OffRouteStatus(val eventValue: String) {
+    ON_ROUTE("on_route"),
+    SUSPECTED_OFF_ROUTE("suspected_off_route"),
+    OFF_ROUTE("off_route"),
+    RECOVERING("recovering"),
+}
+
+private var offRouteStatus = OffRouteStatus.ON_ROUTE
+
+private var latestMatchedBearingDegrees: Double? = null
+private var latestMatchedSpeedMetersPerSecond: Double? = null
+
+private var latestMatchedLocationAtMillis = 0L
+private var latestMatchedLocationSequence = 0L
+private var lastEvaluatedLocationSequence = 0L
+private var lastOffRouteSampleAtMillis = 0L
+
+private var offRouteCandidateSamples = 0
+private var recoveryCandidateSamples = 0
+
+private var latestHeadingDifferenceDegrees: Double? = null
     private var pendingRouteRequestId: Long? = null
     private var requestGeneration = 0
     private var lastRequestAttemptAt = 0L
@@ -314,6 +335,7 @@ fun setRoutePreviewMode(mode: String) {
             val routes = result.navigationRoutes
             if (routes.isEmpty()) {
                 latestRoutes = emptyList()
+                resetOffRouteState()
                 activeRouteGeometry = null
                 latestRouteProjection = null
                 clearLegCaches()
@@ -384,6 +406,10 @@ val projectedPosition = latestMatchedPoint?.let { matchedPoint ->
 }
 
 latestRouteProjection = projectedPosition
+evaluateOffRouteState(
+    progressState = progress.currentState,
+    projection = projectedPosition,
+)
         // Arrival fires once per route, the moment Mapbox reports the
         // route is complete. Subsequent ticks emit the flag as false
         // so screens don't show the arrival banner repeatedly.
@@ -424,6 +450,24 @@ val arrivalNotice = routeIsComplete && !arrivalEmitted
                    "routeProjectionRemainingMeters" to projectedPosition?.remainingRouteMeters,
                    "routeProjectionDeviationMeters" to projectedPosition?.deviationMeters,
                    "routeProjectionBearingDegrees" to projectedPosition?.segmentBearingDegrees,
+                     
+                     // SaMi's debounced off-route assessment.
+"offRouteStatus" to offRouteStatus.eventValue,
+
+"offRouteConfirmed" to (
+    offRouteStatus == OffRouteStatus.OFF_ROUTE ||
+        offRouteStatus == OffRouteStatus.RECOVERING
+),
+
+// Mapbox's own state remains independently visible.
+"mapboxOffRoute" to (
+    progress.currentState == RouteProgressState.OFF_ROUTE
+),
+
+"offRouteDeviationMeters" to projectedPosition?.deviationMeters,
+"offRouteHeadingDifferenceDegrees" to latestHeadingDifferenceDegrees,
+"offRouteCandidateSamples" to offRouteCandidateSamples,
+"offRouteRecoverySamples" to recoveryCandidateSamples,
 
                 // Remaining navigation values.
                 "distanceRemainingMeters" to progress.distanceRemaining,
@@ -525,6 +569,7 @@ val arrivalNotice = routeIsComplete && !arrivalEmitted
 syncPickupMarker()
         routeActive = false
         latestRoutes = emptyList()
+        resetOffRouteState()
         lastRequestAttemptAt = 0L
         previewCameraFitted = cameraMode != "free"
         arrivalEmitted = false
@@ -562,6 +607,7 @@ syncPickupMarker()
         waypoint = point
         routeActive = false
         latestRoutes = emptyList()
+        resetOffRouteState()
         activeRouteGeometry = null
         latestRouteProjection = null
         lastRequestAttemptAt = 0L
@@ -1341,6 +1387,179 @@ private fun projectPointOntoRoute(
 }
 
 /**
+ * Evaluates off-route evidence using:
+ * 1. Mapbox's RouteProgressState.
+ * 2. Lateral distance from the active route.
+ * 3. Direction mismatch while the Runner is moving.
+ *
+ * A unique matched-location sample is evaluated only once.
+ * This prevents periodic RouteProgress updates with stale
+ * coordinates from artificially increasing the sample count.
+ *
+ * This function does not request or cancel routes.
+ */
+private fun evaluateOffRouteState(
+    progressState: RouteProgressState,
+    projection: RouteProjection?,
+) {
+    if (
+        progressState != RouteProgressState.TRACKING &&
+        progressState != RouteProgressState.OFF_ROUTE
+    ) {
+        // INITIALIZED and UNCERTAIN are not reliable samples.
+        return
+    }
+
+    val sequence = latestMatchedLocationSequence
+
+    if (
+        sequence <= 0L ||
+        sequence == lastEvaluatedLocationSequence
+    ) {
+        return
+    }
+
+    lastEvaluatedLocationSequence = sequence
+
+    val now = latestMatchedLocationAtMillis
+
+    // Do not combine old and new fixes across a long GPS interruption.
+    if (
+        lastOffRouteSampleAtMillis > 0L &&
+        now - lastOffRouteSampleAtMillis >
+            MAX_OFF_ROUTE_SAMPLE_GAP_MS
+    ) {
+        offRouteCandidateSamples = 0
+        recoveryCandidateSamples = 0
+
+        if (offRouteStatus == OffRouteStatus.SUSPECTED_OFF_ROUTE) {
+            offRouteStatus = OffRouteStatus.ON_ROUTE
+        }
+    }
+
+    lastOffRouteSampleAtMillis = now
+
+    val deviation = projection
+        ?.deviationMeters
+        ?.takeIf { it.isFinite() && it >= 0.0 }
+
+    val speed = latestMatchedSpeedMetersPerSecond ?: 0.0
+
+    val routeBearing = projection
+        ?.segmentBearingDegrees
+        ?.takeIf { it.isFinite() }
+
+    val runnerBearing = latestMatchedBearingDegrees
+        ?.takeIf { it.isFinite() }
+
+    val headingDifference = if (
+        speed >= MIN_OFF_ROUTE_HEADING_SPEED_METERS_PER_SECOND &&
+        routeBearing != null &&
+        runnerBearing != null
+    ) {
+        val delta = (runnerBearing - routeBearing + 540.0) % 360.0 - 180.0
+        kotlin.math.abs(delta)
+    } else {
+        null
+    }
+
+    latestHeadingDifferenceDegrees = headingDifference
+
+    val sdkReportsOffRoute =
+        progressState == RouteProgressState.OFF_ROUTE
+
+    val strongGeometricDeviation =
+        deviation != null &&
+            deviation >= OFF_ROUTE_STRONG_DEVIATION_METERS
+
+    val headingCorroboratedDeviation =
+        deviation != null &&
+            deviation >= OFF_ROUTE_HEADING_DEVIATION_METERS &&
+            headingDifference != null &&
+            headingDifference >= OFF_ROUTE_HEADING_MISMATCH_DEGREES
+
+    val offRouteCandidate =
+        sdkReportsOffRoute ||
+            strongGeometricDeviation ||
+            headingCorroboratedDeviation
+
+    val recoveredSample =
+        progressState == RouteProgressState.TRACKING &&
+            deviation != null &&
+            deviation <= ON_ROUTE_RECOVERY_DEVIATION_METERS
+
+    // A confirmed off-route state remains active until recovery
+    // has been demonstrated by consecutive good location samples.
+    if (
+        offRouteStatus == OffRouteStatus.OFF_ROUTE ||
+        offRouteStatus == OffRouteStatus.RECOVERING
+    ) {
+        if (recoveredSample) {
+            recoveryCandidateSamples += 1
+            offRouteStatus = OffRouteStatus.RECOVERING
+
+            if (
+                recoveryCandidateSamples >=
+                    OFF_ROUTE_RECOVERY_REQUIRED_SAMPLES
+            ) {
+                offRouteStatus = OffRouteStatus.ON_ROUTE
+                offRouteCandidateSamples = 0
+                recoveryCandidateSamples = 0
+            }
+        } else {
+            recoveryCandidateSamples = 0
+            offRouteStatus = OffRouteStatus.OFF_ROUTE
+        }
+
+        return
+    }
+
+    if (offRouteCandidate) {
+        offRouteCandidateSamples += 1
+        recoveryCandidateSamples = 0
+
+        offRouteStatus =
+            if (
+                offRouteCandidateSamples >=
+                    OFF_ROUTE_CONFIRMATION_REQUIRED_SAMPLES
+            ) {
+                OffRouteStatus.OFF_ROUTE
+            } else {
+                OffRouteStatus.SUSPECTED_OFF_ROUTE
+            }
+
+        return
+    }
+
+    // A clean sample cancels an unconfirmed suspicion.
+    offRouteCandidateSamples = 0
+
+    if (
+        progressState == RouteProgressState.TRACKING &&
+        deviation != null &&
+        deviation < OFF_ROUTE_STRONG_DEVIATION_METERS
+    ) {
+        offRouteStatus = OffRouteStatus.ON_ROUTE
+    }
+}
+
+/**
+ * Resets off-route state when a new errand destination is selected
+ * or the active route is removed.
+ */
+private fun resetOffRouteState() {
+    offRouteStatus = OffRouteStatus.ON_ROUTE
+
+    offRouteCandidateSamples = 0
+    recoveryCandidateSamples = 0
+
+    lastOffRouteSampleAtMillis = 0L
+    lastEvaluatedLocationSequence = latestMatchedLocationSequence
+
+    latestHeadingDifferenceDegrees = null
+}
+
+/**
  * Great-circle approximation for short route segments.
  */
 private fun distanceBetweenRoutePointsMeters(
@@ -1411,11 +1630,26 @@ private fun distanceFromPointToRouteMeters(
  * Feeds Mapbox's vanishing-route-line API with the map-matched position.
  * The progress observer continues to provide the route-step progress updates.
  */
-fun updateMatchedLocation(point: Point) {
+fun updateMatchedLocation(
+    point: Point,
+    bearingDegrees: Double? = null,
+    speedMetersPerSecond: Double? = null,
+) {
     if (disposed) return
 
     latestMatchedPoint = point
     latestOrigin = point
+
+    latestMatchedBearingDegrees = bearingDegrees?.takeIf {
+        it.isFinite() && it >= 0.0 && it < 360.0
+    }
+
+    latestMatchedSpeedMetersPerSecond = speedMetersPerSecond?.takeIf {
+        it.isFinite() && it >= 0.0
+    }
+
+    latestMatchedLocationAtMillis = System.currentTimeMillis()
+    latestMatchedLocationSequence += 1L
 
     if (!routeActive) return
 
@@ -1489,6 +1723,12 @@ fun updateMatchedLocation(point: Point) {
         routeActive = false
         previewCameraFitted = false
         arrivalEmitted = false
+        resetOffRouteState()
+
+latestMatchedBearingDegrees = null
+latestMatchedSpeedMetersPerSecond = null
+latestMatchedLocationAtMillis = 0L
+latestMatchedLocationSequence = 0L
         clearLegCaches()
     }
 
@@ -1538,5 +1778,16 @@ fun updateMatchedLocation(point: Point) {
         const val PREVIEW_MAX_ZOOM = 16.5
         const val PREVIEW_CAMERA_ANIMATION_MS = 650L
         const val EARTH_RADIUS_METERS = 6_371_000.0
+        const val OFF_ROUTE_STRONG_DEVIATION_METERS = 60.0
+const val OFF_ROUTE_HEADING_DEVIATION_METERS = 35.0
+const val OFF_ROUTE_HEADING_MISMATCH_DEGREES = 55.0
+const val MIN_OFF_ROUTE_HEADING_SPEED_METERS_PER_SECOND = 2.5
+
+const val ON_ROUTE_RECOVERY_DEVIATION_METERS = 20.0
+
+const val OFF_ROUTE_CONFIRMATION_REQUIRED_SAMPLES = 3
+const val OFF_ROUTE_RECOVERY_REQUIRED_SAMPLES = 3
+
+const val MAX_OFF_ROUTE_SAMPLE_GAP_MS = 8_000L
     }
 }

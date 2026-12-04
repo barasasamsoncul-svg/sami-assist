@@ -146,6 +146,12 @@ export type SaMiRouteChangedEvent = {
   durationRemainingSeconds?: number;
   fractionTraveled?: number;
 
+  /** Projection of the matched location onto the active route. */
+routeProjectionAlongMeters?: number | null;
+routeProjectionRemainingMeters?: number | null;
+routeProjectionDeviationMeters?: number | null;
+routeProjectionBearingDegrees?: number | null;
+
   // ── Next maneuver ─────────────────────────────────────────────────
   nextInstruction?: string | null;
   secondaryInstruction?: string | null;
@@ -153,6 +159,20 @@ export type SaMiRouteChangedEvent = {
   stepDurationRemainingSeconds?: number | null;
   stepFractionTraveled?: number | null;
   routeProgressState?: string | null;
+  offRouteStatus?:
+  | "on_route"
+  | "suspected_off_route"
+  | "off_route"
+  | "recovering";
+
+offRouteConfirmed?: boolean;
+mapboxOffRoute?: boolean;
+
+offRouteDeviationMeters?: number | null;
+offRouteHeadingDifferenceDegrees?: number | null;
+
+offRouteCandidateSamples?: number;
+offRouteRecoverySamples?: number;
 };
 
 export type SaMiVoiceInstructionChangedEvent = {

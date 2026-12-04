@@ -94,7 +94,10 @@ export function formatRouteDistance(
 
   if (distanceMeters < 1000) {
     const roundedMeters = Math.ceil(distanceMeters / 10) * 10;
-    return `${roundedMeters} m`;
+
+    return roundedMeters >= 1000
+      ? "1 km"
+      : `${roundedMeters} m`;
   }
 
   const kilometres = Math.round(distanceMeters / 100) / 10;
@@ -160,6 +163,43 @@ export function RunnerErrandExperience({
     [job],
   );
   const stage = localStage ?? serverStage;
+  
+  const offRouteNotice = (() => {
+  switch (routeState.offRouteStatus) {
+    case "suspected_off_route":
+      return {
+        title: "Checking route position",
+        description:
+          "Verifying your location before confirming a route departure.",
+        icon: "alert-circle-outline" as const,
+        color: colors.warning,
+        background: colors.warningSoft,
+      };
+
+    case "off_route":
+      return {
+        title: "You are off route",
+        description:
+          "You are away from the active route. Follow the map's current directions.",
+        icon: "warning-outline" as const,
+        color: colors.danger,
+        background: colors.dangerSoft,
+      };
+
+    case "recovering":
+      return {
+        title: "Route reacquired",
+        description:
+          "Your position is back near the route. Confirming stable tracking.",
+        icon: "navigate-circle-outline" as const,
+        color: colors.warning,
+        background: colors.warningSoft,
+      };
+
+    default:
+      return null;
+  }
+})();
 
   const pickupArrivedAt =
     localPickupArrivedAt ?? job?.pickupArrivedAt ?? null;
@@ -189,7 +229,9 @@ export function RunnerErrandExperience({
     dashboard.routeRemainingDistance !== "—"
       ? dashboard.routeRemainingDistance
       : formatRouteDistance(
-          routeState.distanceRemainingMeters ?? routeState.routeDistanceMeters,
+         routeState.routeProjectionRemainingMeters ??
+  routeState.distanceRemainingMeters ??
+  routeState.routeDistanceMeters
         );
   const arrivalTimeLabel = formatArrivalTime(now, arrivalSeconds);
 
@@ -265,6 +307,54 @@ export function RunnerErrandExperience({
       </View>
     </>
   );
+
+  {offRouteNotice ? (
+  <View
+    accessibilityRole="alert"
+    accessibilityLiveRegion="polite"
+    style={{
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      marginBottom: 9,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: offRouteNotice.color,
+      backgroundColor: offRouteNotice.background,
+    }}
+  >
+    <Ionicons
+      name={offRouteNotice.icon}
+      size={22}
+      color={offRouteNotice.color}
+    />
+
+    <View style={{ flex: 1, gap: 2 }}>
+      <Text
+        style={{
+          color: offRouteNotice.color,
+          fontSize: 12,
+          fontWeight: "900",
+        }}
+      >
+        {offRouteNotice.title}
+      </Text>
+
+      <Text
+        style={{
+          color: colors.text,
+          fontSize: 11,
+          lineHeight: 16,
+          fontWeight: "600",
+        }}
+      >
+        {offRouteNotice.description}
+      </Text>
+    </View>
+  </View>
+) : null}
 
   const expandedDetails = (
     <View style={styles.sheetDetails}>

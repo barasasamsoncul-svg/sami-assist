@@ -40,7 +40,10 @@ export function formatRouteDistance(
 
   if (distanceMeters < 1000) {
     const roundedMeters = Math.ceil(distanceMeters / 10) * 10;
-    return `${roundedMeters} m`;
+
+    return roundedMeters >= 1000
+      ? "1 km"
+      : `${roundedMeters} m`;
   }
 
   const kilometres = Math.round(distanceMeters / 100) / 10;
