@@ -578,12 +578,13 @@ export function RunnerErrandExperience({
   async function runStageAction(
     actionType: "arrived" | "start_delivery" | "submit_completion",
   ) {
-    if (isBusy) return;
+    const currentJob = job;
+    if (!currentJob || isBusy) return;
 
     setActionBusy(true);
     setActionError("");
     try {
-      const result = await updateRunnerErrandStage(job.id, actionType);
+      const result = await updateRunnerErrandStage(currentJob.id, actionType);
       if (result.errandStage) {
         setLocalStage(result.errandStage as ErrandStage);
       }
@@ -653,7 +654,7 @@ export function RunnerErrandExperience({
 
 const styles = StyleSheet.create({
   root: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     overflow: "visible",
   },
   panelMeasure: {
