@@ -279,82 +279,83 @@ export function RunnerErrandExperience({
               action: () => void runStageAction("submit_completion"),
             }
           : null;
+const collapsedContent = (
+  <>
+    <View style={styles.handle} />
 
-  const collapsedContent = (
-    <>
-      <View style={styles.handle} />
-      <View style={styles.sheetSummary}>
+    <View style={styles.sheetSummary}>
+      <Text
+        style={[
+          styles.sheetSummaryPrimary,
+          { color: colors.text },
+        ]}
+        numberOfLines={1}
+      >
+        {summaryPrimary}
+      </Text>
+
+      {summarySecondary ? (
         <Text
           style={[
-            styles.sheetSummaryPrimary,
-            { color: colors.text },
+            styles.sheetSummarySecondary,
+            { color: colors.textMuted },
           ]}
           numberOfLines={1}
         >
-          {summaryPrimary}
+          {summarySecondary}
         </Text>
-        {summarySecondary ? (
-          <Text
-            style={[
-              styles.sheetSummarySecondary,
-              { color: colors.textMuted },
-            ]}
-            numberOfLines={1}
-          >
-            {summarySecondary}
-          </Text>
-        ) : null}
-      </View>
-    </>
-  );
-
-  {offRouteNotice ? (
-  <View
-    accessibilityRole="alert"
-    accessibilityLiveRegion="polite"
-    style={{
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 10,
-      paddingHorizontal: 12,
-      paddingVertical: 10,
-      marginBottom: 9,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: offRouteNotice.color,
-      backgroundColor: offRouteNotice.background,
-    }}
-  >
-    <Ionicons
-      name={offRouteNotice.icon}
-      size={22}
-      color={offRouteNotice.color}
-    />
-
-    <View style={{ flex: 1, gap: 2 }}>
-      <Text
-        style={{
-          color: offRouteNotice.color,
-          fontSize: 12,
-          fontWeight: "900",
-        }}
-      >
-        {offRouteNotice.title}
-      </Text>
-
-      <Text
-        style={{
-          color: colors.text,
-          fontSize: 11,
-          lineHeight: 16,
-          fontWeight: "600",
-        }}
-      >
-        {offRouteNotice.description}
-      </Text>
+      ) : null}
     </View>
-  </View>
-) : null}
+
+    {offRouteNotice ? (
+      <View
+        accessibilityRole="alert"
+        accessibilityLiveRegion="polite"
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 10,
+          paddingHorizontal: 12,
+          paddingVertical: 10,
+          marginBottom: 9,
+          borderRadius: 12,
+          borderWidth: 1,
+          borderColor: offRouteNotice.color,
+          backgroundColor: offRouteNotice.background,
+        }}
+      >
+        <Ionicons
+          name={offRouteNotice.icon}
+          size={22}
+          color={offRouteNotice.color}
+        />
+
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text
+            style={{
+              color: offRouteNotice.color,
+              fontSize: 12,
+              fontWeight: "900",
+            }}
+          >
+            {offRouteNotice.title}
+          </Text>
+
+          <Text
+            style={{
+              color: colors.text,
+              fontSize: 11,
+              lineHeight: 16,
+              fontWeight: "600",
+            }}
+          >
+            {offRouteNotice.description}
+          </Text>
+        </View>
+      </View>
+    ) : null}
+  </>
+);
 
   const expandedDetails = (
     <View style={styles.sheetDetails}>

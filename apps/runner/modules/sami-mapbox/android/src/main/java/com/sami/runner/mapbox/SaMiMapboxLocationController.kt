@@ -1,4 +1,4 @@
-﻿
+
 package com.sami.runner.mapbox
 
 import android.graphics.Bitmap
@@ -6,7 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
-
+import com.mapbox.maps.plugin.gestures.gestures
 import com.mapbox.maps.ImageHolder
 import com.mapbox.maps.MapView
 import com.mapbox.maps.plugin.LocationPuck2D
@@ -229,9 +229,11 @@ provider.update(
         val safeBearing = bearing?.takeIf {
             it.isFinite() && it >= 0.0 && it < 360.0
         }
-        val safeSpeed = speedMetersPerSecond?.takeIf {
+      val safeSpeed = speedMetersPerSecond?.takeIf {
     it.isFinite() && it >= 0.0
-}matchedLocationFix = MatchedLocationFix(
+}
+
+matchedLocationFix = MatchedLocationFix(
     latitude = latitude,
     longitude = longitude,
     bearing = safeBearing,
@@ -239,18 +241,13 @@ provider.update(
     receivedAtMillis = System.currentTimeMillis(),
 )
 
+
         // Reapply the current display configuration using the enhanced fix.
         // Camera following is handled separately by NavigationCamera.
         update(config)
     }
 
-        /**
-     * Returns a compass heading only when:
-     * - The heading is explicitly marked valid.
-     * - The value is a finite angle from 0 through 359.999...
-     * - The reading is recent.
-     * - Expo reports at least medium calibration.
-     */
+
     private fun freshCompassHeading(
         config: SaMiMapboxConfig,
     ): Double? {
@@ -287,11 +284,7 @@ provider.update(
 
         return normalizeBearing(heading)
     }
-     * - The heading is explicitly marked valid.
-     * - The value is a finite angle from 0 through 359.999...
-     * - The reading is recent.
-     * - Expo reports at least medium calibration.
-     */
+
 /**
  * Stabilizes the runner's directional bearing.
  *
