@@ -81,6 +81,29 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     plugins.push(expoStatusBarPlugin);
   }
 
+    // Register expo-sensors without duplicate plugin entries.
+  const expoSensorsPluginIndex = plugins.findIndex((plugin) =>
+    Array.isArray(plugin)
+      ? plugin[0] === "expo-sensors"
+      : plugin === "expo-sensors",
+  );
+
+  const expoSensorsPlugin: [
+    string,
+    Record<string, string>,
+  ] = [
+    "expo-sensors",
+    {
+      motionPermission:
+        "Allow SaMi Runner to use device motion to improve navigation smoothness.",
+    },
+  ];
+
+  if (expoSensorsPluginIndex >= 0) {
+    plugins[expoSensorsPluginIndex] = expoSensorsPlugin;
+  } else {
+    plugins.push(expoSensorsPlugin);
+  }
   // Google Maps is used only for the idle / online-waiting dashboard map.
   // API credentials remain in EAS Environment Variables.
   const googleMapsAndroidApiKey =

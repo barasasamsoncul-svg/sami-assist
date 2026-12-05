@@ -10,7 +10,10 @@ import {
   subscribeToRunnerLocation,
 } from "@/location/runner-location-service";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
+import {
+  startRunnerMotionTracking,
+  stopRunnerMotionTracking,
+} from "@/location/runner-motion-service";
 import {
   acceptRunnerJob,
   clearRunnerSession,
@@ -386,6 +389,31 @@ export function useRunnerDashboard() {
     shouldTrackRunnerLocation,
     isOnline,
     activeJobIsTrackable,
+  ]);
+
+    useEffect(() => {
+    const shouldUseMotion =
+      isDashboardFocused &&
+      appIsActive &&
+      authorized &&
+      activeJobIsTrackable &&
+      !signingOut;
+
+    if (shouldUseMotion) {
+      void startRunnerMotionTracking();
+    } else {
+      stopRunnerMotionTracking();
+    }
+
+    return () => {
+      stopRunnerMotionTracking();
+    };
+  }, [
+    isDashboardFocused,
+    appIsActive,
+    authorized,
+    activeJobIsTrackable,
+    signingOut,
   ]);
 
   useEffect(() => {

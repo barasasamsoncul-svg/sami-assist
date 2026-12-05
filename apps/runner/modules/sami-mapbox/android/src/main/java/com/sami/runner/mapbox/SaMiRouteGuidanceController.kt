@@ -347,11 +347,24 @@ fun setRoutePreviewMode(mode: String) {
                 )
                 return
             }
+val previousGeometry = activeRouteGeometry?.encodedGeometry
 
-           latestRoutes = routes
+latestRoutes = routes
 activeRouteGeometry = routeGeometryFor(routes.firstOrNull())
-latestRouteProjection = latestMatchedPoint?.let { point ->
-    activeRouteGeometry?.let { geometry ->
+
+val activeGeometry = activeRouteGeometry
+
+// Reset progress assessment when the selected route geometry changes.
+if (previousGeometry != activeGeometry?.encodedGeometry) {
+    latestRouteProjection = null
+    resetOffRouteState()
+}
+
+// Only project a fresh Navigation SDK matched position.
+val freshMatchedPoint = latestMatchedPointIfFresh()
+
+latestRouteProjection = freshMatchedPoint?.let { point ->
+    activeGeometry?.let { geometry ->
         projectPointOntoRoute(
             point = point,
             geometry = geometry,
@@ -395,12 +408,15 @@ routeActive = true
 // contains nearby parallel sections, loops or intersections.
 val routeGeometry = routeGeometryFor(progress.navigationRoute)
 
-val projectedPosition = latestMatchedPoint?.let { matchedPoint ->
+val freshMatchedPoint = latestMatchedPointIfFresh()
+
+val projectedPosition = freshMatchedPoint?.let { matchedPoint ->
     routeGeometry?.let { geometry ->
         projectPointOntoRoute(
             point = matchedPoint,
             geometry = geometry,
-            expectedAlongRouteMeters = progress.distanceTraveled.toDouble(),
+            expectedAlongRouteMeters =
+                progress.distanceTraveled.toDouble(),
         )
     }
 }
@@ -567,9 +583,11 @@ val arrivalNotice = routeIsComplete && !arrivalEmitted
 
 // Keep the incoming pickup marker synchronized with the destination.
 syncPickupMarker()
-        routeActive = false
-        latestRoutes = emptyList()
-        resetOffRouteState()
+       routeActive = false
+latestRoutes = emptyList()
+activeRouteGeometry = null
+latestRouteProjection = null
+resetOffRouteState()
         lastRequestAttemptAt = 0L
         previewCameraFitted = cameraMode != "free"
         arrivalEmitted = false
@@ -1217,6 +1235,24 @@ fun selectAlternativeRouteAt(tapPoint: Point): Boolean {
  * The cache is invalidated automatically when Mapbox changes
  * the active route geometry.
  */
+ private fun latestMatchedPointIfFresh(
+    nowMillis: Long = System.currentTimeMillis(),
+): Point? {
+    val matchedAt = latestMatchedLocationAtMillis
+
+    if (matchedAt <= 0L) return null
+
+    val age = nowMillis - matchedAt
+
+    if (
+        age < 0L ||
+        age > MAX_MATCHED_LOCATION_AGE_MS
+    ) {
+        return null
+    }
+
+    return latestMatchedPoint
+}
 private fun routeGeometryFor(
     route: NavigationRoute?,
 ): RouteGeometryCache? {
@@ -1402,6 +1438,17 @@ private fun evaluateOffRouteState(
     progressState: RouteProgressState,
     projection: RouteProjection?,
 ) {
+    if (latestMatchedPointIfFresh() == null) {
+        offRouteCandidateSamples = 0
+        recoveryCandidateSamples = 0
+
+        if (offRouteStatus == OffRouteStatus.SUSPECTED_OFF_ROUTE) {
+            offRouteStatus = OffRouteStatus.ON_ROUTE
+        }
+
+        latestHeadingDifferenceDegrees = null
+        return
+    }
     if (
         progressState != RouteProgressState.TRACKING &&
         progressState != RouteProgressState.OFF_ROUTE
@@ -1789,5 +1836,6 @@ const val OFF_ROUTE_CONFIRMATION_REQUIRED_SAMPLES = 3
 const val OFF_ROUTE_RECOVERY_REQUIRED_SAMPLES = 3
 
 const val MAX_OFF_ROUTE_SAMPLE_GAP_MS = 8_000L
+const val MAX_MATCHED_LOCATION_AGE_MS = 2_500L
     }
 }

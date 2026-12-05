@@ -3,9 +3,9 @@ import * as Location from "expo-location";
 import * as TaskManager from "expo-task-manager";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
-
+import { createRunnerLocationEstimator } from "./runner-location-estimator";
 import { getRunnerSession, publishRunnerLocation } from "@/api";
-
+import { isRunnerDeviceRotating } from "./runner-motion-service";
 /**
  * One location pipeline for SaMi Runner.
  *
@@ -56,7 +56,7 @@ type LocationListener = (fix: RunnerLocationFix) => void;
 const listeners = new Set<LocationListener>();
 
 let latestFix: RunnerLocationFix | null = null;
-
+const locationEstimator = createRunnerLocationEstimator();
 let latestCompassFix: RunnerCompassFix = {
   compassHeading: null,
   compassCalibration: null,
@@ -202,10 +202,28 @@ function emitFix(fix: RunnerLocationFix): void {
 function emitCompassHeading(
   heading: Location.LocationHeadingObject,
 ): void {
+  // Discard stale compass data while the handset is rotating.
+  // GPS course remains available and is not affected.
+  if (isRunnerDeviceRotating()) {
+    latestCompassFix = {
+      compassHeading: null,
+      compassCalibration: null,
+      compassTimestamp: null,
+    };
+
+    if (latestFix) {
+      emitFix({
+        ...latestFix,
+        ...latestCompassFix,
+      });
+    }
+
+    return;
+  }
+
   const trueHeading = finiteOrNull(
     heading.trueHeading,
   );
-
   const magneticHeading = finiteOrNull(
     heading.magHeading,
   );
@@ -303,13 +321,15 @@ async function handleLocationTask(
   const latestLocation =
     locations[locations.length - 1];
 
-  const fix = normalizeLocation(latestLocation);
+ const rawFix = normalizeLocation(latestLocation);
 
-  if (!fix) return;
+if (!rawFix) return;
 
-  emitFix(fix);
+const estimatedFix = locationEstimator.estimate(rawFix);
 
-  if (!shouldPublish(fix)) return;
+emitFix(estimatedFix);
+
+if (!shouldPublish(rawFix)) return;
 
   try {
     const session = await getRunnerSession();
@@ -318,13 +338,13 @@ async function handleLocationTask(
 
     // Continue sending GPS course to the backend.
     // Do not substitute the device compass heading here.
-    await publishRunnerLocation({
-      latitude: fix.latitude,
-      longitude: fix.longitude,
-      accuracy: fix.horizontalAccuracyMeters,
-      heading: fix.bearing,
-      speed: fix.speedMetersPerSecond,
-    });
+   await publishRunnerLocation({
+  latitude: rawFix.latitude,
+  longitude: rawFix.longitude,
+  accuracy: rawFix.horizontalAccuracyMeters,
+  heading: rawFix.bearing,
+  speed: rawFix.speedMetersPerSecond,
+});
   } catch {
     // Location collection continues through transient
     // network errors. The next qualifying fix retries.
@@ -453,19 +473,19 @@ export async function requestRunnerCurrentLocation(): Promise<RunnerLocationFix>
       mayShowUserSettingsDialog: true,
     });
 
-  const fix = normalizeLocation(position);
+ const rawFix = normalizeLocation(position);
 
-  if (!fix) {
-    throw new Error(
-      "Your device returned an invalid location. Try again.",
-    );
-  }
-
-  emitFix(fix);
-
-  return fix;
+if (!rawFix) {
+  throw new Error(
+    "Your device returned an invalid location. Try again.",
+  );
 }
+const fix = locationEstimator.estimate(rawFix);
 
+emitFix(fix);
+
+return fix;
+}
 /**
  * Requests foreground and background location permissions.
  *
@@ -627,6 +647,7 @@ export async function stopRunnerLocationTracking(): Promise<void> {
       latestFix = null;
       lastPublishedAt = 0;
       lastPublishedCoordinates = null;
+      locationEstimator.reset();
     }
   })();
 
