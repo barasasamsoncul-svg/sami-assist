@@ -194,8 +194,12 @@ class SaMiMapboxView(
         updateConfig { it.copy(recenterRequestId = value) }
     }
     fun setOverviewRequestId(value: Int) {
-    updateConfig { it.copy(overviewRequestId = value) }
-}
+        updateConfig { it.copy(overviewRequestId = value) }
+    }
+
+    fun setNorthUp(value: Boolean) {
+        updateConfig { it.copy(northUp = value) }
+    }
     // ── Map controls ─────────────────────────────────────────────────
 
     fun setShowCompass(

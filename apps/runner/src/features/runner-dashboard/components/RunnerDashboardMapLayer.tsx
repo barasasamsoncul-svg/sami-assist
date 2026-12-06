@@ -1,5 +1,5 @@
-﻿
-import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+
+import { Alert, Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { SaMiMapboxView } from "../../../../modules/sami-mapbox/src";
 import { styles } from "../styles";
@@ -30,6 +30,11 @@ export function RunnerDashboardMapLayer({
 
 
     voiceGuidanceMuted,
+    setVoiceGuidanceMuted,
+    northUp,
+    setNorthUp,
+    nearbyNavigationReports,
+    reportNavigationIssue,
 
     location,
     locationQualityLabel,
@@ -174,6 +179,7 @@ export function RunnerDashboardMapLayer({
           }
           recenterRequestId={mapRecenterRequestId}
           overviewRequestId={mapOverviewRequestId}
+          northUp={northUp}
           showCompass
           showScaleBar={false}
           screenActive={mapScreenActive}
@@ -240,6 +246,140 @@ export function RunnerDashboardMapLayer({
         />
       )}
 
+{/* Google-Maps-style navigation controls stay within their own screen halves. */}
+{mapNavigationActive ? (
+  <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+    <View
+      pointerEvents="none"
+      style={{
+        position: "absolute",
+        left: 12,
+        top: insets.top + 220,
+        width: 66,
+        minHeight: 56,
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: colors.border,
+        backgroundColor: colors.surface,
+        alignItems: "center",
+        justifyContent: "center",
+        paddingVertical: 7,
+        elevation: 7,
+      }}
+    >
+      <Text style={{ color: colors.text, fontSize: 19, lineHeight: 22, fontWeight: "900", fontVariant: ["tabular-nums"] }}>
+        {typeof location?.speedMetersPerSecond === "number" && Number.isFinite(location.speedMetersPerSecond)
+          ? Math.round(Math.max(0, location.speedMetersPerSecond) * 3.6)
+          : 0}
+      </Text>
+      <Text style={{ color: colors.textMuted, fontSize: 9, fontWeight: "900", letterSpacing: 0.5 }}>
+        km/h
+      </Text>
+    </View>
+
+    <View
+      style={{
+        position: "absolute",
+        right: 12,
+        top: insets.top + 220,
+        width: 52,
+        maxWidth: "18%",
+        alignItems: "center",
+        gap: 9,
+      }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={northUp ? "Switch to heading-up compass mode" : "Switch to north-up compass mode"}
+        accessibilityState={{ selected: northUp }}
+        onPress={() => setNorthUp((current) => !current)}
+        style={({ pressed }) => ({
+          width: 48,
+          height: 48,
+          borderRadius: 24,
+          borderWidth: 1,
+          borderColor: colors.border,
+          backgroundColor: colors.surface,
+          alignItems: "center",
+          justifyContent: "center",
+          opacity: pressed ? 0.72 : 1,
+          elevation: 7,
+        })}
+      >
+        <Ionicons name={northUp ? "compass" : "navigate"} size={24} color={colors.navy} />
+        {northUp ? (
+          <Text style={{ position: "absolute", top: 3, color: colors.red, fontSize: 8, fontWeight: "900" }}>N</Text>
+        ) : null}
+      </Pressable>
+
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={voiceGuidanceMuted ? "Unmute voice navigation" : "Mute voice navigation"}
+        accessibilityState={{ selected: voiceGuidanceMuted }}
+        onPress={() => setVoiceGuidanceMuted((current) => !current)}
+        style={({ pressed }) => ({
+          width: 48,
+          height: 48,
+          borderRadius: 24,
+          borderWidth: 1,
+          borderColor: colors.border,
+          backgroundColor: colors.surface,
+          alignItems: "center",
+          justifyContent: "center",
+          opacity: pressed ? 0.72 : 1,
+          elevation: 7,
+        })}
+      >
+        <Ionicons name={voiceGuidanceMuted ? "volume-mute" : "volume-high"} size={23} color={colors.navy} />
+      </Pressable>
+
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Road reports. ${nearbyNavigationReports.length} nearby reports. Tap to view reports or submit one.`}
+        onPress={() => {
+          const summary = nearbyNavigationReports.length
+            ? nearbyNavigationReports.slice(0, 4).map((report) => {
+                const label = report.category.replace(/_/g, " ");
+                const distance = report.distanceMeters < 1000
+                  ? `${Math.round(report.distanceMeters / 10) * 10} m`
+                  : `${(report.distanceMeters / 1000).toFixed(1)} km`;
+                return `${label} · ${distance} away`;
+              }).join("\n")
+            : "No nearby road reports have been received.";
+          Alert.alert("Nearby road reports", summary, [
+            { text: "Report an issue", onPress: () => Alert.alert("Report a road issue", "Choose what you can see ahead.", [
+              { text: "Accident", onPress: () => void reportNavigationIssue("accident").catch((error) => Alert.alert("Report not sent", error instanceof Error ? error.message : "Try again.")) },
+              { text: "Road hazard", onPress: () => void reportNavigationIssue("road_hazard").catch((error) => Alert.alert("Report not sent", error instanceof Error ? error.message : "Try again.")) },
+              { text: "Road closure", onPress: () => void reportNavigationIssue("road_closure").catch((error) => Alert.alert("Report not sent", error instanceof Error ? error.message : "Try again.")) },
+              { text: "Heavy traffic", onPress: () => void reportNavigationIssue("heavy_traffic").catch((error) => Alert.alert("Report not sent", error instanceof Error ? error.message : "Try again.")) },
+              { text: "Cancel", style: "cancel" },
+            ]) },
+            { text: "Close", style: "cancel" },
+          ]);
+        }}
+        style={({ pressed }) => ({
+          width: 48,
+          height: 48,
+          borderRadius: 24,
+          borderWidth: 1,
+          borderColor: colors.border,
+          backgroundColor: colors.surface,
+          alignItems: "center",
+          justifyContent: "center",
+          opacity: pressed ? 0.72 : 1,
+          elevation: 7,
+        })}
+      >
+        <Ionicons name="alert-circle-outline" size={22} color={colors.navy} />
+        {nearbyNavigationReports.length > 0 ? (
+          <View style={{ position: "absolute", top: -3, right: -3, minWidth: 18, height: 18, paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.red, alignItems: "center", justifyContent: "center" }}>
+            <Text style={{ color: "#FFFFFF", fontSize: 10, fontWeight: "900" }}>{Math.min(nearbyNavigationReports.length, 9)}</Text>
+          </View>
+        ) : null}
+      </Pressable>
+    </View>
+  </View>
+) : null}
 {/* Navigation overview and recenter controls. */}
 {showRouteOverviewControl || showCameraRecenterControl ? (
   <Animated.View

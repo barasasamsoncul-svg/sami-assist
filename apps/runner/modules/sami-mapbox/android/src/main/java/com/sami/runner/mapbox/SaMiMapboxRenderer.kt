@@ -1,4 +1,4 @@
-﻿
+
 package com.sami.runner.mapbox
 import android.view.Gravity
 import android.widget.FrameLayout
@@ -67,6 +67,7 @@ val mapStylePreset: String = "day",
     val locationPulsingEnabled: Boolean = false,
     val recenterRequestId: Int = 0,
     val overviewRequestId: Int = 0,
+    val northUp: Boolean = false,
     val userSpeedMetersPerSecond: Double = 0.0,
     val userHorizontalAccuracyMeters: Double = 0.0,
     val navigationActive: Boolean = false,
@@ -153,7 +154,7 @@ private var lastNavigationCameraOverviewRequestId = 0
     private var tripSessionStarted = false
 
     private var lastRouteKey: String? = null
-
+    private var lastObservedNavigationRouteId: String? = null
     private val navigationLocationObserver = object : LocationObserver {
         override fun onNewRawLocation(rawLocation: Location) = Unit
 
@@ -192,9 +193,20 @@ private var lastNavigationCameraOverviewRequestId = 0
  * and Mapbox rerouting.
  */
 private val navigationCameraRoutesObserver = RoutesObserver { result ->
-    navigationCameraController?.updateRoute(
-        result.navigationRoutes.firstOrNull(),
-    )
+    val primaryRoute = result.navigationRoutes.firstOrNull()
+    val primaryRouteId = primaryRoute?.id
+
+    if (primaryRouteId != lastObservedNavigationRouteId) {
+        // Cancel speech generated for the route that is being replaced.
+        voiceGuidanceController.onRouteChanged()
+
+        // Do not leave the previous route's maneuver visible.
+        maneuverGuidanceController?.hide()
+
+        lastObservedNavigationRouteId = primaryRouteId
+    }
+
+    navigationCameraController?.updateRoute(primaryRoute)
 }
 
 /**
@@ -244,6 +256,8 @@ navigationCameraController?.setNavigationEnabled(false)
             tripSessionStarted = false
             routeGuidanceController?.detach()
             voiceGuidanceController.detach()
+            lastObservedNavigationRouteId = null
+            maneuverGuidanceController?.hide()
             this@SaMiMapboxRenderer.mapboxNavigation = null
            navigationCameraState = "IDLE"
 
@@ -671,6 +685,7 @@ private fun dispatchNavigationStatus(mode: String) {
 navigationCameraController?.updateSpeed(
     config.userSpeedMetersPerSecond,
 )
+navigationCameraController?.setNorthUp(config.northUp)
         navigationCameraController?.setNavigationEnabled(
             cameraNavigationEnabled,
         )

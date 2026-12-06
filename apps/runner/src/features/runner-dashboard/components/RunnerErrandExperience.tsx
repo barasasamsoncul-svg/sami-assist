@@ -1,4 +1,6 @@
 import {
+  Alert,
+  Linking,
   ActivityIndicator,
   Animated,
   BackHandler,
@@ -141,6 +143,7 @@ export function RunnerErrandExperience({
     routeState,
     setRouteState,
     setVoiceInstruction,
+    setWorkspaceExpanded,
     loadDashboard,
   } = dashboard;
 
@@ -163,7 +166,7 @@ export function RunnerErrandExperience({
     [job],
   );
   const stage = localStage ?? serverStage;
-  
+
   const offRouteNotice = (() => {
   switch (routeState.offRouteStatus) {
     case "suspected_off_route":
@@ -225,14 +228,21 @@ export function RunnerErrandExperience({
     dashboard.routeRemainingTime !== "—"
       ? dashboard.routeRemainingTime
       : formatRouteDuration(arrivalSeconds);
-  const navigationDistanceLabel =
-    dashboard.routeRemainingDistance !== "—"
+  const navigationDistanceCandidate =
+    dashboard.routeRemainingDistance !== "â€”"
       ? dashboard.routeRemainingDistance
       : formatRouteDistance(
-         routeState.routeProjectionRemainingMeters ??
-  routeState.distanceRemainingMeters ??
-  routeState.routeDistanceMeters
+          routeState.routeProjectionRemainingMeters ??
+            routeState.distanceRemainingMeters ??
+            routeState.routeDistanceMeters,
         );
+  const navigationDistanceLabel =
+    typeof navigationDistanceCandidate === "string" &&
+    navigationDistanceCandidate.trim() !== "" &&
+    navigationDistanceCandidate.trim().toLowerCase() !== "null" &&
+    navigationDistanceCandidate.trim().toLowerCase() !== "undefined"
+      ? navigationDistanceCandidate.trim()
+      : null;
   const arrivalTimeLabel = formatArrivalTime(now, arrivalSeconds);
 
   const isWaitingAtPickup = stage === "pickup_arrived";
@@ -245,7 +255,7 @@ export function RunnerErrandExperience({
   const summarySecondary =
     isWaitingAtPickup || stage === "completion_submitted"
       ? ""
-      : `${navigationDistanceLabel} · ${arrivalTimeLabel}`;
+      : `${navigationDistanceLabel ?? "Distance pending"} Â· ${arrivalTimeLabel}`;
 
   const customerName = job?.customerName?.trim() ?? "";
   const customerRating =
@@ -283,7 +293,26 @@ const collapsedContent = (
   <>
     <View style={styles.handle} />
 
-    <View style={styles.sheetSummary}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, width: "100%" }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Call customer"
+        onPress={() => {
+          const phone = job?.customerPhone?.trim();
+          if (!phone) {
+            Alert.alert("Customer phone unavailable", "A contact number has not been provided for this errand.");
+            return;
+          }
+          void Linking.openURL(`tel:${phone}`).catch(() => {
+            Alert.alert("Call unavailable", "Your device could not open the phone dialer.");
+          });
+        }}
+        style={({ pressed }) => ({ width: 43, height: 43, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.paper, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.7 : 1 })}
+      >
+        <Ionicons name="call-outline" size={20} color={colors.text} />
+      </Pressable>
+
+      <View style={[styles.sheetSummary, { flex: 1, minWidth: 0 }]}>
       <Text
         style={[
           styles.sheetSummaryPrimary,
@@ -305,6 +334,16 @@ const collapsedContent = (
           {summarySecondary}
         </Text>
       ) : null}
+    </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Open Runner menu"
+        accessibilityHint="Opens the Runner workspace. Compass, sound and road-report controls remain on the map."
+        onPress={() => setWorkspaceExpanded(true)}
+        style={({ pressed }) => ({ width: 43, height: 43, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.paper, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.7 : 1 })}
+      >
+        <Ionicons name="menu" size={22} color={colors.text} />
+      </Pressable>
     </View>
 
     {offRouteNotice ? (
@@ -409,32 +448,7 @@ const collapsedContent = (
           </View>
         ) : null}
 
-        <View style={styles.sheetUtilityActions}>
-          <View
-            accessibilityLabel="Call customer"
-            style={[
-              styles.utilityIcon,
-              {
-                backgroundColor: colors.paper,
-                borderColor: colors.border,
-              },
-            ]}
-          >
-            <Ionicons name="call-outline" size={19} color={colors.text} />
-          </View>
-          <View
-            accessibilityLabel="Errand menu"
-            style={[
-              styles.utilityIcon,
-              {
-                backgroundColor: colors.paper,
-                borderColor: colors.border,
-              },
-            ]}
-          >
-            <Ionicons name="menu" size={21} color={colors.text} />
-          </View>
-        </View>
+
       </View>
 
       {showRunnerPayout ? (
@@ -913,5 +927,21 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
     fontWeight: "700",
+  },
+  voiceGuidanceControl: {
+    alignSelf: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+    minHeight: 34,
+    paddingHorizontal: 13,
+    borderRadius: 18,
+    borderWidth: 1,
+    marginBottom: 8,
+  },
+  voiceGuidanceControlText: {
+    fontSize: 11,
+    fontWeight: "800",
   },
 });

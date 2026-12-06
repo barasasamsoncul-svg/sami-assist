@@ -16,6 +16,8 @@ import {
 } from "@/location/runner-motion-service";
 import {
   acceptRunnerJob,
+  createRunnerNavigationReport,
+  getRunnerNavigationReports,
   clearRunnerSession,
   declineRunnerJob,
   getIncomingErrand,
@@ -25,6 +27,8 @@ import {
   updateRunnerJobStatus,
   type RunnerJob,
   type RunnerMe,
+  type RunnerNavigationReport,
+  type RunnerNavigationReportCategory,
 } from "@/api";
 import { useRunnerTheme } from "@/theme";
 import type {
@@ -107,7 +111,11 @@ export function useRunnerDashboard() {
   const [cameraFollowing, setCameraFollowing] = useState(false);
   const [mapRecenterRequestId, setMapRecenterRequestId] = useState(0);
   const [mapOverviewRequestId, setMapOverviewRequestId] = useState(0);
+  const [northUp, setNorthUp] = useState(false);
+  const [nearbyNavigationReports, setNearbyNavigationReports] = useState<RunnerNavigationReport[]>([]);
   const [location, setLocation] = useState<MapLocation | null>(null);
+  const locationRef = useRef<MapLocation | null>(null);
+  locationRef.current = location;
   const [currentLocationName, setCurrentLocationName] = useState("");
 
   const lastReverseGeocodeAtRef = useRef(0);
@@ -932,6 +940,70 @@ const mapStylePreset: "day" | "night" =
     requestCurrentLocation,
   ]);
 
+  const reportNavigationIssue = useCallback(async (
+    category: RunnerNavigationReportCategory,
+  ) => {
+    const currentLocation = locationRef.current;
+    if (!currentLocation) {
+      throw new Error("Your current location is not available yet.");
+    }
+
+    await createRunnerNavigationReport({
+      category,
+      latitude: currentLocation.latitude,
+      longitude: currentLocation.longitude,
+      jobId: activeJobIsTrackable ? activeJob?.id ?? null : null,
+    });
+
+    Alert.alert(
+      "Road report sent",
+      "Nearby active SaMi navigators will see this report for the next 30 minutes.",
+    );
+  }, [activeJob?.id, activeJobIsTrackable]);
+
+  const shouldPollNavigationReports = Boolean(
+    appIsActive &&
+      navigationActive &&
+      activeJobIsTrackable &&
+      activeRouteTarget &&
+      !signingOut,
+  );
+
+  useEffect(() => {
+    if (!shouldPollNavigationReports) {
+      setNearbyNavigationReports([]);
+      return;
+    }
+
+    let disposed = false;
+    let inFlight = false;
+
+    const refreshReports = async () => {
+      const currentLocation = locationRef.current;
+      if (disposed || inFlight || !currentLocation) return;
+      inFlight = true;
+
+      try {
+        const reports = await getRunnerNavigationReports({
+          latitude: currentLocation.latitude,
+          longitude: currentLocation.longitude,
+        });
+        if (!disposed) setNearbyNavigationReports(reports);
+      } catch {
+        // Preserve the most recently loaded reports during brief network loss.
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void refreshReports();
+    const timer = setInterval(() => void refreshReports(), 20000);
+
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+    };
+  }, [shouldPollNavigationReports, activeJob?.id]);
   /* ------------------------------------------------------------------ */
   /* AVAILABILITY                                                        */
   /* ------------------------------------------------------------------ */
@@ -1424,6 +1496,10 @@ const mapStylePreset: "day" | "night" =
     setMapRecenterRequestId,
     mapOverviewRequestId,
     setMapOverviewRequestId,
+    northUp,
+    setNorthUp,
+    nearbyNavigationReports,
+    reportNavigationIssue,
     location,
     currentLocationName,
     navigationMode,

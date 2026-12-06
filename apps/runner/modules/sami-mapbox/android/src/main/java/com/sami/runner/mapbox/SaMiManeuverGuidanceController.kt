@@ -1,4 +1,3 @@
-
 package com.sami.runner.mapbox
 
 import android.content.Context
@@ -21,10 +20,12 @@ import com.mapbox.navigation.ui.components.maneuver.view.MapboxManeuverView
  *
  * Responsibilities:
  * - Generate maneuver instructions from Navigation SDK progress.
- * - Render official maneuver icons and lane guidance.
- * - Display primary, secondary and upcoming maneuvers.
+ * - Render primary, secondary and upcoming maneuvers.
  * - Retrieve and render Mapbox road shields.
- * - Keep the view hidden until valid maneuver data is available.
+ * - Deduplicate shield requests for the active instruction.
+ * - Reject stale asynchronous shield responses.
+ * - Preserve valid shields across normal progress refreshes.
+ * - Keep the view hidden when maneuver data is invalid.
  */
 @OptIn(ExperimentalPreviewMapboxNavigationAPI::class)
 internal class SaMiManeuverGuidanceController(
@@ -41,14 +42,16 @@ internal class SaMiManeuverGuidanceController(
         MapboxDistanceFormatter(formatterOptions),
     )
 
-    /**
-     * Render road shields when Mapbox returns them.
-     */
-    private val roadShieldCallback = RouteShieldCallback { shields ->
-        view.post {
-            view.renderManeuverWith(shields)
-        }
-    }
+    // Serializes road-shield request identity and generation.
+    private val roadShieldStateLock = Any()
+    private var lastRoadShieldRequestKey: String? = null
+    private var roadShieldRequestGeneration = 0L
+
+    @Volatile
+    private var disposed = false
+
+    // Accessed and updated on the view's UI thread.
+    private var renderCurrentRoadShields: (() -> Unit)? = null
 
     /**
      * Apply SaMi's native maneuver panel typography.
@@ -81,52 +84,172 @@ internal class SaMiManeuverGuidanceController(
     }
 
     /**
-     * Update maneuver instructions and request road shields.
+     * Update maneuver instructions and manage road-shield requests.
      */
     fun update(progress: RouteProgress) {
+        if (disposed) return
+
         val result = maneuverApi.getManeuvers(progress)
 
         result.fold(
             { _ ->
+                invalidateRoadShieldRequest()
+
                 view.post {
+                    if (disposed) return@post
+
+                    renderCurrentRoadShields = null
                     view.visibility = View.GONE
                 }
+
+                Unit
             },
             { maneuvers ->
                 if (maneuvers.isEmpty()) {
+                    invalidateRoadShieldRequest()
+
                     view.post {
+                        if (disposed) return@post
+
+                        renderCurrentRoadShields = null
                         view.visibility = View.GONE
                     }
                 } else {
-                    // Render maneuver instructions immediately.
+                    val requestKey = roadShieldRequestKey(progress)
+                    val requestGeneration = beginRoadShieldRequest(requestKey)
+
                     view.post {
+                        if (disposed) return@post
+
+                        if (requestGeneration != null) {
+                            renderCurrentRoadShields = null
+                        }
+
                         view.renderManeuvers(result)
+                        renderCurrentRoadShields?.invoke()
                         view.visibility = View.VISIBLE
                     }
 
-                    // Request Mapbox-designed shields.
-                    // Mapbox falls back to legacy shields when available.
-                    maneuverApi.getRoadShields(
-                        "mapbox",
-                        "standard",
-                        maneuvers,
-                        roadShieldCallback,
-                    )
+                    requestGeneration?.let { generation ->
+                        maneuverApi.getRoadShields(
+                            "mapbox",
+                            "standard",
+                            maneuvers,
+                            RouteShieldCallback { shields ->
+                                if (isRoadShieldRequestCurrent(generation)) {
+                                    view.post {
+                                        if (
+                                            !isRoadShieldRequestCurrent(generation)
+                                        ) {
+                                            return@post
+                                        }
+
+                                        renderCurrentRoadShields = {
+                                            view.renderManeuverWith(shields)
+                                        }
+
+                                        renderCurrentRoadShields?.invoke()
+                                    }
+                                }
+                            },
+                        )
+                    }
                 }
+
+                Unit
             },
         )
     }
+    /**
+     * Identifies the instruction for which road shields are requested.
+     */
+    private fun roadShieldRequestKey(
+        progress: RouteProgress,
+    ): String {
+        val legProgress = progress.currentLegProgress
+        val stepProgress = legProgress?.currentStepProgress
+
+        return listOf(
+            progress.navigationRoute.id,
+            legProgress?.legIndex ?: -1,
+            stepProgress?.stepIndex ?: -1,
+            stepProgress?.instructionIndex ?: -1,
+        ).joinToString(":")
+    }
+
+    /**
+     * Starts a shield request only when the active instruction changes.
+     *
+     * Returns null when the instruction is unchanged or the controller
+     * has already been disposed.
+     */
+    private fun beginRoadShieldRequest(
+        requestKey: String,
+    ): Long? {
+        return synchronized(roadShieldStateLock) {
+            if (disposed || requestKey == lastRoadShieldRequestKey) {
+                null
+            } else {
+                lastRoadShieldRequestKey = requestKey
+                roadShieldRequestGeneration += 1L
+                roadShieldRequestGeneration
+            }
+        }
+    }
+
+    /**
+     * Confirms that an asynchronous shield response is still current.
+     */
+    private fun isRoadShieldRequestCurrent(
+        requestGeneration: Long,
+    ): Boolean {
+        return synchronized(roadShieldStateLock) {
+            !disposed &&
+                requestGeneration == roadShieldRequestGeneration
+        }
+    }
+
+    /**
+     * Invalidates pending requests when the active guidance becomes invalid.
+     */
+    private fun invalidateRoadShieldRequest() {
+        synchronized(roadShieldStateLock) {
+            roadShieldRequestGeneration += 1L
+            lastRoadShieldRequestKey = null
+        }
+    }
 
     fun hide() {
+        if (disposed) return
+
+        invalidateRoadShieldRequest()
+
         view.post {
+            if (disposed) return@post
+
+            renderCurrentRoadShields = null
             view.visibility = View.GONE
         }
     }
 
     fun dispose() {
+        val shouldDispose = synchronized(roadShieldStateLock) {
+            if (disposed) {
+                false
+            } else {
+                disposed = true
+                roadShieldRequestGeneration += 1L
+                lastRoadShieldRequestKey = null
+                true
+            }
+        }
+
+        if (!shouldDispose) return
+
         maneuverApi.cancel()
 
         view.post {
+            renderCurrentRoadShields = null
             view.visibility = View.GONE
         }
     }

@@ -256,6 +256,8 @@ export type SaMiMapboxViewProps = {
 
   recenterRequestId?: number;
   overviewRequestId?: number;
+  /** Locks the following camera to north-up; false follows the road-matched course. */
+  northUp?: boolean;
 
   // ── Location UI ───────────────────────────────────────────────────
   /** Enables the location puck when a valid SaMi Location fix is available. */

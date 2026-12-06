@@ -89,6 +89,22 @@ export type RunnerPreviewRoute = {
   provider: "google-routes" | "osrm";
 };
 
+export type RunnerNavigationReportCategory =
+  | "accident"
+  | "road_hazard"
+  | "road_closure"
+  | "heavy_traffic";
+
+export type RunnerNavigationReport = {
+  id: string;
+  category: RunnerNavigationReportCategory;
+  latitude: number;
+  longitude: number;
+  distanceMeters: number;
+  createdAt: string;
+  expiresAt: string;
+};
+
 export type RunnerJob = {
   id: string;
   publicCode: string;
@@ -96,6 +112,8 @@ export type RunnerJob = {
   category: string;
   description: string;
   customerName?: string | null;
+  /** Customer contact is returned only for the Runner's accepted active errand. */
+  customerPhone?: string | null;
 
   pickupLabel: string;
   pickupCoordinates: RunnerCoordinates;
@@ -1380,6 +1398,36 @@ export async function updateRunnerJobStatus(
       body: { action },
     },
   );
+}
+
+/* -------------------------------------------------------------------------- */
+/* RUNNER NAVIGATION REPORTS                                                  */
+/* -------------------------------------------------------------------------- */
+
+export async function createRunnerNavigationReport(input: {
+  category: RunnerNavigationReportCategory;
+  latitude: number;
+  longitude: number;
+  jobId?: string | null;
+}): Promise<{ ok: boolean; reportId: string; expiresAt: string }> {
+  return apiRequest<{ ok: boolean; reportId: string; expiresAt: string }>("/api/runner/navigation-reports", {
+    method: "POST",
+    body: input,
+  });
+}
+
+export async function getRunnerNavigationReports(input: {
+  latitude: number;
+  longitude: number;
+}): Promise<RunnerNavigationReport[]> {
+  const params = new URLSearchParams({
+    latitude: String(input.latitude),
+    longitude: String(input.longitude),
+  });
+  const result = await apiRequest<{ reports: RunnerNavigationReport[] }>(
+    `/api/runner/navigation-reports?${params.toString()}`,
+  );
+  return Array.isArray(result.reports) ? result.reports : [];
 }
 
 /* -------------------------------------------------------------------------- */

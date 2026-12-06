@@ -78,6 +78,7 @@ private val followingFrameTransitionOptions =
     private var hasRoute = false
    private var followAfterNextLocation = false
 private var overviewRequested = false
+private var northUpEnabled = false
 private var disposed = false
 
     private var cameraState = NavigationCameraState.IDLE
@@ -548,6 +549,27 @@ fun recenter() {
     followAfterNextLocation = true
 
     applyPendingCameraRequest()
+}
+
+/**
+ * Locks the navigation camera to north-up when enabled.
+ * Clearing the override restores Mapbox's enhanced course-following bearing.
+ * This is an explicit user camera action, so it resumes following after a gesture.
+ */
+fun setNorthUp(enabled: Boolean) {
+    if (disposed || northUpEnabled == enabled) return
+
+    northUpEnabled = enabled
+    viewportDataSource.followingBearingPropertyOverride(
+        if (enabled) 0.0 else null,
+    )
+    viewportDataSource.evaluate()
+
+    if (navigationEnabled) {
+        overviewRequested = false
+        followAfterNextLocation = true
+        applyPendingCameraRequest()
+    }
 }
 
 /**

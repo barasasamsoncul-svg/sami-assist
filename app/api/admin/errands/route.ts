@@ -638,6 +638,7 @@ async function assignErrand(request: Request) {
           source: "admin_assignment",
           customerErrandRef: errand.id,
           customerName: cleanText(errand.customer_name, 120) || null,
+          customerPhone: cleanText(errand.customer_phone, 32) || null,
           customerCategory: errand.category,
           runnerServiceType: serviceType,
           assignedByAdminId: auth.user.id,

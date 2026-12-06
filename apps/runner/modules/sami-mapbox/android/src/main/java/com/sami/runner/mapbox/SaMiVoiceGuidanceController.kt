@@ -2,6 +2,8 @@
 package com.sami.runner.mapbox
 
 import android.content.Context
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 import com.mapbox.bindgen.Expected
 import com.mapbox.navigation.core.MapboxNavigation
@@ -13,29 +15,25 @@ import com.mapbox.navigation.voice.model.SpeechAnnouncement
 import com.mapbox.navigation.voice.model.SpeechError
 import com.mapbox.navigation.voice.model.SpeechValue
 
-import java.util.Locale
-
 class SaMiVoiceGuidanceController(
     context: Context,
-    private val onInstructionChanged: (Map<String, Any?>) -> Unit
+    private val onInstructionChanged: (Map<String, Any?>) -> Unit,
 ) {
 
     private val localeTag = Locale.US.toLanguageTag()
 
-    /*
-     * Initialize both services immediately.
-     * The voice player should not be lazily initialized because
-     * Android's speech services require initialization time.
-     */
     private val speechApi = MapboxSpeechApi(
         context.applicationContext,
-        localeTag
+        localeTag,
     )
 
     private val voicePlayer = MapboxVoiceInstructionsPlayer(
         context.applicationContext,
-        localeTag
+        localeTag,
     )
+
+    private val playbackStateLock = Any()
+    private val requestGeneration = AtomicLong(0L)
 
     private var attachedNavigation: MapboxNavigation? = null
 
@@ -45,28 +43,23 @@ class SaMiVoiceGuidanceController(
     @Volatile
     private var disposed = false
 
-    private var requestGeneration = 0L
-
     /*
-     * Cleans up synthesized speech files after playback.
+     * Cleans synthesized speech files after playback.
      */
     private val voicePlayerCallback =
         MapboxNavigationConsumer<SpeechAnnouncement> { announcement ->
-
             runCatching {
                 speechApi.clean(announcement)
             }
         }
 
     /*
-     * Receives instructions at the appropriate point along the route.
+     * Receives voice instructions at the appropriate point along the route.
      */
     private val voiceInstructionsObserver =
         VoiceInstructionsObserver { voiceInstructions ->
 
             if (!disposed) {
-
-                // Navigation SDK announcements may be nullable.
                 val announcement =
                     voiceInstructions.announcement()?.trim().orEmpty()
 
@@ -74,14 +67,13 @@ class SaMiVoiceGuidanceController(
                     voiceInstructions.ssmlAnnouncement()
 
                 if (announcement.isNotBlank()) {
-
                     onInstructionChanged(
                         mapOf(
                             "instruction" to announcement,
                             "ssmlAnnouncement" to ssmlAnnouncement,
                             "muted" to muted,
-                            "timestamp" to System.currentTimeMillis()
-                        )
+                            "timestamp" to System.currentTimeMillis(),
+                        ),
                     )
 
                     if (!muted) {
@@ -92,99 +84,114 @@ class SaMiVoiceGuidanceController(
         }
 
     /*
-     * Connect this controller to the active Navigation SDK instance.
+     * Connect to the active Navigation SDK instance.
      */
     fun attach(navigation: MapboxNavigation) {
+        synchronized(playbackStateLock) {
+            if (disposed || attachedNavigation === navigation) {
+                return
+            }
 
-        if (disposed) return
+            val previousNavigation = attachedNavigation
+            attachedNavigation = null
 
-        if (attachedNavigation === navigation) {
-            return
-        }
+            requestGeneration.incrementAndGet()
 
-        detach()
-
-        attachedNavigation = navigation
-
-        navigation.registerVoiceInstructionsObserver(
-            voiceInstructionsObserver
-        )
-    }
-
-    /*
-     * Generate synthesized speech and play it.
-     * If Mapbox speech generation fails, use the supplied
-     * device speech fallback.
-     */
-    private fun generateAndPlay(
-        voiceInstructions: com.mapbox.api.directions.v5.models.VoiceInstructions
-    ) {
-
-        val generationAtRequest = requestGeneration
-
-        speechApi.generate(
-            voiceInstructions,
-            MapboxNavigationConsumer<
-                Expected<SpeechError, SpeechValue>
-            > { expected ->
-
-                val resultIsCurrent =
-                    !disposed &&
-                    !muted &&
-                    generationAtRequest == requestGeneration
-
-                if (!resultIsCurrent) {
-
-                    expected.fold(
-                        { },
-                        { value ->
-                            runCatching {
-                                speechApi.clean(value.announcement)
-                            }
-                        }
-                    )
-
-                } else {
-
-                    expected.fold(
-
-                        { error ->
-
-                            voicePlayer.play(
-                                error.fallback,
-                                voicePlayerCallback
-                            )
-                        },
-
-                        { value ->
-
-                            voicePlayer.play(
-                                value.announcement,
-                                voicePlayerCallback
-                            )
-                        }
+            if (previousNavigation != null) {
+                runCatching {
+                    previousNavigation.unregisterVoiceInstructionsObserver(
+                        voiceInstructionsObserver,
                     )
                 }
             }
-        )
+
+            cancelSpeechAndPlaybackLocked()
+
+            attachedNavigation = navigation
+
+            navigation.registerVoiceInstructionsObserver(
+                voiceInstructionsObserver,
+            )
+        }
     }
 
     /*
-     * Call this whenever a new route replaces the previous route.
-     * It prevents an old instruction from playing on the new route.
+     * Generate Mapbox speech and play it.
+     * Device speech fallback is used when synthesis fails.
+     */
+    private fun generateAndPlay(
+        voiceInstructions: com.mapbox.api.directions.v5.models.VoiceInstructions,
+    ) {
+        synchronized(playbackStateLock) {
+            if (
+                disposed ||
+                muted ||
+                attachedNavigation == null
+            ) {
+                return
+            }
+
+            val generationAtRequest = requestGeneration.get()
+
+            speechApi.generate(
+                voiceInstructions,
+                MapboxNavigationConsumer<
+                    Expected<SpeechError, SpeechValue>
+                > { expected ->
+
+                    val shouldPlay = synchronized(playbackStateLock) {
+                        if (
+                            !disposed &&
+                            !muted &&
+                            attachedNavigation != null &&
+                            generationAtRequest == requestGeneration.get()
+                        ) {
+                            expected.fold(
+                                { error ->
+                                    voicePlayer.play(
+                                        error.fallback,
+                                        voicePlayerCallback,
+                                    )
+                                },
+                                { value ->
+                                    voicePlayer.play(
+                                        value.announcement,
+                                        voicePlayerCallback,
+                                    )
+                                },
+                            )
+
+                            true
+                        } else {
+                            false
+                        }
+                    }
+
+                    // Release generated speech that is no longer current.
+                    if (!shouldPlay) {
+                        expected.fold(
+                            { },
+                            { value ->
+                                runCatching {
+                                    speechApi.clean(value.announcement)
+                                }
+                            },
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    /*
+     * Cancel speech associated with the previous route.
      */
     fun onRouteChanged() {
+        synchronized(playbackStateLock) {
+            if (disposed) return
 
-        if (disposed) return
-
-        requestGeneration++
-
-        runCatching {
-            speechApi.cancel()
-        }
-
-        runCatching {
-            voicePlayer.clear()
+            requestGeneration.incrementAndGet()
+            cancelSpeechAndPlaybackLocked()
         }
     }
 
@@ -192,21 +199,16 @@ class SaMiVoiceGuidanceController(
      * Mute or unmute spoken navigation instructions.
      */
     fun setMuted(value: Boolean) {
-
-        if (disposed) return
-
-        muted = value
-
-        if (muted) {
-
-            requestGeneration++
-
-            runCatching {
-                speechApi.cancel()
+        synchronized(playbackStateLock) {
+            if (disposed || muted == value) {
+                return
             }
 
-            runCatching {
-                voicePlayer.clear()
+            muted = value
+
+            if (value) {
+                requestGeneration.incrementAndGet()
+                cancelSpeechAndPlaybackLocked()
             }
         }
     }
@@ -216,26 +218,10 @@ class SaMiVoiceGuidanceController(
     }
 
     /*
-     * Disconnect from the Navigation SDK while preserving
-     * the controller for a later attachment.
+     * Cancels speech and queued playback.
+     * Must be called while holding playbackStateLock.
      */
-    fun detach() {
-
-        val navigation = attachedNavigation
-
-        if (navigation != null) {
-
-            runCatching {
-                navigation.unregisterVoiceInstructionsObserver(
-                    voiceInstructionsObserver
-                )
-            }
-        }
-
-        attachedNavigation = null
-
-        requestGeneration++
-
+    private fun cancelSpeechAndPlaybackLocked() {
         runCatching {
             speechApi.cancel()
         }
@@ -246,26 +232,58 @@ class SaMiVoiceGuidanceController(
     }
 
     /*
-     * Permanently release speech resources.
+     * Disconnect from Navigation SDK while retaining the controller
+     * for a possible later attachment.
+     */
+    fun detach() {
+        synchronized(playbackStateLock) {
+            if (disposed) return
+
+            val navigation = attachedNavigation
+            attachedNavigation = null
+
+            requestGeneration.incrementAndGet()
+
+            if (navigation != null) {
+                runCatching {
+                    navigation.unregisterVoiceInstructionsObserver(
+                        voiceInstructionsObserver,
+                    )
+                }
+            }
+
+            cancelSpeechAndPlaybackLocked()
+        }
+    }
+
+    /*
+     * Permanently release voice resources.
      */
     fun dispose() {
+        synchronized(playbackStateLock) {
+            if (disposed) return
 
-        if (disposed) return
+            // Block new instructions before unregistering the observer.
+            disposed = true
 
-        detach()
+            val navigation = attachedNavigation
+            attachedNavigation = null
 
-        disposed = true
+            requestGeneration.incrementAndGet()
 
-        runCatching {
-            speechApi.cancel()
-        }
+            if (navigation != null) {
+                runCatching {
+                    navigation.unregisterVoiceInstructionsObserver(
+                        voiceInstructionsObserver,
+                    )
+                }
+            }
 
-        runCatching {
-            voicePlayer.clear()
-        }
+            cancelSpeechAndPlaybackLocked()
 
-        runCatching {
-            voicePlayer.shutdown()
+            runCatching {
+                voicePlayer.shutdown()
+            }
         }
     }
 }

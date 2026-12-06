@@ -146,6 +146,15 @@ private val routeArrowView = MapboxRouteArrowView(
     private var routingProfile = DirectionsCriteria.PROFILE_DRIVING_TRAFFIC
     private var latestOrigin: Point? = null
     private var latestRoutes: List<NavigationRoute> = emptyList()
+
+    // Tracks the primary SDK route independently of traffic refreshes.
+    private var activeNavigationRouteId: String? = null
+
+    // Rejects progress-render callbacks that belong to older updates.
+    private var routeProgressRenderGeneration = 0L
+
+    // Rejects route-draw callbacks that belong to older route requests.
+    private var routeDrawGeneration = 0L
     private data class RouteGeometryCache(
     val encodedGeometry: String,
     val coordinates: List<Point>,
@@ -359,6 +368,34 @@ private fun usesEnhancedLocation(): Boolean {
             if (disposed) return
 
             val routes = result.navigationRoutes
+            val nextPrimaryRouteId = routes.firstOrNull()?.id
+
+            // Only invalidate maneuver arrows when the primary route
+            // identity actually changes. Traffic annotation refreshes
+            // must not interrupt guidance.
+            if (nextPrimaryRouteId != activeNavigationRouteId) {
+                activeNavigationRouteId = nextPrimaryRouteId
+                routeProgressRenderGeneration += 1L
+
+                if (nextPrimaryRouteId != null) {
+                    val clearGeneration = routeProgressRenderGeneration
+                    val clearArrows = routeArrowApi.clearArrows()
+
+                    mapView.post {
+                        if (
+                            disposed ||
+                            clearGeneration != routeProgressRenderGeneration
+                        ) {
+                            return@post
+                        }
+
+                        mapView.mapboxMap.style?.let { style ->
+                            routeArrowView.render(style, clearArrows)
+                        }
+                    }
+                }
+            }
+
             if (routes.isEmpty()) {
                 latestRoutes = emptyList()
                 resetOffRouteState()
@@ -367,22 +404,28 @@ private fun usesEnhancedLocation(): Boolean {
                 routeActive = false
                 arrivalEmitted = false
                 clearRenderedRoute()
+
                 emitRouteEvent(
-                    status = if (destination == null) "idle" else "waiting_for_location"
+                    status = if (destination == null) {
+                        "idle"
+                    } else {
+                        "waiting_for_location"
+                    }
                 )
                 return
             }
-val previousGeometry = activeRouteGeometry?.encodedGeometry
 
-latestRoutes = routes
-activeRouteGeometry = routeGeometryFor(routes.firstOrNull())
+            val previousGeometry = activeRouteGeometry?.encodedGeometry
 
-// Reset progress assessment when the selected route geometry changes.
-if (previousGeometry != activeRouteGeometry?.encodedGeometry) {
-    resetOffRouteState()
-}
+            latestRoutes = routes
+            activeRouteGeometry = routeGeometryFor(routes.firstOrNull())
 
-routeActive = true
+            // Reset progress assessment when the selected route geometry changes.
+            if (previousGeometry != activeRouteGeometry?.encodedGeometry) {
+                resetOffRouteState()
+            }
+
+            routeActive = true
             // Fresh route = new arrival opportunity.
             arrivalEmitted = false
             populateLegCaches(routes.firstOrNull()?.directionsRoute)
@@ -390,31 +433,63 @@ routeActive = true
             emitRouteEvent(status = "active")
         }
     }
-
     /* ------------------------------------------------------------------ */
     /* ROUTE PROGRESS                                                     */
     /* ------------------------------------------------------------------ */
 
     private val routeProgressObserver = RouteProgressObserver { progress ->
         if (disposed) return@RouteProgressObserver
-    // Calculate the directional arrow for the next maneuver.
-val maneuverArrowUpdate =
-    routeArrowApi.addUpcomingManeuverArrow(progress)
-     routeLineApi.updateWithRouteProgress(progress) { update ->
-    mapView.post {
-        if (disposed) return@post
-        mapView.mapboxMap.style?.let { style ->
-            routeLineView.renderRouteLineUpdate(style, update)
-            routeLineView.showTraffic(style)
 
-            routeArrowView.renderManeuverUpdate(
-                style,
-                maneuverArrowUpdate,
-            )
+        // Ignore progress belonging to a route that is no longer primary.
+        if (progress.navigationRoute.id != activeNavigationRouteId) {
+            return@RouteProgressObserver
         }
-    }
-}
-val currentStepProgress =
+
+        routeProgressRenderGeneration += 1L
+        val progressGeneration = routeProgressRenderGeneration
+        val routeDrawGenerationAtProgress = routeDrawGeneration
+
+        // Calculate the upcoming maneuver arrow independently of route-line
+        // calculation so its visual update is not delayed by that callback.
+        val maneuverArrowUpdate =
+            routeArrowApi.addUpcomingManeuverArrow(progress)
+
+        mapView.post {
+            if (
+                disposed ||
+                progressGeneration != routeProgressRenderGeneration ||
+                routeDrawGenerationAtProgress != routeDrawGeneration
+            ) {
+                return@post
+            }
+
+            mapView.mapboxMap.style?.let { style ->
+                routeArrowView.renderManeuverUpdate(
+                    style,
+                    maneuverArrowUpdate,
+                )
+            }
+        }
+
+        // Update the vanishing route line using the latest progress.
+        routeLineApi.updateWithRouteProgress(progress) { update ->
+            mapView.post {
+                if (
+                    disposed ||
+                    progressGeneration != routeProgressRenderGeneration ||
+                    routeDrawGenerationAtProgress != routeDrawGeneration
+                ) {
+                    return@post
+                }
+
+                mapView.mapboxMap.style?.let { style ->
+                    routeLineView.renderRouteLineUpdate(style, update)
+                    routeLineView.showTraffic(style)
+                }
+            }
+        }
+
+        val currentStepProgress =
     progress.currentLegProgress?.currentStepProgress
 
 val bannerInstructions = progress.bannerInstructions
@@ -535,6 +610,7 @@ val arrivalNotice = routeIsComplete && !arrivalEmitted
         observersRegistered = true
 
         val existingRoutes = mapboxNavigation.getNavigationRoutes()
+        activeNavigationRouteId = existingRoutes.firstOrNull()?.id
         if (existingRoutes.isNotEmpty()) {
             latestRoutes = existingRoutes
             routeActive = true
@@ -719,11 +795,17 @@ routeArrowView.render(
         val currentNavigation = navigation ?: return
         if (disposed || routes.isEmpty()) return
 
+        val renderGeneration = ++routeDrawGeneration
         val alternativesMetadata = currentNavigation.getAlternativeMetadataFor(routes)
 
         routeLineApi.setNavigationRoutes(routes, alternativesMetadata) { drawData ->
             mapView.post {
-                if (disposed) return@post
+                if (
+                    disposed ||
+                    renderGeneration != routeDrawGeneration
+                ) {
+                    return@post
+                }
 
                 mapView.mapboxMap.style?.let { style ->
                     routeLineView.renderRouteDrawData(style, drawData)
@@ -743,7 +825,6 @@ routeArrowView.render(
             }
         }
     }
-
     /* ------------------------------------------------------------------ */
     /* LEG CACHE HELPERS                                                  */
     /* ------------------------------------------------------------------ */
@@ -1066,20 +1147,28 @@ private fun createPickupMarkerBitmap(): Bitmap {
     private fun clearRenderedRoute() {
         if (disposed) return
 
+        routeDrawGeneration += 1L
+        routeProgressRenderGeneration += 1L
+
+        val clearGeneration = routeDrawGeneration
+        val clearArrows = routeArrowApi.clearArrows()
+
         routeLineApi.clearRouteLine { clearData ->
             mapView.post {
-                if (disposed) return@post
+                if (
+                    disposed ||
+                    clearGeneration != routeDrawGeneration
+                ) {
+                    return@post
+                }
+
                 mapView.mapboxMap.style?.let { style ->
                     routeLineView.renderClearRouteLineValue(style, clearData)
-                    routeArrowView.render(
-    style,
-    routeArrowApi.clearArrows(),
-)
+                    routeArrowView.render(style, clearArrows)
                 }
             }
         }
     }
-
     /* ------------------------------------------------------------------ */
     /* ROUTE REQUEST                                                      */
     /* ------------------------------------------------------------------ */
@@ -1830,6 +1919,9 @@ fun updateMatchedLocation(
 
         observersRegistered = false
         navigation = null
+        activeNavigationRouteId = null
+        routeProgressRenderGeneration += 1L
+        routeDrawGeneration += 1L
     }
 
     fun dispose() {

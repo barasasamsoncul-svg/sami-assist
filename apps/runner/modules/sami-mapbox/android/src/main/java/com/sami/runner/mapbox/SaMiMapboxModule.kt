@@ -118,8 +118,11 @@ class SaMiMapboxModule : Module() {
                 view.setRecenterRequestId(value)
             }
             Prop("overviewRequestId", 0) { view: SaMiMapboxView, value: Int ->
-    view.setOverviewRequestId(value)
-}
+                view.setOverviewRequestId(value)
+            }
+            Prop("northUp", false) { view: SaMiMapboxView, value: Boolean ->
+                view.setNorthUp(value)
+            }
             // ── Map controls ─────────────────────────────────────────
 
             Prop("showCompass", true) { view: SaMiMapboxView, value: Boolean ->

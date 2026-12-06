@@ -15,6 +15,7 @@ type RunnerJobRow = {
   category: string;
   description: string;
   customer_name: string | null;
+  customer_phone: string | null;
 
   pickup_label: string;
   pickup_latitude: number | null;
@@ -55,6 +56,7 @@ function shapeJob(row: RunnerJobRow) {
     category: row.category,
     description: row.description,
     customerName: row.customer_name?.trim() || null,
+    customerPhone: row.customer_phone?.trim() || null,
 
     pickupLabel: row.pickup_label,
     pickupCoordinates: {
@@ -101,6 +103,7 @@ export async function GET(request: Request) {
            j.category,
            j.description,
            j.source_projection->>'customerName' AS customer_name,
+           NULL::text AS customer_phone,
 
            j.pickup_label,
            j.pickup_latitude,
@@ -145,6 +148,7 @@ export async function GET(request: Request) {
            j.category,
            j.description,
            j.source_projection->>'customerName' AS customer_name,
+           j.source_projection->>'customerPhone' AS customer_phone,
 
            j.pickup_label,
            j.pickup_latitude,
