@@ -43,10 +43,11 @@ export function RunnerDashboardMapLayer({
    mapStylePreset,
    navigationActive,
    cameraFollowing,
-    mapCameraRef,
-    rememberMapCamera,
-    mapRecenterRequestId,
-    displayCoordinates,
+   mapCameraRef,
+   rememberMapCamera,
+   mapRecenterRequestId,
+   setMapRecenterRequestId,
+   displayCoordinates,
     isOnline,
     setMapReady,
     setMapError,
@@ -279,10 +280,10 @@ const showCameraRecenterControl =
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Recenter navigation"
-        onPress={() => {
-          setCameraFollowing(true);
-          void locateMe();
-        }}
+onPress={() => {
+  setCameraFollowing(true);
+  setMapRecenterRequestId((current) => current + 1);
+}}
         style={({ pressed }) => [
           styles.mapControlsCompass,
           {
