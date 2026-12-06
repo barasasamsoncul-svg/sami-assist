@@ -1,5 +1,5 @@
 ﻿
-import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { SaMiMapboxView } from "../../../../modules/sami-mapbox/src";
 import { styles } from "../styles";
@@ -56,6 +56,8 @@ export function RunnerDashboardMapLayer({
     setRouteState,
     setVoiceInstruction,
     routeProfile,
+    mapOverviewRequestId,
+    setMapOverviewRequestId,
   } = dashboard;
 
   /*
@@ -87,6 +89,18 @@ export function RunnerDashboardMapLayer({
       activeRouteTarget &&
       !incomingPreviewActive,
   );
+   const isNavigationCameraFollowing =
+  navigationCameraState === "FOLLOWING" ||
+  navigationCameraState === "TRANSITION_TO_FOLLOWING";
+
+const showRouteOverviewControl =
+  Platform.OS === "android" &&
+  mapNavigationActive &&
+  isNavigationCameraFollowing;
+
+const showCameraRecenterControl =
+  !showIncomingErrand &&
+  !isNavigationCameraFollowing;
 
   const mapCameraMode = activeRouteTarget
     ? "navigation"
@@ -154,6 +168,7 @@ export function RunnerDashboardMapLayer({
             location?.compassTimestamp ?? undefined
           }
           recenterRequestId={mapRecenterRequestId}
+          overviewRequestId={mapOverviewRequestId}
           showCompass
           showScaleBar={false}
           screenActive={mapScreenActive}
@@ -220,62 +235,85 @@ export function RunnerDashboardMapLayer({
         />
       )}
 
-      {/* Compass / recenter control sits above the active errand sheet. */}
-      {!showIncomingErrand &&
-navigationCameraState !== "FOLLOWING" &&
-navigationCameraState !== "TRANSITION_TO_FOLLOWING" ? (
-        <Animated.View
-          style={[
-            styles.mapControls,
-            {
-              right: 16,
-              bottom: errandPanelHeight ?? insets.bottom + (
-                workspaceExpanded ? 410 : 134
-              ),
-              marginBottom: errandPanelHeight ? 12 : 0,
-              display: workspaceExpanded && !errandPanelHeight ? "none" : "flex",
-            },
-          ]}
-        >
-          {activeJob ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Recenter navigation compass"
-              onPress={() => {
-                setCameraFollowing(true);
-                void locateMe();
-              }}
-              style={({ pressed }) => [
-                styles.mapControlsCompass,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                  opacity: pressed ? 0.75 : 1,
-                },
-              ]}
-            >
-              <Ionicons
-                name="compass-outline"
-                size={25}
-                color={colors.navy}
-              />
-            </Pressable>
-          ) : (
-            <IconButton
-              icon="locate"
-              label="Center map on my location"
-              onPress={() => {
-                setCameraFollowing(true);
-                void locateMe();
-              }}
-              busy={locationBusy}
-              color={colors.navy}
-              backgroundColor={colors.surface}
-              borderColor={colors.border}
-            />
-          )}
-        </Animated.View>
-      ) : null}
+{/* Navigation overview and recenter controls. */}
+{showRouteOverviewControl || showCameraRecenterControl ? (
+  <Animated.View
+    style={[
+      styles.mapControls,
+      {
+        right: 16,
+        bottom:
+          errandPanelHeight ??
+          insets.bottom + (workspaceExpanded ? 410 : 134),
+        marginBottom: errandPanelHeight ? 12 : 0,
+        display:
+          workspaceExpanded && !errandPanelHeight
+            ? "none"
+            : "flex",
+      },
+    ]}
+  >
+    {showRouteOverviewControl ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Show route overview"
+        onPress={() => {
+          setMapOverviewRequestId((current) => current + 1);
+        }}
+        style={({ pressed }) => [
+          styles.mapControlsCompass,
+          {
+            backgroundColor: colors.surface,
+            borderColor: colors.border,
+            opacity: pressed ? 0.75 : 1,
+          },
+        ]}
+      >
+        <Ionicons
+          name="map-outline"
+          size={25}
+          color={colors.navy}
+        />
+      </Pressable>
+    ) : activeJob ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Recenter navigation"
+        onPress={() => {
+          setCameraFollowing(true);
+          void locateMe();
+        }}
+        style={({ pressed }) => [
+          styles.mapControlsCompass,
+          {
+            backgroundColor: colors.surface,
+            borderColor: colors.border,
+            opacity: pressed ? 0.75 : 1,
+          },
+        ]}
+      >
+        <Ionicons
+          name="compass-outline"
+          size={25}
+          color={colors.navy}
+        />
+      </Pressable>
+    ) : (
+      <IconButton
+        icon="locate"
+        label="Center map on my location"
+        onPress={() => {
+          setCameraFollowing(true);
+          void locateMe();
+        }}
+        busy={locationBusy}
+        color={colors.navy}
+        backgroundColor={colors.surface}
+        borderColor={colors.border}
+      />
+    )}
+  </Animated.View>
+) : null}
 
       {/* LOCATION QUALITY — intentionally hidden from dashboard chrome */}
       <View

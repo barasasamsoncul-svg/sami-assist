@@ -76,8 +76,9 @@ private val followingFrameTransitionOptions =
     private var navigationEnabled = false
     private var hasLocation = false
     private var hasRoute = false
-    private var followAfterNextLocation = false
-    private var disposed = false
+   private var followAfterNextLocation = false
+private var overviewRequested = false
+private var disposed = false
 
     private var cameraState = NavigationCameraState.IDLE
     // Speed-driven zoom state for dashboard free-drive following.
@@ -124,7 +125,15 @@ private fun configureFollowingViewport() {
         56.0 * density,
         24.0 * density,
     )
-
+     
+     // Keep route overview geometry clear of the maneuver banner
+// and the lower navigation controls.
+viewportDataSource.overviewPadding = EdgeInsets(
+    160.0 * density,
+    24.0 * density,
+    56.0 * density,
+    24.0 * density,
+)
     val followingOptions =
         viewportDataSource.options.followingFrameOptions
 
@@ -272,7 +281,7 @@ private fun updateFollowingZoomOverride() {
         viewportDataSource.onLocationChanged(location)
         updateFollowingZoomOverride()
         viewportDataSource.evaluate()
-        requestFollowingWhenReady()
+       applyPendingCameraRequest()
     }
 
     /**
@@ -292,7 +301,7 @@ fun updateRoute(route: NavigationRoute?) {
         )
 
         viewportDataSource.clearRouteData()
-
+         overviewRequested = false
         viewportDataSource.options.followingFrameOptions.defaultPitch =
             FREE_DRIVE_PITCH_DEGREES
     } else {
@@ -304,7 +313,8 @@ fun updateRoute(route: NavigationRoute?) {
             NAVIGATION_PITCH_DEGREES
     }
 
-    viewportDataSource.evaluate()
+   viewportDataSource.evaluate()
+applyPendingCameraRequest()
 }
 
     /**
@@ -498,42 +508,73 @@ private fun distanceBetweenPointsMeters(
      * The RoutesObserver remains responsible for clearing route data
      * when the route itself is removed.
      */
-    fun setNavigationEnabled(enabled: Boolean) {
-        if (disposed || navigationEnabled == enabled) return
+  fun setNavigationEnabled(enabled: Boolean) {
+    if (disposed || navigationEnabled == enabled) return
 
-        navigationEnabled = enabled
+    navigationEnabled = enabled
 
-        if (enabled) {
-            followAfterNextLocation = true
-            requestFollowingWhenReady()
-        } else {
-            followAfterNextLocation = false
-            navigationCamera.requestNavigationCameraToIdle()
-        }
-    }
-
-    /**
-     * Explicit user recenter action.
-     *
-     * This is the only action that resumes following after the user
-     * manually explores the map.
-     */
-    fun recenter() {
-        if (disposed || !navigationEnabled) return
-
+    if (enabled) {
+        overviewRequested = false
         followAfterNextLocation = true
-        requestFollowingWhenReady()
+        applyPendingCameraRequest()
+    } else {
+        followAfterNextLocation = false
+        overviewRequested = false
+        navigationCamera.requestNavigationCameraToIdle()
     }
+}
 
- private fun requestFollowingWhenReady() {
+/**
+ * Requests the remaining-route overview.
+ *
+ * The request waits until both a valid location and route are available.
+ */
+fun showOverview() {
+    if (disposed || !navigationEnabled) return
+
+    followAfterNextLocation = false
+    overviewRequested = true
+
+    applyPendingCameraRequest()
+}
+
+/**
+ * Explicitly returns to tilted navigation following.
+ */
+fun recenter() {
+    if (disposed || !navigationEnabled) return
+
+    overviewRequested = false
+    followAfterNextLocation = true
+
+    applyPendingCameraRequest()
+}
+
+/**
+ * Executes pending camera requests only after the required
+ * location and route data have reached the viewport data source.
+ */
+private fun applyPendingCameraRequest() {
     if (
         disposed ||
         !navigationEnabled ||
-        !hasLocation ||
-        !followAfterNextLocation
+        !hasLocation
     ) {
         return
     }
+
+    if (overviewRequested) {
+        if (!hasRoute) return
+
+        overviewRequested = false
+
+        viewportDataSource.evaluate()
+
+        navigationCamera.requestNavigationCameraToOverview()
+        return
+    }
+
+    if (!followAfterNextLocation) return
 
     followAfterNextLocation = false
 
@@ -555,6 +596,7 @@ private fun distanceBetweenPointsMeters(
         disposed = true
         navigationEnabled = false
         followAfterNextLocation = false
+        overviewRequested = false
 
         runCatching {
             navigationCamera.requestNavigationCameraToIdle()

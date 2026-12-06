@@ -106,6 +106,7 @@ export function useRunnerDashboard() {
 
   const [cameraFollowing, setCameraFollowing] = useState(false);
   const [mapRecenterRequestId, setMapRecenterRequestId] = useState(0);
+  const [mapOverviewRequestId, setMapOverviewRequestId] = useState(0);
   const [location, setLocation] = useState<MapLocation | null>(null);
   const [currentLocationName, setCurrentLocationName] = useState("");
 
@@ -1421,6 +1422,8 @@ const mapStylePreset: "day" | "night" =
     setCameraFollowing,
     mapRecenterRequestId,
     setMapRecenterRequestId,
+    mapOverviewRequestId,
+    setMapOverviewRequestId,
     location,
     currentLocationName,
     navigationMode,

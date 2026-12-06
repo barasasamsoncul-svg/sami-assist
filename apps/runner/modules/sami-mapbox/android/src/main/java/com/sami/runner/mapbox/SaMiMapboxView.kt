@@ -24,7 +24,8 @@ internal object SaMiMapboxDefaults {
  * 1. Single-leg routes: origin → destination.
  * 2. Waypoint routes: origin → waypoint → destination.
  *
- * Camera presentation remains strictly 2D.
+  * The basemap disables 3D objects; active navigation may use
+ * a tilted perspective camera.
  */
 class SaMiMapboxView(
     context: Context,
@@ -192,7 +193,9 @@ class SaMiMapboxView(
     fun setRecenterRequestId(value: Int) {
         updateConfig { it.copy(recenterRequestId = value) }
     }
-
+    fun setOverviewRequestId(value: Int) {
+    updateConfig { it.copy(overviewRequestId = value) }
+}
     // ── Map controls ─────────────────────────────────────────────────
 
     fun setShowCompass(

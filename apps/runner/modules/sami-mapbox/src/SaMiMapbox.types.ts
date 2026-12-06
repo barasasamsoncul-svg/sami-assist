@@ -255,6 +255,7 @@ export type SaMiMapboxViewProps = {
   userCompassTimestamp?: number;
 
   recenterRequestId?: number;
+  overviewRequestId?: number;
 
   // ── Location UI ───────────────────────────────────────────────────
   /** Enables the location puck when a valid SaMi Location fix is available. */

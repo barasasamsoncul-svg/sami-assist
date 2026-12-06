@@ -66,6 +66,7 @@ val mapStylePreset: String = "day",
     val routePreviewMode: String = "default",
     val locationPulsingEnabled: Boolean = false,
     val recenterRequestId: Int = 0,
+    val overviewRequestId: Int = 0,
     val userSpeedMetersPerSecond: Double = 0.0,
     val userHorizontalAccuracyMeters: Double = 0.0,
     val navigationActive: Boolean = false,
@@ -140,6 +141,7 @@ private var navigationCameraController: SaMiNavigationCameraController? = null
 private var maneuverGuidanceController: SaMiManeuverGuidanceController? = null
 private var navigationCameraState = "IDLE"
 private var lastNavigationCameraRecenterRequestId = 0
+private var lastNavigationCameraOverviewRequestId = 0
     private val voiceGuidanceController = SaMiVoiceGuidanceController(context) { payload ->
         onVoiceInstructionChanged(payload)
     }
@@ -683,7 +685,17 @@ navigationCameraController?.updateSpeed(
 
             navigationCameraController?.recenter()
         }
+         //  Route overview is an explicit camera request.
+//  It does not change the route or the active navigation session.
+if (
+    lastNavigationCameraOverviewRequestId !=
+    config.overviewRequestId
+) {
+    lastNavigationCameraOverviewRequestId =
+        config.overviewRequestId
 
+    navigationCameraController?.showOverview()
+}
 
         // 3. Camera ownership and route-preview policy.
 // Both must be set before destination and origin updates.

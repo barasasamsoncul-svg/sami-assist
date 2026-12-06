@@ -32,6 +32,7 @@ mapStylePreset={props.mapStylePreset ?? "day"}
       locationPulsingEnabled={props.locationPulsingEnabled ?? false}
       cameraMode={props.cameraMode ?? "free"}
       recenterRequestId={props.recenterRequestId ?? 0}
+      overviewRequestId={props.overviewRequestId ?? 0}
     />
   );
 }

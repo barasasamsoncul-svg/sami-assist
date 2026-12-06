@@ -17,8 +17,8 @@ internal object SaMiMapboxCameraController {
             )
             .zoom(config.initialZoom.coerceIn(2.0, 20.0))
             .bearing(normalizeBearing(config.initialBearing))
-            // SaMi's base map is deliberately 2D. Navigation camera work
-            // will be introduced separately after the renderer is verified.
+           // Initial and dashboard camera starts top-down.
+// NavigationCamera applies perspective pitch during active guidance..
             .pitch(0.0)
             .build()
     }
