@@ -224,18 +224,17 @@ class SaMiMapboxView(
      * "incoming" enables the incoming-offer route policy.
      * "default" preserves the existing route behavior.
      */
-    fun setRoutePreviewMode(value: String) {
+     fun setRoutePreviewMode(value: String) {
         updateConfig {
             it.copy(
-                routePreviewMode = if (value == "incoming") {
-                    "incoming"
-                } else {
-                    "default"
+                routePreviewMode = when (value) {
+                    "incoming" -> "incoming"
+                    "pickup" -> "pickup"
+                    else -> "default"
                 },
             )
         }
-    }
-
+ }
     fun setPuckBearing(
         @Suppress("UNUSED_PARAMETER") value: String,
     ) = Unit

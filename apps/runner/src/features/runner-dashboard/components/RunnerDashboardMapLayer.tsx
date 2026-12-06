@@ -90,18 +90,22 @@ export function RunnerDashboardMapLayer({
       activeRouteTarget &&
       !incomingPreviewActive,
   );
-   const isNavigationCameraFollowing =
-  navigationCameraState === "FOLLOWING" ||
-  navigationCameraState === "TRANSITION_TO_FOLLOWING";
+  const isNavigationCameraFollowing =
+    navigationCameraState === "FOLLOWING" ||
+    navigationCameraState === "TRANSITION_TO_FOLLOWING";
 
-const showRouteOverviewControl =
-  Platform.OS === "android" &&
-  mapNavigationActive &&
-  isNavigationCameraFollowing;
+  const isNavigationCameraOverview =
+    navigationCameraState === "OVERVIEW" ||
+    navigationCameraState === "TRANSITION_TO_OVERVIEW";
 
-const showCameraRecenterControl =
-  !showIncomingErrand &&
-  !isNavigationCameraFollowing;
+  const showRouteOverviewControl =
+    Platform.OS === "android" &&
+    mapNavigationActive &&
+    !isNavigationCameraOverview;
+
+  const showCameraRecenterControl =
+    !showIncomingErrand &&
+    (!isNavigationCameraFollowing || isNavigationCameraOverview);
 
   const mapCameraMode = activeRouteTarget
     ? "navigation"

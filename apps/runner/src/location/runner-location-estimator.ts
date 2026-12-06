@@ -16,6 +16,8 @@ const MAX_COURSE_AGE_MS = 10_000;
 
 // Position integrity limits.
 const MAX_POSITION_ACCURACY_METERS = 45;
+const MAX_POSITION_FIX_AGE_MS = 15_000;
+const MAX_FUTURE_FIX_CLOCK_SKEW_MS = 5_000;
 const MAX_POSITION_SMOOTHING_GAP_MS = 6_000;
 
 const POSITION_SMOOTHING_MIN_ALPHA = 0.82;
@@ -141,7 +143,9 @@ function distanceBetweenMeters(
   );
 }
 
-export function createRunnerLocationEstimator() {
+export function createRunnerLocationEstimator(
+  now: () => number = Date.now,
+) {
   let filteredSpeed: number | null = null;
   let lastSpeedTimestamp: number | null = null;
 
@@ -192,7 +196,15 @@ export function createRunnerLocationEstimator() {
     ) {
       return false;
     }
+        const fixAgeMilliseconds = now() - fix.timestamp;
 
+    if (
+      !Number.isFinite(fixAgeMilliseconds) ||
+      fixAgeMilliseconds > MAX_POSITION_FIX_AGE_MS ||
+      fixAgeMilliseconds < -MAX_FUTURE_FIX_CLOCK_SKEW_MS
+    ) {
+      return false;
+    }
     if (
       !isAcceptableAccuracy(
         fix.horizontalAccuracyMeters,

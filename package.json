@@ -7,7 +7,7 @@
     "build": "npm test && next build",
     "build:vercel": "npm test && next build",
     "start": "next start",
-    "test": "node --test tests/*.test.mjs",
+    "test": "node --test tests/*.test.mjs apps/runner/src/location/runner-location-estimator.test.mjs",
     "db:migrate": "node scripts/migrate-database.mjs"
   },
   "dependencies": {

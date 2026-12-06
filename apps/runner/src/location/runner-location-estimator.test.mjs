@@ -32,9 +32,34 @@ function moveNorth(fix, meters) {
     latitude: fix.latitude + meters / 111_320,
   };
 }
+function createTestEstimator() {
+  let currentTime = BASE_FIX.timestamp;
 
+  const estimator = createRunnerLocationEstimator(
+    () => currentTime,
+  );
+
+  return {
+    estimate(fix) {
+      currentTime = fix.timestamp;
+      return estimator.estimate(fix);
+    },
+
+    estimateAtCurrentTime(fix) {
+      return estimator.estimate(fix);
+    },
+
+    setCurrentTime(timestamp) {
+      currentTime = timestamp;
+    },
+
+    reset() {
+      estimator.reset();
+    },
+  };
+}
 test("accepts the first valid GPS fix", () => {
-  const estimator = createRunnerLocationEstimator();
+  const estimator =createTestEstimator();
 
   const result = estimator.estimate(makeFix());
 
@@ -44,7 +69,7 @@ test("accepts the first valid GPS fix", () => {
 });
 
 test("accepts plausible movement between consecutive fixes", () => {
-  const estimator = createRunnerLocationEstimator();
+  const estimator = createTestEstimator();
 
   const first = makeFix();
   const second = moveNorth(
@@ -60,7 +85,7 @@ test("accepts plausible movement between consecutive fixes", () => {
 });
 
 test("rejects a large GPS position jump", () => {
-  const estimator = createRunnerLocationEstimator();
+  const estimator = createTestEstimator();
 
   const first = makeFix();
   const jumped = moveNorth(
@@ -75,8 +100,8 @@ test("rejects a large GPS position jump", () => {
   assert.equal(estimator.estimate(jumped), null);
 });
 test("a rejected jump does not replace the last accepted position", () => {
-  const estimator = createRunnerLocationEstimator();
-  const controlEstimator = createRunnerLocationEstimator();
+  const estimator = createTestEstimator();
+  const controlEstimator = createTestEstimator();
 
   const first = makeFix();
 
@@ -114,7 +139,7 @@ test("a rejected jump does not replace the last accepted position", () => {
 });
 
 test("rejects fixes with accuracy worse than 45 metres", () => {
-  const estimator = createRunnerLocationEstimator();
+  const estimator = createTestEstimator();
 
   const inaccurate = makeFix({
     horizontalAccuracyMeters: 46,
@@ -130,7 +155,7 @@ test("rejects fixes with accuracy worse than 45 metres", () => {
 });
 
 test("rejects out-of-order GPS timestamps", () => {
-  const estimator = createRunnerLocationEstimator();
+  const estimator = createTestEstimator();
 
   const first = makeFix();
 
@@ -143,7 +168,7 @@ test("rejects out-of-order GPS timestamps", () => {
 });
 
 test("reset allows a new independent location sequence", () => {
-  const estimator = createRunnerLocationEstimator();
+  const estimator = createTestEstimator();
 
   const first = makeFix();
 
@@ -161,7 +186,7 @@ test("reset allows a new independent location sequence", () => {
 
 
 test("smooths lower-confidence GPS coordinates", () => {
-  const estimator = createRunnerLocationEstimator();
+ const estimator = createTestEstimator();
 
   const first = makeFix({
     horizontalAccuracyMeters: 45,
@@ -194,10 +219,10 @@ test("smooths lower-confidence GPS coordinates", () => {
 
 test("high-confidence GPS receives more weight than lower-confidence GPS", () => {
   const highAccuracyEstimator =
-    createRunnerLocationEstimator();
+    createTestEstimator();
 
   const lowAccuracyEstimator =
-    createRunnerLocationEstimator();
+   createTestEstimator();
 
   const first = makeFix();
 
@@ -246,7 +271,7 @@ test("high-confidence GPS receives more weight than lower-confidence GPS", () =>
 });
 
 test("long GPS gaps reset position smoothing", () => {
-  const estimator = createRunnerLocationEstimator();
+  const estimator = createTestEstimator();
 
   const first = makeFix();
 
@@ -268,7 +293,7 @@ test("long GPS gaps reset position smoothing", () => {
 });
 
 test("reset clears position smoothing history", () => {
-  const estimator = createRunnerLocationEstimator();
+  const estimator = createTestEstimator();
 
   const first = makeFix();
 
@@ -287,7 +312,7 @@ test("reset clears position smoothing history", () => {
   assert.equal(result.longitude, next.longitude);
 });
 test("requires two consecutive slow fixes before entering stationary state", () => {
-  const estimator = createRunnerLocationEstimator();
+  const estimator = createTestEstimator();
 
   const first = estimator.estimate(
     makeFix({
@@ -310,7 +335,7 @@ test("requires two consecutive slow fixes before entering stationary state", () 
 });
 
 test("requires two consecutive moving fixes before leaving stationary state", () => {
-  const estimator = createRunnerLocationEstimator();
+  const estimator = createTestEstimator();
 
   const firstSlow = makeFix({
     speedMetersPerSecond: 0.2,
@@ -350,7 +375,7 @@ test("requires two consecutive moving fixes before leaving stationary state", ()
 });
 
 test("transition-band speed resets moving confirmation samples", () => {
-  const estimator = createRunnerLocationEstimator();
+  const estimator = createTestEstimator();
 
   const first = makeFix({
     speedMetersPerSecond: 0.2,
@@ -411,7 +436,7 @@ test("transition-band speed resets moving confirmation samples", () => {
 });
 
 test("stale GPS speed is not retained as current movement", () => {
-  const estimator = createRunnerLocationEstimator();
+  const estimator = createTestEstimator();
 
   const first = estimator.estimate(
     makeFix({
@@ -433,7 +458,7 @@ test("stale GPS speed is not retained as current movement", () => {
   assert.equal(stale.speedMetersPerSecond, null);
 });
 test("does not accept GPS course below the 1.5 m/s threshold", () => {
-  const estimator = createRunnerLocationEstimator();
+  const estimator = createTestEstimator();
 
   const result = estimator.estimate(
     makeFix({
@@ -447,7 +472,7 @@ test("does not accept GPS course below the 1.5 m/s threshold", () => {
 });
 
 test("accepts GPS course at the 1.5 m/s threshold", () => {
-  const estimator = createRunnerLocationEstimator();
+  const estimator = createTestEstimator();
 
   const result = estimator.estimate(
     makeFix({
@@ -462,7 +487,7 @@ test("accepts GPS course at the 1.5 m/s threshold", () => {
 
 test("rejects invalid GPS course bearings", () => {
   for (const invalidBearing of [360, -1, Number.NaN]) {
-    const estimator = createRunnerLocationEstimator();
+    const estimator = createTestEstimator();
 
     const result = estimator.estimate(
       makeFix({
@@ -477,7 +502,7 @@ test("rejects invalid GPS course bearings", () => {
 });
 
 test("expires GPS course after ten seconds without a reliable update", () => {
-  const estimator = createRunnerLocationEstimator();
+  const estimator = createTestEstimator();
 
   const first = estimator.estimate(
     makeFix({
@@ -502,7 +527,7 @@ test("expires GPS course after ten seconds without a reliable update", () => {
 });
 
 test("keeps compass heading separate from GPS course", () => {
-  const estimator = createRunnerLocationEstimator();
+  const estimator = createTestEstimator();
 
   const result = estimator.estimate(
     makeFix({
@@ -521,4 +546,37 @@ test("keeps compass heading separate from GPS course", () => {
 
   // It must not be substituted into the GPS course field.
   assert.equal(result.bearing, null);
+});
+test("rejects a first GPS fix older than 15 seconds", () => {
+  const estimator = createTestEstimator();
+  const fix = makeFix();
+
+  estimator.setCurrentTime(fix.timestamp + 15_001);
+
+  assert.equal(estimator.estimateAtCurrentTime(fix), null);
+});
+
+test("rejects a GPS fix more than 5 seconds ahead of device time", () => {
+  const estimator = createTestEstimator();
+  const fix = makeFix();
+
+  estimator.setCurrentTime(fix.timestamp - 5_001);
+
+  assert.equal(estimator.estimateAtCurrentTime(fix), null);
+});
+
+test("accepts GPS fixes at the stale and future-clock boundaries", () => {
+  const staleEstimator = createTestEstimator();
+  const staleFix = makeFix();
+
+  staleEstimator.setCurrentTime(staleFix.timestamp + 15_000);
+
+  assert.ok(staleEstimator.estimateAtCurrentTime(staleFix));
+
+  const futureEstimator = createTestEstimator();
+  const futureFix = makeFix();
+
+  futureEstimator.setCurrentTime(futureFix.timestamp - 5_000);
+
+  assert.ok(futureEstimator.estimateAtCurrentTime(futureFix));
 });

@@ -105,7 +105,12 @@ function normalizeLocation(
   ) {
     return null;
   }
-
+   if (
+    !Number.isFinite(location.timestamp) ||
+    location.timestamp <= 0
+  ) {
+    return null;
+  }
   const normalizedHeading = finiteOrNull(heading);
   const normalizedSpeed = finiteOrNull(speed);
   const normalizedAccuracy = finiteOrNull(accuracy);
@@ -133,9 +138,7 @@ function normalizeLocation(
         ? normalizedAccuracy
         : null,
 
-    timestamp: Number.isFinite(location.timestamp)
-      ? location.timestamp
-      : Date.now(),
+    timestamp: location.timestamp,
 
     enhanced: false,
   };
