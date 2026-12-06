@@ -162,7 +162,6 @@ private data class RouteProjection(
 
 private var activeRouteGeometry: RouteGeometryCache? = null
 private var latestMatchedPoint: Point? = null
-private var latestRouteProjection: RouteProjection? = null
 private enum class OffRouteStatus(val eventValue: String) {
     ON_ROUTE("on_route"),
     SUSPECTED_OFF_ROUTE("suspected_off_route"),
@@ -338,6 +337,18 @@ fun setRoutePreviewMode(mode: String) {
             }
         }
     }
+     
+     /**
+ * Mirrors the renderer's Navigation SDK trip-session conditions.
+ *
+ * Enhanced matching is expected during active navigation,
+ * dashboard follow and navigation camera modes.
+ */
+private fun usesEnhancedLocation(): Boolean {
+    return navigationActive ||
+        cameraMode == "follow" ||
+        cameraMode == "navigation"
+}
 
     /* ------------------------------------------------------------------ */
     /* ROUTE OBSERVER                                                     */
@@ -352,7 +363,6 @@ fun setRoutePreviewMode(mode: String) {
                 latestRoutes = emptyList()
                 resetOffRouteState()
                 activeRouteGeometry = null
-                latestRouteProjection = null
                 clearLegCaches()
                 routeActive = false
                 arrivalEmitted = false
@@ -367,26 +377,11 @@ val previousGeometry = activeRouteGeometry?.encodedGeometry
 latestRoutes = routes
 activeRouteGeometry = routeGeometryFor(routes.firstOrNull())
 
-val activeGeometry = activeRouteGeometry
-
 // Reset progress assessment when the selected route geometry changes.
-if (previousGeometry != activeGeometry?.encodedGeometry) {
-    latestRouteProjection = null
+if (previousGeometry != activeRouteGeometry?.encodedGeometry) {
     resetOffRouteState()
 }
 
-// Only project a fresh Navigation SDK matched position.
-val freshMatchedPoint = latestMatchedPointIfFresh()
-
-latestRouteProjection = freshMatchedPoint?.let { point ->
-    activeGeometry?.let { geometry ->
-        projectPointOntoRoute(
-            point = point,
-            geometry = geometry,
-            expectedAlongRouteMeters = null,
-        )
-    }
-}
 routeActive = true
             // Fresh route = new arrival opportunity.
             arrivalEmitted = false
@@ -444,7 +439,6 @@ val projectedPosition = freshMatchedPoint?.let { matchedPoint ->
     }
 }
 
-latestRouteProjection = projectedPosition
 evaluateOffRouteState(
     progressState = progress.currentState,
     projection = projectedPosition,
@@ -559,22 +553,49 @@ val arrivalNotice = routeIsComplete && !arrivalEmitted
     /* LIVE LOCATION                                                      */
     /* ------------------------------------------------------------------ */
 
-    fun updateOrigin(point: Point) {
-        if (disposed) return
-        latestOrigin = point
+   fun updateOrigin(point: Point) {
+    if (disposed) return
 
-        if (routeActive) {
-            val update = routeLineApi.updateTraveledRouteLine(point)
-            mapView.post {
-                if (disposed) return@post
-                mapView.mapboxMap.style?.let { style ->
-                    routeLineView.renderRouteLineUpdate(style, update)
-                }
-            }
-        }
+    // Keep raw SaMi GPS available for route requests and fallback.
+    latestOrigin = point
 
-        requestRouteWhenReady()
+    val enhancedLocationExpected = usesEnhancedLocation()
+    val hasFreshMatchedLocation =
+        latestMatchedPointIfFresh() != null
+
+    // Raw GPS may update the travelled line when enhanced matching
+    // is not expected or when the matched fix has expired.
+    //
+    // A fresh matched location always has priority.
+    if (
+        routeActive &&
+        (!enhancedLocationExpected || !hasFreshMatchedLocation)
+    ) {
+        updateTravelledRouteLine(point)
     }
+
+    requestRouteWhenReady()
+}
+    
+    /**
+ * The single rendering entry point for travelled-route location updates.
+ *
+ * The caller must first establish whether its location source
+ * is authoritative for the current navigation state.
+ */
+private fun updateTravelledRouteLine(point: Point) {
+    if (disposed || !routeActive) return
+
+    val update = routeLineApi.updateTraveledRouteLine(point)
+
+    mapView.post {
+        if (disposed) return@post
+
+        mapView.mapboxMap.style?.let { style ->
+            routeLineView.renderRouteLineUpdate(style, update)
+        }
+    }
+}
 
     /* ------------------------------------------------------------------ */
     /* DESTINATION                                                        */
@@ -612,7 +633,6 @@ syncPickupMarker()
        routeActive = false
 latestRoutes = emptyList()
 activeRouteGeometry = null
-latestRouteProjection = null
 resetOffRouteState()
         lastRequestAttemptAt = 0L
         previewCameraFitted = cameraMode != "free"
@@ -653,7 +673,6 @@ resetOffRouteState()
         latestRoutes = emptyList()
         resetOffRouteState()
         activeRouteGeometry = null
-        latestRouteProjection = null
         lastRequestAttemptAt = 0L
         previewCameraFitted = cameraMode != "free"
         arrivalEmitted = false
@@ -1159,7 +1178,6 @@ private fun createPickupMarkerBitmap(): Bitmap {
                     routeActive = false
                     latestRoutes = emptyList()
                     activeRouteGeometry = null
-                    latestRouteProjection = null
                     clearLegCaches()
 
                     emitRouteEvent(
@@ -1474,25 +1492,56 @@ private fun evaluateOffRouteState(
     progressState: RouteProgressState,
     projection: RouteProjection?,
 ) {
-    if (latestMatchedPointIfFresh() == null) {
-        offRouteCandidateSamples = 0
-        recoveryCandidateSamples = 0
+   if (latestMatchedPointIfFresh() == null) {
+    offRouteCandidateSamples = 0
+    recoveryCandidateSamples = 0
 
-        if (offRouteStatus == OffRouteStatus.SUSPECTED_OFF_ROUTE) {
+    // Consume the stale sample so it cannot be evaluated again.
+    lastEvaluatedLocationSequence = latestMatchedLocationSequence
+
+    when (offRouteStatus) {
+        OffRouteStatus.SUSPECTED_OFF_ROUTE -> {
             offRouteStatus = OffRouteStatus.ON_ROUTE
         }
 
-        latestHeadingDifferenceDegrees = null
-        return
-    }
-    if (
-        progressState != RouteProgressState.TRACKING &&
-        progressState != RouteProgressState.OFF_ROUTE
-    ) {
-        // INITIALIZED and UNCERTAIN are not reliable samples.
-        return
+        OffRouteStatus.RECOVERING -> {
+            // Lost location continuity: recovery must restart.
+            offRouteStatus = OffRouteStatus.OFF_ROUTE
+        }
+
+        else -> Unit
     }
 
+    latestHeadingDifferenceDegrees = null
+    return
+}
+ if (
+    progressState != RouteProgressState.TRACKING &&
+    progressState != RouteProgressState.OFF_ROUTE
+) {
+    // Unreliable progress breaks consecutive confirmation/recovery samples.
+    offRouteCandidateSamples = 0
+    recoveryCandidateSamples = 0
+
+    // Do not allow this same location sample to be replayed later
+    // when Mapbox changes progress back to TRACKING.
+    lastEvaluatedLocationSequence = latestMatchedLocationSequence
+
+    when (offRouteStatus) {
+        OffRouteStatus.SUSPECTED_OFF_ROUTE -> {
+            offRouteStatus = OffRouteStatus.ON_ROUTE
+        }
+
+        OffRouteStatus.RECOVERING -> {
+            offRouteStatus = OffRouteStatus.OFF_ROUTE
+        }
+
+        else -> Unit
+    }
+
+    latestHeadingDifferenceDegrees = null
+    return
+}
     val sequence = latestMatchedLocationSequence
 
     if (
@@ -1508,17 +1557,25 @@ private fun evaluateOffRouteState(
 
     // Do not combine old and new fixes across a long GPS interruption.
     if (
-        lastOffRouteSampleAtMillis > 0L &&
-        now - lastOffRouteSampleAtMillis >
-            MAX_OFF_ROUTE_SAMPLE_GAP_MS
-    ) {
-        offRouteCandidateSamples = 0
-        recoveryCandidateSamples = 0
+    lastOffRouteSampleAtMillis > 0L &&
+    now - lastOffRouteSampleAtMillis >
+        MAX_OFF_ROUTE_SAMPLE_GAP_MS
+) {
+    offRouteCandidateSamples = 0
+    recoveryCandidateSamples = 0
 
-        if (offRouteStatus == OffRouteStatus.SUSPECTED_OFF_ROUTE) {
+    when (offRouteStatus) {
+        OffRouteStatus.SUSPECTED_OFF_ROUTE -> {
             offRouteStatus = OffRouteStatus.ON_ROUTE
         }
+
+        OffRouteStatus.RECOVERING -> {
+            offRouteStatus = OffRouteStatus.OFF_ROUTE
+        }
+
+        else -> Unit
     }
+}
 
     lastOffRouteSampleAtMillis = now
 
@@ -1713,12 +1770,18 @@ private fun distanceFromPointToRouteMeters(
  * Feeds Mapbox's vanishing-route-line API with the map-matched position.
  * The progress observer continues to provide the route-step progress updates.
  */
+/**
+ * Receives the enhanced road-matched position from Mapbox Navigation.
+ *
+ * During follow or active navigation, this is the preferred
+ * location source for the travelled-route line.
+ */
 fun updateMatchedLocation(
     point: Point,
     bearingDegrees: Double? = null,
     speedMetersPerSecond: Double? = null,
 ) {
-    if (disposed) return
+    if (disposed || !usesEnhancedLocation()) return
 
     latestMatchedPoint = point
     latestOrigin = point
@@ -1727,32 +1790,17 @@ fun updateMatchedLocation(
         it.isFinite() && it >= 0.0 && it < 360.0
     }
 
-    latestMatchedSpeedMetersPerSecond = speedMetersPerSecond?.takeIf {
-        it.isFinite() && it >= 0.0
-    }
+    latestMatchedSpeedMetersPerSecond =
+        speedMetersPerSecond?.takeIf {
+            it.isFinite() && it >= 0.0
+        }
 
     latestMatchedLocationAtMillis = System.currentTimeMillis()
     latestMatchedLocationSequence += 1L
 
     if (!routeActive) return
 
-    val geometry = routeGeometryFor(latestRoutes.firstOrNull())
-
-    latestRouteProjection = geometry?.let {
-        projectPointOntoRoute(
-            point = point,
-            geometry = it,
-            expectedAlongRouteMeters = null,
-        )
-    }
-
-    val update = routeLineApi.updateTraveledRouteLine(point)
-    mapView.post {
-        if (disposed) return@post
-        mapView.mapboxMap.style?.let { style ->
-            routeLineView.renderRouteLineUpdate(style, update)
-        }
-    }
+    updateTravelledRouteLine(point)
 }
 
     /* ------------------------------------------------------------------ */
@@ -1802,7 +1850,6 @@ fun updateMatchedLocation(
         latestRoutes = emptyList()
         activeRouteGeometry = null
         latestMatchedPoint = null
-        latestRouteProjection = null
         routeActive = false
         previewCameraFitted = false
         arrivalEmitted = false

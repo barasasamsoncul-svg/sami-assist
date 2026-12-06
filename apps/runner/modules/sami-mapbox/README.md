@@ -50,7 +50,18 @@ The location architecture is:
 
 Do not introduce a second independent hardware GPS source for Mapbox navigation.
 
-Keep GPS course and device compass heading as separate values. Map matching, position filtering, stationary detection and bearing stability are part of the navigation roadmap.
+Keep GPS course and device compass heading as separate values.
+
+The SaMi location estimator now validates and smooths GPS positions, rejects
+invalid, stale, out-of-order and physically implausible fixes, and applies
+stationary-state hysteresis.
+
+GPS course has its own freshness and speed requirements. Device compass
+heading remains a separate fallback signal. The Android location controller
+handles speed-gated bearing selection and bearing smoothing.
+
+Do not introduce duplicate location filtering or bearing smoothing in
+another layer.
 
 ## Camera ownership and behaviour
 
@@ -112,7 +123,45 @@ The route and guidance implementation includes:
 - Native maneuver guidance and road-shield rendering.
 - Voice guidance and mute handling.
 
-The travelled-route line must have one authoritative location source during active navigation: the enhanced matched location. Raw GPS remains available for initial positioning, route requests and fallback purposes.
+### Travelled-route location authority
+
+The travelled-route line uses one authoritative location source at a time:
+
+- When enhanced location is not expected, raw SaMi GPS owns travelled-route updates.
+- During active navigation, dashboard follow or navigation camera modes, a fresh enhanced matched location takes priority.
+- A matched location is considered fresh for up to 2.5 seconds.
+- If enhanced matching is expected but the matched location expires, raw SaMi GPS temporarily resumes as the fallback.
+- When a fresh matched location returns, it becomes authoritative again.
+
+Raw SaMi GPS remains available for initial positioning, route requests and fallback purposes. Matched-location updates are ignored outside enhanced location modes.
+
+Both location sources use one shared travelled-route update and rendering entry point. They must not compete to update the travelled-route line.
+
+### Route projection and continuity
+
+Route projection for progress reporting and off-route assessment is calculated inside the RouteProgress observer using a fresh enhanced matched location.
+
+Mapbox `RouteProgress.distanceTraveled` is the along-route continuity reference. This helps distinguish nearby or parallel sections of the selected route.
+
+Do not add separate hintless route projections to matched-location callbacks. They duplicate geometry calculations without contributing to route-progress decisions.
+
+### Off-route confirmation and recovery
+
+Off-route assessment uses unique, fresh enhanced matched-location samples.
+
+- Mapbox OFF_ROUTE state and geometric deviation provide off-route evidence.
+- Heading mismatch corroborates moderate geometric deviation while moving.
+- Strong geometric deviation is 60 metres or greater.
+- Heading-corroborated deviation starts at 35 metres, with a heading mismatch of at least 55 degrees.
+- Heading corroboration is evaluated at speeds of at least 2.5 m/s.
+- Three consecutive reliable samples are required for confirmation.
+- Three consecutive reliable recovery samples are required to return on-route.
+- INITIALIZED and UNCERTAIN progress states break pending confirmation and recovery sequences.
+- A matched-location sample observed during an unreliable progress state is consumed and cannot be reused by a later TRACKING callback.
+- Stale matched locations clear pending confirmation and recovery samples.
+- A stale location or excessive sample gap interrupts recovery and restores confirmed OFF_ROUTE status.
+- Recovery must begin again with three new consecutive reliable samples.
+- An already confirmed off-route state remains latched through unreliable progress.
 
 ## Dashboard map surfaces
 
