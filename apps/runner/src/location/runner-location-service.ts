@@ -327,6 +327,8 @@ if (!rawFix) return;
 
 const estimatedFix = locationEstimator.estimate(rawFix);
 
+if (!estimatedFix) return;
+
 emitFix(estimatedFix);
 
 if (!shouldPublish(rawFix)) return;
@@ -481,6 +483,24 @@ if (!rawFix) {
   );
 }
 const fix = locationEstimator.estimate(rawFix);
+
+if (!fix) {
+  const cachedFixAge = latestFix
+    ? Date.now() - latestFix.timestamp
+    : Number.POSITIVE_INFINITY;
+
+  if (
+    latestFix &&
+    cachedFixAge >= 0 &&
+    cachedFixAge <= MAX_CACHED_FIX_AGE_MS
+  ) {
+    return latestFix;
+  }
+
+  throw new Error(
+    "Your GPS fix is inaccurate or inconsistent with the previous position. Move to a clearer area and try again.",
+  );
+}
 
 emitFix(fix);
 
