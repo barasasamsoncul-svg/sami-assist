@@ -7,6 +7,8 @@ import android.content.ContextWrapper
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.view.LayoutInflater
+import com.mapbox.navigation.ui.components.maneuver.view.MapboxManeuverView
 import android.view.ViewGroup
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.findViewTreeLifecycleOwner
@@ -904,7 +906,17 @@ mapboxNavigation?.getNavigationRoutes()
     private fun attachManeuverGuidanceView(
     nativeMapView: MapView,
 ) {
-    val controller = SaMiManeuverGuidanceController(context)
+    val maneuverView = LayoutInflater.from(context)
+    .inflate(
+        R.layout.sami_maneuver_guidance,
+        nativeMapView,
+        false,
+    ) as MapboxManeuverView
+
+val controller = SaMiManeuverGuidanceController(
+    context = context,
+    view = maneuverView,
+)
 
     val density = nativeMapView.resources.displayMetrics.density
         .takeIf { it.isFinite() && it > 0f } ?: 1f

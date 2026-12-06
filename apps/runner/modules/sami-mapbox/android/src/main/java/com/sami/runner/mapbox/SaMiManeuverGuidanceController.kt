@@ -2,13 +2,18 @@ package com.sami.runner.mapbox
 
 import android.content.Context
 import android.view.View
-
+import com.mapbox.navigation.ui.components.maneuver.model.ManeuverViewOptions
+import com.mapbox.navigation.ui.components.maneuver.model.ManeuverPrimaryOptions
+import com.mapbox.navigation.ui.components.maneuver.model.ManeuverSecondaryOptions
+import com.mapbox.navigation.ui.components.maneuver.model.ManeuverSubOptions
+import com.mapbox.navigation.ui.components.maneuver.view.MapboxManeuverView
 import com.mapbox.navigation.base.ExperimentalPreviewMapboxNavigationAPI
 import com.mapbox.navigation.base.formatter.DistanceFormatterOptions
 import com.mapbox.navigation.core.formatter.MapboxDistanceFormatter
 import com.mapbox.navigation.base.trip.model.RouteProgress
 import com.mapbox.navigation.tripdata.maneuver.api.MapboxManeuverApi
-import com.mapbox.navigation.ui.components.maneuver.view.MapboxManeuverView
+import com.mapbox.navigation.tripdata.shield.model.RouteShieldCallback
+
 
 /**
  * Owns SaMi's native Mapbox maneuver guidance component.
@@ -24,6 +29,7 @@ import com.mapbox.navigation.ui.components.maneuver.view.MapboxManeuverView
 @OptIn(ExperimentalPreviewMapboxNavigationAPI::class)
 internal class SaMiManeuverGuidanceController(
     context: Context,
+    val view: MapboxManeuverView,
 ) {
     private val formatterOptions =
         DistanceFormatterOptions.Builder(
@@ -33,10 +39,32 @@ internal class SaMiManeuverGuidanceController(
     private val maneuverApi = MapboxManeuverApi(
         MapboxDistanceFormatter(formatterOptions),
     )
+    init {
+    view.updateManeuverViewOptions(
+        ManeuverViewOptions.Builder()
+            .primaryManeuverOptions(
+                ManeuverPrimaryOptions.Builder()
+                    .textAppearance(R.style.SaMiManeuverPrimaryText)
+                    .build()
+            )
+            .secondaryManeuverOptions(
+                ManeuverSecondaryOptions.Builder()
+                    .textAppearance(R.style.SaMiManeuverSecondaryText)
+                    .build()
+            )
+            .subManeuverOptions(
+                ManeuverSubOptions.Builder()
+                    .textAppearance(R.style.SaMiManeuverSubText)
+                    .build()
+            )
+            .stepDistanceTextAppearance(
+                R.style.SaMiManeuverDistanceText
+            )
+            .build()
+    )
 
-    val view = MapboxManeuverView(context).apply {
-        visibility = View.GONE
-    }
+    view.visibility = View.GONE
+}
 
     fun update(progress: RouteProgress) {
         val result = maneuverApi.getManeuvers(progress)

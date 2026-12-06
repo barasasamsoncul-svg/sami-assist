@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style
+        name="SaMiManeuverTurnIcon"
+        parent="MapboxStyleTurnIconManeuver">
+
+        <item name="maneuverTurnIconColor">#FFFFFF</item>
+        <item name="maneuverTurnIconShadowColor">#000535</item>
+    </style>
+
+    <style
+        name="SaMiManeuverViewStyle"
+        parent="MapboxStyleManeuverView">
+
+        <item name="maneuverViewBackgroundColor">#000535</item>
+        <item name="subManeuverViewBackgroundColor">#07143D</item>
+        <item name="upcomingManeuverViewBackgroundColor">#07143D</item>
+
+        <item name="maneuverViewIconStyle">
+            @style/SaMiManeuverTurnIcon
+        </item>
+
+        <item name="laneGuidanceManeuverIconStyle">
+            @style/SaMiManeuverTurnIcon
+        </item>
+    </style>
+
+    <style name="SaMiManeuverPrimaryText"
+        parent="@android:style/TextAppearance.Material">
+        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:textSize">18sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="SaMiManeuverSecondaryText"
+        parent="@android:style/TextAppearance.Material">
+        <item name="android:textColor">#E1E8FF</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <style name="SaMiManeuverSubText"
+        parent="@android:style/TextAppearance.Material">
+        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="SaMiManeuverDistanceText"
+        parent="@android:style/TextAppearance.Material">
+        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:textSize">20sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+</resources>
