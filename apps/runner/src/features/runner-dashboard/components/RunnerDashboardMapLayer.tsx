@@ -14,14 +14,68 @@ function normalizeManeuverInstruction(instruction: string) {
     .trim();
 }
 
-function getManeuverIconName(instruction: string) {
-  const value = instruction.toLowerCase();
+function getManeuverIconName(
+  type?: string | null,
+  modifier?: string | null,
+  instruction = "",
+) {
+  const normalizedType = (type ?? "").trim().toLowerCase();
+  const normalizedModifier = (modifier ?? "").trim().toLowerCase();
+  const text = instruction.toLowerCase();
 
-  if (/u[\s-]?turn|turn around/.test(value)) return "return-down-back";
-  if (/roundabout|rotary/.test(value)) return "refresh";
-  if (/\bmerge\b/.test(value)) return "git-merge";
-  if (/\bleft\b/.test(value)) return "return-up-back";
-  if (/\bright\b/.test(value)) return "return-up-forward";
+  // Roundabouts and rotary exits.
+  if (
+    normalizedType === "roundabout" ||
+    normalizedType === "rotary" ||
+    normalizedType === "roundabout turn" ||
+    normalizedType === "exit roundabout" ||
+    normalizedType === "exit rotary" ||
+    /roundabout|rotary/.test(text)
+  ) {
+    return "refresh";
+  }
+
+  // U-turn.
+  if (
+    normalizedModifier === "uturn" ||
+    /u[\s-]?turn|turn around/.test(text)
+  ) {
+    return "return-down-back";
+  }
+
+  // Left-side maneuvers.
+if (normalizedModifier === "slight left") {
+  return "return-up-back";
+}
+  if (
+    normalizedModifier === "left" ||
+    normalizedModifier === "sharp left" ||
+    (!normalizedModifier && /\bleft\b/.test(text))
+  ) {
+    return "return-up-back";
+  }
+
+  // Right-side maneuvers.
+if (normalizedModifier === "slight right") {
+  return "return-up-forward";
+}
+
+  if (
+    normalizedModifier === "right" ||
+    normalizedModifier === "sharp right" ||
+    (!normalizedModifier && /\bright\b/.test(text))
+  ) {
+    return "return-up-forward";
+  }
+
+  // Merge and arrival.
+  if (normalizedType === "merge") {
+    return "git-merge";
+  }
+
+  if (normalizedType === "arrive") {
+    return "flag";
+  }
 
   return "arrow-up";
 }
@@ -274,7 +328,11 @@ export function RunnerDashboardMapLayer({
           <View style={styles.maneuverMainRow}>
             <View style={styles.maneuverIcon}>
               <Ionicons
-                name={getManeuverIconName(maneuverInstructionLabel)}
+               name={getManeuverIconName(
+               routeState.maneuverType,
+               routeState.maneuverModifier,
+               maneuverInstructionLabel,
+              )}
                 size={48}
                 color="#FFFFFF"
               />

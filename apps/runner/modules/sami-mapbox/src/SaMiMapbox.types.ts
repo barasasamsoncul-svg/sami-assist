@@ -174,6 +174,9 @@ offRouteHeadingDifferenceDegrees?: number | null;
 
 offRouteCandidateSamples?: number;
 offRouteRecoverySamples?: number;
+maneuverType?: string | null;
+maneuverModifier?: string | null;
+maneuverExit?: number | null;
 };
 
 export type SaMiVoiceInstructionChangedEvent = {

@@ -40,6 +40,9 @@ import com.mapbox.navigation.ui.maps.route.line.model.MapboxRouteLineApiOptions
 import com.mapbox.navigation.ui.maps.route.line.model.MapboxRouteLineViewOptions
 import com.mapbox.navigation.ui.maps.route.line.model.RouteLineColorResources
 import com.mapbox.navigation.base.trip.model.RouteProgressState
+import com.mapbox.navigation.ui.maps.route.arrow.api.MapboxRouteArrowApi
+import com.mapbox.navigation.ui.maps.route.arrow.api.MapboxRouteArrowView
+import com.mapbox.navigation.ui.maps.route.arrow.model.RouteArrowOptions
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -123,6 +126,14 @@ internal class SaMiRouteGuidanceController(
         .displaySoftGradientForTraffic(true)
         .softGradientTransition(24.0)
         .build()
+)
+ 
+ // Calculates the arrow for the upcoming navigation maneuver.
+private val routeArrowApi = MapboxRouteArrowApi()
+
+// Renders the calculated arrow on the active route.
+private val routeArrowView = MapboxRouteArrowView(
+    RouteArrowOptions.Builder(context).build()
 )
 
     private var navigation: MapboxNavigation? = null
@@ -391,20 +402,28 @@ routeActive = true
 
     private val routeProgressObserver = RouteProgressObserver { progress ->
         if (disposed) return@RouteProgressObserver
+    // Calculate the directional arrow for the next maneuver.
+val maneuverArrowUpdate =
+    routeArrowApi.addUpcomingManeuverArrow(progress)
+     routeLineApi.updateWithRouteProgress(progress) { update ->
+    mapView.post {
+        if (disposed) return@post
+        mapView.mapboxMap.style?.let { style ->
+            routeLineView.renderRouteLineUpdate(style, update)
+            routeLineView.showTraffic(style)
 
-        routeLineApi.updateWithRouteProgress(progress) { update ->
-            mapView.post {
-                if (disposed) return@post
-                mapView.mapboxMap.style?.let { style ->
-                    routeLineView.renderRouteLineUpdate(style, update)
-                    routeLineView.showTraffic(style)
-                }
-            }
+            routeArrowView.renderManeuverUpdate(
+                style,
+                maneuverArrowUpdate,
+            )
         }
+    }
+}
+val currentStepProgress =
+    progress.currentLegProgress?.currentStepProgress
 
-        val currentStepProgress =
-            progress.currentLegProgress?.currentStepProgress
-        val bannerInstructions = progress.bannerInstructions
+val bannerInstructions = progress.bannerInstructions
+val currentStepManeuver = currentStepProgress?.step?.maneuver()
 
         val routeSummary = latestRoutes.firstOrNull()?.directionsRoute
          // Project the latest Mapbox-matched position onto the active route.
@@ -495,6 +514,9 @@ val arrivalNotice = routeIsComplete && !arrivalEmitted
                 "fractionTraveled" to progress.fractionTraveled,
                 "nextInstruction" to bannerInstructions?.primary()?.text(),
                 "secondaryInstruction" to bannerInstructions?.secondary()?.text(),
+                "maneuverType" to currentStepManeuver?.type(),
+                "maneuverModifier" to currentStepManeuver?.modifier(),
+                "maneuverExit" to currentStepManeuver?.exit(),
                 "stepDistanceRemainingMeters" to currentStepProgress?.distanceRemaining,
                 "stepDurationRemainingSeconds" to currentStepProgress?.durationRemaining,
                 "stepFractionTraveled" to currentStepProgress?.fractionTraveled,
@@ -657,6 +679,11 @@ resetOffRouteState()
         if (disposed) return
         val style = mapView.mapboxMap.style ?: return
         routeLineView.initializeLayers(style)
+        // Restore the most recent route arrow after style loading.
+routeArrowView.render(
+    style,
+    routeArrowApi.redraw(),
+)
         refreshPickupMarkerForStyle()
         if (latestRoutes.isNotEmpty()) {
             renderRoutes(latestRoutes)
@@ -1025,6 +1052,10 @@ private fun createPickupMarkerBitmap(): Bitmap {
                 if (disposed) return@post
                 mapView.mapboxMap.style?.let { style ->
                     routeLineView.renderClearRouteLineValue(style, clearData)
+                    routeArrowView.render(
+    style,
+    routeArrowApi.clearArrows(),
+)
                 }
             }
         }
@@ -1068,6 +1099,7 @@ private fun createPickupMarkerBitmap(): Bitmap {
             .coordinatesList(coordinateChain)
             .steps(true)
             .bannerInstructions(true)
+            .roundaboutExits(true)
             .voiceInstructions(true)
             .voiceUnits(DirectionsCriteria.METRIC)
             .language("en")
