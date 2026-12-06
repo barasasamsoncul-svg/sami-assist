@@ -52,6 +52,12 @@ style.setStyleImportConfigProperty(
     "showRoadLabels",
     Value.valueOf(true),
 )
+// Enable detailed road geometry where the map zoom supports it.
+style.setStyleImportConfigProperty(
+    "basemap",
+    "showHdRoads",
+    Value.valueOf(true),
+)
 
 style.setStyleImportConfigProperty(
     "basemap",
