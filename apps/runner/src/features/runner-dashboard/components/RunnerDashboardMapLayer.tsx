@@ -8,77 +8,6 @@ import type { useRunnerDashboard } from "../useRunnerDashboard";
 import { RunnerDashboardGoogleMap } from "./RunnerDashboardGoogleMap";
 import type { NavigationMode } from "../types";
 
-function normalizeManeuverInstruction(instruction: string) {
-  return instruction
-    .replace(/\b(?:bear|slight)\s+(right|left)\b/gi, (_match, direction: string) => "Turn " + direction.toLowerCase())
-    .trim();
-}
-
-function getManeuverIconName(
-  type?: string | null,
-  modifier?: string | null,
-  instruction = "",
-) {
-  const normalizedType = (type ?? "").trim().toLowerCase();
-  const normalizedModifier = (modifier ?? "").trim().toLowerCase();
-  const text = instruction.toLowerCase();
-
-  // Roundabouts and rotary exits.
-  if (
-    normalizedType === "roundabout" ||
-    normalizedType === "rotary" ||
-    normalizedType === "roundabout turn" ||
-    normalizedType === "exit roundabout" ||
-    normalizedType === "exit rotary" ||
-    /roundabout|rotary/.test(text)
-  ) {
-    return "refresh";
-  }
-
-  // U-turn.
-  if (
-    normalizedModifier === "uturn" ||
-    /u[\s-]?turn|turn around/.test(text)
-  ) {
-    return "return-down-back";
-  }
-
-  // Left-side maneuvers.
-if (normalizedModifier === "slight left") {
-  return "return-up-back";
-}
-  if (
-    normalizedModifier === "left" ||
-    normalizedModifier === "sharp left" ||
-    (!normalizedModifier && /\bleft\b/.test(text))
-  ) {
-    return "return-up-back";
-  }
-
-  // Right-side maneuvers.
-if (normalizedModifier === "slight right") {
-  return "return-up-forward";
-}
-
-  if (
-    normalizedModifier === "right" ||
-    normalizedModifier === "sharp right" ||
-    (!normalizedModifier && /\bright\b/.test(text))
-  ) {
-    return "return-up-forward";
-  }
-
-  // Merge and arrival.
-  if (normalizedType === "merge") {
-    return "git-merge";
-  }
-
-  if (normalizedType === "arrive") {
-    return "flag";
-  }
-
-  return "arrow-up";
-}
 type Props = {
   dashboard: ReturnType<typeof useRunnerDashboard>;
   errandPanelHeight?: Animated.Value;
@@ -99,13 +28,8 @@ export function RunnerDashboardMapLayer({
     showIncomingErrand,
     activeJobIsTrackable,
 
-    routeState,
-
 
     voiceGuidanceMuted,
-
-    nextManeuverDistance,
-
 
     location,
     locationQualityLabel,
@@ -180,28 +104,12 @@ export function RunnerDashboardMapLayer({
       ? "pickup"
       : "default";
 
-  const maneuverDistanceLabel =
-    routeState.status === "active" &&
-    nextManeuverDistance &&
-    nextManeuverDistance !== "—"
-      ? nextManeuverDistance
-      : routeState.status === "error"
-        ? "Route unavailable"
-        : "…";
-
-  const maneuverInstructionLabel =
-    routeState.status === "active"
-      ? normalizeManeuverInstruction(routeState.nextInstruction?.trim() || routeState.secondaryInstruction?.trim() || " ")
-      : routeState.status === "error"
-        ? routeState.message || "Route unavailable"
-        : "Calculating route…";
-
-  const hasCompassHeading = Boolean(
-    location?.compassHeading != null &&
-    Number.isFinite(location.compassHeading) &&
-    location.compassHeading >= 0 &&
-    location.compassHeading < 360,
-  );
+      const hasCompassHeading = Boolean(
+  location?.compassHeading != null &&
+  Number.isFinite(location.compassHeading) &&
+  location.compassHeading >= 0 &&
+  location.compassHeading < 360,
+);
 
   return (
     <>
@@ -312,49 +220,6 @@ export function RunnerDashboardMapLayer({
         />
       )}
 
-      {/* Turn instruction: live Mapbox step distance and instruction. */}
-      {authorized && activeRouteTarget ? (
-        <View
-          pointerEvents="none"
-          style={[
-            styles.maneuverCard,
-            {
-              top: insets.top + 10,
-              backgroundColor: colors.navy,
-              borderColor: colors.navy,
-            },
-          ]}
-        >
-          <View style={styles.maneuverMainRow}>
-            <View style={styles.maneuverIcon}>
-              <Ionicons
-               name={getManeuverIconName(
-               routeState.maneuverType,
-               routeState.maneuverModifier,
-               maneuverInstructionLabel,
-              )}
-                size={48}
-                color="#FFFFFF"
-              />
-            </View>
-
-            <View style={styles.maneuverCopy}>
-              <Text
-                style={styles.maneuverDistance}
-                numberOfLines={1}
-              >
-                {maneuverDistanceLabel}
-              </Text>
-              <Text
-                style={styles.maneuverInstruction}
-                numberOfLines={2}
-              >
-                {maneuverInstructionLabel}
-              </Text>
-            </View>
-          </View>
-        </View>
-      ) : null}
       {/* Compass / recenter control sits above the active errand sheet. */}
       {!showIncomingErrand &&
 navigationCameraState !== "FOLLOWING" &&

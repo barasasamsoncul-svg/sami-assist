@@ -1,6 +1,7 @@
 ﻿
 package com.sami.runner.mapbox
-
+import android.view.Gravity
+import android.widget.FrameLayout
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Handler
@@ -134,6 +135,7 @@ internal class SaMiMapboxRenderer(
 private var locationController: SaMiMapboxLocationController? = null
 private var routeGuidanceController: SaMiRouteGuidanceController? = null
 private var navigationCameraController: SaMiNavigationCameraController? = null
+private var maneuverGuidanceController: SaMiManeuverGuidanceController? = null
 private var navigationCameraState = "IDLE"
 private var lastNavigationCameraRecenterRequestId = 0
     private val voiceGuidanceController = SaMiVoiceGuidanceController(context) { payload ->
@@ -199,6 +201,7 @@ private val navigationCameraRoutesObserver = RoutesObserver { result ->
 private val navigationCameraRouteProgressObserver =
     RouteProgressObserver { progress ->
         navigationCameraController?.updateRouteProgress(progress)
+        maneuverGuidanceController?.update(progress)
     }
 
     private val navigationObserver = object : MapboxNavigationObserver {
@@ -697,7 +700,9 @@ routeGuidanceController?.setRoutePreviewMode(config.routePreviewMode)
         } else {
             null
         }
-
+         if (destination == null) {
+    maneuverGuidanceController?.hide()
+}
         val waypoint = if (
             config.hasRouteDestination &&
             config.hasRouteWaypoint &&
@@ -809,6 +814,7 @@ dispatchNavigationStatus(
             createdMapView.addRendererSetupErrorListener(rendererSetupErrorListener)
             createdMapView.addOnLayoutChangeListener(layoutChangeListener)
            configureMapControls(createdMapView)
+           attachManeuverGuidanceView(createdMapView)
 
 // One NavigationCamera instance belongs to this MapView lifecycle.
 navigationCameraController =
@@ -894,6 +900,41 @@ mapboxNavigation?.getNavigationRoutes()
             marginTop = statusBarHeightPx + (14f * density)
         }
     }
+    
+    private fun attachManeuverGuidanceView(
+    nativeMapView: MapView,
+) {
+    val controller = SaMiManeuverGuidanceController(context)
+
+    val density = nativeMapView.resources.displayMetrics.density
+        .takeIf { it.isFinite() && it > 0f } ?: 1f
+
+    val statusBarResource = nativeMapView.resources.getIdentifier(
+        "status_bar_height",
+        "dimen",
+        "android",
+    )
+
+    val statusBarHeightPx = if (statusBarResource > 0) {
+        nativeMapView.resources.getDimensionPixelSize(statusBarResource)
+    } else {
+        (24f * density).toInt()
+    }
+
+    val layoutParams = FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT,
+        FrameLayout.LayoutParams.WRAP_CONTENT,
+        Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+    ).apply {
+        leftMargin = (12f * density).toInt()
+        rightMargin = (12f * density).toInt()
+        topMargin = statusBarHeightPx + (8f * density).toInt()
+    }
+
+    nativeMapView.addView(controller.view, layoutParams)
+
+    maneuverGuidanceController = controller
+}
 
     private fun subscribeToMapEvents(
         nativeMapView: MapView,
@@ -1136,6 +1177,8 @@ mapView = null
 
 navigationCameraController?.dispose()
 navigationCameraController = null
+maneuverGuidanceController?.dispose()
+maneuverGuidanceController = null
 
 styleController = null
 locationController?.dispose()
