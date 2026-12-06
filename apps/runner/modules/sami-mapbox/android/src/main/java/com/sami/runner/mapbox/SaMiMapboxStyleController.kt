@@ -1,6 +1,7 @@
 package com.sami.runner.mapbox
 
 import com.mapbox.maps.MapView
+import com.mapbox.bindgen.Value
 
 /** Owns style changes and allows a bounded renderer retry after transient failures. */
 internal class SaMiMapboxStyleController(
@@ -22,6 +23,52 @@ internal class SaMiMapboxStyleController(
         requestedStyleUri = styleUri
         loadStyle(mapView, styleUri, surface, beforeLoad)
     }
+     
+     fun applyStandardStyleConfig(
+    mapView: MapView,
+    lightPreset: String,
+    surface: String,
+) {
+    val safePreset = if (lightPreset == "night") "night" else "day"
+
+    try {
+        mapView.mapboxMap.getStyle { style ->
+            try {
+                style.setStyleImportConfigProperty(
+                   "basemap",
+                    "lightPreset",
+                    Value.valueOf(safePreset),
+                )
+
+                style.setStyleImportConfigProperty(
+                  "basemap",
+                    "show3dObjects",
+                    Value.valueOf(false),
+                )
+
+                diagnostics.info(
+                    code = "standard_style_config_applied",
+                    message = "Applied Standard basemap preset=$safePreset; 3D objects disabled.",
+                    surface = surface,
+                )
+            } catch (error: Exception) {
+                diagnostics.error(
+                    code = "standard_style_config_failed",
+                    message = error.message
+                        ?: "Could not configure the Mapbox Standard basemap.",
+                    surface = surface,
+                )
+            }
+        }
+    } catch (error: Exception) {
+        diagnostics.error(
+            code = "standard_style_access_failed",
+            message = error.message
+                ?: "Could not access the loaded Mapbox Standard style.",
+            surface = surface,
+        )
+    }
+}
 
     /** Force a retry for the currently requested style after a Mapbox load error. */
     fun retryStyle(

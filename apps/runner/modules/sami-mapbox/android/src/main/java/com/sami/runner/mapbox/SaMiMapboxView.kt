@@ -10,8 +10,7 @@ import expo.modules.kotlin.views.ExpoView
 internal object SaMiMapboxDefaults {
     const val DEFAULT_LATITUDE = -1.2921
     const val DEFAULT_LONGITUDE = 36.8219
-    const val DAY_STYLE = "mapbox://styles/mapbox/streets-v12"
-    const val NIGHT_STYLE = "mapbox://styles/mapbox/dark-v11"
+    const val STANDARD_STYLE = "mapbox://styles/mapbox/standard"
 }
 
 /**
@@ -82,11 +81,18 @@ class SaMiMapboxView(
         updateConfig {
             it.copy(
                 mapStyleURL = value.trim().ifBlank {
-                    SaMiMapboxDefaults.DAY_STYLE
+                  SaMiMapboxDefaults.STANDARD_STYLE
                 },
             )
         }
     }
+
+    fun setMapStylePreset(value: String) {
+    updateConfig {
+        it.copy(mapStylePreset = value)
+    }
+}
+
 
     fun setInitialLatitude(value: Double) {
         updateConfig { it.copy(initialLatitude = value) }

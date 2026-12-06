@@ -1,4 +1,4 @@
-
+﻿
 package com.sami.runner.mapbox
 
 import android.graphics.Bitmap

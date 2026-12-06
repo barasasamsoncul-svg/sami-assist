@@ -60,10 +60,11 @@ export function RunnerDashboardMapLayer({
     locationBusy,
     setCameraFollowing,
     locateMe,
-    mapScreenActive,
-    mapStyleURL,
-    navigationActive,
-    cameraFollowing,
+   mapScreenActive,
+   mapStyleURL,
+   mapStylePreset,
+   navigationActive,
+   cameraFollowing,
     mapCameraRef,
     rememberMapCamera,
     mapRecenterRequestId,
@@ -163,6 +164,7 @@ export function RunnerDashboardMapLayer({
             process.env.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN?.trim() ?? ""
           }
           mapStyleURL={mapStyleURL}
+          mapStylePreset={mapStylePreset}
           initialLatitude={mapCameraRef.current.latitude}
           initialLongitude={mapCameraRef.current.longitude}
           initialZoom={mapCameraRef.current.zoom}

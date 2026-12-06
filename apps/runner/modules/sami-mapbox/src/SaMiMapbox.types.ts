@@ -6,6 +6,7 @@ export type SaMiMapCameraMode = "free" | "follow" | "navigation";
 export type SaMiPuckBearing = "course" | "heading";
 export type SaMiRouteProfile = "driving-traffic" | "cycling";
 export type SaMiRoutePreviewMode = "default" | "incoming" | "pickup";
+export type SaMiMapStylePreset = "day" | "night";
 
 // ── Map lifecycle ─────────────────────────────────────────────────────
 
@@ -201,7 +202,7 @@ export type SaMiVoiceInstructionChangedEvent = {
  *
  * The incoming offer preview is single-leg: Runner → pickup.
  *
- * Camera presentation remains strictly 2D.
+  * Navigation may use perspective pitch; Standard basemap 3D objects are disabled.
  */
 export type SaMiMapboxViewProps = {
   style?: StyleProp<ViewStyle>;
@@ -209,6 +210,8 @@ export type SaMiMapboxViewProps = {
   // ── Map configuration ─────────────────────────────────────────────
   accessToken: string;
   mapStyleURL?: string;
+  /** Lighting preset applied to the Mapbox Standard basemap. */
+  mapStylePreset?: SaMiMapStylePreset;
   initialLatitude?: number;
   initialLongitude?: number;
   initialZoom?: number;

@@ -52,8 +52,7 @@ import type { RunnerDashboardSection } from "@/components/RunnerDashboardChrome"
 
 const ACTIVE_STATUSES = ["accepted", "in_progress", "completion_submitted"];
 const TRACKING_STATUSES = ["accepted", "in_progress"];
-const MAPBOX_DAY_STYLE = "mapbox://styles/mapbox/streets-v12";
-const MAPBOX_NIGHT_STYLE = "mapbox://styles/mapbox/dark-v11";
+const MAPBOX_STANDARD_STYLE = "mapbox://styles/mapbox/standard";
 
 export function useRunnerDashboard() {
   const isDashboardFocused = useIsFocused();
@@ -184,9 +183,9 @@ export function useRunnerDashboard() {
     !signingOut &&
     (!activeJob || (activeJob.status === "completion_submitted" && isOnline));
 
-  const mapStyleURL =
-    mode === "dark" ? MAPBOX_NIGHT_STYLE : MAPBOX_DAY_STYLE;
-
+  const mapStyleURL = MAPBOX_STANDARD_STYLE;
+const mapStylePreset: "day" | "night" =
+  mode === "dark" ? "night" : "day";
   /*
    * An accepted errand routes the Runner to pickup.
    * Once started, the route target changes to delivery.
@@ -1446,6 +1445,7 @@ export function useRunnerDashboard() {
     onlineLabel,
     canChangeAvailability,
     mapStyleURL,
+    mapStylePreset,
     activeRouteTarget,
     activeJobNeedsRoute,
     routeCoordinatesMissing,

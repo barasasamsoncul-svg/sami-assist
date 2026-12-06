@@ -29,10 +29,13 @@ class SaMiMapboxModule : Module() {
                 view.setAccessToken(value)
             }
 
-            Prop("mapStyleURL", SaMiMapboxDefaults.DAY_STYLE) { view: SaMiMapboxView, value: String ->
-                view.setMapStyle(value)
-            }
-
+           Prop("mapStyleURL", SaMiMapboxDefaults.STANDARD_STYLE) { view: SaMiMapboxView, value: String ->
+    view.setMapStyle(value)
+}
+             
+            Prop("mapStylePreset", "day") { view: SaMiMapboxView, value: String ->
+    view.setMapStylePreset(value)
+}
             Prop("initialLatitude", SaMiMapboxDefaults.DEFAULT_LATITUDE) { view: SaMiMapboxView, value: Double ->
                 view.setInitialLatitude(value)
             }

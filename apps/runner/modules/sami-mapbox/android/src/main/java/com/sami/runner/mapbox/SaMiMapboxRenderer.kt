@@ -37,7 +37,8 @@ import com.mapbox.maps.plugin.logo.logo
 
 internal data class SaMiMapboxConfig(
     val accessToken: String = "",
-    val mapStyleURL: String = SaMiMapboxDefaults.DAY_STYLE,
+   val mapStyleURL: String = SaMiMapboxDefaults.STANDARD_STYLE,
+val mapStylePreset: String = "day",
     val initialLatitude: Double = SaMiMapboxDefaults.DEFAULT_LATITUDE,
     val initialLongitude: Double = SaMiMapboxDefaults.DEFAULT_LONGITUDE,
     val initialZoom: Double = 14.5,
@@ -354,6 +355,16 @@ onNavigationStatusChanged(
                 },
             )
         }
+
+if (previous.mapStylePreset != config.mapStylePreset && mapLoaded) {
+    mapView?.let { currentMapView ->
+        styleController?.applyStandardStyleConfig(
+            mapView = currentMapView,
+            lightPreset = config.mapStylePreset,
+            surface = config.renderSurface,
+        )
+    }
+}
 
         if (
             previous.initialLatitude != config.initialLatitude ||
@@ -895,6 +906,11 @@ mapboxNavigation?.getNavigationRoutes()
                 if (generation != mapGeneration || disposed) return@post
 
                 mapLoaded = true
+                styleController?.applyStandardStyleConfig(
+    mapView = nativeMapView,
+    lightPreset = config.mapStylePreset,
+    surface = config.renderSurface,
+)
                 routeGuidanceController?.onStyleLoaded()
                 styleRetryAttempts = 0
                 cancelPendingStyleRetry()
@@ -1192,8 +1208,10 @@ locationController?.dispose()
 
         val zoom = input.initialZoom.takeIf { it.isFinite() } ?: 14.5
         val bearing = input.initialBearing.takeIf { it.isFinite() } ?: 0.0
-        val style = input.mapStyleURL.trim().ifBlank { SaMiMapboxDefaults.DAY_STYLE }
-        val surface = "texture"
+    val style = input.mapStyleURL.trim().ifBlank {
+    SaMiMapboxDefaults.STANDARD_STYLE
+}
+val surface = "texture"
         val userLatitude = input.userLatitude.takeIf {
             it.isFinite() && it in -90.0..90.0
         } ?: SaMiMapboxDefaults.DEFAULT_LATITUDE
@@ -1225,14 +1243,18 @@ locationController?.dispose()
         val cameraMode = input.cameraMode.takeIf {
             it == "free" || it == "follow" || it == "navigation"
         } ?: "free"
-
 val routePreviewMode = input.routePreviewMode.takeIf {
     it == "default" || it == "incoming" || it == "pickup"
 } ?: "default"
 
-        return input.copy(
+val lightPreset = input.mapStylePreset.takeIf {
+    it == "day" || it == "night"
+} ?: "day"
+
+return input.copy(
             accessToken = input.accessToken.trim(),
             mapStyleURL = style,
+            mapStylePreset = lightPreset,
             initialLatitude = latitude,
             initialLongitude = longitude,
             initialZoom = zoom.coerceIn(2.0, 20.0),

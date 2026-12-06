@@ -117,7 +117,7 @@ internal class SaMiRouteGuidanceController(
             )
             .displaySoftGradientForTraffic(true)
             .softGradientTransition(24.0)
-            .routeLineBelowLayerId("road-label-navigation")
+
             .build()
     )
 
