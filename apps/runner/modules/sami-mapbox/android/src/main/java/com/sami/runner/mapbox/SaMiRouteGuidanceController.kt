@@ -92,34 +92,38 @@ internal class SaMiRouteGuidanceController(
             .build()
     )
 
-    private val routeLineView = MapboxRouteLineView(
-        MapboxRouteLineViewOptions.Builder(context)
-            .routeLineColorResources(
-                RouteLineColorResources.Builder()
-                    .routeDefaultColor(Color.parseColor("#287DFF"))
-                    .routeCasingColor(Color.parseColor("#00143D"))
-                    // Fully hide the already-travelled segment. A blue
-                    // travelled color leaves a visible trace behind the Runner.
-                    .routeLineTraveledColor(Color.TRANSPARENT)
-                    .routeLowCongestionColor(Color.parseColor("#4A9BFF"))
-                    .routeModerateCongestionColor(Color.parseColor("#287DFF"))
-                    .routeHeavyCongestionColor(Color.parseColor("#1B60CF"))
-                    .routeSevereCongestionColor(Color.parseColor("#123F91"))
-                    .routeUnknownCongestionColor(Color.parseColor("#287DFF"))
-                    .alternativeRouteDefaultColor(Color.parseColor("#8ABEFF"))
-                    .alternativeRouteCasingColor(Color.parseColor("#17345E"))
-                    .alternativeRouteLowCongestionColor(Color.parseColor("#9CCAFF"))
-                    .alternativeRouteModerateCongestionColor(Color.parseColor("#82B9FA"))
-                    .alternativeRouteHeavyCongestionColor(Color.parseColor("#689DE6"))
-                    .alternativeRouteSevereCongestionColor(Color.parseColor("#4B7FC9"))
-                    .alternativeRouteUnknownCongestionColor(Color.parseColor("#8ABEFF"))
-                    .build(),
-            )
-            .displaySoftGradientForTraffic(true)
-            .softGradientTransition(24.0)
+ private val routeLineView = MapboxRouteLineView(
+    MapboxRouteLineViewOptions.Builder(context)
+        .routeLineColorResources(
+            RouteLineColorResources.Builder()
+                // Selected route: strong Google Maps-style blue.
+                .routeDefaultColor(Color.parseColor("#1A73E8"))
+                .routeCasingColor(Color.parseColor("#E8F0FE"))
 
-            .build()
-    )
+                // Hide the already-travelled section.
+                .routeLineTraveledColor(Color.TRANSPARENT)
+
+                // Selected route traffic colours.
+                .routeLowCongestionColor(Color.parseColor("#4A9BFF"))
+                .routeModerateCongestionColor(Color.parseColor("#F9AB00"))
+                .routeHeavyCongestionColor(Color.parseColor("#EA4335"))
+                .routeSevereCongestionColor(Color.parseColor("#B3261E"))
+                .routeUnknownCongestionColor(Color.parseColor("#1A73E8"))
+
+                // Alternative routes: pale blue, visually secondary.
+                .alternativeRouteDefaultColor(Color.parseColor("#AECBFA"))
+                .alternativeRouteCasingColor(Color.parseColor("#E8F0FE"))
+                .alternativeRouteLowCongestionColor(Color.parseColor("#AECBFA"))
+                .alternativeRouteModerateCongestionColor(Color.parseColor("#AECBFA"))
+                .alternativeRouteHeavyCongestionColor(Color.parseColor("#AECBFA"))
+                .alternativeRouteSevereCongestionColor(Color.parseColor("#AECBFA"))
+                .alternativeRouteUnknownCongestionColor(Color.parseColor("#AECBFA"))
+                .build(),
+        )
+        .displaySoftGradientForTraffic(true)
+        .softGradientTransition(24.0)
+        .build()
+)
 
     private var navigation: MapboxNavigation? = null
 

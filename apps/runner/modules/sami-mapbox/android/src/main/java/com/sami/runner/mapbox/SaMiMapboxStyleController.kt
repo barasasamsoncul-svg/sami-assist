@@ -46,6 +46,38 @@ internal class SaMiMapboxStyleController(
                     Value.valueOf(false),
                 )
 
+                // Preserve important navigation context.
+style.setStyleImportConfigProperty(
+    "basemap",
+    "showRoadLabels",
+    Value.valueOf(true),
+)
+
+style.setStyleImportConfigProperty(
+    "basemap",
+    "showPlaceLabels",
+    Value.valueOf(true),
+)
+
+style.setStyleImportConfigProperty(
+    "basemap",
+    "showTransitLabels",
+    Value.valueOf(true),
+)
+
+// Keep useful POIs visible, but reduce visual clutter.
+style.setStyleImportConfigProperty(
+    "basemap",
+    "showPointOfInterestLabels",
+    Value.valueOf(true),
+)
+
+style.setStyleImportConfigProperty(
+    "basemap",
+    "densityPointOfInterestLabels",
+    Value.valueOf(2.0),
+)
+
                 diagnostics.info(
                     code = "standard_style_config_applied",
                     message = "Applied Standard basemap preset=$safePreset; 3D objects disabled.",
