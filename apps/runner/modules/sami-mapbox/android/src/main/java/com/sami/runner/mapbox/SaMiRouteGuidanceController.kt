@@ -1,18 +1,20 @@
 ﻿package com.sami.runner.mapbox
+
 import android.util.Log
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.content.Context
+import android.graphics.Color
 
+import com.mapbox.maps.extension.style.expressions.dsl.generated.literal
 import com.mapbox.maps.extension.style.layers.properties.generated.IconAnchor
 import com.mapbox.maps.plugin.annotation.annotations
 import com.mapbox.maps.plugin.annotation.generated.PointAnnotation
 import com.mapbox.maps.plugin.annotation.generated.PointAnnotationManager
 import com.mapbox.maps.plugin.annotation.generated.PointAnnotationOptions
 import com.mapbox.maps.plugin.annotation.generated.createPointAnnotationManager
-import android.content.Context
-import android.graphics.Color
 
 import com.mapbox.api.directions.v5.DirectionsCriteria
 import com.mapbox.api.directions.v5.models.DirectionsRoute
@@ -39,14 +41,17 @@ import com.mapbox.navigation.ui.maps.route.line.api.MapboxRouteLineView
 import com.mapbox.navigation.ui.maps.route.line.model.MapboxRouteLineApiOptions
 import com.mapbox.navigation.ui.maps.route.line.model.MapboxRouteLineViewOptions
 import com.mapbox.navigation.ui.maps.route.line.model.RouteLineColorResources
+import com.mapbox.navigation.ui.maps.route.line.model.RouteLineScaleExpressions
 import com.mapbox.navigation.base.trip.model.RouteProgressState
 import com.mapbox.navigation.ui.maps.route.arrow.api.MapboxRouteArrowApi
 import com.mapbox.navigation.ui.maps.route.arrow.api.MapboxRouteArrowView
 import com.mapbox.navigation.ui.maps.route.arrow.model.RouteArrowOptions
+
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
+
 /**
  * Manages real Mapbox Navigation SDK route guidance for SaMi Runner.
  *
@@ -74,13 +79,6 @@ import kotlin.math.sqrt
  *                                  (bearing = course, Google-Maps style).
  *                                  Preview fit is skipped.
  *
- * Arrival:
- *   When `progress.routeIsComplete` becomes true, emit a single
- *   `arrivalNotice: true` on the active event. Resets on new
- *   destination, new waypoint, new routes, and dispose. Screens
- *   can react to it (banner, sound, vibration) the way Google Maps
- *   does when you reach the destination.
- *
  * Preview framing does not start a Navigation SDK trip session.
  */
 internal class SaMiRouteGuidanceController(
@@ -95,50 +93,179 @@ internal class SaMiRouteGuidanceController(
             .build()
     )
 
- private val routeLineView = MapboxRouteLineView(
-    MapboxRouteLineViewOptions.Builder(context)
-        .routeLineColorResources(
-            RouteLineColorResources.Builder()
-                // Selected route: strong Google Maps-style blue.
-                .routeDefaultColor(Color.parseColor("#1A73E8"))
-                .routeCasingColor(Color.parseColor("#E8F0FE"))
+    /**
+     * Route palette:
+     *
+     * Primary:
+     * - Google Maps-style blue for normal roads.
+     * - Amber for moderate congestion.
+     * - Red for heavy congestion.
+     * - Dark red for severe congestion.
+     *
+     * Alternatives:
+     * - Translucent charcoal for normal roads.
+     * - Translucent red shades for congested sections.
+     *
+     * The traffic layer is rendered above the primary route layer.
+     * A narrower traffic layer preserves a visible blue edge around
+     * traffic segments.
+     */
+    private val routeLineColorResources =
+        RouteLineColorResources.Builder()
 
-                // Hide the already-travelled section.
-                .routeLineTraveledColor(Color.TRANSPARENT)
+            // ---------------------------------------------------------
+            // PRIMARY ROUTE — Google Maps-style blue
+            // ---------------------------------------------------------
 
-                // Selected route traffic colours.
-                .routeLowCongestionColor(Color.parseColor("#4A9BFF"))
-                .routeModerateCongestionColor(Color.parseColor("#F9AB00"))
-                .routeHeavyCongestionColor(Color.parseColor("#EA4335"))
-                .routeSevereCongestionColor(Color.parseColor("#B3261E"))
-                .routeUnknownCongestionColor(Color.parseColor("#1A73E8"))
+            .routeDefaultColor(
+                Color.parseColor("#1A73E8")
+            )
+            .routeCasingColor(
+                Color.parseColor("#F8FFFFFF")
+            )
 
-                // Alternative routes: pale blue, visually secondary.
-                .alternativeRouteDefaultColor(Color.parseColor("#AECBFA"))
-                .alternativeRouteCasingColor(Color.parseColor("#E8F0FE"))
-                .alternativeRouteLowCongestionColor(Color.parseColor("#AECBFA"))
-                .alternativeRouteModerateCongestionColor(Color.parseColor("#AECBFA"))
-                .alternativeRouteHeavyCongestionColor(Color.parseColor("#AECBFA"))
-                .alternativeRouteSevereCongestionColor(Color.parseColor("#AECBFA"))
-                .alternativeRouteUnknownCongestionColor(Color.parseColor("#AECBFA"))
-                .build(),
-        )
-        .displaySoftGradientForTraffic(true)
-        .softGradientTransition(24.0)
-        .build()
-)
- 
- // Calculates the arrow for the upcoming navigation maneuver.
-private val routeArrowApi = MapboxRouteArrowApi()
+            // Keep the already-travelled section transparent.
+            // This prevents a stale route trace behind the runner.
+            .routeLineTraveledColor(Color.TRANSPARENT)
 
-// Renders the calculated arrow on the active route.
-private val routeArrowView = MapboxRouteArrowView(
-    RouteArrowOptions.Builder(context).build()
-)
+            // Normal traffic remains blue.
+            .routeLowCongestionColor(
+                Color.parseColor("#1A73E8")
+            )
+
+            // Moderate traffic: amber/orange.
+            .routeModerateCongestionColor(
+                Color.parseColor("#F9AB00")
+            )
+
+            // Heavy traffic: clear red.
+            .routeHeavyCongestionColor(
+                Color.parseColor("#EA4335")
+            )
+
+            // Severe traffic: deeper red.
+            .routeSevereCongestionColor(
+                Color.parseColor("#B3261E")
+            )
+
+            // Unknown traffic: retain primary blue.
+            .routeUnknownCongestionColor(
+                Color.parseColor("#1A73E8")
+            )
+
+            // ---------------------------------------------------------
+            // ALTERNATIVE ROUTES — translucent charcoal
+            // ---------------------------------------------------------
+
+            .alternativeRouteDefaultColor(
+                Color.parseColor("#80000000")
+            )
+            .alternativeRouteCasingColor(
+                Color.parseColor("#35000000")
+            )
+
+            // Normal alternative roads remain translucent black.
+            .alternativeRouteLowCongestionColor(
+                Color.parseColor("#80000000")
+            )
+
+            // Traffic on alternatives uses translucent red shades.
+            // These blend into the charcoal alternative route.
+            .alternativeRouteModerateCongestionColor(
+                Color.parseColor("#99B3261E")
+            )
+            .alternativeRouteHeavyCongestionColor(
+                Color.parseColor("#B3EA4335")
+            )
+            .alternativeRouteSevereCongestionColor(
+                Color.parseColor("#D9B3261E")
+            )
+            .alternativeRouteUnknownCongestionColor(
+                Color.parseColor("#80000000")
+            )
+
+            .build()
+
+    /**
+     * Scale expressions are multipliers applied to the SDK's route
+     * layer scaling behaviour. This keeps route thickness responsive
+     * to zoom while making the primary path much more prominent.
+     *
+     * Primary route:
+     * - Casing: 2.00x
+     * - Blue route: 1.70x
+     * - Traffic overlay: 1.45x
+     *
+     * Alternative routes:
+     * - Casing: 1.20x
+     * - Route: 0.95x
+     * - Traffic: 0.90x
+     */
+    private val routeLineScaleExpressions =
+        RouteLineScaleExpressions.Builder()
+
+            // Primary route casing.
+            .routeCasingLineScaleExpression(
+                literal(2.00)
+            )
+
+            // Primary blue route.
+            .routeLineScaleExpression(
+                literal(1.70)
+            )
+
+            // Keep the traffic stripe inside the blue route edges.
+            .routeTrafficLineScaleExpression(
+                literal(1.45)
+            )
+
+            // Alternative casing.
+            .alternativeRouteCasingLineScaleExpression(
+                literal(1.20)
+            )
+
+            // Alternative charcoal route.
+            .alternativeRouteLineScaleExpression(
+                literal(0.95)
+            )
+
+            // Alternative traffic remains inside the muted route.
+            .alternativeRouteTrafficLineScaleExpression(
+                literal(0.90)
+            )
+
+            .build()
+
+    private val routeLineView = MapboxRouteLineView(
+        MapboxRouteLineViewOptions.Builder(context)
+
+            .routeLineColorResources(
+                routeLineColorResources
+            )
+
+            .scaleExpressions(
+                routeLineScaleExpressions
+            )
+
+            // Keep traffic transitions visible but not abrupt.
+            .displaySoftGradientForTraffic(true)
+            .softGradientTransition(12.0)
+
+            .build()
+    )
+
+    // Calculates the arrow for the upcoming navigation maneuver.
+    private val routeArrowApi = MapboxRouteArrowApi()
+
+    // Renders the calculated arrow on the active route.
+    private val routeArrowView = MapboxRouteArrowView(
+        RouteArrowOptions.Builder(context).build()
+    )
 
     private var navigation: MapboxNavigation? = null
 
     // ── Route state ──────────────────────────────────────────────────
+
     private var destination: Point? = null
     private var destinationLabel = ""
     private var waypoint: Point? = null
@@ -155,43 +282,46 @@ private val routeArrowView = MapboxRouteArrowView(
 
     // Rejects route-draw callbacks that belong to older route requests.
     private var routeDrawGeneration = 0L
+
     private data class RouteGeometryCache(
-    val encodedGeometry: String,
-    val coordinates: List<Point>,
-    val cumulativeDistancesMeters: DoubleArray,
-    val totalDistanceMeters: Double,
-)
+        val encodedGeometry: String,
+        val coordinates: List<Point>,
+        val cumulativeDistancesMeters: DoubleArray,
+        val totalDistanceMeters: Double,
+    )
 
-private data class RouteProjection(
-    val alongRouteMeters: Double,
-    val remainingRouteMeters: Double,
-    val deviationMeters: Double,
-    val segmentBearingDegrees: Double,
-)
+    private data class RouteProjection(
+        val alongRouteMeters: Double,
+        val remainingRouteMeters: Double,
+        val deviationMeters: Double,
+        val segmentBearingDegrees: Double,
+    )
 
-private var activeRouteGeometry: RouteGeometryCache? = null
-private var latestMatchedPoint: Point? = null
-private enum class OffRouteStatus(val eventValue: String) {
-    ON_ROUTE("on_route"),
-    SUSPECTED_OFF_ROUTE("suspected_off_route"),
-    OFF_ROUTE("off_route"),
-    RECOVERING("recovering"),
-}
+    private var activeRouteGeometry: RouteGeometryCache? = null
+    private var latestMatchedPoint: Point? = null
 
-private var offRouteStatus = OffRouteStatus.ON_ROUTE
+    private enum class OffRouteStatus(val eventValue: String) {
+        ON_ROUTE("on_route"),
+        SUSPECTED_OFF_ROUTE("suspected_off_route"),
+        OFF_ROUTE("off_route"),
+        RECOVERING("recovering"),
+    }
 
-private var latestMatchedBearingDegrees: Double? = null
-private var latestMatchedSpeedMetersPerSecond: Double? = null
+    private var offRouteStatus = OffRouteStatus.ON_ROUTE
 
-private var latestMatchedLocationAtMillis = 0L
-private var latestMatchedLocationSequence = 0L
-private var lastEvaluatedLocationSequence = 0L
-private var lastOffRouteSampleAtMillis = 0L
+    private var latestMatchedBearingDegrees: Double? = null
+    private var latestMatchedSpeedMetersPerSecond: Double? = null
 
-private var offRouteCandidateSamples = 0
-private var recoveryCandidateSamples = 0
+    private var latestMatchedLocationAtMillis = 0L
+    private var latestMatchedLocationSequence = 0L
+    private var lastEvaluatedLocationSequence = 0L
+    private var lastOffRouteSampleAtMillis = 0L
 
-private var latestHeadingDifferenceDegrees: Double? = null
+    private var offRouteCandidateSamples = 0
+    private var recoveryCandidateSamples = 0
+
+    private var latestHeadingDifferenceDegrees: Double? = null
+
     private var pendingRouteRequestId: Long? = null
     private var requestGeneration = 0
     private var lastRequestAttemptAt = 0L
@@ -201,34 +331,40 @@ private var latestHeadingDifferenceDegrees: Double? = null
 
     // ── Camera ownership ─────────────────────────────────────────────
     //
-    // Mirrors `SaMiMapboxConfig.cameraMode`. Set by the renderer on
+    // Mirrors SaMiMapboxConfig.cameraMode. Set by the renderer on
     // every sync so the controller knows whether it owns the frame.
+
     private var cameraMode = "free"
 
-// Explicit preview intent. "free" camera mode is also used by
-// non-incoming screens, so it must not be used to infer offer preview.
-private var routePreviewMode = "default"
-private var manualRouteSelection = false
+    // Explicit preview intent. "free" camera mode is also used by
+    // non-incoming screens, so it must not be used to infer offer preview.
+    private var routePreviewMode = "default"
+    private var manualRouteSelection = false
 
-// ── Incoming pickup marker ────────────────────────────────────────
+    // ── Incoming pickup marker ────────────────────────────────────────
 
-private var pickupAnnotationManager: PointAnnotationManager? = null
-private var pickupAnnotation: PointAnnotation? = null
+    private var pickupAnnotationManager: PointAnnotationManager? = null
+    private var pickupAnnotation: PointAnnotation? = null
 
-private var pickupMarkerLatitude: Double? = null
-private var pickupMarkerLongitude: Double? = null
+    private var pickupMarkerLatitude: Double? = null
+    private var pickupMarkerLongitude: Double? = null
 
-private val pickupMarkerBitmap: Bitmap by lazy {
-    createPickupMarkerBitmap()
-}
-    // ── Arrival detection ────────────────────────────────────────────
-    //
-    // Fires once per route activation. Reset on new destination,
-    // new waypoint, fresh routes, and dispose. Screens treat
-    // `arrivalNotice: true` as a one-shot trigger for the arrival UI.
+    private val pickupMarkerBitmap: Bitmap by lazy {
+        createPickupMarkerBitmap()
+    }
+
+     // ── Arrival detection ────────────────────────────────────────────
+
     private var arrivalEmitted = false
+    private var waypointArrivalEmitted = false
+
+    // Tracks the last SDK leg index observed. When the SDK advances
+    // this from N to N+1, the Runner has reached the current leg's
+    // endpoint (the waypoint on a two-leg route).
+    private var lastObservedLegIndex: Int? = null
 
     // ── Per-leg summaries ────────────────────────────────────────────
+
     private var activeWaypointLeg: Map<String, Double>? = null
     private var activeDestinationLeg: Map<String, Double>? = null
 
@@ -241,7 +377,6 @@ private val pickupMarkerBitmap: Bitmap by lazy {
     val isGuidanceActive: Boolean
         get() = routeActive
 
-    /** True only when both a waypoint and a destination are set. */
     private val hasActiveWaypoint: Boolean
         get() = waypoint != null && destination != null
 
@@ -249,17 +384,6 @@ private val pickupMarkerBitmap: Bitmap by lazy {
     /* CAMERA OWNERSHIP                                                   */
     /* ------------------------------------------------------------------ */
 
-    /**
-     * Tells this controller who owns the camera for the current mode.
-     *
-     *  • "free"       — this controller fits the route preview
-     *  • "follow"     — location controller follows north-up, no fit
-     *  • "navigation" — location controller follows with bearing, no fit
-     *
-     * When handing the frame away, mark the preview as already fitted
-     * so the next route event doesn't yank it back. When handing it
-     * back, re-fit the current route immediately.
-     */
     fun setCameraMode(mode: String) {
         if (disposed) return
 
@@ -274,7 +398,6 @@ private val pickupMarkerBitmap: Bitmap by lazy {
         cameraMode = normalized
 
         if (normalized == "free" && previous != "free") {
-            // Handing the frame back to the route preview.
             previewCameraFitted = false
 
             if (!navigationActive) {
@@ -283,46 +406,42 @@ private val pickupMarkerBitmap: Bitmap by lazy {
                 }
             }
         } else if (normalized != "free") {
-            // Location controller takes over immediately.
             previewCameraFitted = true
         }
     }
 
-/**
- * Selects route presentation without changing camera ownership.
- * "incoming" previews the pickup with its offer marker. "pickup" keeps
- * the same shortest road route after acceptance while removing that marker.
- */
-fun setRoutePreviewMode(mode: String) {
-    if (disposed) return
+    /**
+     * Selects route presentation without changing camera ownership.
+     */
+    fun setRoutePreviewMode(mode: String) {
+        if (disposed) return
 
-    val normalized = when (mode) {
-        "incoming" -> "incoming"
-        "pickup" -> "pickup"
-        else -> "default"
+        val normalized = when (mode) {
+            "incoming" -> "incoming"
+            "pickup" -> "pickup"
+            else -> "default"
+        }
+
+        if (routePreviewMode == normalized) return
+
+        routePreviewMode = normalized
+
+        if (normalized == "incoming") {
+            syncPickupMarker()
+        } else {
+            removePickupMarker()
+        }
+
+        if (
+            normalized != "default" &&
+            !manualRouteSelection &&
+            latestRoutes.size > 1
+        ) {
+            navigation?.setNavigationRoutes(
+                prioritizeShortestRoute(latestRoutes)
+            )
+        }
     }
-
-    if (routePreviewMode == normalized) return
-
-    routePreviewMode = normalized
-
-    if (normalized == "incoming") {
-        syncPickupMarker()
-    } else {
-        removePickupMarker()
-    }
-
-    // Both incoming preview and accepted pickup navigation use the same
-    // shortest Mapbox road route so the route does not jump on acceptance.
-    if (
-        normalized != "default" &&
-        !manualRouteSelection &&
-        latestRoutes.size > 1
-    ) {
-        navigation?.setNavigationRoutes(prioritizeShortestRoute(latestRoutes))
-    }
-}
-
 
     /* ------------------------------------------------------------------ */
     /* NAVIGATION MODE                                                    */
@@ -346,18 +465,12 @@ fun setRoutePreviewMode(mode: String) {
             }
         }
     }
-     
-     /**
- * Mirrors the renderer's Navigation SDK trip-session conditions.
- *
- * Enhanced matching is expected during active navigation,
- * dashboard follow and navigation camera modes.
- */
-private fun usesEnhancedLocation(): Boolean {
-    return navigationActive ||
-        cameraMode == "follow" ||
-        cameraMode == "navigation"
-}
+
+    private fun usesEnhancedLocation(): Boolean {
+        return navigationActive ||
+            cameraMode == "follow" ||
+            cameraMode == "navigation"
+    }
 
     /* ------------------------------------------------------------------ */
     /* ROUTE OBSERVER                                                     */
@@ -370,12 +483,10 @@ private fun usesEnhancedLocation(): Boolean {
             val routes = result.navigationRoutes
             val nextPrimaryRouteId = routes.firstOrNull()?.id
 
-            // Only invalidate maneuver arrows when the primary route
-            // identity actually changes. Traffic annotation refreshes
-            // must not interrupt guidance.
             if (nextPrimaryRouteId != activeNavigationRouteId) {
                 activeNavigationRouteId = nextPrimaryRouteId
                 routeProgressRenderGeneration += 1L
+                lastObservedLegIndex = null
 
                 if (nextPrimaryRouteId != null) {
                     val clearGeneration = routeProgressRenderGeneration
@@ -403,6 +514,7 @@ private fun usesEnhancedLocation(): Boolean {
                 clearLegCaches()
                 routeActive = false
                 arrivalEmitted = false
+                waypointArrivalEmitted = false
                 clearRenderedRoute()
 
                 emitRouteEvent(
@@ -420,19 +532,19 @@ private fun usesEnhancedLocation(): Boolean {
             latestRoutes = routes
             activeRouteGeometry = routeGeometryFor(routes.firstOrNull())
 
-            // Reset progress assessment when the selected route geometry changes.
             if (previousGeometry != activeRouteGeometry?.encodedGeometry) {
                 resetOffRouteState()
             }
 
             routeActive = true
-            // Fresh route = new arrival opportunity.
             arrivalEmitted = false
+            waypointArrivalEmitted = false
             populateLegCaches(routes.firstOrNull()?.directionsRoute)
             renderRoutes(routes)
             emitRouteEvent(status = "active")
         }
     }
+
     /* ------------------------------------------------------------------ */
     /* ROUTE PROGRESS                                                     */
     /* ------------------------------------------------------------------ */
@@ -440,7 +552,6 @@ private fun usesEnhancedLocation(): Boolean {
     private val routeProgressObserver = RouteProgressObserver { progress ->
         if (disposed) return@RouteProgressObserver
 
-        // Ignore progress belonging to a route that is no longer primary.
         if (progress.navigationRoute.id != activeNavigationRouteId) {
             return@RouteProgressObserver
         }
@@ -449,8 +560,6 @@ private fun usesEnhancedLocation(): Boolean {
         val progressGeneration = routeProgressRenderGeneration
         val routeDrawGenerationAtProgress = routeDrawGeneration
 
-        // Calculate the upcoming maneuver arrow independently of route-line
-        // calculation so its visual update is not delayed by that callback.
         val maneuverArrowUpdate =
             routeArrowApi.addUpcomingManeuverArrow(progress)
 
@@ -471,7 +580,6 @@ private fun usesEnhancedLocation(): Boolean {
             }
         }
 
-        // Update the vanishing route line using the latest progress.
         routeLineApi.updateWithRouteProgress(progress) { update ->
             mapView.post {
                 if (
@@ -490,47 +598,69 @@ private fun usesEnhancedLocation(): Boolean {
         }
 
         val currentStepProgress =
-    progress.currentLegProgress?.currentStepProgress
+            progress.currentLegProgress?.currentStepProgress
 
-val bannerInstructions = progress.bannerInstructions
-val currentStepManeuver = currentStepProgress?.step?.maneuver()
+        val bannerInstructions = progress.bannerInstructions
+        val currentStepManeuver = currentStepProgress?.step?.maneuver()
 
         val routeSummary = latestRoutes.firstOrNull()?.directionsRoute
-         // Project the latest Mapbox-matched position onto the active route.
-// SDK distanceTraveled provides a continuity hint when the route
-// contains nearby parallel sections, loops or intersections.
-val routeGeometry = routeGeometryFor(progress.navigationRoute)
 
-val freshMatchedPoint = latestMatchedPointIfFresh()
+        val routeGeometry = routeGeometryFor(progress.navigationRoute)
+        val freshMatchedPoint = latestMatchedPointIfFresh()
 
-val projectedPosition = freshMatchedPoint?.let { matchedPoint ->
-    routeGeometry?.let { geometry ->
-        projectPointOntoRoute(
-            point = matchedPoint,
-            geometry = geometry,
-            expectedAlongRouteMeters =
-                progress.distanceTraveled.toDouble(),
+        val projectedPosition = freshMatchedPoint?.let { matchedPoint ->
+            routeGeometry?.let { geometry ->
+                projectPointOntoRoute(
+                    point = matchedPoint,
+                    geometry = geometry,
+                    expectedAlongRouteMeters =
+                        progress.distanceTraveled.toDouble(),
+                )
+            }
+        }
+
+        evaluateOffRouteState(
+            progressState = progress.currentState,
+            projection = projectedPosition,
         )
-    }
-}
 
-evaluateOffRouteState(
-    progressState = progress.currentState,
-    projection = projectedPosition,
-)
-        // Arrival fires once per route, the moment Mapbox reports the
-        // route is complete. Subsequent ticks emit the flag as false
-        // so screens don't show the arrival banner repeatedly.
-       val currentLegIndex = progress.currentLegProgress?.legIndex
-val finalLegIndex = progress.navigationRoute.directionsRoute.legs()?.lastIndex
+        val currentLegIndex = progress.currentLegProgress?.legIndex
+        val finalLegIndex =
+            progress.navigationRoute.directionsRoute.legs()?.lastIndex
 
-val routeIsComplete =
-    progress.currentState == RouteProgressState.COMPLETE &&
-    currentLegIndex != null &&
-    finalLegIndex != null &&
-    currentLegIndex == finalLegIndex
+        val routeProgressComplete =
+            progress.currentState == RouteProgressState.COMPLETE
 
-val arrivalNotice = routeIsComplete && !arrivalEmitted
+        // Intermediate waypoint arrival — fires once when the SDK
+        // advances to a new leg. For a two-leg route (origin → pickup
+        // → dropoff), the SDK auto-increments `currentLegIndex` from
+        // 0 to 1 the moment the Runner reaches pickup. The route state
+        // stays TRACKING; COMPLETE only fires at the final dropoff.
+        val legIndexAdvanced =
+            currentLegIndex != null &&
+                lastObservedLegIndex != null &&
+                currentLegIndex > lastObservedLegIndex!!
+
+        val waypointArrivalNotice =
+            legIndexAdvanced && !waypointArrivalEmitted
+
+        if (legIndexAdvanced) {
+            lastObservedLegIndex = currentLegIndex
+        }
+
+        if (waypointArrivalNotice) {
+            waypointArrivalEmitted = true
+        }
+
+        // Final destination arrival — fires once when the last leg completes.
+        val routeIsComplete =
+            routeProgressComplete &&
+                currentLegIndex != null &&
+                finalLegIndex != null &&
+                currentLegIndex == finalLegIndex
+
+        val arrivalNotice = routeIsComplete && !arrivalEmitted
+
         if (arrivalNotice) {
             arrivalEmitted = true
         }
@@ -539,45 +669,31 @@ val arrivalNotice = routeIsComplete && !arrivalEmitted
             mapOf(
                 "status" to "active",
                 "destinationLabel" to destinationLabel,
-
-                // Total route distance and ETA from Mapbox.
                 "routeDistanceMeters" to routeSummary?.distance(),
                 "routeDurationSeconds" to routeSummary?.duration(),
-
-                // Per-leg summaries (null when no waypoint is active).
                 "waypointLeg" to activeWaypointLeg,
                 "destinationLeg" to activeDestinationLeg,
-
-                // One-shot arrival trigger — screens react to this
-                // exactly the way Google Maps shows "You've arrived"
-                // when you reach the destination.
                 "arrivalNotice" to arrivalNotice,
-                 
-                 // Explicit projection onto the currently active route.
-                  "routeProjectionAlongMeters" to projectedPosition?.alongRouteMeters,
-                   "routeProjectionRemainingMeters" to projectedPosition?.remainingRouteMeters,
-                   "routeProjectionDeviationMeters" to projectedPosition?.deviationMeters,
-                   "routeProjectionBearingDegrees" to projectedPosition?.segmentBearingDegrees,
-                     
-                     // SaMi's debounced off-route assessment.
-"offRouteStatus" to offRouteStatus.eventValue,
+                "waypointArrivalNotice" to waypointArrivalNotice,
 
-"offRouteConfirmed" to (
-    offRouteStatus == OffRouteStatus.OFF_ROUTE ||
-        offRouteStatus == OffRouteStatus.RECOVERING
-),
+                "routeProjectionAlongMeters" to projectedPosition?.alongRouteMeters,
+                "routeProjectionRemainingMeters" to projectedPosition?.remainingRouteMeters,
+                "routeProjectionDeviationMeters" to projectedPosition?.deviationMeters,
+                "routeProjectionBearingDegrees" to projectedPosition?.segmentBearingDegrees,
 
-// Mapbox's own state remains independently visible.
-"mapboxOffRoute" to (
-    progress.currentState == RouteProgressState.OFF_ROUTE
-),
+                "offRouteStatus" to offRouteStatus.eventValue,
+                "offRouteConfirmed" to (
+                    offRouteStatus == OffRouteStatus.OFF_ROUTE ||
+                        offRouteStatus == OffRouteStatus.RECOVERING
+                    ),
+                "mapboxOffRoute" to (
+                    progress.currentState == RouteProgressState.OFF_ROUTE
+                    ),
+                "offRouteDeviationMeters" to projectedPosition?.deviationMeters,
+                "offRouteHeadingDifferenceDegrees" to latestHeadingDifferenceDegrees,
+                "offRouteCandidateSamples" to offRouteCandidateSamples,
+                "offRouteRecoverySamples" to recoveryCandidateSamples,
 
-"offRouteDeviationMeters" to projectedPosition?.deviationMeters,
-"offRouteHeadingDifferenceDegrees" to latestHeadingDifferenceDegrees,
-"offRouteCandidateSamples" to offRouteCandidateSamples,
-"offRouteRecoverySamples" to recoveryCandidateSamples,
-
-                // Remaining navigation values.
                 "distanceRemainingMeters" to progress.distanceRemaining,
                 "durationRemainingSeconds" to progress.durationRemaining,
                 "fractionTraveled" to progress.fractionTraveled,
@@ -589,7 +705,11 @@ val arrivalNotice = routeIsComplete && !arrivalEmitted
                 "stepDistanceRemainingMeters" to currentStepProgress?.distanceRemaining,
                 "stepDurationRemainingSeconds" to currentStepProgress?.durationRemaining,
                 "stepFractionTraveled" to currentStepProgress?.fractionTraveled,
-                "routeProgressState" to if (routeIsComplete) "complete" else progress.currentState.name,
+                "routeProgressState" to if (routeIsComplete) {
+                    "complete"
+                } else {
+                    progress.currentState.name
+                },
             )
         )
     }
@@ -611,15 +731,18 @@ val arrivalNotice = routeIsComplete && !arrivalEmitted
 
         val existingRoutes = mapboxNavigation.getNavigationRoutes()
         activeNavigationRouteId = existingRoutes.firstOrNull()?.id
+
         if (existingRoutes.isNotEmpty()) {
             latestRoutes = existingRoutes
             routeActive = true
             arrivalEmitted = false
+            waypointArrivalEmitted = false
             populateLegCaches(existingRoutes.firstOrNull()?.directionsRoute)
             renderRoutes(existingRoutes)
         } else {
             routeActive = false
             arrivalEmitted = false
+            waypointArrivalEmitted = false
             clearLegCaches()
             requestRouteWhenReady()
         }
@@ -629,49 +752,38 @@ val arrivalNotice = routeIsComplete && !arrivalEmitted
     /* LIVE LOCATION                                                      */
     /* ------------------------------------------------------------------ */
 
-   fun updateOrigin(point: Point) {
-    if (disposed) return
+    fun updateOrigin(point: Point) {
+        if (disposed) return
 
-    // Keep raw SaMi GPS available for route requests and fallback.
-    latestOrigin = point
+        latestOrigin = point
 
-    val enhancedLocationExpected = usesEnhancedLocation()
-    val hasFreshMatchedLocation =
-        latestMatchedPointIfFresh() != null
+        val enhancedLocationExpected = usesEnhancedLocation()
+        val hasFreshMatchedLocation =
+            latestMatchedPointIfFresh() != null
 
-    // Raw GPS may update the travelled line when enhanced matching
-    // is not expected or when the matched fix has expired.
-    //
-    // A fresh matched location always has priority.
-    if (
-        routeActive &&
-        (!enhancedLocationExpected || !hasFreshMatchedLocation)
-    ) {
-        updateTravelledRouteLine(point)
+        if (
+            routeActive &&
+            (!enhancedLocationExpected || !hasFreshMatchedLocation)
+        ) {
+            updateTravelledRouteLine(point)
+        }
+
+        requestRouteWhenReady()
     }
 
-    requestRouteWhenReady()
-}
-    
-    /**
- * The single rendering entry point for travelled-route location updates.
- *
- * The caller must first establish whether its location source
- * is authoritative for the current navigation state.
- */
-private fun updateTravelledRouteLine(point: Point) {
-    if (disposed || !routeActive) return
+    private fun updateTravelledRouteLine(point: Point) {
+        if (disposed || !routeActive) return
 
-    val update = routeLineApi.updateTraveledRouteLine(point)
+        val update = routeLineApi.updateTraveledRouteLine(point)
 
-    mapView.post {
-        if (disposed) return@post
+        mapView.post {
+            if (disposed) return@post
 
-        mapView.mapboxMap.style?.let { style ->
-            routeLineView.renderRouteLineUpdate(style, update)
+            mapView.mapboxMap.style?.let { style ->
+                routeLineView.renderRouteLineUpdate(style, update)
+            }
         }
     }
-}
 
     /* ------------------------------------------------------------------ */
     /* DESTINATION                                                        */
@@ -685,8 +797,10 @@ private fun updateTravelledRouteLine(point: Point) {
         if (disposed) return
 
         val normalizedProfile = when (profile) {
-            DirectionsCriteria.PROFILE_CYCLING -> DirectionsCriteria.PROFILE_CYCLING
-            else -> DirectionsCriteria.PROFILE_DRIVING_TRAFFIC
+            DirectionsCriteria.PROFILE_CYCLING ->
+                DirectionsCriteria.PROFILE_CYCLING
+            else ->
+                DirectionsCriteria.PROFILE_DRIVING_TRAFFIC
         }
 
         val unchanged =
@@ -700,19 +814,19 @@ private fun updateTravelledRouteLine(point: Point) {
         requestGeneration += 1
         cancelPendingRequest()
 
-      destination = point
-      routingProfile = normalizedProfile
-      manualRouteSelection = false
+        destination = point
+        routingProfile = normalizedProfile
+        manualRouteSelection = false
 
-// Keep the incoming pickup marker synchronized with the destination.
-syncPickupMarker()
-       routeActive = false
-latestRoutes = emptyList()
-activeRouteGeometry = null
-resetOffRouteState()
+        syncPickupMarker()
+        routeActive = false
+        latestRoutes = emptyList()
+        activeRouteGeometry = null
+        resetOffRouteState()
         lastRequestAttemptAt = 0L
         previewCameraFitted = cameraMode != "free"
         arrivalEmitted = false
+        waypointArrivalEmitted = false
         clearLegCaches()
 
         navigation?.setNavigationRoutes(emptyList())
@@ -750,8 +864,9 @@ resetOffRouteState()
         resetOffRouteState()
         activeRouteGeometry = null
         lastRequestAttemptAt = 0L
-        previewCameraFitted = cameraMode != "free"
+         previewCameraFitted = cameraMode != "free"
         arrivalEmitted = false
+        waypointArrivalEmitted = false
         clearLegCaches()
 
         navigation?.setNavigationRoutes(emptyList())
@@ -772,14 +887,18 @@ resetOffRouteState()
 
     fun onStyleLoaded() {
         if (disposed) return
+
         val style = mapView.mapboxMap.style ?: return
+
         routeLineView.initializeLayers(style)
-        // Restore the most recent route arrow after style loading.
-routeArrowView.render(
-    style,
-    routeArrowApi.redraw(),
-)
+
+        routeArrowView.render(
+            style,
+            routeArrowApi.redraw(),
+        )
+
         refreshPickupMarkerForStyle()
+
         if (latestRoutes.isNotEmpty()) {
             renderRoutes(latestRoutes)
         } else {
@@ -796,9 +915,16 @@ routeArrowView.render(
         if (disposed || routes.isEmpty()) return
 
         val renderGeneration = ++routeDrawGeneration
-        val alternativesMetadata = currentNavigation.getAlternativeMetadataFor(routes)
 
-        routeLineApi.setNavigationRoutes(routes, alternativesMetadata) { drawData ->
+        // Metadata keeps alternative routes visually independent and
+        // prevents shared route sections from being drawn redundantly.
+        val alternativesMetadata =
+            currentNavigation.getAlternativeMetadataFor(routes)
+
+        routeLineApi.setNavigationRoutes(
+            routes,
+            alternativesMetadata,
+        ) { drawData ->
             mapView.post {
                 if (
                     disposed ||
@@ -812,9 +938,6 @@ routeArrowView.render(
                     routeLineView.showTraffic(style)
                 }
 
-                // Only fit the preview in free mode. In follow or
-                // navigation mode the location controller owns the
-                // camera and this must not override it.
                 if (
                     cameraMode == "free" &&
                     !navigationActive &&
@@ -825,6 +948,7 @@ routeArrowView.render(
             }
         }
     }
+
     /* ------------------------------------------------------------------ */
     /* LEG CACHE HELPERS                                                  */
     /* ------------------------------------------------------------------ */
@@ -865,176 +989,158 @@ routeArrowView.render(
         )
     }
 
-/* ------------------------------------------------------------------ */
-/* INCOMING PICKUP MARKER                                             */
-/* ------------------------------------------------------------------ */
+    /* ------------------------------------------------------------------ */
+    /* INCOMING PICKUP MARKER                                             */
+    /* ------------------------------------------------------------------ */
 
-private fun syncPickupMarker() {
-    if (disposed) return
+    private fun syncPickupMarker() {
+        if (disposed) return
 
-    if (routePreviewMode != "incoming") {
-        removePickupMarker()
-        return
+        if (routePreviewMode != "incoming") {
+            removePickupMarker()
+            return
+        }
+
+        val target = destination
+
+        if (target == null) {
+            removePickupMarker()
+            return
+        }
+
+        if (mapView.mapboxMap.style == null) return
+
+        try {
+            val manager = pickupAnnotationManager
+                ?: mapView.annotations.createPointAnnotationManager().also {
+                    pickupAnnotationManager = it
+                }
+
+            val latitude = target.latitude()
+            val longitude = target.longitude()
+
+            val markerAlreadyAtTarget =
+                pickupAnnotation != null &&
+                    pickupMarkerLatitude == latitude &&
+                    pickupMarkerLongitude == longitude
+
+            if (markerAlreadyAtTarget) return
+
+            removePickupMarker()
+
+            val options = PointAnnotationOptions()
+                .withPoint(target)
+                .withIconImage(pickupMarkerBitmap)
+                .withIconAnchor(IconAnchor.BOTTOM)
+                .withIconSize(PICKUP_MARKER_ICON_SIZE)
+
+            pickupAnnotation = manager.create(options)
+
+            pickupMarkerLatitude = latitude
+            pickupMarkerLongitude = longitude
+        } catch (error: Exception) {
+            Log.w(
+                "SaMiPickupMarker",
+                "The incoming pickup marker could not be created.",
+                error,
+            )
+        }
     }
 
-    val target = destination
-
-    if (target == null) {
-        removePickupMarker()
-        return
-    }
-
-    // Annotation managers must be created after the map style loads.
-    if (mapView.mapboxMap.style == null) return
-
-    try {
+    private fun removePickupMarker() {
+        val annotation = pickupAnnotation
         val manager = pickupAnnotationManager
-            ?: mapView.annotations.createPointAnnotationManager().also {
-                pickupAnnotationManager = it
+
+        if (annotation != null && manager != null) {
+            runCatching {
+                manager.delete(annotation)
             }
+        }
 
-        val latitude = target.latitude()
-        val longitude = target.longitude()
+        pickupAnnotation = null
+        pickupMarkerLatitude = null
+        pickupMarkerLongitude = null
+    }
 
-        val markerAlreadyAtTarget =
-            pickupAnnotation != null &&
-                pickupMarkerLatitude == latitude &&
-                pickupMarkerLongitude == longitude
+    private fun refreshPickupMarkerForStyle() {
+        disposePickupMarkerManager()
+        syncPickupMarker()
+    }
 
-        if (markerAlreadyAtTarget) return
-
+    private fun disposePickupMarkerManager() {
         removePickupMarker()
 
-        val options = PointAnnotationOptions()
-            .withPoint(target)
-            .withIconImage(pickupMarkerBitmap)
-            .withIconAnchor(IconAnchor.BOTTOM)
-            .withIconSize(PICKUP_MARKER_ICON_SIZE)
+        val manager = pickupAnnotationManager
+        pickupAnnotationManager = null
 
-        pickupAnnotation = manager.create(options)
-
-        pickupMarkerLatitude = latitude
-        pickupMarkerLongitude = longitude
-} catch (error: Exception) {
-    Log.w(
-        "SaMiPickupMarker",
-        "The incoming pickup marker could not be created.",
-        error,
-    )
-}
-}
-
-private fun removePickupMarker() {
-    val annotation = pickupAnnotation
-    val manager = pickupAnnotationManager
-
-    if (annotation != null && manager != null) {
-        runCatching {
-            manager.delete(annotation)
+        if (manager != null) {
+            runCatching {
+                mapView.annotations.removeAnnotationManager(manager)
+            }
         }
     }
 
-    pickupAnnotation = null
-    pickupMarkerLatitude = null
-    pickupMarkerLongitude = null
-}
-
-/**
- * Recreates the annotation manager after a Mapbox style reload.
- */
-private fun refreshPickupMarkerForStyle() {
-    disposePickupMarkerManager()
-    syncPickupMarker()
-}
-
-private fun disposePickupMarkerManager() {
-    removePickupMarker()
-
-    val manager = pickupAnnotationManager
-    pickupAnnotationManager = null
-
-    if (manager != null) {
-        runCatching {
-            mapView.annotations.removeAnnotationManager(manager)
-        }
-    }
-}
-
-/**
- * Creates a red destination pin with a white outline and centre.
- * Its pointed bottom is anchored at the actual pickup coordinate.
- */
-private fun createPickupMarkerBitmap(): Bitmap {
-    val bitmap = Bitmap.createBitmap(
-        PICKUP_MARKER_BITMAP_WIDTH,
-        PICKUP_MARKER_BITMAP_HEIGHT,
-        Bitmap.Config.ARGB_8888,
-    )
-
-    bitmap.density = Bitmap.DENSITY_NONE
-
-    val canvas = Canvas(bitmap)
-
-    val outerPath = Path().apply {
-        moveTo(48f, 116f)
-        cubicTo(39f, 103f, 10f, 70f, 10f, 42f)
-        cubicTo(10f, 20f, 27f, 4f, 48f, 4f)
-        cubicTo(69f, 4f, 86f, 20f, 86f, 42f)
-        cubicTo(86f, 70f, 57f, 103f, 48f, 116f)
-        close()
-    }
-
-    val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.BLACK
-        setShadowLayer(
-            6f,
-            0f,
-            3f,
-            Color.argb(105, 0, 0, 0),
+    /**
+     * Creates a red destination pin with a white outline and centre.
+     */
+    private fun createPickupMarkerBitmap(): Bitmap {
+        val bitmap = Bitmap.createBitmap(
+            PICKUP_MARKER_BITMAP_WIDTH,
+            PICKUP_MARKER_BITMAP_HEIGHT,
+            Bitmap.Config.ARGB_8888,
         )
+
+        bitmap.density = Bitmap.DENSITY_NONE
+
+        val canvas = Canvas(bitmap)
+
+        val outerPath = Path().apply {
+            moveTo(48f, 116f)
+            cubicTo(39f, 103f, 10f, 70f, 10f, 42f)
+            cubicTo(10f, 20f, 27f, 4f, 48f, 4f)
+            cubicTo(69f, 4f, 86f, 20f, 86f, 42f)
+            cubicTo(86f, 70f, 57f, 103f, 48f, 116f)
+            close()
+        }
+
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            setShadowLayer(
+                6f,
+                0f,
+                3f,
+                Color.argb(105, 0, 0, 0),
+            )
+        }
+
+        val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        }
+
+        val redPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(218, 45, 45)
+            style = Paint.Style.FILL
+        }
+
+        canvas.drawPath(outerPath, shadowPaint)
+        canvas.drawPath(outerPath, whitePaint)
+
+        val innerPath = Path().apply {
+            moveTo(48f, 105f)
+            cubicTo(40f, 93f, 17f, 67f, 17f, 42f)
+            cubicTo(17f, 24f, 30f, 11f, 48f, 11f)
+            cubicTo(66f, 11f, 79f, 24f, 79f, 42f)
+            cubicTo(79f, 67f, 56f, 93f, 48f, 105f)
+            close()
+        }
+
+        canvas.drawPath(innerPath, redPaint)
+        canvas.drawCircle(48f, 42f, 14f, whitePaint)
+        canvas.drawCircle(48f, 42f, 6f, redPaint)
+
+        return bitmap
     }
-
-    val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        style = Paint.Style.FILL
-    }
-
-    val redPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(218, 45, 45)
-        style = Paint.Style.FILL
-    }
-
-    canvas.drawPath(outerPath, shadowPaint)
-    canvas.drawPath(outerPath, whitePaint)
-
-    val innerPath = Path().apply {
-        moveTo(48f, 105f)
-        cubicTo(40f, 93f, 17f, 67f, 17f, 42f)
-        cubicTo(17f, 24f, 30f, 11f, 48f, 11f)
-        cubicTo(66f, 11f, 79f, 24f, 79f, 42f)
-        cubicTo(79f, 67f, 56f, 93f, 48f, 105f)
-        close()
-    }
-
-    canvas.drawPath(innerPath, redPaint)
-
-    // White centre makes the destination immediately recognizable.
-    canvas.drawCircle(
-        48f,
-        42f,
-        14f,
-        whitePaint,
-    )
-
-    canvas.drawCircle(
-        48f,
-        42f,
-        6f,
-        redPaint,
-    )
-
-    return bitmap
-}
 
     /* ------------------------------------------------------------------ */
     /* INCOMING ROUTE PREVIEW CAMERA                                      */
@@ -1042,16 +1148,16 @@ private fun createPickupMarkerBitmap(): Bitmap {
 
     private fun fitPreviewCamera(route: NavigationRoute) {
         if (disposed || navigationActive || previewCameraFitted) return
-
-        // Hand-off guard: the location controller owns the camera in
-        // follow / navigation mode. Do not override it.
         if (cameraMode != "free") return
 
         val encodedGeometry = route.directionsRoute.geometry()?.trim().orEmpty()
         if (encodedGeometry.isBlank()) return
 
         val coordinates = try {
-            LineString.fromPolyline(encodedGeometry, POLYLINE_PRECISION).coordinates()
+            LineString.fromPolyline(
+                encodedGeometry,
+                POLYLINE_PRECISION,
+            ).coordinates()
         } catch (_: Exception) {
             emptyList()
         }
@@ -1059,7 +1165,9 @@ private fun createPickupMarkerBitmap(): Bitmap {
         if (coordinates.size < 2) return
 
         mapView.post {
-            if (disposed || navigationActive || previewCameraFitted) return@post
+            if (disposed || navigationActive || previewCameraFitted) {
+                return@post
+            }
             if (cameraMode != "free") return@post
 
             val mapWidth = mapView.width
@@ -1070,23 +1178,26 @@ private fun createPickupMarkerBitmap(): Bitmap {
                 .takeIf { it.isFinite() && it > 0f } ?: 1f
 
             val screenHeightDp = mapHeight / density
+
             val panelHeightDp = (screenHeightDp * PREVIEW_PANEL_RATIO).coerceIn(
                 PREVIEW_PANEL_MIN_HEIGHT_DP,
                 PREVIEW_PANEL_MAX_HEIGHT_DP,
             )
 
-            // Ratio-based top padding, matching SaMiMapboxLocationController.
-            // This keeps the preview fit and follow camera using the same
-            // visual geometry, so the transition between them is smooth.
             val topPadding = mapHeight * PREVIEW_TOP_PADDING_RATIO
             val horizontalPadding = PREVIEW_HORIZONTAL_PADDING_DP * density
+
             val desiredBottomPadding =
                 (panelHeightDp + PREVIEW_PANEL_EXTRA_PADDING_DP) * density
+
             val maximumBottomPadding = mapHeight * MAX_BOTTOM_PADDING_RATIO
-            val bottomPadding = desiredBottomPadding.coerceAtMost(maximumBottomPadding)
+            val bottomPadding =
+                desiredBottomPadding.coerceAtMost(maximumBottomPadding)
 
             val availableHeight = mapHeight - topPadding - bottomPadding
-            if (availableHeight < mapHeight * MIN_VISIBLE_MAP_RATIO) return@post
+            if (availableHeight < mapHeight * MIN_VISIBLE_MAP_RATIO) {
+                return@post
+            }
 
             val viewportPadding = EdgeInsets(
                 topPadding,
@@ -1132,7 +1243,10 @@ private fun createPickupMarkerBitmap(): Bitmap {
                         .duration(PREVIEW_CAMERA_ANIMATION_MS)
                         .build()
 
-                    mapView.mapboxMap.easeTo(flatCamera, animationOptions)
+                    mapView.mapboxMap.easeTo(
+                        flatCamera,
+                        animationOptions,
+                    )
                 }
             } catch (_: Exception) {
                 previewCameraFitted = false
@@ -1169,6 +1283,7 @@ private fun createPickupMarkerBitmap(): Bitmap {
             }
         }
     }
+
     /* ------------------------------------------------------------------ */
     /* ROUTE REQUEST                                                      */
     /* ------------------------------------------------------------------ */
@@ -1217,6 +1332,7 @@ private fun createPickupMarkerBitmap(): Bitmap {
         val requestId = currentNavigation.requestRoutes(
             routeOptions,
             object : NavigationRouterCallback {
+
                 override fun onRoutesReady(
                     routes: List<NavigationRoute>,
                     @RouterOrigin routerOrigin: String,
@@ -1235,6 +1351,7 @@ private fun createPickupMarkerBitmap(): Bitmap {
                         routeActive = false
                         latestRoutes = emptyList()
                         clearLegCaches()
+
                         emitRouteEvent(
                             status = "error",
                             message = "Mapbox returned no usable route.",
@@ -1244,7 +1361,8 @@ private fun createPickupMarkerBitmap(): Bitmap {
 
                     val routesToActivate =
                         if (
-                            (routePreviewMode == "incoming" || routePreviewMode == "pickup") &&
+                            (routePreviewMode == "incoming" ||
+                                routePreviewMode == "pickup") &&
                             !manualRouteSelection
                         ) {
                             prioritizeShortestRoute(routes)
@@ -1252,8 +1370,6 @@ private fun createPickupMarkerBitmap(): Bitmap {
                             routes
                         }
 
-                    // Keep the selected shortest route first, but retain all
-                    // Mapbox alternatives so the Runner can inspect and tap them.
                     currentNavigation.setNavigationRoutes(routesToActivate)
                 }
 
@@ -1282,8 +1398,13 @@ private fun createPickupMarkerBitmap(): Bitmap {
                     if (disposed || generation != requestGeneration) return
 
                     pendingRouteRequestId = null
+
                     emitRouteEvent(
-                        status = if (destination == null) "idle" else "waiting_for_location"
+                        status = if (destination == null) {
+                            "idle"
+                        } else {
+                            "waiting_for_location"
+                        }
                     )
                 }
             }
@@ -1292,605 +1413,581 @@ private fun createPickupMarkerBitmap(): Bitmap {
         pendingRouteRequestId = requestId
     }
 
-/**
- * Chooses the shortest road-distance option supplied by Mapbox.
- * Duration is used only as a deterministic tie-breaker. If distance
- * metadata is unavailable, retain the first valid Mapbox route.
- */
-private fun selectShortestRoute(
-    routes: List<NavigationRoute>,
-): NavigationRoute? {
-    if (routes.isEmpty()) return null
+    /**
+     * Chooses the shortest road-distance option supplied by Mapbox.
+     */
+    private fun selectShortestRoute(
+        routes: List<NavigationRoute>,
+    ): NavigationRoute? {
+        if (routes.isEmpty()) return null
 
-    return routes
-        .filter { route ->
-            val distance = route.directionsRoute.distance()
-            distance != null && distance.isFinite() && distance > 0.0
-        }
-        .minWithOrNull(
-            compareBy<NavigationRoute> {
-                it.directionsRoute.distance() ?: Double.POSITIVE_INFINITY
-            }.thenBy {
-                it.directionsRoute.duration()
-                    ?.takeIf { duration -> duration.isFinite() && duration >= 0.0 }
-                    ?: Double.POSITIVE_INFINITY
+        return routes
+            .filter { route ->
+                val distance = route.directionsRoute.distance()
+                distance != null && distance.isFinite() && distance > 0.0
             }
-        )
-        ?: routes.firstOrNull()
-}
-
-/**
- * Put the shortest road-distance candidate first without discarding the
- * remaining alternatives. Route distances come from traffic-aware Directions.
- */
-private fun prioritizeShortestRoute(
-    routes: List<NavigationRoute>,
-): List<NavigationRoute> {
-    val shortest = selectShortestRoute(routes) ?: return routes
-    return listOf(shortest) + routes.filterNot { it == shortest }
-}
-
-/**
- * Select an alternative when the map is tapped close to its drawn geometry.
- * Taps on shared/overlapping route sections are ignored because they cannot
- * identify a unique road choice reliably.
- */
-fun selectAlternativeRouteAt(tapPoint: Point): Boolean {
-    if (disposed || latestRoutes.size < 2) return false
-
-    val camera = runCatching { mapView.mapboxMap.cameraState }.getOrNull() ?: return false
-    val density = mapView.resources.displayMetrics.density
-        .takeIf { it.isFinite() && it > 0f }
-        ?.toDouble() ?: 1.0
-    val latitudeScale = cos(Math.toRadians(tapPoint.latitude())).coerceAtLeast(0.1)
-    val metersPerPixel =
-        156543.03392 * latitudeScale / Math.pow(2.0, camera.zoom)
-    val hitRadiusMeters = (20.0 * density * metersPerPixel).coerceIn(12.0, 60.0)
-
-    val ranked = latestRoutes.mapIndexedNotNull { index, route ->
-        val distance = distanceFromPointToRouteMeters(tapPoint, route)
-        if (distance.isFinite()) index to distance else null
-    }.sortedBy { it.second }
-
-    val nearest = ranked.firstOrNull() ?: return false
-    if (nearest.second > hitRadiusMeters) return false
-
-    val secondNearest = ranked.getOrNull(1)
-    if (secondNearest != null && secondNearest.second - nearest.second < 5.0) {
-        return false
+            .minWithOrNull(
+                compareBy<NavigationRoute> {
+                    it.directionsRoute.distance() ?: Double.POSITIVE_INFINITY
+                }.thenBy {
+                    it.directionsRoute.duration()
+                        ?.takeIf { duration ->
+                            duration.isFinite() && duration >= 0.0
+                        }
+                        ?: Double.POSITIVE_INFINITY
+                }
+            )
+            ?: routes.firstOrNull()
     }
 
-    if (nearest.first == 0) return true
-
-    val selected = latestRoutes[nearest.first]
-    val reorderedRoutes = listOf(selected) + latestRoutes.filterIndexed { index, _ ->
-        index != nearest.first
+    /**
+     * Put the shortest road-distance candidate first without discarding
+     * the remaining alternatives.
+     */
+    private fun prioritizeShortestRoute(
+        routes: List<NavigationRoute>,
+    ): List<NavigationRoute> {
+        val shortest = selectShortestRoute(routes) ?: return routes
+        return listOf(shortest) + routes.filterNot { it == shortest }
     }
 
-    val currentNavigation = navigation ?: return false
-    manualRouteSelection = true
-    currentNavigation.setNavigationRoutes(reorderedRoutes)
-    return true
-}
-/**
- * Decodes and caches the currently selected route geometry.
- *
- * The cache is invalidated automatically when Mapbox changes
- * the active route geometry.
- */
- private fun latestMatchedPointIfFresh(
-    nowMillis: Long = System.currentTimeMillis(),
-): Point? {
-    val matchedAt = latestMatchedLocationAtMillis
+    /**
+     * Select an alternative when the map is tapped close to its geometry.
+     */
+    fun selectAlternativeRouteAt(tapPoint: Point): Boolean {
+        if (disposed || latestRoutes.size < 2) return false
 
-    if (matchedAt <= 0L) return null
+        val camera = runCatching {
+            mapView.mapboxMap.cameraState
+        }.getOrNull() ?: return false
 
-    val age = nowMillis - matchedAt
+        val density = mapView.resources.displayMetrics.density
+            .takeIf { it.isFinite() && it > 0f }
+            ?.toDouble() ?: 1.0
 
-    if (
-        age < 0L ||
-        age > MAX_MATCHED_LOCATION_AGE_MS
-    ) {
-        return null
-    }
+        val latitudeScale =
+            cos(Math.toRadians(tapPoint.latitude())).coerceAtLeast(0.1)
 
-    return latestMatchedPoint
-}
-private fun routeGeometryFor(
-    route: NavigationRoute?,
-): RouteGeometryCache? {
-    val encodedGeometry =
-        route?.directionsRoute?.geometry()?.trim().orEmpty()
+        val metersPerPixel =
+            156543.03392 * latitudeScale / Math.pow(2.0, camera.zoom)
 
-    if (encodedGeometry.isBlank()) return null
+        val hitRadiusMeters =
+            (20.0 * density * metersPerPixel).coerceIn(12.0, 60.0)
 
-    activeRouteGeometry
-        ?.takeIf { it.encodedGeometry == encodedGeometry }
-        ?.let { return it }
+        val ranked = latestRoutes.mapIndexedNotNull { index, route ->
+            val distance = distanceFromPointToRouteMeters(tapPoint, route)
+            if (distance.isFinite()) index to distance else null
+        }.sortedBy { it.second }
 
-    val coordinates = try {
-        LineString.fromPolyline(
-            encodedGeometry,
-            POLYLINE_PRECISION,
-        ).coordinates()
-    } catch (_: Exception) {
-        return null
-    }
+        val nearest = ranked.firstOrNull() ?: return false
+        if (nearest.second > hitRadiusMeters) return false
 
-    if (coordinates.size < 2) return null
-
-    val cumulativeDistances = DoubleArray(coordinates.size)
-
-    for (index in 1..coordinates.lastIndex) {
-        cumulativeDistances[index] =
-            cumulativeDistances[index - 1] +
-                distanceBetweenRoutePointsMeters(
-                    coordinates[index - 1],
-                    coordinates[index],
-                )
-    }
-
-    val totalDistance = cumulativeDistances.last()
-
-    if (!totalDistance.isFinite() || totalDistance <= 0.0) {
-        return null
-    }
-
-    return RouteGeometryCache(
-        encodedGeometry = encodedGeometry,
-        coordinates = coordinates,
-        cumulativeDistancesMeters = cumulativeDistances,
-        totalDistanceMeters = totalDistance,
-    ).also {
-        activeRouteGeometry = it
-    }
-}
-
-/**
- * Projects a matched location onto the active route polyline.
- *
- * expectedAlongRouteMeters is supplied by Mapbox RouteProgress.
- * It helps distinguish nearby or parallel route sections and
- * avoids selecting a geographically close but incorrect segment.
- *
- * This calculates route geometry projection only. It does not
- * initiate rerouting or change Navigation SDK route state.
- */
-private fun projectPointOntoRoute(
-    point: Point,
-    geometry: RouteGeometryCache,
-    expectedAlongRouteMeters: Double?,
-): RouteProjection? {
-    if (
-        !point.latitude().isFinite() ||
-        !point.longitude().isFinite() ||
-        geometry.coordinates.size < 2
-    ) {
-        return null
-    }
-
-    val latitudeRadians = Math.toRadians(point.latitude())
-
-    val metersPerLatitudeDegree =
-        Math.PI / 180.0 * EARTH_RADIUS_METERS
-
-    val metersPerLongitudeDegree =
-        metersPerLatitudeDegree *
-            kotlin.math.abs(cos(latitudeRadians))
-                .coerceAtLeast(0.000001)
-
-    val expectedDistance = expectedAlongRouteMeters
-        ?.takeIf { it.isFinite() && it >= 0.0 }
-        ?.coerceIn(0.0, geometry.totalDistanceMeters)
-
-    var bestScore = Double.POSITIVE_INFINITY
-    var bestProjection: RouteProjection? = null
-
-    for (index in 0 until geometry.coordinates.lastIndex) {
-        val start = geometry.coordinates[index]
-        val end = geometry.coordinates[index + 1]
-
-        // Express the segment relative to the matched location.
-        // East is X; north is Y.
-        val startX =
-            (start.longitude() - point.longitude()) *
-                metersPerLongitudeDegree
-
-        val startY =
-            (start.latitude() - point.latitude()) *
-                metersPerLatitudeDegree
-
-        val endX =
-            (end.longitude() - point.longitude()) *
-                metersPerLongitudeDegree
-
-        val endY =
-            (end.latitude() - point.latitude()) *
-                metersPerLatitudeDegree
-
-        val deltaX = endX - startX
-        val deltaY = endY - startY
-
-        val segmentLengthSquared =
-            deltaX * deltaX + deltaY * deltaY
-
-        if (segmentLengthSquared <= 0.000001) continue
-
-        // Closest point on this segment, constrained to [start, end].
-        val fraction = (
-            -(startX * deltaX + startY * deltaY) /
-                segmentLengthSquared
-            ).coerceIn(0.0, 1.0)
-
-        val closestX = startX + fraction * deltaX
-        val closestY = startY + fraction * deltaY
-
-        val deviationMeters =
-            kotlin.math.hypot(closestX, closestY)
-
-        val segmentLengthMeters =
-            geometry.cumulativeDistancesMeters[index + 1] -
-                geometry.cumulativeDistancesMeters[index]
-
-        val alongRouteMeters =
-            geometry.cumulativeDistancesMeters[index] +
-                segmentLengthMeters * fraction
-
-        // Prefer the part of the route consistent with the SDK's
-        // distance-travelled estimate when parallel sections exist.
-        val continuityPenalty = expectedDistance?.let {
-            kotlin.math.abs(alongRouteMeters - it) * 0.08
-        } ?: 0.0
-
-        val score = deviationMeters + continuityPenalty
-
-        if (score >= bestScore) continue
-
-        val segmentBearing = (
-            Math.toDegrees(atan2(deltaX, deltaY)) + 360.0
-            ) % 360.0
-
-        bestScore = score
-
-        bestProjection = RouteProjection(
-            alongRouteMeters = alongRouteMeters,
-            remainingRouteMeters = (
-                geometry.totalDistanceMeters - alongRouteMeters
-                ).coerceAtLeast(0.0),
-            deviationMeters = deviationMeters,
-            segmentBearingDegrees = segmentBearing,
-        )
-    }
-
-    return bestProjection
-}
-
-/**
- * Evaluates off-route evidence using:
- * 1. Mapbox's RouteProgressState.
- * 2. Lateral distance from the active route.
- * 3. Direction mismatch while the Runner is moving.
- *
- * A unique matched-location sample is evaluated only once.
- * This prevents periodic RouteProgress updates with stale
- * coordinates from artificially increasing the sample count.
- *
- * This function does not request or cancel routes.
- */
-private fun evaluateOffRouteState(
-    progressState: RouteProgressState,
-    projection: RouteProjection?,
-) {
-   if (latestMatchedPointIfFresh() == null) {
-    offRouteCandidateSamples = 0
-    recoveryCandidateSamples = 0
-
-    // Consume the stale sample so it cannot be evaluated again.
-    lastEvaluatedLocationSequence = latestMatchedLocationSequence
-
-    when (offRouteStatus) {
-        OffRouteStatus.SUSPECTED_OFF_ROUTE -> {
-            offRouteStatus = OffRouteStatus.ON_ROUTE
+        val secondNearest = ranked.getOrNull(1)
+        if (secondNearest != null && secondNearest.second - nearest.second < 5.0) {
+            return false
         }
 
-        OffRouteStatus.RECOVERING -> {
-            // Lost location continuity: recovery must restart.
-            offRouteStatus = OffRouteStatus.OFF_ROUTE
-        }
+        if (nearest.first == 0) return true
 
-        else -> Unit
-    }
+        val selected = latestRoutes[nearest.first]
 
-    latestHeadingDifferenceDegrees = null
-    return
-}
- if (
-    progressState != RouteProgressState.TRACKING &&
-    progressState != RouteProgressState.OFF_ROUTE
-) {
-    // Unreliable progress breaks consecutive confirmation/recovery samples.
-    offRouteCandidateSamples = 0
-    recoveryCandidateSamples = 0
-
-    // Do not allow this same location sample to be replayed later
-    // when Mapbox changes progress back to TRACKING.
-    lastEvaluatedLocationSequence = latestMatchedLocationSequence
-
-    when (offRouteStatus) {
-        OffRouteStatus.SUSPECTED_OFF_ROUTE -> {
-            offRouteStatus = OffRouteStatus.ON_ROUTE
-        }
-
-        OffRouteStatus.RECOVERING -> {
-            offRouteStatus = OffRouteStatus.OFF_ROUTE
-        }
-
-        else -> Unit
-    }
-
-    latestHeadingDifferenceDegrees = null
-    return
-}
-    val sequence = latestMatchedLocationSequence
-
-    if (
-        sequence <= 0L ||
-        sequence == lastEvaluatedLocationSequence
-    ) {
-        return
-    }
-
-    lastEvaluatedLocationSequence = sequence
-
-    val now = latestMatchedLocationAtMillis
-
-    // Do not combine old and new fixes across a long GPS interruption.
-    if (
-    lastOffRouteSampleAtMillis > 0L &&
-    now - lastOffRouteSampleAtMillis >
-        MAX_OFF_ROUTE_SAMPLE_GAP_MS
-) {
-    offRouteCandidateSamples = 0
-    recoveryCandidateSamples = 0
-
-    when (offRouteStatus) {
-        OffRouteStatus.SUSPECTED_OFF_ROUTE -> {
-            offRouteStatus = OffRouteStatus.ON_ROUTE
-        }
-
-        OffRouteStatus.RECOVERING -> {
-            offRouteStatus = OffRouteStatus.OFF_ROUTE
-        }
-
-        else -> Unit
-    }
-}
-
-    lastOffRouteSampleAtMillis = now
-
-    val deviation = projection
-        ?.deviationMeters
-        ?.takeIf { it.isFinite() && it >= 0.0 }
-
-    val speed = latestMatchedSpeedMetersPerSecond ?: 0.0
-
-    val routeBearing = projection
-        ?.segmentBearingDegrees
-        ?.takeIf { it.isFinite() }
-
-    val runnerBearing = latestMatchedBearingDegrees
-        ?.takeIf { it.isFinite() }
-
-    val headingDifference = if (
-        speed >= MIN_OFF_ROUTE_HEADING_SPEED_METERS_PER_SECOND &&
-        routeBearing != null &&
-        runnerBearing != null
-    ) {
-        val delta = (runnerBearing - routeBearing + 540.0) % 360.0 - 180.0
-        kotlin.math.abs(delta)
-    } else {
-        null
-    }
-
-    latestHeadingDifferenceDegrees = headingDifference
-
-    val sdkReportsOffRoute =
-        progressState == RouteProgressState.OFF_ROUTE
-
-    val strongGeometricDeviation =
-        deviation != null &&
-            deviation >= OFF_ROUTE_STRONG_DEVIATION_METERS
-
-    val headingCorroboratedDeviation =
-        deviation != null &&
-            deviation >= OFF_ROUTE_HEADING_DEVIATION_METERS &&
-            headingDifference != null &&
-            headingDifference >= OFF_ROUTE_HEADING_MISMATCH_DEGREES
-
-    val offRouteCandidate =
-        sdkReportsOffRoute ||
-            strongGeometricDeviation ||
-            headingCorroboratedDeviation
-
-    val recoveredSample =
-        progressState == RouteProgressState.TRACKING &&
-            deviation != null &&
-            deviation <= ON_ROUTE_RECOVERY_DEVIATION_METERS
-
-    // A confirmed off-route state remains active until recovery
-    // has been demonstrated by consecutive good location samples.
-    if (
-        offRouteStatus == OffRouteStatus.OFF_ROUTE ||
-        offRouteStatus == OffRouteStatus.RECOVERING
-    ) {
-        if (recoveredSample) {
-            recoveryCandidateSamples += 1
-            offRouteStatus = OffRouteStatus.RECOVERING
-
-            if (
-                recoveryCandidateSamples >=
-                    OFF_ROUTE_RECOVERY_REQUIRED_SAMPLES
-            ) {
-                offRouteStatus = OffRouteStatus.ON_ROUTE
-                offRouteCandidateSamples = 0
-                recoveryCandidateSamples = 0
+        val reorderedRoutes =
+            listOf(selected) + latestRoutes.filterIndexed { index, _ ->
+                index != nearest.first
             }
-        } else {
+
+        val currentNavigation = navigation ?: return false
+
+        manualRouteSelection = true
+        currentNavigation.setNavigationRoutes(reorderedRoutes)
+
+        return true
+    }
+
+    private fun latestMatchedPointIfFresh(
+        nowMillis: Long = System.currentTimeMillis(),
+    ): Point? {
+        val matchedAt = latestMatchedLocationAtMillis
+
+        if (matchedAt <= 0L) return null
+
+        val age = nowMillis - matchedAt
+
+        if (
+            age < 0L ||
+            age > MAX_MATCHED_LOCATION_AGE_MS
+        ) {
+            return null
+        }
+
+        return latestMatchedPoint
+    }
+
+    private fun routeGeometryFor(
+        route: NavigationRoute?,
+    ): RouteGeometryCache? {
+        val encodedGeometry =
+            route?.directionsRoute?.geometry()?.trim().orEmpty()
+
+        if (encodedGeometry.isBlank()) return null
+
+        activeRouteGeometry
+            ?.takeIf { it.encodedGeometry == encodedGeometry }
+            ?.let { return it }
+
+        val coordinates = try {
+            LineString.fromPolyline(
+                encodedGeometry,
+                POLYLINE_PRECISION,
+            ).coordinates()
+        } catch (_: Exception) {
+            return null
+        }
+
+        if (coordinates.size < 2) return null
+
+        val cumulativeDistances = DoubleArray(coordinates.size)
+
+        for (index in 1..coordinates.lastIndex) {
+            cumulativeDistances[index] =
+                cumulativeDistances[index - 1] +
+                    distanceBetweenRoutePointsMeters(
+                        coordinates[index - 1],
+                        coordinates[index],
+                    )
+        }
+
+        val totalDistance = cumulativeDistances.last()
+
+        if (!totalDistance.isFinite() || totalDistance <= 0.0) {
+            return null
+        }
+
+        return RouteGeometryCache(
+            encodedGeometry = encodedGeometry,
+            coordinates = coordinates,
+            cumulativeDistancesMeters = cumulativeDistances,
+            totalDistanceMeters = totalDistance,
+        ).also {
+            activeRouteGeometry = it
+        }
+    }
+
+    private fun projectPointOntoRoute(
+        point: Point,
+        geometry: RouteGeometryCache,
+        expectedAlongRouteMeters: Double?,
+    ): RouteProjection? {
+        if (
+            !point.latitude().isFinite() ||
+            !point.longitude().isFinite() ||
+            geometry.coordinates.size < 2
+        ) {
+            return null
+        }
+
+        val latitudeRadians = Math.toRadians(point.latitude())
+
+        val metersPerLatitudeDegree =
+            Math.PI / 180.0 * EARTH_RADIUS_METERS
+
+        val metersPerLongitudeDegree =
+            metersPerLatitudeDegree *
+                kotlin.math.abs(cos(latitudeRadians))
+                    .coerceAtLeast(0.000001)
+
+        val expectedDistance = expectedAlongRouteMeters
+            ?.takeIf { it.isFinite() && it >= 0.0 }
+            ?.coerceIn(0.0, geometry.totalDistanceMeters)
+
+        var bestScore = Double.POSITIVE_INFINITY
+        var bestProjection: RouteProjection? = null
+
+        for (index in 0 until geometry.coordinates.lastIndex) {
+            val start = geometry.coordinates[index]
+            val end = geometry.coordinates[index + 1]
+
+            val startX =
+                (start.longitude() - point.longitude()) *
+                    metersPerLongitudeDegree
+
+            val startY =
+                (start.latitude() - point.latitude()) *
+                    metersPerLatitudeDegree
+
+            val endX =
+                (end.longitude() - point.longitude()) *
+                    metersPerLongitudeDegree
+
+            val endY =
+                (end.latitude() - point.latitude()) *
+                    metersPerLatitudeDegree
+
+            val deltaX = endX - startX
+            val deltaY = endY - startY
+
+            val segmentLengthSquared =
+                deltaX * deltaX + deltaY * deltaY
+
+            if (segmentLengthSquared <= 0.000001) continue
+
+            val fraction = (
+                -(startX * deltaX + startY * deltaY) /
+                    segmentLengthSquared
+                ).coerceIn(0.0, 1.0)
+
+            val closestX = startX + fraction * deltaX
+            val closestY = startY + fraction * deltaY
+
+            val deviationMeters =
+                kotlin.math.hypot(closestX, closestY)
+
+            val segmentLengthMeters =
+                geometry.cumulativeDistancesMeters[index + 1] -
+                    geometry.cumulativeDistancesMeters[index]
+
+            val alongRouteMeters =
+                geometry.cumulativeDistancesMeters[index] +
+                    segmentLengthMeters * fraction
+
+            val continuityPenalty = expectedDistance?.let {
+                kotlin.math.abs(alongRouteMeters - it) * 0.08
+            } ?: 0.0
+
+            val score = deviationMeters + continuityPenalty
+
+            if (score >= bestScore) continue
+
+            val segmentBearing = (
+                Math.toDegrees(atan2(deltaX, deltaY)) + 360.0
+                ) % 360.0
+
+            bestScore = score
+
+            bestProjection = RouteProjection(
+                alongRouteMeters = alongRouteMeters,
+                remainingRouteMeters = (
+                    geometry.totalDistanceMeters - alongRouteMeters
+                    ).coerceAtLeast(0.0),
+                deviationMeters = deviationMeters,
+                segmentBearingDegrees = segmentBearing,
+            )
+        }
+
+        return bestProjection
+    }
+
+    private fun evaluateOffRouteState(
+        progressState: RouteProgressState,
+        projection: RouteProjection?,
+    ) {
+        if (latestMatchedPointIfFresh() == null) {
+            offRouteCandidateSamples = 0
             recoveryCandidateSamples = 0
-            offRouteStatus = OffRouteStatus.OFF_ROUTE
-        }
+            lastEvaluatedLocationSequence = latestMatchedLocationSequence
 
-        return
-    }
+            when (offRouteStatus) {
+                OffRouteStatus.SUSPECTED_OFF_ROUTE ->
+                    offRouteStatus = OffRouteStatus.ON_ROUTE
 
-    if (offRouteCandidate) {
-        offRouteCandidateSamples += 1
-        recoveryCandidateSamples = 0
+                OffRouteStatus.RECOVERING ->
+                    offRouteStatus = OffRouteStatus.OFF_ROUTE
 
-        offRouteStatus =
-            if (
-                offRouteCandidateSamples >=
-                    OFF_ROUTE_CONFIRMATION_REQUIRED_SAMPLES
-            ) {
-                OffRouteStatus.OFF_ROUTE
-            } else {
-                OffRouteStatus.SUSPECTED_OFF_ROUTE
+                else -> Unit
             }
 
-        return
-    }
+            latestHeadingDifferenceDegrees = null
+            return
+        }
 
-    // A clean sample cancels an unconfirmed suspicion.
-    offRouteCandidateSamples = 0
+        if (
+            progressState != RouteProgressState.TRACKING &&
+            progressState != RouteProgressState.OFF_ROUTE
+        ) {
+            offRouteCandidateSamples = 0
+            recoveryCandidateSamples = 0
+            lastEvaluatedLocationSequence = latestMatchedLocationSequence
 
-    if (
-        progressState == RouteProgressState.TRACKING &&
-        deviation != null &&
-        deviation < OFF_ROUTE_STRONG_DEVIATION_METERS
-    ) {
-        offRouteStatus = OffRouteStatus.ON_ROUTE
-    }
-}
+            when (offRouteStatus) {
+                OffRouteStatus.SUSPECTED_OFF_ROUTE ->
+                    offRouteStatus = OffRouteStatus.ON_ROUTE
 
-/**
- * Resets off-route state when a new errand destination is selected
- * or the active route is removed.
- */
-private fun resetOffRouteState() {
-    offRouteStatus = OffRouteStatus.ON_ROUTE
+                OffRouteStatus.RECOVERING ->
+                    offRouteStatus = OffRouteStatus.OFF_ROUTE
 
-    offRouteCandidateSamples = 0
-    recoveryCandidateSamples = 0
+                else -> Unit
+            }
 
-    lastOffRouteSampleAtMillis = 0L
-    lastEvaluatedLocationSequence = latestMatchedLocationSequence
+            latestHeadingDifferenceDegrees = null
+            return
+        }
 
-    latestHeadingDifferenceDegrees = null
-}
+        val sequence = latestMatchedLocationSequence
 
-/**
- * Great-circle approximation for short route segments.
- */
-private fun distanceBetweenRoutePointsMeters(
-    start: Point,
-    end: Point,
-): Double {
-    val meanLatitudeRadians = Math.toRadians(
-        (start.latitude() + end.latitude()) / 2.0,
-    )
+        if (
+            sequence <= 0L ||
+            sequence == lastEvaluatedLocationSequence
+        ) {
+            return
+        }
 
-    val deltaX =
-        Math.toRadians(end.longitude() - start.longitude()) *
-            cos(meanLatitudeRadians)
+        lastEvaluatedLocationSequence = sequence
 
-    val deltaY =
-        Math.toRadians(end.latitude() - start.latitude())
+        val now = latestMatchedLocationAtMillis
 
-    return sqrt(deltaX * deltaX + deltaY * deltaY) *
-        EARTH_RADIUS_METERS
-}
+        if (
+            lastOffRouteSampleAtMillis > 0L &&
+            now - lastOffRouteSampleAtMillis > MAX_OFF_ROUTE_SAMPLE_GAP_MS
+        ) {
+            offRouteCandidateSamples = 0
+            recoveryCandidateSamples = 0
 
-private fun distanceFromPointToRouteMeters(
-    point: Point,
-    route: NavigationRoute,
-): Double {
-    val encodedGeometry = route.directionsRoute.geometry()?.trim().orEmpty()
-    if (encodedGeometry.isBlank()) return Double.POSITIVE_INFINITY
+            when (offRouteStatus) {
+                OffRouteStatus.SUSPECTED_OFF_ROUTE ->
+                    offRouteStatus = OffRouteStatus.ON_ROUTE
 
-    val coordinates = try {
-        LineString.fromPolyline(encodedGeometry, POLYLINE_PRECISION).coordinates()
-    } catch (_: Exception) {
-        return Double.POSITIVE_INFINITY
-    }
-    if (coordinates.size < 2) return Double.POSITIVE_INFINITY
+                OffRouteStatus.RECOVERING ->
+                    offRouteStatus = OffRouteStatus.OFF_ROUTE
 
-    val latitudeMetersPerDegree = 111_132.0
-    val longitudeMetersPerDegree =
-        111_320.0 * cos(Math.toRadians(point.latitude())).coerceAtLeast(0.1)
-    var minimumDistance = Double.POSITIVE_INFINITY
+                else -> Unit
+            }
+        }
 
-    for (index in 0 until coordinates.lastIndex) {
-        val start = coordinates[index]
-        val end = coordinates[index + 1]
-        val startX = (start.longitude() - point.longitude()) * longitudeMetersPerDegree
-        val startY = (start.latitude() - point.latitude()) * latitudeMetersPerDegree
-        val endX = (end.longitude() - point.longitude()) * longitudeMetersPerDegree
-        val endY = (end.latitude() - point.latitude()) * latitudeMetersPerDegree
-        val deltaX = endX - startX
-        val deltaY = endY - startY
-        val lengthSquared = deltaX * deltaX + deltaY * deltaY
-        val fraction = if (lengthSquared <= 0.000001) {
-            0.0
+        lastOffRouteSampleAtMillis = now
+
+        val deviation = projection
+            ?.deviationMeters
+            ?.takeIf { it.isFinite() && it >= 0.0 }
+
+        val speed = latestMatchedSpeedMetersPerSecond ?: 0.0
+
+        val routeBearing = projection
+            ?.segmentBearingDegrees
+            ?.takeIf { it.isFinite() }
+
+        val runnerBearing = latestMatchedBearingDegrees
+            ?.takeIf { it.isFinite() }
+
+        val headingDifference = if (
+            speed >= MIN_OFF_ROUTE_HEADING_SPEED_METERS_PER_SECOND &&
+            routeBearing != null &&
+            runnerBearing != null
+        ) {
+            val delta =
+                (runnerBearing - routeBearing + 540.0) % 360.0 - 180.0
+
+            kotlin.math.abs(delta)
         } else {
-            (-(startX * deltaX + startY * deltaY) / lengthSquared).coerceIn(0.0, 1.0)
+            null
         }
-        val closestX = startX + fraction * deltaX
-        val closestY = startY + fraction * deltaY
-        minimumDistance = minOf(
-            minimumDistance,
-            sqrt(closestX * closestX + closestY * closestY),
+
+        latestHeadingDifferenceDegrees = headingDifference
+
+        val sdkReportsOffRoute =
+            progressState == RouteProgressState.OFF_ROUTE
+
+        val strongGeometricDeviation =
+            deviation != null &&
+                deviation >= OFF_ROUTE_STRONG_DEVIATION_METERS
+
+        val headingCorroboratedDeviation =
+            deviation != null &&
+                deviation >= OFF_ROUTE_HEADING_DEVIATION_METERS &&
+                headingDifference != null &&
+                headingDifference >= OFF_ROUTE_HEADING_MISMATCH_DEGREES
+
+        val offRouteCandidate =
+            sdkReportsOffRoute ||
+                strongGeometricDeviation ||
+                headingCorroboratedDeviation
+
+        val recoveredSample =
+            progressState == RouteProgressState.TRACKING &&
+                deviation != null &&
+                deviation <= ON_ROUTE_RECOVERY_DEVIATION_METERS
+
+        if (
+            offRouteStatus == OffRouteStatus.OFF_ROUTE ||
+            offRouteStatus == OffRouteStatus.RECOVERING
+        ) {
+            if (recoveredSample) {
+                recoveryCandidateSamples += 1
+                offRouteStatus = OffRouteStatus.RECOVERING
+
+                if (
+                    recoveryCandidateSamples >=
+                    OFF_ROUTE_RECOVERY_REQUIRED_SAMPLES
+                ) {
+                    offRouteStatus = OffRouteStatus.ON_ROUTE
+                    offRouteCandidateSamples = 0
+                    recoveryCandidateSamples = 0
+                }
+            } else {
+                recoveryCandidateSamples = 0
+                offRouteStatus = OffRouteStatus.OFF_ROUTE
+            }
+
+            return
+        }
+
+        if (offRouteCandidate) {
+            offRouteCandidateSamples += 1
+            recoveryCandidateSamples = 0
+
+            offRouteStatus =
+                if (
+                    offRouteCandidateSamples >=
+                    OFF_ROUTE_CONFIRMATION_REQUIRED_SAMPLES
+                ) {
+                    OffRouteStatus.OFF_ROUTE
+                } else {
+                    OffRouteStatus.SUSPECTED_OFF_ROUTE
+                }
+
+            return
+        }
+
+        offRouteCandidateSamples = 0
+
+        if (
+            progressState == RouteProgressState.TRACKING &&
+            deviation != null &&
+            deviation < OFF_ROUTE_STRONG_DEVIATION_METERS
+        ) {
+            offRouteStatus = OffRouteStatus.ON_ROUTE
+        }
+    }
+
+    private fun resetOffRouteState() {
+        offRouteStatus = OffRouteStatus.ON_ROUTE
+        offRouteCandidateSamples = 0
+        recoveryCandidateSamples = 0
+        lastOffRouteSampleAtMillis = 0L
+        lastEvaluatedLocationSequence = latestMatchedLocationSequence
+        latestHeadingDifferenceDegrees = null
+    }
+
+    private fun distanceBetweenRoutePointsMeters(
+        start: Point,
+        end: Point,
+    ): Double {
+        val meanLatitudeRadians = Math.toRadians(
+            (start.latitude() + end.latitude()) / 2.0,
         )
+
+        val deltaX =
+            Math.toRadians(end.longitude() - start.longitude()) *
+                cos(meanLatitudeRadians)
+
+        val deltaY =
+            Math.toRadians(end.latitude() - start.latitude())
+
+        return sqrt(deltaX * deltaX + deltaY * deltaY) *
+            EARTH_RADIUS_METERS
     }
 
-    return minimumDistance
-}
+    private fun distanceFromPointToRouteMeters(
+        point: Point,
+        route: NavigationRoute,
+    ): Double {
+        val encodedGeometry =
+            route.directionsRoute.geometry()?.trim().orEmpty()
 
-/**
- * Feeds Mapbox's vanishing-route-line API with the map-matched position.
- * The progress observer continues to provide the route-step progress updates.
- */
-/**
- * Receives the enhanced road-matched position from Mapbox Navigation.
- *
- * During follow or active navigation, this is the preferred
- * location source for the travelled-route line.
- */
-fun updateMatchedLocation(
-    point: Point,
-    bearingDegrees: Double? = null,
-    speedMetersPerSecond: Double? = null,
-) {
-    if (disposed || !usesEnhancedLocation()) return
+        if (encodedGeometry.isBlank()) return Double.POSITIVE_INFINITY
 
-    latestMatchedPoint = point
-    latestOrigin = point
-
-    latestMatchedBearingDegrees = bearingDegrees?.takeIf {
-        it.isFinite() && it >= 0.0 && it < 360.0
-    }
-
-    latestMatchedSpeedMetersPerSecond =
-        speedMetersPerSecond?.takeIf {
-            it.isFinite() && it >= 0.0
+        val coordinates = try {
+            LineString.fromPolyline(
+                encodedGeometry,
+                POLYLINE_PRECISION,
+            ).coordinates()
+        } catch (_: Exception) {
+            return Double.POSITIVE_INFINITY
         }
 
-    latestMatchedLocationAtMillis = System.currentTimeMillis()
-    latestMatchedLocationSequence += 1L
+        if (coordinates.size < 2) return Double.POSITIVE_INFINITY
 
-    if (!routeActive) return
+        val latitudeMetersPerDegree = 111_132.0
+        val longitudeMetersPerDegree =
+            111_320.0 * cos(Math.toRadians(point.latitude())).coerceAtLeast(0.1)
 
-    updateTravelledRouteLine(point)
-}
+        var minimumDistance = Double.POSITIVE_INFINITY
+
+        for (index in 0 until coordinates.lastIndex) {
+            val start = coordinates[index]
+            val end = coordinates[index + 1]
+
+            val startX =
+                (start.longitude() - point.longitude()) *
+                    longitudeMetersPerDegree
+            val startY =
+                (start.latitude() - point.latitude()) *
+                    latitudeMetersPerDegree
+
+            val endX =
+                (end.longitude() - point.longitude()) *
+                    longitudeMetersPerDegree
+            val endY =
+                (end.latitude() - point.latitude()) *
+                    latitudeMetersPerDegree
+
+            val deltaX = endX - startX
+            val deltaY = endY - startY
+
+            val lengthSquared = deltaX * deltaX + deltaY * deltaY
+
+            val fraction = if (lengthSquared <= 0.000001) {
+                0.0
+            } else {
+                (
+                    -(startX * deltaX + startY * deltaY) /
+                        lengthSquared
+                    ).coerceIn(0.0, 1.0)
+            }
+
+            val closestX = startX + fraction * deltaX
+            val closestY = startY + fraction * deltaY
+
+            minimumDistance = minOf(
+                minimumDistance,
+                sqrt(closestX * closestX + closestY * closestY),
+            )
+        }
+
+        return minimumDistance
+    }
+
+    /**
+     * Receives the enhanced road-matched position from Mapbox Navigation.
+     *
+     * During follow or active navigation, this is the preferred
+     * location source for the travelled-route line.
+     */
+    fun updateMatchedLocation(
+        point: Point,
+        bearingDegrees: Double? = null,
+        speedMetersPerSecond: Double? = null,
+    ) {
+        if (disposed || !usesEnhancedLocation()) return
+
+        latestMatchedPoint = point
+        latestOrigin = point
+
+        latestMatchedBearingDegrees = bearingDegrees?.takeIf {
+            it.isFinite() && it >= 0.0 && it < 360.0
+        }
+
+        latestMatchedSpeedMetersPerSecond =
+            speedMetersPerSecond?.takeIf {
+                it.isFinite() && it >= 0.0
+            }
+
+        latestMatchedLocationAtMillis = System.currentTimeMillis()
+        latestMatchedLocationSequence += 1L
+
+        if (!routeActive) return
+
+        updateTravelledRouteLine(point)
+    }
 
     /* ------------------------------------------------------------------ */
     /* CANCEL REQUEST                                                     */
@@ -1945,12 +2042,14 @@ fun updateMatchedLocation(
         routeActive = false
         previewCameraFitted = false
         arrivalEmitted = false
+        waypointArrivalEmitted = false
         resetOffRouteState()
 
-latestMatchedBearingDegrees = null
-latestMatchedSpeedMetersPerSecond = null
-latestMatchedLocationAtMillis = 0L
-latestMatchedLocationSequence = 0L
+        latestMatchedBearingDegrees = null
+        latestMatchedSpeedMetersPerSecond = null
+        latestMatchedLocationAtMillis = 0L
+        latestMatchedLocationSequence = 0L
+
         clearLegCaches()
     }
 
@@ -1958,8 +2057,12 @@ latestMatchedLocationSequence = 0L
     /* EVENTS                                                             */
     /* ------------------------------------------------------------------ */
 
-    private fun emitRouteEvent(status: String, message: String? = null) {
-        val routeSummary = latestRoutes.firstOrNull()?.directionsRoute
+    private fun emitRouteEvent(
+        status: String,
+        message: String? = null,
+    ) {
+        val routeSummary =
+            latestRoutes.firstOrNull()?.directionsRoute
 
         onRouteEvent(
             mapOf(
@@ -1977,21 +2080,17 @@ latestMatchedLocationSequence = 0L
     private companion object {
         const val ROUTE_RETRY_INTERVAL_MS = 30_000L
         const val POLYLINE_PRECISION = 6
+
         const val PICKUP_MARKER_BITMAP_WIDTH = 96
         const val PICKUP_MARKER_BITMAP_HEIGHT = 120
         const val PICKUP_MARKER_ICON_SIZE = 1.0
 
-        // Aligned with SaMiMapboxLocationController so the preview fit
-        // and the follow camera use the same visual geometry.
         const val PREVIEW_PANEL_RATIO = 0.42
         const val PREVIEW_PANEL_MIN_HEIGHT_DP = 300.0
         const val PREVIEW_PANEL_MAX_HEIGHT_DP = 380.0
         const val PREVIEW_PANEL_EXTRA_PADDING_DP = 24.0
 
-        // Ratio-based top padding, matching the follow camera.
-        // Replaces the old fixed PREVIEW_TOP_PADDING_DP = 72.0.
         const val PREVIEW_TOP_PADDING_RATIO = 0.26
-
         const val PREVIEW_HORIZONTAL_PADDING_DP = 34.0
 
         const val MAX_BOTTOM_PADDING_RATIO = 0.72
@@ -1999,18 +2098,20 @@ latestMatchedLocationSequence = 0L
 
         const val PREVIEW_MAX_ZOOM = 16.5
         const val PREVIEW_CAMERA_ANIMATION_MS = 650L
+
         const val EARTH_RADIUS_METERS = 6_371_000.0
+
         const val OFF_ROUTE_STRONG_DEVIATION_METERS = 60.0
-const val OFF_ROUTE_HEADING_DEVIATION_METERS = 35.0
-const val OFF_ROUTE_HEADING_MISMATCH_DEGREES = 55.0
-const val MIN_OFF_ROUTE_HEADING_SPEED_METERS_PER_SECOND = 2.5
+        const val OFF_ROUTE_HEADING_DEVIATION_METERS = 35.0
+        const val OFF_ROUTE_HEADING_MISMATCH_DEGREES = 55.0
+        const val MIN_OFF_ROUTE_HEADING_SPEED_METERS_PER_SECOND = 2.5
 
-const val ON_ROUTE_RECOVERY_DEVIATION_METERS = 20.0
+        const val ON_ROUTE_RECOVERY_DEVIATION_METERS = 20.0
 
-const val OFF_ROUTE_CONFIRMATION_REQUIRED_SAMPLES = 3
-const val OFF_ROUTE_RECOVERY_REQUIRED_SAMPLES = 3
+        const val OFF_ROUTE_CONFIRMATION_REQUIRED_SAMPLES = 3
+        const val OFF_ROUTE_RECOVERY_REQUIRED_SAMPLES = 3
 
-const val MAX_OFF_ROUTE_SAMPLE_GAP_MS = 8_000L
-const val MAX_MATCHED_LOCATION_AGE_MS = 2_500L
+        const val MAX_OFF_ROUTE_SAMPLE_GAP_MS = 8_000L
+        const val MAX_MATCHED_LOCATION_AGE_MS = 2_500L
     }
 }

@@ -202,9 +202,9 @@ class SaMiMapboxView(
     }
     // ── Map controls ─────────────────────────────────────────────────
 
-    fun setShowCompass(
-        @Suppress("UNUSED_PARAMETER") value: Boolean,
-    ) = Unit
+    fun setShowCompass(value: Boolean) {
+        updateConfig { it.copy(showCompass = value) }
+    }
 
     fun setShowScaleBar(
         @Suppress("UNUSED_PARAMETER") value: Boolean,

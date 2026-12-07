@@ -21,9 +21,21 @@
             @style/SaMiManeuverTurnIcon
         </item>
 
+        <!-- Roundabout exit number badge styling. -->
+        <item name="exitNumberTextAppearance">
+            @style/SaMiManeuverExitNumberText
+        </item>
+
+        <!-- Lane guidance icon and color styling. -->
         <item name="laneGuidanceManeuverIconStyle">
             @style/SaMiManeuverTurnIcon
         </item>
+        <item name="laneGuidanceActiveLaneColor">#FFFFFF</item>
+        <item name="laneGuidanceInactiveLaneColor">#4D5A80</item>
+        <item name="laneGuidanceRecommendedLaneColor">#4CD964</item>
+
+        <!-- Soft elevation to separate the banner from the map. -->
+        <item name="android:elevation">6dp</item>
     </style>
 
     <style name="SaMiManeuverPrimaryText"
@@ -50,6 +62,14 @@
         parent="@android:style/TextAppearance.Material">
         <item name="android:textColor">#FFFFFF</item>
         <item name="android:textSize">20sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <!-- Roundabout exit number badge text. -->
+    <style name="SaMiManeuverExitNumberText"
+        parent="@android:style/TextAppearance.Material">
+        <item name="android:textColor">#000535</item>
+        <item name="android:textSize">12sp</item>
         <item name="android:textStyle">bold</item>
     </style>
 

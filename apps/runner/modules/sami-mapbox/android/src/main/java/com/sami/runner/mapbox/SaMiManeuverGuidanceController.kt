@@ -15,18 +15,6 @@ import com.mapbox.navigation.ui.components.maneuver.model.ManeuverSubOptions
 import com.mapbox.navigation.ui.components.maneuver.model.ManeuverViewOptions
 import com.mapbox.navigation.ui.components.maneuver.view.MapboxManeuverView
 
-/**
- * Owns SaMi's native Mapbox maneuver guidance component.
- *
- * Responsibilities:
- * - Generate maneuver instructions from Navigation SDK progress.
- * - Render primary, secondary and upcoming maneuvers.
- * - Retrieve and render Mapbox road shields.
- * - Deduplicate shield requests for the active instruction.
- * - Reject stale asynchronous shield responses.
- * - Preserve valid shields across normal progress refreshes.
- * - Keep the view hidden when maneuver data is invalid.
- */
 @OptIn(ExperimentalPreviewMapboxNavigationAPI::class)
 internal class SaMiManeuverGuidanceController(
     context: Context,
@@ -42,20 +30,18 @@ internal class SaMiManeuverGuidanceController(
         MapboxDistanceFormatter(formatterOptions),
     )
 
-    // Serializes road-shield request identity and generation.
     private val roadShieldStateLock = Any()
     private var lastRoadShieldRequestKey: String? = null
     private var roadShieldRequestGeneration = 0L
 
     @Volatile
+    private var lastRenderedInstructionKey: String? = null
+
+    @Volatile
     private var disposed = false
 
-    // Accessed and updated on the view's UI thread.
     private var renderCurrentRoadShields: (() -> Unit)? = null
 
-    /**
-     * Apply SaMi's native maneuver panel typography.
-     */
     init {
         view.updateManeuverViewOptions(
             ManeuverViewOptions.Builder()
@@ -83,9 +69,6 @@ internal class SaMiManeuverGuidanceController(
         view.visibility = View.GONE
     }
 
-    /**
-     * Update maneuver instructions and manage road-shield requests.
-     */
     fun update(progress: RouteProgress) {
         if (disposed) return
 
@@ -99,6 +82,7 @@ internal class SaMiManeuverGuidanceController(
                     if (disposed) return@post
 
                     renderCurrentRoadShields = null
+                    lastRenderedInstructionKey = null
                     view.visibility = View.GONE
                 }
 
@@ -112,11 +96,33 @@ internal class SaMiManeuverGuidanceController(
                         if (disposed) return@post
 
                         renderCurrentRoadShields = null
-                        view.visibility = View.GONE
+                        lastRenderedInstructionKey = null
+
+                        if (view.visibility == View.VISIBLE) {
+                            view.animate()
+                                .alpha(0f)
+                                .setDuration(BANNER_FADE_DURATION_MS)
+                                .withEndAction {
+                                    if (!disposed) {
+                                        view.visibility = View.GONE
+                                        view.alpha = 0f
+                                    }
+                                }
+                                .start()
+                        }
                     }
                 } else {
                     val requestKey = roadShieldRequestKey(progress)
                     val requestGeneration = beginRoadShieldRequest(requestKey)
+
+                    val instructionKey =
+                        "${requestKey}:${maneuvers.size}"
+
+                    if (instructionKey == lastRenderedInstructionKey) {
+                        return@fold
+                    }
+
+                    lastRenderedInstructionKey = instructionKey
 
                     view.post {
                         if (disposed) return@post
@@ -127,7 +133,17 @@ internal class SaMiManeuverGuidanceController(
 
                         view.renderManeuvers(result)
                         renderCurrentRoadShields?.invoke()
-                        view.visibility = View.VISIBLE
+
+                        if (view.visibility != View.VISIBLE) {
+                            view.alpha = 0f
+                            view.visibility = View.VISIBLE
+                            view.animate()
+                                .alpha(1f)
+                                .setDuration(BANNER_FADE_DURATION_MS)
+                                .start()
+                        } else {
+                            view.alpha = 1f
+                        }
                     }
 
                     requestGeneration?.let { generation ->
@@ -160,9 +176,7 @@ internal class SaMiManeuverGuidanceController(
             },
         )
     }
-    /**
-     * Identifies the instruction for which road shields are requested.
-     */
+
     private fun roadShieldRequestKey(
         progress: RouteProgress,
     ): String {
@@ -177,12 +191,6 @@ internal class SaMiManeuverGuidanceController(
         ).joinToString(":")
     }
 
-    /**
-     * Starts a shield request only when the active instruction changes.
-     *
-     * Returns null when the instruction is unchanged or the controller
-     * has already been disposed.
-     */
     private fun beginRoadShieldRequest(
         requestKey: String,
     ): Long? {
@@ -197,9 +205,6 @@ internal class SaMiManeuverGuidanceController(
         }
     }
 
-    /**
-     * Confirms that an asynchronous shield response is still current.
-     */
     private fun isRoadShieldRequestCurrent(
         requestGeneration: Long,
     ): Boolean {
@@ -209,9 +214,6 @@ internal class SaMiManeuverGuidanceController(
         }
     }
 
-    /**
-     * Invalidates pending requests when the active guidance becomes invalid.
-     */
     private fun invalidateRoadShieldRequest() {
         synchronized(roadShieldStateLock) {
             roadShieldRequestGeneration += 1L
@@ -228,7 +230,18 @@ internal class SaMiManeuverGuidanceController(
             if (disposed) return@post
 
             renderCurrentRoadShields = null
-            view.visibility = View.GONE
+            lastRenderedInstructionKey = null
+
+            view.animate()
+                .alpha(0f)
+                .setDuration(BANNER_FADE_DURATION_MS)
+                .withEndAction {
+                    if (!disposed) {
+                        view.visibility = View.GONE
+                        view.alpha = 0f
+                    }
+                }
+                .start()
         }
     }
 
@@ -250,7 +263,12 @@ internal class SaMiManeuverGuidanceController(
 
         view.post {
             renderCurrentRoadShields = null
+            lastRenderedInstructionKey = null
             view.visibility = View.GONE
         }
+    }
+
+    private companion object {
+        const val BANNER_FADE_DURATION_MS = 180L
     }
 }

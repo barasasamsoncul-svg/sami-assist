@@ -107,7 +107,10 @@ export function formatRouteDistance(
   return `${kilometres.toFixed(1).replace(/\.0$/, "")} km`;
 }
 
-function formatArrivalTime(now: number, durationSeconds: number | null | undefined): string {
+function formatArrivalTime(
+  now: number,
+  durationSeconds: number | null | undefined,
+): string {
   if (
     typeof durationSeconds !== "number" ||
     !Number.isFinite(durationSeconds) ||
@@ -145,6 +148,11 @@ export function RunnerErrandExperience({
     setVoiceInstruction,
     setWorkspaceExpanded,
     loadDashboard,
+    voiceGuidanceMuted,
+    setVoiceGuidanceMuted,
+    cameraFollowing,
+    setCameraFollowing,
+    setMapRecenterRequestId,
   } = dashboard;
 
   const job = activeJob as RunnerErrandJob | null;
@@ -168,41 +176,41 @@ export function RunnerErrandExperience({
   const stage = localStage ?? serverStage;
 
   const offRouteNotice = (() => {
-  switch (routeState.offRouteStatus) {
-    case "suspected_off_route":
-      return {
-        title: "Checking route position",
-        description:
-          "Verifying your location before confirming a route departure.",
-        icon: "alert-circle-outline" as const,
-        color: colors.warning,
-        background: colors.warningSoft,
-      };
+    switch (routeState.offRouteStatus) {
+      case "suspected_off_route":
+        return {
+          title: "Checking route position",
+          description:
+            "Verifying your location before confirming a route departure.",
+          icon: "alert-circle-outline" as const,
+          color: colors.warning,
+          background: colors.warningSoft,
+        };
 
-    case "off_route":
-      return {
-        title: "You are off route",
-        description:
-          "You are away from the active route. Follow the map's current directions.",
-        icon: "warning-outline" as const,
-        color: colors.danger,
-        background: colors.dangerSoft,
-      };
+      case "off_route":
+        return {
+          title: "You are off route",
+          description:
+            "You are away from the active route. Follow the map's current directions.",
+          icon: "warning-outline" as const,
+          color: colors.danger,
+          background: colors.dangerSoft,
+        };
 
-    case "recovering":
-      return {
-        title: "Route reacquired",
-        description:
-          "Your position is back near the route. Confirming stable tracking.",
-        icon: "navigate-circle-outline" as const,
-        color: colors.warning,
-        background: colors.warningSoft,
-      };
+      case "recovering":
+        return {
+          title: "Route reacquired",
+          description:
+            "Your position is back near the route. Confirming stable tracking.",
+          icon: "navigate-circle-outline" as const,
+          color: colors.warning,
+          background: colors.warningSoft,
+        };
 
-    default:
-      return null;
-  }
-})();
+      default:
+        return null;
+    }
+  })();
 
   const pickupArrivedAt =
     localPickupArrivedAt ?? job?.pickupArrivedAt ?? null;
@@ -255,7 +263,7 @@ export function RunnerErrandExperience({
   const summarySecondary =
     isWaitingAtPickup || stage === "completion_submitted"
       ? ""
-      : `${navigationDistanceLabel ?? "Distance pending"} Â· ${arrivalTimeLabel}`;
+      : `${navigationDistanceLabel ?? "Distance pending"} · ${arrivalTimeLabel}`;
 
   const customerName = job?.customerName?.trim() ?? "";
   const customerRating =
@@ -289,112 +297,146 @@ export function RunnerErrandExperience({
               action: () => void runStageAction("submit_completion"),
             }
           : null;
-const collapsedContent = (
-  <>
-    <View style={styles.handle} />
 
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, width: "100%" }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Call customer"
-        onPress={() => {
-          const phone = job?.customerPhone?.trim();
-          if (!phone) {
-            Alert.alert("Customer phone unavailable", "A contact number has not been provided for this errand.");
-            return;
-          }
-          void Linking.openURL(`tel:${phone}`).catch(() => {
-            Alert.alert("Call unavailable", "Your device could not open the phone dialer.");
-          });
-        }}
-        style={({ pressed }) => ({ width: 43, height: 43, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.paper, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.7 : 1 })}
-      >
-        <Ionicons name="call-outline" size={20} color={colors.text} />
-      </Pressable>
+  const collapsedContent = (
+    <>
+      <View style={styles.handle} />
 
-      <View style={[styles.sheetSummary, { flex: 1, minWidth: 0 }]}>
-      <Text
-        style={[
-          styles.sheetSummaryPrimary,
-          { color: colors.text },
-        ]}
-        numberOfLines={1}
-      >
-        {summaryPrimary}
-      </Text>
-
-      {summarySecondary ? (
-        <Text
-          style={[
-            styles.sheetSummarySecondary,
-            { color: colors.textMuted },
-          ]}
-          numberOfLines={1}
-        >
-          {summarySecondary}
-        </Text>
-      ) : null}
-    </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Open Runner menu"
-        accessibilityHint="Opens the Runner workspace. Compass, sound and road-report controls remain on the map."
-        onPress={() => setWorkspaceExpanded(true)}
-        style={({ pressed }) => ({ width: 43, height: 43, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.paper, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.7 : 1 })}
-      >
-        <Ionicons name="menu" size={22} color={colors.text} />
-      </Pressable>
-    </View>
-
-    {offRouteNotice ? (
       <View
-        accessibilityRole="alert"
-        accessibilityLiveRegion="polite"
         style={{
           flexDirection: "row",
           alignItems: "center",
-          gap: 10,
-          paddingHorizontal: 12,
-          paddingVertical: 10,
-          marginBottom: 9,
-          borderRadius: 12,
-          borderWidth: 1,
-          borderColor: offRouteNotice.color,
-          backgroundColor: offRouteNotice.background,
+          gap: 8,
+          width: "100%",
         }}
       >
-        <Ionicons
-          name={offRouteNotice.icon}
-          size={22}
-          color={offRouteNotice.color}
-        />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Call customer"
+          onPress={() => {
+            const phone = job?.customerPhone?.trim();
+            if (!phone) {
+              Alert.alert(
+                "Customer phone unavailable",
+                "A contact number has not been provided for this errand.",
+              );
+              return;
+            }
+            void Linking.openURL(`tel:${phone}`).catch(() => {
+              Alert.alert(
+                "Call unavailable",
+                "Your device could not open the phone dialer.",
+              );
+            });
+          }}
+          style={({ pressed }) => ({
+            width: 43,
+            height: 43,
+            borderRadius: 22,
+            borderWidth: 1,
+            borderColor: colors.border,
+            backgroundColor: colors.paper,
+            alignItems: "center",
+            justifyContent: "center",
+            opacity: pressed ? 0.7 : 1,
+          })}
+        >
+          <Ionicons name="call-outline" size={20} color={colors.text} />
+        </Pressable>
 
-        <View style={{ flex: 1, gap: 2 }}>
+        <View
+          style={[styles.sheetSummary, { flex: 1, minWidth: 0 }]}
+        >
           <Text
-            style={{
-              color: offRouteNotice.color,
-              fontSize: 12,
-              fontWeight: "900",
-            }}
+            style={[styles.sheetSummaryPrimary, { color: colors.text }]}
+            numberOfLines={1}
           >
-            {offRouteNotice.title}
+            {summaryPrimary}
           </Text>
 
-          <Text
-            style={{
-              color: colors.text,
-              fontSize: 11,
-              lineHeight: 16,
-              fontWeight: "600",
-            }}
-          >
-            {offRouteNotice.description}
-          </Text>
+          {summarySecondary ? (
+            <Text
+              style={[
+                styles.sheetSummarySecondary,
+                { color: colors.textMuted },
+              ]}
+              numberOfLines={1}
+            >
+              {summarySecondary}
+            </Text>
+          ) : null}
         </View>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open Runner menu"
+          accessibilityHint="Opens the Runner workspace. Compass, sound and road-report controls remain on the map."
+          onPress={() => setWorkspaceExpanded(true)}
+          style={({ pressed }) => ({
+            width: 43,
+            height: 43,
+            borderRadius: 22,
+            borderWidth: 1,
+            borderColor: colors.border,
+            backgroundColor: colors.paper,
+            alignItems: "center",
+            justifyContent: "center",
+            opacity: pressed ? 0.7 : 1,
+          })}
+        >
+          <Ionicons name="menu" size={22} color={colors.text} />
+        </Pressable>
       </View>
-    ) : null}
-  </>
-);
+
+      {offRouteNotice ? (
+        <View
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+            paddingHorizontal: 12,
+            paddingVertical: 10,
+            marginBottom: 9,
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: offRouteNotice.color,
+            backgroundColor: offRouteNotice.background,
+          }}
+        >
+          <Ionicons
+            name={offRouteNotice.icon}
+            size={22}
+            color={offRouteNotice.color}
+          />
+
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text
+              style={{
+                color: offRouteNotice.color,
+                fontSize: 12,
+                fontWeight: "900",
+              }}
+            >
+              {offRouteNotice.title}
+            </Text>
+
+            <Text
+              style={{
+                color: colors.text,
+                fontSize: 11,
+                lineHeight: 16,
+                fontWeight: "600",
+              }}
+            >
+              {offRouteNotice.description}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+    </>
+  );
 
   const expandedDetails = (
     <View style={styles.sheetDetails}>
@@ -447,8 +489,6 @@ const collapsedContent = (
             </Text>
           </View>
         ) : null}
-
-
       </View>
 
       {showRunnerPayout ? (
@@ -506,10 +546,7 @@ const collapsedContent = (
 
       {actionError ? (
         <Text
-          style={[
-            styles.errorText,
-            { color: colors.danger },
-          ]}
+          style={[styles.errorText, { color: colors.danger }]}
           numberOfLines={2}
         >
           {actionError}
@@ -725,6 +762,8 @@ const collapsedContent = (
 
   return (
     <View pointerEvents="box-none" style={styles.root}>
+
+      {/* Collapsed measurement (invisible) */}
       <View
         pointerEvents="none"
         accessibilityElementsHidden
@@ -737,6 +776,7 @@ const collapsedContent = (
         {collapsedContent}
       </View>
 
+      {/* Expanded measurement (invisible) */}
       <View
         pointerEvents="none"
         accessibilityElementsHidden
@@ -750,6 +790,7 @@ const collapsedContent = (
         {expandedDetails}
       </View>
 
+      {/* Live bottom panel */}
       <Animated.View
         style={[
           styles.panel,
@@ -774,6 +815,7 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     overflow: "visible",
   },
+
   panelMeasure: {
     position: "absolute",
     left: 0,

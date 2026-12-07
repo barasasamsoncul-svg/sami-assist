@@ -177,6 +177,26 @@ offRouteRecoverySamples?: number;
 maneuverType?: string | null;
 maneuverModifier?: string | null;
 maneuverExit?: number | null;
+
+/**
+ * One-shot: `true` only on the event that reaches the final leg's
+ * destination. `false` on every other event. Reset on new route,
+ * new waypoint, reattachment and dispose.
+ *
+ * Screens use this to show the "You have arrived" banner, vibrate,
+ * or transition to the completion UI.
+ */
+arrivalNotice?: boolean;
+
+/**
+ * One-shot: `true` only on the event that reaches a non-final leg's
+ * endpoint (pickup on a two-leg route). `false` on every other event.
+ * Never `true` for single-leg routes.
+ *
+ * Screens use this to show "You've arrived at pickup" while the
+ * Runner continues to the drop-off.
+ */
+waypointArrivalNotice?: boolean;
 };
 
 export type SaMiVoiceInstructionChangedEvent = {
@@ -184,6 +204,25 @@ export type SaMiVoiceInstructionChangedEvent = {
   ssmlAnnouncement?: string | null;
   muted: boolean;
   timestamp: number;
+
+  /**
+   * `true` on the event that starts audio playback;
+   * `false` on the event that finishes it.
+   * Absent on instruction-only events (mute toggle, etc.).
+   *
+   * Screens use this to drive a "speaking" indicator, or to defer
+   * other UI updates while voice is active.
+   */
+  speaking?: boolean;
+
+  /**
+   * Present only when speech synthesis failed and the SDK has no
+   * device-TTS fallback. `instruction` on the same event carries
+   * the intended text.
+   *
+   * Screens can show "Voice unavailable" or log for support.
+   */
+  voiceError?: string | null;
 };
 
 // ── View contract ─────────────────────────────────────────────────────
@@ -262,10 +301,19 @@ export type SaMiMapboxViewProps = {
   // ── Location UI ───────────────────────────────────────────────────
   /** Enables the location puck when a valid SaMi Location fix is available. */
   showUserLocation?: boolean;
-  /** @deprecated Location UI will be implemented after the base renderer is verified. */
-  showCompass?: boolean;
-  /** @deprecated Map controls will be implemented after the base renderer is verified. */
-  showScaleBar?: boolean;
+/**
+ * Controls Mapbox's built-in compass. `true` (default) shows the
+ * compass below the status bar. `false` hides it — useful for
+ * focused navigation views and incoming-errand preview.
+ */
+showCompass?: boolean;
+/**
+ * @deprecated The scale bar is permanently removed from the map
+ * (see `Plugin.MAPBOX_SCALEBAR_PLUGIN_ID` exclusion in the
+ * renderer). The prop is retained for API compatibility but has
+ * no effect on either platform.
+ */
+showScaleBar?: boolean;
 
   // ── Navigation ────────────────────────────────────────────────────
   /** Enables SaMi's Mapbox Navigation session; it consumes SaMi Location fixes only. */
@@ -317,8 +365,17 @@ export type SaMiMapboxViewProps = {
   onCameraChanged?: (event: { nativeEvent: SaMiCameraEvent }) => void;
   onMapTap?: (event: { nativeEvent: SaMiMapTapEvent }) => void;
 
-  /** @deprecated Emitted after the location layer is implemented. */
-  onLocationChanged?: (event: { nativeEvent: SaMiMapLocationEvent }) => void;
+/**
+ * Raw + enhanced location events.
+ *
+ * - iOS: fires for both enhanced (map-matched) and raw GPS fixes.
+ * - Android: does not currently fire — the location stream is
+ *   consumed internally by the puck and NavigationCamera controllers.
+ *
+ * Prefer `onCameraChanged` and `onRouteChanged` for location-derived
+ * UI. Reserve this for debug screens that need raw feed visibility.
+ */
+onLocationChanged?: (event: { nativeEvent: SaMiMapLocationEvent }) => void;
   onNavigationStatusChanged?: (event: {
     nativeEvent: SaMiNavigationStatusEvent;
   }) => void;

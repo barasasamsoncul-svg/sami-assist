@@ -192,11 +192,17 @@ val compassHeading = freshCompassHeading(config)
 
 // Prefer Mapbox's enhanced road-matched bearing.
 // Fall back to GPS course, then calibrated compass.
-val puckBearing = stabilizeBearing(
-    candidateBearing = matchedBearing ?: rawGpsCourse,
-    speedMetersPerSecond = speed,
-    fallbackBearing = compassHeading,
-)
+val puckBearing = if (matchedBearing != null) {
+    // Matched SDK bearing is already stabilized upstream in
+    // SaMiMapboxNavigationLocationProvider. Do not smooth twice.
+    matchedBearing
+} else {
+    stabilizeBearing(
+        candidateBearing = rawGpsCourse,
+        speedMetersPerSecond = speed,
+        fallbackBearing = compassHeading,
+    )
+}
 
 provider.update(
     latitude = latitude,
@@ -309,9 +315,11 @@ private fun stabilizeBearing(
 
     // Do not allow noisy GPS or compass readings to rotate
     // the marker while the runner is stationary.
-    if (!isMoving && previous != null) {
-        return previous
-    }
+  if (!isMoving && previous != null) {
+    // Follow fresh, calibrated compass rotation at rest.
+    // Falls back to the frozen bearing when no fresh compass is available.
+    return fallbackBearing ?: previous
+}
 
     val targetCandidate = if (isMoving) {
         candidateBearing ?: fallbackBearing

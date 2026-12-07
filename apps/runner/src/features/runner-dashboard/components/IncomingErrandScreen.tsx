@@ -214,6 +214,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
   const hasAutoDeclinedRef = useRef(false);
 
   const hasRouteSummary =
+    routeState.status === "active" &&
     typeof routeState.routeDurationSeconds === "number" &&
     Number.isFinite(routeState.routeDurationSeconds) &&
     typeof routeState.routeDistanceMeters === "number" &&
@@ -347,19 +348,26 @@ export function IncomingErrandScreen({ dashboard }: Props) {
           ]}
         >
           <Ionicons name="navigate" size={14} color={colors.blue} />
-          <Text
-            style={[
-              styles.etaPillText,
-              {
-                color:
-                  routeState.status === "error"
-                    ? colors.danger
-                    : colors.text,
-              },
-            ]}
-          >
-            {etaPillText}
-          </Text>
+        <Text
+          accessibilityLabel={
+            routeState.status === "error"
+              ? "Route unavailable"
+              : etaLabel
+                ? `Pickup ETA ${formatDuration(routeState.routeDurationSeconds!)}, ${formatDistance(routeState.routeDistanceMeters!)} away`
+                : "Calculating pickup route"
+          }
+          style={[
+            styles.etaPillText,
+            {
+              color:
+                routeState.status === "error"
+                  ? colors.danger
+                  : colors.text,
+            },
+          ]}
+        >
+          {etaPillText}
+        </Text>
         </View>
       </View>
 
@@ -492,6 +500,21 @@ export function IncomingErrandScreen({ dashboard }: Props) {
             >
               {pickupDistanceText}
             </Text>
+          ) : routeState.status !== "error" ? (
+            <View style={styles.pickupSkeletonRow}>
+              <ActivityIndicator
+                size="small"
+                color={colors.textMuted}
+              />
+              <Text
+                style={[
+                  styles.pickupSkeletonText,
+                  { color: colors.textMuted },
+                ]}
+              >
+                Calculating pickup route…
+              </Text>
+            </View>
           ) : null}
 
           {pickupDistanceText ? (
@@ -974,5 +997,17 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "800",
     letterSpacing: 0.4,
+  },
+
+    pickupSkeletonRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    minHeight: 22,
+  },
+
+  pickupSkeletonText: {
+    fontSize: 13,
+    fontWeight: "600",
   },
 });

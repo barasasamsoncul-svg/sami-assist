@@ -84,6 +84,59 @@ style.setStyleImportConfigProperty(
     Value.valueOf(2.0),
 )
 
+// Google Maps shows landmark icons (tourist attractions,
+// museums, stadiums) with labels at mid-zoom.
+style.setStyleImportConfigProperty(
+    "basemap",
+    "showLandmarkIcons",
+    Value.valueOf(true),
+)
+
+style.setStyleImportConfigProperty(
+    "basemap",
+    "showLandmarkIconLabels",
+    Value.valueOf(true),
+)
+
+// Google Maps shows admin boundaries (city limits, county
+// lines, national borders) subtly at all zooms.
+style.setStyleImportConfigProperty(
+    "basemap",
+    "showAdminBoundaries",
+    Value.valueOf(true),
+)
+
+// Runners take pedestrian paths, park trails, and shortcuts.
+// Google Maps shows these consistently. Without this, a
+// walkable route the runner is on may show no road at all.
+style.setStyleImportConfigProperty(
+    "basemap",
+    "showPedestrianRoads",
+    Value.valueOf(true),
+)
+
+// Explicit disables so behaviour is independent of Mapbox
+// Standard version defaults. show3dObjects=false is the master
+// toggle, but these sub-toggles ensure no version drift brings
+// 3D content back.
+style.setStyleImportConfigProperty(
+    "basemap",
+    "show3dBuildings",
+    Value.valueOf(false),
+)
+
+style.setStyleImportConfigProperty(
+    "basemap",
+    "show3dLandmarks",
+    Value.valueOf(false),
+)
+
+style.setStyleImportConfigProperty(
+    "basemap",
+    "show3dTrees",
+    Value.valueOf(false),
+)
+
                 diagnostics.info(
                     code = "standard_style_config_applied",
                     message = "Applied Standard basemap preset=$safePreset; 3D objects disabled.",

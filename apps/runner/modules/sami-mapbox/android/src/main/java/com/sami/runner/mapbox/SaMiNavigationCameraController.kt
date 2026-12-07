@@ -1,7 +1,11 @@
-
 package com.sami.runner.mapbox
 
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import com.mapbox.common.location.Location
+import com.mapbox.geojson.LineString
+import com.mapbox.geojson.Point
 import com.mapbox.maps.EdgeInsets
 import com.mapbox.maps.MapView
 import com.mapbox.maps.plugin.animation.camera
@@ -14,37 +18,44 @@ import com.mapbox.navigation.ui.maps.camera.lifecycle.NavigationBasicGesturesHan
 import com.mapbox.navigation.ui.maps.camera.state.NavigationCameraState
 import com.mapbox.navigation.ui.maps.camera.state.NavigationCameraStateChangedObserver
 import com.mapbox.navigation.ui.maps.camera.transition.NavigationCameraTransitionOptions
-import com.mapbox.geojson.LineString
-import com.mapbox.geojson.Point
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
+
 /**
  * Owns navigation camera behavior for one MapView lifecycle.
  *
- * Responsibilities:
- * - Follow the Navigation SDK's enhanced, road-matched location.
- * - Frame approximately 3 km of upcoming route geometry where viewport
- *   dimensions permit.
- * - Keep the runner near the bottom of the visible navigation map.
- * - Use perspective camera framing during active route guidance.
- * - Keep free-drive mode flat.
- * - Yield camera ownership to gestures and external camera interactions.
- * - Resume following only after an explicit recenter request.
+ * Camera ownership:
+ * - NavigationCamera owns the camera while following or showing overview.
+ * - Gestures hand camera ownership to the user by moving NavigationCamera
+ *   to IDLE.
+ * - Following resumes only after an explicit recenter or a new session.
  *
- * Navigation pitch is controlled independently from the map's 3D buildings.
+ * Location:
+ * - Receives enhanced Navigation SDK locations.
+ * - Mapbox provides the best matched location when possible and falls
+ *   back to the raw location when a better match cannot be calculated.
+ * - The viewport follows location and bearing even when no route exists.
+ *
+ * Route:
+ * - Route geometry is used to frame upcoming road geometry.
+ * - Losing the route clears stale route framing data.
+ * - Losing the route does not stop following, remove navigation pitch,
+ *   or disable location-based bearing updates while turn-by-turn mode
+ *   remains active.
+ *
+ * Presentation:
+ * - Active turn-by-turn mode uses a 50-degree camera pitch.
+ * - Dashboard follow uses a flat camera.
+ * - Map buildings and map layers remain 2D.
  */
 internal class SaMiNavigationCameraController(
     private val mapView: MapView,
     private val onCameraStateChanged: (NavigationCameraState) -> Unit = {},
 ) {
-    // Route geometry used to calculate the visible navigation look-ahead.
-    private var lookAheadGeometryKey: String? = null
 
-    private var lookAheadCoordinates: List<Point> = emptyList()
-
-    private var lookAheadCumulativeMeters = DoubleArray(0)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val viewportDataSource =
         MapboxNavigationViewportDataSource(mapView.mapboxMap)
@@ -54,43 +65,69 @@ internal class SaMiNavigationCameraController(
         mapView.camera,
         viewportDataSource,
     )
-    
-    /**
-     * Mapbox's handler returns the NavigationCamera to IDLE when the
-     * user interacts with the map or another camera transition begins.
-     *
-     * This prevents automatic location updates from fighting manual pans,
-     * zooms, or rotations.
-     */
+
     private val navigationGesturesHandler =
         NavigationBasicGesturesHandler(navigationCamera)
-    private val followingStateTransitionOptions =
-    NavigationCameraTransitionOptions.Builder()
-        .maxDuration(1_200L)
-        .build()
 
-private val followingFrameTransitionOptions =
-    NavigationCameraTransitionOptions.Builder()
-        .maxDuration(750L)
-        .build()
+    private val followingStateTransitionOptions =
+        NavigationCameraTransitionOptions.Builder()
+            .maxDuration(900L)
+            .build()
+
+    private val followingFrameTransitionOptions =
+        NavigationCameraTransitionOptions.Builder()
+            .maxDuration(350L)
+            .build()
+
     private var navigationEnabled = false
+    private var navigationGuidanceMode = false
+    private var navigationPitchActive = false
+
     private var hasLocation = false
     private var hasRoute = false
-   private var followAfterNextLocation = false
-private var overviewRequested = false
-private var northUpEnabled = false
-private var disposed = false
+
+    private var followAfterNextLocation = false
+    private var overviewRequested = false
+    private var northUpEnabled = false
+    private var disposed = false
 
     private var cameraState = NavigationCameraState.IDLE
-    // Speed-driven zoom state for dashboard free-drive following.
-private var latestSpeedMetersPerSecond = 0.0
-private var smoothedFreeDriveZoom: Double? = null
-private var lastZoomUpdateAtMillis = 0L
-private val cameraStateObserver =
-    NavigationCameraStateChangedObserver { state ->
-        cameraState = state
-        onCameraStateChanged(state)
+
+    private var latestSpeedMetersPerSecond = 0.0
+    private var smoothedFreeDriveZoom: Double? = null
+    private var lastZoomUpdateAtMillis = 0L
+
+    private var lookAheadGeometryKey: String? = null
+    private var lookAheadCoordinates: List<Point> = emptyList()
+    private var lookAheadCumulativeMeters = DoubleArray(0)
+
+    private var viewportDirty = false
+    private var viewportEvaluationPending = false
+    private var lastViewportEvaluationAtMillis = 0L
+
+    private val viewportEvaluationRunnable = Runnable {
+        viewportEvaluationPending = false
+
+        if (disposed || !viewportDirty) {
+            return@Runnable
+        }
+
+        val elapsed =
+            SystemClock.uptimeMillis() - lastViewportEvaluationAtMillis
+
+        if (elapsed < MIN_VIEWPORT_EVALUATION_INTERVAL_MS) {
+            scheduleViewportEvaluation()
+            return@Runnable
+        }
+
+        evaluateViewportNow()
     }
+
+    private val cameraStateObserver =
+        NavigationCameraStateChangedObserver { state ->
+            cameraState = state
+            onCameraStateChanged(state)
+        }
 
     init {
         configureFollowingViewport()
@@ -102,523 +139,658 @@ private val cameraStateObserver =
         navigationCamera.registerNavigationCameraStateChangeObserver(
             cameraStateObserver,
         )
-    // Publish the initial IDLE state as well as subsequent transitions.
-onCameraStateChanged(cameraState)
-    }
-   /**
- * Configures the navigation following frame.
- *
- * The runner is positioned near the bottom of the available map viewport.
- * Perspective pitch is enabled for active route guidance.
- * Zoom and route framing are managed by the Navigation SDK.
- */
-private fun configureFollowingViewport() {
-    val density = mapView.resources.displayMetrics.density
-        .takeIf { it.isFinite() && it > 0f }
-        ?.toDouble()
-        ?: 1.0
 
-    // Reserve room for the upper manoeuvre instruction.
-    // The bottom of the MapView changes with the errand sheet.
-    viewportDataSource.followingPadding = EdgeInsets(
-        160.0 * density,
-        24.0 * density,
-        56.0 * density,
-        24.0 * density,
-    )
-     
-     // Keep route overview geometry clear of the maneuver banner
-// and the lower navigation controls.
-viewportDataSource.overviewPadding = EdgeInsets(
-    160.0 * density,
-    24.0 * density,
-    56.0 * density,
-    24.0 * density,
-)
-    val followingOptions =
-        viewportDataSource.options.followingFrameOptions
-
-    // Free-drive starts flat. Active route guidance switches to
-    // the perspective navigation pitch when its route is received.
- // Perspective navigation camera.
-followingOptions.defaultPitch = FREE_DRIVE_PITCH_DEGREES
-followingOptions.pitchUpdatesAllowed = true
-
-// Allow the camera to follow enhanced location bearing.
-followingOptions.bearingUpdatesAllowed = true
-
-// Smooth camera direction using the upcoming route geometry.
-// Limit deviation from the runner's actual direction.
-followingOptions.bearingSmoothing.enabled = true
-followingOptions.bearingSmoothing.maxBearingAngleDiff = 18.0
-
-// Allow adaptive zoom to frame route geometry and upcoming manoeuvres.
-followingOptions.zoomUpdatesAllowed = true
-
-// Keep zoom within a useful navigation range.
-// Lower zoom values show more road; higher values show more detail.
-followingOptions.minZoom = 12.5
-followingOptions.maxZoom = 17.2
-
-// Anchor the runner at the bottom of the available map viewport.
-followingOptions.focalPoint =
-    FollowingFrameOptions.FocalPoint(0.5, 1.0)
-
-followingOptions.maximizeViewableGeometryWhenPitchZero = false
-
-    viewportDataSource.evaluate()
-}
-
-/**
- * Receives speed from SaMi's existing location pipeline.
- *
- * Free-drive mode uses a smoothed speed-to-zoom curve.
- * Active route guidance leaves zoom calculation to Mapbox.
- */
-fun updateSpeed(speedMetersPerSecond: Double) {
-    if (disposed) return
-
-    latestSpeedMetersPerSecond =
-        speedMetersPerSecond.takeIf {
-            it.isFinite() && it >= 0.0
-        } ?: 0.0
-
-    updateFollowingZoomOverride()
-    viewportDataSource.evaluate()
-}
-
-/**
- * Calculates a target zoom level from runner speed.
- *
- * Lower speed = closer view.
- * Higher speed = wider road visibility.
- *
- * The curve is interpolated rather than using abrupt zoom steps.
- */
-private fun calculateSpeedZoom(speed: Double): Double {
-    val safeSpeed = speed.coerceIn(0.0, 35.0)
-
-    return when {
-        safeSpeed <= 5.0 ->
-            17.2 - (safeSpeed / 5.0) * 0.35
-
-        safeSpeed <= 12.0 ->
-            16.85 - ((safeSpeed - 5.0) / 7.0) * 0.75
-
-        safeSpeed <= 22.0 ->
-            16.1 - ((safeSpeed - 12.0) / 10.0) * 0.8
-
-        else ->
-            (15.3 - ((safeSpeed - 22.0) / 13.0) * 0.5)
-                .coerceAtLeast(14.8)
-    }
-}
-
-/**
- * Applies the free-drive zoom override.
- *
- * When a route is active, Mapbox's own viewport calculations
- * control zoom so upcoming maneuvers remain correctly framed.
- *
- * No direct Mapbox camera animation is performed here.
- */
-private fun updateFollowingZoomOverride() {
-    if (disposed) return
-
-    if (hasRoute) {
-        viewportDataSource.followingZoomPropertyOverride(null)
-        return
+        onCameraStateChanged(cameraState)
     }
 
-    val targetZoom = calculateSpeedZoom(
-        latestSpeedMetersPerSecond,
-    )
-
-    val now = System.currentTimeMillis()
-
-    val previousZoom =
-        smoothedFreeDriveZoom
-            ?: runCatching {
-                mapView.mapboxMap.cameraState.zoom
-            }.getOrDefault(targetZoom)
-
-    val elapsedMillis =
-        if (lastZoomUpdateAtMillis == 0L) {
-            0.0
+    private fun dispatchToMain(action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action()
         } else {
-            (now - lastZoomUpdateAtMillis)
-                .coerceIn(0L, 5_000L)
-                .toDouble()
+            mainHandler.post {
+                if (!disposed) {
+                    action()
+                }
+            }
         }
+    }
 
-    val alpha =
-        if (lastZoomUpdateAtMillis == 0L) {
-            1.0
-        } else {
-            (elapsedMillis / (1_000.0 + elapsedMillis))
-                .coerceIn(0.12, 0.65)
-        }
+    private fun configureFollowingViewport() {
+        val density =
+            mapView.resources.displayMetrics.density
+                .takeIf { it.isFinite() && it > 0f }
+                ?.toDouble()
+                ?: 1.0
 
-    val nextZoom =
-        previousZoom + (targetZoom - previousZoom) * alpha
+        viewportDataSource.followingPadding = EdgeInsets(
+            160.0 * density,
+            24.0 * density,
+            72.0 * density,
+            24.0 * density,
+        )
 
-    smoothedFreeDriveZoom = nextZoom
-    lastZoomUpdateAtMillis = now
+        viewportDataSource.overviewPadding = EdgeInsets(
+            160.0 * density,
+            24.0 * density,
+            72.0 * density,
+            24.0 * density,
+        )
 
-    viewportDataSource.followingZoomPropertyOverride(nextZoom)
-}
+        val followingOptions =
+            viewportDataSource.options.followingFrameOptions
+
+        followingOptions.defaultPitch = FREE_DRIVE_PITCH_DEGREES
+        followingOptions.pitchUpdatesAllowed = true
+        followingOptions.bearingUpdatesAllowed = true
+
+        followingOptions.bearingSmoothing.enabled = true
+        followingOptions.bearingSmoothing.maxBearingAngleDiff = 18.0
+
+        followingOptions.zoomUpdatesAllowed = true
+        followingOptions.minZoom = 12.5
+        followingOptions.maxZoom = 17.2
+
+        followingOptions.focalPoint =
+            FollowingFrameOptions.FocalPoint(0.5, 0.82)
+
+        followingOptions.maximizeViewableGeometryWhenPitchZero = false
+
+        viewportDataSource.evaluate()
+        lastViewportEvaluationAtMillis = SystemClock.uptimeMillis()
+    }
 
     /**
-     * Supplies the enhanced location produced by the Navigation SDK.
-     *
-     * The viewport data source uses this location for the following frame.
-     * Evaluating the source does not reclaim the camera when its state is IDLE.
+     * "navigation" keeps perspective pitch even when route data is absent.
+     * "follow" uses the flat dashboard-follow camera.
+     * "free" leaves preview framing to the route-preview controller.
      */
-    fun updateLocation(location: Location) {
+    fun setNavigationMode(mode: String) {
+        dispatchToMain {
+            if (disposed) return@dispatchToMain
+
+            val shouldUseNavigationPitch = mode == "navigation"
+
+            if (navigationGuidanceMode == shouldUseNavigationPitch) {
+                return@dispatchToMain
+            }
+
+            navigationGuidanceMode = shouldUseNavigationPitch
+            navigationPitchActive =
+                navigationEnabled && navigationGuidanceMode
+
+            viewportDataSource.options.followingFrameOptions.defaultPitch =
+                if (navigationPitchActive) {
+                    NAVIGATION_PITCH_DEGREES
+                } else {
+                    FREE_DRIVE_PITCH_DEGREES
+                }
+
+            updateFollowingZoomOverride()
+            scheduleViewportEvaluation()
+        }
+    }
+
+    /**
+     * Receives current SaMi speed.
+     *
+     * Dashboard follow can use speed-based zoom.
+     * Turn-by-turn navigation uses the Navigation SDK's following zoom.
+     */
+    fun updateSpeed(speedMetersPerSecond: Double) {
+        dispatchToMain {
+            if (disposed) return@dispatchToMain
+
+            latestSpeedMetersPerSecond =
+                speedMetersPerSecond.takeIf {
+                    it.isFinite() && it >= 0.0
+                } ?: 0.0
+
+            updateFollowingZoomOverride()
+            scheduleViewportEvaluation()
+        }
+    }
+
+    private fun calculateSpeedZoom(speed: Double): Double {
+        val safeSpeed = speed.coerceIn(0.0, 35.0)
+
+        return when {
+            safeSpeed <= 5.0 ->
+                17.2 - (safeSpeed / 5.0) * 0.35
+
+            safeSpeed <= 12.0 ->
+                16.85 - ((safeSpeed - 5.0) / 7.0) * 0.75
+
+            safeSpeed <= 22.0 ->
+                16.1 - ((safeSpeed - 12.0) / 10.0) * 0.8
+
+            else ->
+                (15.3 - ((safeSpeed - 22.0) / 13.0) * 0.5)
+                    .coerceAtLeast(14.8)
+        }
+    }
+
+    private fun updateFollowingZoomOverride() {
         if (disposed) return
 
-        hasLocation = true
+        if (navigationGuidanceMode || hasRoute) {
+            viewportDataSource.followingZoomPropertyOverride(null)
+            return
+        }
 
-        viewportDataSource.onLocationChanged(location)
-        updateFollowingZoomOverride()
-        viewportDataSource.evaluate()
-       applyPendingCameraRequest()
+        val targetZoom =
+            calculateSpeedZoom(latestSpeedMetersPerSecond)
+
+        val now = SystemClock.uptimeMillis()
+
+        val previousZoom =
+            smoothedFreeDriveZoom
+                ?: runCatching {
+                    mapView.mapboxMap.cameraState.zoom
+                }.getOrDefault(targetZoom)
+
+        val elapsedMillis =
+            if (lastZoomUpdateAtMillis == 0L) {
+                0.0
+            } else {
+                (now - lastZoomUpdateAtMillis)
+                    .coerceIn(0L, 5_000L)
+                    .toDouble()
+            }
+
+        val alpha =
+            if (lastZoomUpdateAtMillis == 0L) {
+                1.0
+            } else {
+                (elapsedMillis / (1_000.0 + elapsedMillis))
+                    .coerceIn(0.12, 0.65)
+            }
+
+        val nextZoom =
+            previousZoom + (targetZoom - previousZoom) * alpha
+
+        smoothedFreeDriveZoom = nextZoom
+        lastZoomUpdateAtMillis = now
+
+        viewportDataSource.followingZoomPropertyOverride(nextZoom)
     }
 
     /**
-     * Supplies the current primary route to the viewport data source.
-     * Passing null clears route framing data.
+     * Receives the enhanced Navigation SDK location.
+     *
+     * The viewport uses this location for both position and bearing.
+     * Mapbox falls back to raw location when it cannot calculate a
+     * better matched location.
      */
-fun updateRoute(route: NavigationRoute?) {
-    if (disposed) return
+    fun updateLocation(location: Location) {
+        dispatchToMain {
+            if (disposed) return@dispatchToMain
 
-    cacheLookAheadGeometry(route)
+            hasLocation = true
 
-    if (route == null) {
+            viewportDataSource.onLocationChanged(location)
+
+            updateFollowingZoomOverride()
+            scheduleViewportEvaluation()
+
+            applyPendingCameraRequest()
+        }
+    }
+
+    /**
+     * Supplies the primary route to the viewport.
+     *
+     * A missing route clears stale route framing data, but does not
+     * disable following or remove navigation pitch.
+     */
+    fun updateRoute(route: NavigationRoute?) {
+        dispatchToMain {
+            if (disposed) return@dispatchToMain
+
+            if (route == null) {
+                clearRouteData()
+                return@dispatchToMain
+            }
+
+            cacheLookAheadGeometry(route)
+
+            hasRoute = true
+
+            viewportDataSource.onRouteChanged(route)
+
+            navigationPitchActive =
+                navigationEnabled && navigationGuidanceMode
+
+            viewportDataSource.options.followingFrameOptions.defaultPitch =
+                if (navigationPitchActive) {
+                    NAVIGATION_PITCH_DEGREES
+                } else {
+                    FREE_DRIVE_PITCH_DEGREES
+                }
+
+            updateFollowingZoomOverride()
+            scheduleViewportEvaluation()
+
+            applyPendingCameraRequest()
+        }
+    }
+
+    /**
+     * Removes stale route context without interrupting navigation.
+     */
+    private fun clearRouteData() {
+        if (disposed || !hasRoute) return
+
         hasRoute = false
+
+        lookAheadGeometryKey = null
+        lookAheadCoordinates = emptyList()
+        lookAheadCumulativeMeters = DoubleArray(0)
 
         viewportDataSource.additionalPointsToFrameForFollowing(
             emptyList(),
         )
 
         viewportDataSource.clearRouteData()
-         overviewRequested = false
-        viewportDataSource.options.followingFrameOptions.defaultPitch =
-            FREE_DRIVE_PITCH_DEGREES
-    } else {
-        hasRoute = true
 
-        viewportDataSource.onRouteChanged(route)
+        navigationPitchActive =
+            navigationEnabled && navigationGuidanceMode
 
         viewportDataSource.options.followingFrameOptions.defaultPitch =
-            NAVIGATION_PITCH_DEGREES
-    }
+            if (navigationPitchActive) {
+                NAVIGATION_PITCH_DEGREES
+            } else {
+                FREE_DRIVE_PITCH_DEGREES
+            }
 
-   viewportDataSource.evaluate()
-applyPendingCameraRequest()
-}
+        updateFollowingZoomOverride()
+        scheduleViewportEvaluation()
 
-    /**
-     * Supplies route progress so the Navigation SDK can adjust the
-     * following frame for the current step and upcoming maneuver.
-     */
-   fun updateRouteProgress(progress: RouteProgress) {
-    if (disposed || !hasRoute) return
-
-    // Keep the geometry aligned with the currently active route.
-    cacheLookAheadGeometry(progress.navigationRoute)
-
-    viewportDataSource.onRouteProgressChanged(progress)
-
-    // Make the camera frame the route up to approximately 3 km ahead.
-    val lookAheadPoints = buildLookAheadPoints(
-        progress.distanceTraveled.toDouble(),
-    )
-
-    viewportDataSource.additionalPointsToFrameForFollowing(
-        lookAheadPoints,
-    )
-
-    viewportDataSource.evaluate()
-}
-
-private fun cacheLookAheadGeometry(route: NavigationRoute?) {
-    val encodedGeometry =
-        route?.directionsRoute?.geometry()?.trim().orEmpty()
-
-    if (encodedGeometry == lookAheadGeometryKey) return
-
-    lookAheadGeometryKey = encodedGeometry
-
-    val coordinates = try {
-        if (encodedGeometry.isBlank()) {
-            emptyList()
-        } else {
-            LineString.fromPolyline(
-                encodedGeometry,
-                ROUTE_POLYLINE_PRECISION,
-            ).coordinates()
-        }
-    } catch (_: Exception) {
-        emptyList()
-    }
-
-    lookAheadCoordinates = coordinates
-
-    if (coordinates.size < 2) {
-        lookAheadCumulativeMeters = DoubleArray(0)
-        return
-    }
-
-    val cumulativeDistances = DoubleArray(coordinates.size)
-
-    for (index in 1 until coordinates.size) {
-        cumulativeDistances[index] =
-            cumulativeDistances[index - 1] +
-                distanceBetweenPointsMeters(
-                    coordinates[index - 1],
-                    coordinates[index],
+        // If the camera was displaying a route overview, return to
+        // location following because the route needed for the overview
+        // is no longer available. Do not reclaim IDLE after a gesture.
+        if (
+            navigationEnabled &&
+            (
+                cameraState == NavigationCameraState.OVERVIEW ||
+                    cameraState ==
+                    NavigationCameraState.TRANSITION_TO_OVERVIEW
                 )
+        ) {
+            overviewRequested = false
+            followAfterNextLocation = true
+            applyPendingCameraRequest()
+        }
     }
-
-    lookAheadCumulativeMeters = cumulativeDistances
-}
-
-private fun buildLookAheadPoints(
-    distanceTraveledMeters: Double,
-): List<Point> {
-    if (
-        !distanceTraveledMeters.isFinite() ||
-        lookAheadCoordinates.size < 2 ||
-        lookAheadCumulativeMeters.size != lookAheadCoordinates.size
-    ) {
-        return emptyList()
-    }
-
-    val totalDistance = lookAheadCumulativeMeters.last()
-
-    val currentDistance =
-        distanceTraveledMeters.coerceIn(0.0, totalDistance)
-
-    val targetDistance =
-        (currentDistance + ROUTE_LOOK_AHEAD_METERS)
-            .coerceAtMost(totalDistance)
-
-    if (targetDistance - currentDistance < 1.0) {
-        return emptyList()
-    }
-
-    val points = mutableListOf<Point>()
-
-    var sampleDistance =
-        currentDistance + ROUTE_LOOK_AHEAD_SAMPLE_METERS
-
-    while (sampleDistance < targetDistance) {
-        pointAtRouteDistance(sampleDistance)?.let(points::add)
-        sampleDistance += ROUTE_LOOK_AHEAD_SAMPLE_METERS
-    }
-
-    // Include the exact end of the look-ahead window.
-    pointAtRouteDistance(targetDistance)?.let(points::add)
-
-    return points
-}
-
-private fun pointAtRouteDistance(
-    distanceMeters: Double,
-): Point? {
-    val coordinates = lookAheadCoordinates
-    val cumulative = lookAheadCumulativeMeters
-
-    if (
-        coordinates.size < 2 ||
-        cumulative.size != coordinates.size ||
-        !distanceMeters.isFinite()
-    ) {
-        return null
-    }
-
-    val target = distanceMeters.coerceIn(
-        0.0,
-        cumulative.last(),
-    )
-
-    for (index in 1..coordinates.lastIndex) {
-        val startDistance = cumulative[index - 1]
-        val endDistance = cumulative[index]
-
-        if (target > endDistance) continue
-
-        val segmentDistance = endDistance - startDistance
-
-        if (segmentDistance <= 0.000001) continue
-
-        val fraction = (
-            (target - startDistance) / segmentDistance
-        ).coerceIn(0.0, 1.0)
-
-        val start = coordinates[index - 1]
-        val end = coordinates[index]
-
-        return Point.fromLngLat(
-            start.longitude() +
-                (end.longitude() - start.longitude()) * fraction,
-            start.latitude() +
-                (end.latitude() - start.latitude()) * fraction,
-        )
-    }
-
-    return coordinates.last()
-}
-
-private fun distanceBetweenPointsMeters(
-    start: Point,
-    end: Point,
-): Double {
-    val startLatitude = Math.toRadians(start.latitude())
-    val endLatitude = Math.toRadians(end.latitude())
-
-    val latitudeDifference = endLatitude - startLatitude
-
-    val longitudeDifference = Math.toRadians(
-        end.longitude() - start.longitude(),
-    )
-
-    val sinLatitude = sin(latitudeDifference / 2.0)
-    val sinLongitude = sin(longitudeDifference / 2.0)
-
-    val haversine =
-        sinLatitude * sinLatitude +
-            cos(startLatitude) *
-            cos(endLatitude) *
-            sinLongitude *
-            sinLongitude
-
-    return 2.0 * EARTH_RADIUS_METERS *
-        atan2(
-            sqrt(haversine.coerceIn(0.0, 1.0)),
-            sqrt((1.0 - haversine).coerceIn(0.0, 1.0)),
-        )
-}
 
     /**
-     * Enables or disables navigation camera following.
-     *
-     * Enabling waits for a valid location if one has not arrived yet.
-     * Disabling yields to the current map frame but retains route data.
-     * The RoutesObserver remains responsible for clearing route data
-     * when the route itself is removed.
+     * Updates the viewport with current route progress and upcoming
+     * route geometry. It does not directly animate the map camera.
      */
-  fun setNavigationEnabled(enabled: Boolean) {
-    if (disposed || navigationEnabled == enabled) return
+    fun updateRouteProgress(progress: RouteProgress) {
+        dispatchToMain {
+            if (disposed || !hasRoute) return@dispatchToMain
 
-    navigationEnabled = enabled
+            cacheLookAheadGeometry(progress.navigationRoute)
 
-    if (enabled) {
-        overviewRequested = false
-        followAfterNextLocation = true
-        applyPendingCameraRequest()
-    } else {
-        followAfterNextLocation = false
-        overviewRequested = false
-        navigationCamera.requestNavigationCameraToIdle()
-    }
-}
+            viewportDataSource.onRouteProgressChanged(progress)
 
-/**
- * Requests the remaining-route overview.
- *
- * The request waits until both a valid location and route are available.
- */
-fun showOverview() {
-    if (disposed || !navigationEnabled) return
+            val lookAheadPoints = buildLookAheadPoints(
+                progress.distanceTraveled.toDouble(),
+            )
 
-    followAfterNextLocation = false
-    overviewRequested = true
+            viewportDataSource.additionalPointsToFrameForFollowing(
+                lookAheadPoints,
+            )
 
-    applyPendingCameraRequest()
-}
-
-/**
- * Explicitly returns to tilted navigation following.
- */
-fun recenter() {
-    if (disposed || !navigationEnabled) return
-
-    overviewRequested = false
-    followAfterNextLocation = true
-
-    applyPendingCameraRequest()
-}
-
-/**
- * Locks the navigation camera to north-up when enabled.
- * Clearing the override restores Mapbox's enhanced course-following bearing.
- * This is an explicit user camera action, so it resumes following after a gesture.
- */
-fun setNorthUp(enabled: Boolean) {
-    if (disposed || northUpEnabled == enabled) return
-
-    northUpEnabled = enabled
-    viewportDataSource.followingBearingPropertyOverride(
-        if (enabled) 0.0 else null,
-    )
-    viewportDataSource.evaluate()
-
-    if (navigationEnabled) {
-        overviewRequested = false
-        followAfterNextLocation = true
-        applyPendingCameraRequest()
-    }
-}
-
-/**
- * Executes pending camera requests only after the required
- * location and route data have reached the viewport data source.
- */
-private fun applyPendingCameraRequest() {
-    if (
-        disposed ||
-        !navigationEnabled ||
-        !hasLocation
-    ) {
-        return
+            scheduleViewportEvaluation()
+        }
     }
 
-    if (overviewRequested) {
-        if (!hasRoute) return
+    private fun cacheLookAheadGeometry(route: NavigationRoute?) {
+        val encodedGeometry =
+            route?.directionsRoute?.geometry()?.trim().orEmpty()
 
-        overviewRequested = false
+        if (encodedGeometry == lookAheadGeometryKey) {
+            return
+        }
+
+        lookAheadGeometryKey = encodedGeometry
+
+        val coordinates =
+            try {
+                if (encodedGeometry.isBlank()) {
+                    emptyList()
+                } else {
+                    LineString.fromPolyline(
+                        encodedGeometry,
+                        ROUTE_POLYLINE_PRECISION,
+                    ).coordinates()
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+
+        lookAheadCoordinates = coordinates
+
+        if (coordinates.size < 2) {
+            lookAheadCumulativeMeters = DoubleArray(0)
+            return
+        }
+
+        val cumulativeDistances = DoubleArray(coordinates.size)
+
+        for (index in 1 until coordinates.size) {
+            cumulativeDistances[index] =
+                cumulativeDistances[index - 1] +
+                    distanceBetweenPointsMeters(
+                        coordinates[index - 1],
+                        coordinates[index],
+                    )
+        }
+
+        lookAheadCumulativeMeters = cumulativeDistances
+    }
+
+    private fun buildLookAheadPoints(
+        distanceTraveledMeters: Double,
+    ): List<Point> {
+        if (
+            !distanceTraveledMeters.isFinite() ||
+            lookAheadCoordinates.size < 2 ||
+            lookAheadCumulativeMeters.size != lookAheadCoordinates.size
+        ) {
+            return emptyList()
+        }
+
+        val totalDistance = lookAheadCumulativeMeters.last()
+
+        val currentDistance =
+            distanceTraveledMeters.coerceIn(0.0, totalDistance)
+
+        val targetDistance =
+            (currentDistance + ROUTE_LOOK_AHEAD_METERS)
+                .coerceAtMost(totalDistance)
+
+        if (targetDistance - currentDistance < 1.0) {
+            return emptyList()
+        }
+
+        val points = mutableListOf<Point>()
+
+        var sampleDistance =
+            currentDistance + ROUTE_LOOK_AHEAD_SAMPLE_METERS
+
+        while (sampleDistance < targetDistance) {
+            pointAtRouteDistance(sampleDistance)?.let(points::add)
+            sampleDistance += ROUTE_LOOK_AHEAD_SAMPLE_METERS
+        }
+
+        pointAtRouteDistance(targetDistance)?.let(points::add)
+
+        return points
+    }
+
+    private fun pointAtRouteDistance(
+        distanceMeters: Double,
+    ): Point? {
+        val coordinates = lookAheadCoordinates
+        val cumulative = lookAheadCumulativeMeters
+
+        if (
+            coordinates.size < 2 ||
+            cumulative.size != coordinates.size ||
+            !distanceMeters.isFinite()
+        ) {
+            return null
+        }
+
+        val target = distanceMeters.coerceIn(
+            0.0,
+            cumulative.last(),
+        )
+
+        for (index in 1..coordinates.lastIndex) {
+            val startDistance = cumulative[index - 1]
+            val endDistance = cumulative[index]
+
+            if (target > endDistance) continue
+
+            val segmentDistance = endDistance - startDistance
+
+            if (segmentDistance <= 0.000001) continue
+
+            val fraction =
+                ((target - startDistance) / segmentDistance)
+                    .coerceIn(0.0, 1.0)
+
+            val start = coordinates[index - 1]
+            val end = coordinates[index]
+
+            return Point.fromLngLat(
+                start.longitude() +
+                    (end.longitude() - start.longitude()) * fraction,
+                start.latitude() +
+                    (end.latitude() - start.latitude()) * fraction,
+            )
+        }
+
+        return coordinates.last()
+    }
+
+    private fun distanceBetweenPointsMeters(
+        start: Point,
+        end: Point,
+    ): Double {
+        val startLatitude = Math.toRadians(start.latitude())
+        val endLatitude = Math.toRadians(end.latitude())
+
+        val latitudeDifference = endLatitude - startLatitude
+
+        val longitudeDifference = Math.toRadians(
+            end.longitude() - start.longitude(),
+        )
+
+        val sinLatitude = sin(latitudeDifference / 2.0)
+        val sinLongitude = sin(longitudeDifference / 2.0)
+
+        val haversine =
+            sinLatitude * sinLatitude +
+                cos(startLatitude) *
+                cos(endLatitude) *
+                sinLongitude *
+                sinLongitude
+
+        return 2.0 * EARTH_RADIUS_METERS *
+            atan2(
+                sqrt(haversine.coerceIn(0.0, 1.0)),
+                sqrt((1.0 - haversine).coerceIn(0.0, 1.0)),
+            )
+    }
+
+    private fun scheduleViewportEvaluation() {
+        if (disposed) return
+
+        viewportDirty = true
+
+        if (viewportEvaluationPending) {
+            return
+        }
+
+        val now = SystemClock.uptimeMillis()
+        val elapsed = now - lastViewportEvaluationAtMillis
+
+        val delay =
+            (MIN_VIEWPORT_EVALUATION_INTERVAL_MS - elapsed)
+                .coerceAtLeast(0L)
+
+        viewportEvaluationPending = true
+
+        mainHandler.postDelayed(
+            viewportEvaluationRunnable,
+            delay,
+        )
+    }
+
+    private fun evaluateViewportNow() {
+        if (disposed || !viewportDirty) {
+            return
+        }
+
+        mainHandler.removeCallbacks(viewportEvaluationRunnable)
+
+        viewportEvaluationPending = false
+        viewportDirty = false
 
         viewportDataSource.evaluate()
-
-        navigationCamera.requestNavigationCameraToOverview()
-        return
+        lastViewportEvaluationAtMillis = SystemClock.uptimeMillis()
     }
 
-    if (!followAfterNextLocation) return
+    /**
+     * This method is called repeatedly by renderer synchronization.
+     * It only starts or stops camera following when the enabled state
+     * actually changes. Ordinary location updates must not restart the
+     * FOLLOWING transition.
+     */
+    fun setNavigationEnabled(enabled: Boolean) {
+        dispatchToMain {
+            if (disposed || navigationEnabled == enabled) {
+                return@dispatchToMain
+            }
 
-    followAfterNextLocation = false
+            navigationEnabled = enabled
+            navigationPitchActive =
+                enabled && navigationGuidanceMode
 
-    navigationCamera.requestNavigationCameraToFollowing(
-        followingStateTransitionOptions,
-        followingFrameTransitionOptions,
-    )
-}
+            viewportDataSource.options.followingFrameOptions.defaultPitch =
+                if (navigationPitchActive) {
+                    NAVIGATION_PITCH_DEGREES
+                } else {
+                    FREE_DRIVE_PITCH_DEGREES
+                }
+
+            updateFollowingZoomOverride()
+            scheduleViewportEvaluation()
+
+            if (enabled) {
+                overviewRequested = false
+                followAfterNextLocation = true
+                applyPendingCameraRequest()
+            } else {
+                followAfterNextLocation = false
+                overviewRequested = false
+
+                navigationCamera.requestNavigationCameraToIdle()
+            }
+        }
+    }
+
+    fun showOverview() {
+        dispatchToMain {
+            if (disposed || !navigationEnabled) {
+                return@dispatchToMain
+            }
+
+            followAfterNextLocation = false
+            overviewRequested = true
+
+            applyPendingCameraRequest()
+        }
+    }
+
+    fun recenter() {
+        dispatchToMain {
+            if (disposed || !navigationEnabled) {
+                return@dispatchToMain
+            }
+
+            overviewRequested = false
+            followAfterNextLocation = true
+
+            applyPendingCameraRequest()
+        }
+    }
+
+    /**
+     * North-up locks bearing at zero.
+     * Disabling north-up restores location/course-based rotation.
+     */
+    fun setNorthUp(enabled: Boolean) {
+        dispatchToMain {
+            if (disposed || northUpEnabled == enabled) {
+                return@dispatchToMain
+            }
+
+            northUpEnabled = enabled
+
+            viewportDataSource.followingBearingPropertyOverride(
+                if (enabled) 0.0 else null,
+            )
+
+            scheduleViewportEvaluation()
+
+            if (navigationEnabled) {
+                overviewRequested = false
+                followAfterNextLocation = true
+                applyPendingCameraRequest()
+            }
+        }
+    }
+
+    private fun applyPendingCameraRequest() {
+        if (
+            disposed ||
+            !navigationEnabled ||
+            !hasLocation
+        ) {
+            return
+        }
+
+        if (overviewRequested) {
+            if (!hasRoute) {
+                return
+            }
+
+            overviewRequested = false
+
+            evaluateViewportNow()
+            navigationCamera.requestNavigationCameraToOverview()
+            return
+        }
+
+        if (!followAfterNextLocation) {
+            return
+        }
+
+        followAfterNextLocation = false
+
+        evaluateViewportNow()
+
+        navigationCamera.requestNavigationCameraToFollowing(
+            followingStateTransitionOptions,
+            followingFrameTransitionOptions,
+        )
+    }
 
     fun currentCameraState(): NavigationCameraState = cameraState
 
-    /**
-     * Releases listeners and viewport resources before the MapView
-     * itself is destroyed.
-     */
     fun dispose() {
         if (disposed) return
 
         disposed = true
+
         navigationEnabled = false
+        navigationGuidanceMode = false
+        navigationPitchActive = false
+
         followAfterNextLocation = false
         overviewRequested = false
+
+        viewportDirty = false
+        viewportEvaluationPending = false
+
+        mainHandler.removeCallbacks(
+            viewportEvaluationRunnable,
+        )
 
         runCatching {
             navigationCamera.requestNavigationCameraToIdle()
@@ -642,18 +814,25 @@ private fun applyPendingCameraRequest() {
 
         hasLocation = false
         hasRoute = false
+
+        lookAheadGeometryKey = null
+        lookAheadCoordinates = emptyList()
+        lookAheadCumulativeMeters = DoubleArray(0)
     }
+
     private companion object {
-    const val ROUTE_POLYLINE_PRECISION = 6
+        const val ROUTE_POLYLINE_PRECISION = 6
 
-    const val EARTH_RADIUS_METERS = 6_371_000.0
+        const val EARTH_RADIUS_METERS = 6_371_000.0
 
-    const val ROUTE_LOOK_AHEAD_METERS = 3_000.0
+        const val ROUTE_LOOK_AHEAD_METERS = 3_000.0
 
-    const val ROUTE_LOOK_AHEAD_SAMPLE_METERS = 500.0
+        const val ROUTE_LOOK_AHEAD_SAMPLE_METERS = 500.0
 
-    const val NAVIGATION_PITCH_DEGREES = 50.0
+        const val NAVIGATION_PITCH_DEGREES = 50.0
 
-    const val FREE_DRIVE_PITCH_DEGREES = 0.0
-   }
+        const val FREE_DRIVE_PITCH_DEGREES = 0.0
+
+        const val MIN_VIEWPORT_EVALUATION_INTERVAL_MS = 250L
+    }
 }

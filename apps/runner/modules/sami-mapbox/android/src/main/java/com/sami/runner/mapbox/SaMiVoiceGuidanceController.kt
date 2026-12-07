@@ -20,7 +20,17 @@ class SaMiVoiceGuidanceController(
     private val onInstructionChanged: (Map<String, Any?>) -> Unit,
 ) {
 
-    private val localeTag = Locale.US.toLanguageTag()
+        private val localeTag = run {
+        val deviceLocale = Locale.getDefault()
+        // Match the route language (English). If the device's language
+        // is English, use the specific region for accurate pronunciation.
+        // Otherwise fall back to American English.
+        if (deviceLocale.language == "en") {
+            deviceLocale.toLanguageTag()
+        } else {
+            Locale.US.toLanguageTag()
+        }
+    }
 
     private val speechApi = MapboxSpeechApi(
         context.applicationContext,
@@ -36,7 +46,8 @@ class SaMiVoiceGuidanceController(
     private val requestGeneration = AtomicLong(0L)
 
     private var attachedNavigation: MapboxNavigation? = null
-
+    private var lastSpokenText: String = ""
+    private var lastSpokenAtMillis: Long = 0L
     @Volatile
     private var muted = false
 
@@ -46,10 +57,21 @@ class SaMiVoiceGuidanceController(
     /*
      * Cleans synthesized speech files after playback.
      */
-    private val voicePlayerCallback =
+      private val voicePlayerCallback =
         MapboxNavigationConsumer<SpeechAnnouncement> { announcement ->
             runCatching {
                 speechApi.clean(announcement)
+            }
+
+            // Playback finished — clear the speaking flag so the
+            // screen's speaker indicator can hide.
+            if (!disposed) {
+                onInstructionChanged(
+                    mapOf(
+                        "speaking" to false,
+                        "timestamp" to System.currentTimeMillis(),
+                    ),
+                )
             }
         }
 
@@ -66,13 +88,23 @@ class SaMiVoiceGuidanceController(
                 val ssmlAnnouncement =
                     voiceInstructions.ssmlAnnouncement()
 
-                if (announcement.isNotBlank()) {
+                            if (announcement.isNotBlank()) {
+                val now = System.currentTimeMillis()
+                val isDuplicate =
+                    announcement == lastSpokenText &&
+                        now - lastSpokenAtMillis <
+                            DUPLICATE_ANNOUNCEMENT_WINDOW_MS
+
+                if (!isDuplicate) {
+                    lastSpokenText = announcement
+                    lastSpokenAtMillis = now
+
                     onInstructionChanged(
                         mapOf(
                             "instruction" to announcement,
                             "ssmlAnnouncement" to ssmlAnnouncement,
                             "muted" to muted,
-                            "timestamp" to System.currentTimeMillis(),
+                            "timestamp" to now,
                         ),
                     )
 
@@ -80,6 +112,7 @@ class SaMiVoiceGuidanceController(
                         generateAndPlay(voiceInstructions)
                     }
                 }
+            }
             }
         }
 
@@ -140,32 +173,58 @@ class SaMiVoiceGuidanceController(
                 > { expected ->
 
                     val shouldPlay = synchronized(playbackStateLock) {
-                        if (
+                        val canPlay =
                             !disposed &&
                             !muted &&
                             attachedNavigation != null &&
                             generationAtRequest == requestGeneration.get()
-                        ) {
+
+                        if (canPlay) {
                             expected.fold(
                                 { error ->
-                                    voicePlayer.play(
-                                        error.fallback,
-                                        voicePlayerCallback,
-                                    )
+                                    val fallback = error.fallback
+                                    if (fallback != null) {
+                                        voicePlayer.play(
+                                            fallback,
+                                            voicePlayerCallback,
+                                        )
+                                        onInstructionChanged(
+                                            mapOf(
+                                                "speaking" to true,
+                                                "timestamp" to
+                                                    System.currentTimeMillis(),
+                                            ),
+                                        )
+                                    } else {
+                                        onInstructionChanged(
+                                            mapOf(
+                                                "voiceError" to
+                                                    "Speech synthesis failed",
+                                                "timestamp" to
+                                                    System.currentTimeMillis(),
+                                            ),
+                                        )
+                                    }
                                 },
                                 { value ->
                                     voicePlayer.play(
                                         value.announcement,
                                         voicePlayerCallback,
                                     )
+                                    onInstructionChanged(
+                                        mapOf(
+                                            "speaking" to true,
+                                            "timestamp" to
+                                                System.currentTimeMillis(),
+                                        ),
+                                    )
                                 },
                             )
-
-                            true
-                        } else {
-                            false
                         }
+
+                        canPlay
                     }
+                
 
                     // Release generated speech that is no longer current.
                     if (!shouldPlay) {
@@ -186,12 +245,20 @@ class SaMiVoiceGuidanceController(
     /*
      * Cancel speech associated with the previous route.
      */
-    fun onRouteChanged() {
+        fun onRouteChanged() {
         synchronized(playbackStateLock) {
             if (disposed) return
 
             requestGeneration.incrementAndGet()
-            cancelSpeechAndPlaybackLocked()
+
+            // Cancel any in-flight speech synthesis for the old route so
+            // no new audio is generated. Let the currently playing
+            // announcement finish naturally instead of cutting mid-word.
+            // Clearing voicePlayer here would produce jarring dead air
+            // (Google Maps finishes the current utterance first).
+            runCatching {
+                speechApi.cancel()
+            }
         }
     }
 
@@ -285,5 +352,8 @@ class SaMiVoiceGuidanceController(
                 voicePlayer.shutdown()
             }
         }
+    }
+        private companion object {
+        const val DUPLICATE_ANNOUNCEMENT_WINDOW_MS = 2_000L
     }
 }

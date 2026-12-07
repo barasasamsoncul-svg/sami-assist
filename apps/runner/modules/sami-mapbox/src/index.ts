@@ -29,6 +29,8 @@ export type {
   SaMiMapCameraMode,
   SaMiPuckBearing,
   SaMiRouteProfile,
+  SaMiRoutePreviewMode,
+  SaMiMapStylePreset,
   SaMiRouteStatus,
 
   // ── Camera ─────────────────────────────────────────────────────────

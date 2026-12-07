@@ -1,5 +1,5 @@
-
 package com.sami.runner.mapbox
+
 import android.view.Gravity
 import android.widget.FrameLayout
 import android.content.Context
@@ -40,14 +40,16 @@ import com.mapbox.maps.plugin.logo.logo
 
 internal data class SaMiMapboxConfig(
     val accessToken: String = "",
-   val mapStyleURL: String = SaMiMapboxDefaults.STANDARD_STYLE,
-val mapStylePreset: String = "day",
+    val mapStyleURL: String = SaMiMapboxDefaults.STANDARD_STYLE,
+    val mapStylePreset: String = "day",
     val initialLatitude: Double = SaMiMapboxDefaults.DEFAULT_LATITUDE,
     val initialLongitude: Double = SaMiMapboxDefaults.DEFAULT_LONGITUDE,
     val initialZoom: Double = 14.5,
     val initialBearing: Double = 0.0,
     val renderSurface: String = "texture",
     val screenActive: Boolean = true,
+    val showScaleBar: Boolean = true,
+    val showCompass: Boolean = true,
     val showUserLocation: Boolean = false,
     val hasUserLocation: Boolean = false,
     val userLatitude: Double = SaMiMapboxDefaults.DEFAULT_LATITUDE,
@@ -56,7 +58,6 @@ val mapStylePreset: String = "day",
     val hasUserBearing: Boolean = false,
 
     // Independent device compass information.
-    // These values are separate from GPS course / userBearing.
     val userCompassHeading: Double = 0.0,
     val hasUserCompassHeading: Boolean = false,
     val userCompassCalibration: Double = -1.0,
@@ -72,13 +73,13 @@ val mapStylePreset: String = "day",
     val userHorizontalAccuracyMeters: Double = 0.0,
     val navigationActive: Boolean = false,
 
-    // ── Single-leg route ─────────────────────────────────────────────
+    // Single-leg route.
     val hasRouteDestination: Boolean = false,
     val routeDestinationLatitude: Double = 0.0,
     val routeDestinationLongitude: Double = 0.0,
     val routeDestinationLabel: String = "",
 
-    // ── Waypoint (optional second leg) ────────────────────────────────
+    // Optional waypoint (second leg).
     val hasRouteWaypoint: Boolean = false,
     val routeWaypointLatitude: Double = 0.0,
     val routeWaypointLongitude: Double = 0.0,
@@ -91,28 +92,26 @@ val mapStylePreset: String = "day",
 /**
  * Owns the native Mapbox surface and rendering lifecycle.
  *
- * Google-Maps-style responsibility split:
+ * Camera ownership:
  *
- *   SaMiMapboxLocationController
- *     – Owns camera in follow / navigation mode.
- *     – Feeds puck, adapts zoom to speed, rotates with course.
- *     – Positions puck at ~40% from top (above card).
+ *   SaMiNavigationCameraController
+ *     - Owns all follow and active-navigation camera movement.
+ *     - Uses enhanced Navigation SDK locations.
+ *     - Owns following, overview and gesture hand-off.
  *
  *   SaMiRouteGuidanceController
- *     – Owns camera in free mode.
- *     – Fits the route preview (runner → pickup).
- *     – Emits arrivalNotice when destination is reached.
+ *     - Owns the camera only in free mode.
+ *     - Fits the incoming route preview.
+ *     - Never overrides NavigationCamera in follow/navigation mode.
  *
  *   This renderer
- *     – Routes every prop update through the right controller.
- *     – Hands camera ownership off cleanly when cameraMode changes.
- *     – Keeps SaMi Location as the only GPS source.
+ *     - Routes prop updates through the correct controllers.
+ *     - Keeps initial camera configuration separate from live camera state.
+ *     - Keeps SaMi Location as the only hardware GPS source.
  *
- * Camera hand-off contract:
- *   • cameraMode == "free"       → route controller owns camera.
- *   • cameraMode == "follow"     → location controller owns camera.
- *   • cameraMode == "navigation" → location controller owns camera
- *                                  with course-bearing + speed zoom.
+ * Initial camera values are consumed when a MapView is created.
+ * They are never reapplied to an existing MapView during ordinary
+ * React prop updates.
  */
 internal class SaMiMapboxRenderer(
     context: Context,
@@ -135,17 +134,21 @@ internal class SaMiMapboxRenderer(
 
     private var mapView: MapView? = null
     private var restoredCamera: CameraOptions? = null
-   private var styleController: SaMiMapboxStyleController? = null
-private var locationController: SaMiMapboxLocationController? = null
-private var routeGuidanceController: SaMiRouteGuidanceController? = null
-private var navigationCameraController: SaMiNavigationCameraController? = null
-private var maneuverGuidanceController: SaMiManeuverGuidanceController? = null
-private var navigationCameraState = "IDLE"
-private var lastNavigationCameraRecenterRequestId = 0
-private var lastNavigationCameraOverviewRequestId = 0
-    private val voiceGuidanceController = SaMiVoiceGuidanceController(context) { payload ->
-        onVoiceInstructionChanged(payload)
-    }
+
+    private var styleController: SaMiMapboxStyleController? = null
+    private var locationController: SaMiMapboxLocationController? = null
+    private var routeGuidanceController: SaMiRouteGuidanceController? = null
+    private var navigationCameraController: SaMiNavigationCameraController? = null
+    private var maneuverGuidanceController: SaMiManeuverGuidanceController? = null
+
+    private var navigationCameraState = "IDLE"
+    private var lastNavigationCameraRecenterRequestId = 0
+    private var lastNavigationCameraOverviewRequestId = 0
+
+    private val voiceGuidanceController =
+        SaMiVoiceGuidanceController(context) { payload ->
+            onVoiceInstructionChanged(payload)
+        }
 
     private var mapboxNavigation: MapboxNavigation? = null
     private var navigationLifecycleOwner: LifecycleOwner? = null
@@ -155,6 +158,7 @@ private var lastNavigationCameraOverviewRequestId = 0
 
     private var lastRouteKey: String? = null
     private var lastObservedNavigationRouteId: String? = null
+
     private val navigationLocationObserver = object : LocationObserver {
         override fun onNewRawLocation(rawLocation: Location) = Unit
 
@@ -162,112 +166,134 @@ private var lastNavigationCameraOverviewRequestId = 0
             locationMatcherResult: LocationMatcherResult,
         ) {
             val enhanced = locationMatcherResult.enhancedLocation
-            val point = Point.fromLngLat(enhanced.longitude, enhanced.latitude)
-             // Feed the NavigationCamera with Mapbox's enhanced road-matched fix.
-               navigationCameraController?.updateLocation(enhanced)
-         locationController?.updateMatchedLocation(
-    latitude = enhanced.latitude,
-    longitude = enhanced.longitude,
-    bearing = enhanced.bearing?.takeIf {
-        it.isFinite() && it >= 0.0 && it < 360.0
-    },
-    speedMetersPerSecond = enhanced.speed?.takeIf {
-        it.isFinite() && it >= 0.0
-    },
-)
+
+            val point = Point.fromLngLat(
+                enhanced.longitude,
+                enhanced.latitude,
+            )
+
+            // NavigationCamera receives the enhanced road-matched fix.
+            navigationCameraController?.updateLocation(enhanced)
+
+            // Keep the puck on the same enhanced location.
+            locationController?.updateMatchedLocation(
+                latitude = enhanced.latitude,
+                longitude = enhanced.longitude,
+                bearing = enhanced.bearing?.takeIf {
+                    it.isFinite() && it >= 0.0 && it < 360.0
+                },
+                speedMetersPerSecond = enhanced.speed?.takeIf {
+                    it.isFinite() && it >= 0.0
+                },
+            )
+
             routeGuidanceController?.updateMatchedLocation(
-    point = point,
-    bearingDegrees = enhanced.bearing?.takeIf {
-        it.isFinite() && it >= 0.0 && it < 360.0
-    },
-    speedMetersPerSecond = enhanced.speed?.takeIf {
-        it.isFinite() && it >= 0.0
-    },
-)
+                point = point,
+                bearingDegrees = enhanced.bearing?.takeIf {
+                    it.isFinite() && it >= 0.0 && it < 360.0
+                },
+                speedMetersPerSecond = enhanced.speed?.takeIf {
+                    it.isFinite() && it >= 0.0
+                },
+            )
         }
     }
 
-/**
- * Keeps the NavigationCamera viewport synchronized with the
- * currently selected route, including alternative-route changes
- * and Mapbox rerouting.
- */
-private val navigationCameraRoutesObserver = RoutesObserver { result ->
-    val primaryRoute = result.navigationRoutes.firstOrNull()
-    val primaryRouteId = primaryRoute?.id
+    /**
+     * Keeps NavigationCamera viewport data synchronized with the selected
+     * route, including alternative-route changes and Mapbox rerouting.
+     */
+    private val navigationCameraRoutesObserver = RoutesObserver { result ->
+        val primaryRoute = result.navigationRoutes.firstOrNull()
+        val primaryRouteId = primaryRoute?.id
 
-    if (primaryRouteId != lastObservedNavigationRouteId) {
-        // Cancel speech generated for the route that is being replaced.
-        voiceGuidanceController.onRouteChanged()
+        if (primaryRouteId != lastObservedNavigationRouteId) {
+            voiceGuidanceController.onRouteChanged()
+            maneuverGuidanceController?.hide()
+            lastObservedNavigationRouteId = primaryRouteId
+        }
 
-        // Do not leave the previous route's maneuver visible.
-        maneuverGuidanceController?.hide()
-
-        lastObservedNavigationRouteId = primaryRouteId
+        navigationCameraController?.updateRoute(primaryRoute)
     }
 
-    navigationCameraController?.updateRoute(primaryRoute)
-}
-
-/**
- * Supplies live route progress to the viewport engine.
- * This allows framing to adapt to remaining route geometry
- * and approaching manoeuvres.
- */
-private val navigationCameraRouteProgressObserver =
-    RouteProgressObserver { progress ->
-        navigationCameraController?.updateRouteProgress(progress)
-        maneuverGuidanceController?.update(progress)
-    }
+    /**
+     * Supplies live route progress to the viewport engine.
+     */
+    private val navigationCameraRouteProgressObserver =
+        RouteProgressObserver { progress ->
+            navigationCameraController?.updateRouteProgress(progress)
+            maneuverGuidanceController?.update(progress)
+        }
 
     private val navigationObserver = object : MapboxNavigationObserver {
         override fun onAttached(mapboxNavigation: MapboxNavigation) {
             this@SaMiMapboxRenderer.mapboxNavigation = mapboxNavigation
+
             routeGuidanceController?.attach(mapboxNavigation)
             voiceGuidanceController.attach(mapboxNavigation)
-           mapboxNavigation.registerLocationObserver(navigationLocationObserver)
-mapboxNavigation.registerRoutesObserver(navigationCameraRoutesObserver)
-mapboxNavigation.registerRouteProgressObserver(
-    navigationCameraRouteProgressObserver,
-)
 
-syncNavigationState()
+            mapboxNavigation.registerLocationObserver(
+                navigationLocationObserver,
+            )
+
+            mapboxNavigation.registerRoutesObserver(
+                navigationCameraRoutesObserver,
+            )
+
+            mapboxNavigation.registerRouteProgressObserver(
+                navigationCameraRouteProgressObserver,
+            )
+
+            syncNavigationState()
         }
 
         override fun onDetached(mapboxNavigation: MapboxNavigation) {
-            if (this@SaMiMapboxRenderer.mapboxNavigation !== mapboxNavigation) return
-            runCatching {
-                mapboxNavigation.unregisterLocationObserver(navigationLocationObserver)
+            if (this@SaMiMapboxRenderer.mapboxNavigation !== mapboxNavigation) {
+                return
             }
+
             runCatching {
-    mapboxNavigation.unregisterRoutesObserver(
-        navigationCameraRoutesObserver,
-    )
-}
+                mapboxNavigation.unregisterLocationObserver(
+                    navigationLocationObserver,
+                )
+            }
 
-runCatching {
-    mapboxNavigation.unregisterRouteProgressObserver(
-        navigationCameraRouteProgressObserver,
-    )
-}
+            runCatching {
+                mapboxNavigation.unregisterRoutesObserver(
+                    navigationCameraRoutesObserver,
+                )
+            }
 
-navigationCameraController?.setNavigationEnabled(false)
-            runCatching { mapboxNavigation.stopTripSession() }
+            runCatching {
+                mapboxNavigation.unregisterRouteProgressObserver(
+                    navigationCameraRouteProgressObserver,
+                )
+            }
+
+            navigationCameraController?.setNavigationEnabled(false)
+
+            runCatching {
+                mapboxNavigation.stopTripSession()
+            }
+
             tripSessionStarted = false
+
             routeGuidanceController?.detach()
             voiceGuidanceController.detach()
+
             lastObservedNavigationRouteId = null
             maneuverGuidanceController?.hide()
-            this@SaMiMapboxRenderer.mapboxNavigation = null
-           navigationCameraState = "IDLE"
 
-onNavigationStatusChanged(
-    mapOf(
-        "active" to false,
-        "mode" to "idle",
-        "cameraState" to navigationCameraState,
-    ),
-)
+            this@SaMiMapboxRenderer.mapboxNavigation = null
+            navigationCameraState = "IDLE"
+
+            onNavigationStatusChanged(
+                mapOf(
+                    "active" to false,
+                    "mode" to "idle",
+                    "cameraState" to navigationCameraState,
+                ),
+            )
         }
     }
 
@@ -275,6 +301,7 @@ onNavigationStatusChanged(
     private var firstFrameRendered = false
     private var readyDispatched = false
     private var firstUsableLayoutLogged = false
+
     private var mapGeneration = 0
     private var recreationSequence = 0L
     private var styleRetryAttempts = 0
@@ -283,21 +310,22 @@ onNavigationStatusChanged(
     private val subscriptions = mutableListOf<Cancelable>()
 
     private val layoutChangeListener = View.OnLayoutChangeListener {
-            view,
-            left,
-            top,
-            right,
-            bottom,
-            oldLeft,
-            oldTop,
-            oldRight,
-            oldBottom,
+        view,
+        left,
+        top,
+        right,
+        bottom,
+        oldLeft,
+        oldTop,
+        oldRight,
+        oldBottom,
         ->
         val width = right - left
         val height = bottom - top
 
         if (width > 0 && height > 0 && !firstUsableLayoutLogged) {
             firstUsableLayoutLogged = true
+
             diagnostics.info(
                 code = "map_view_has_size",
                 message = "Native MapView has a non-zero layout: ${width}x${height} px.",
@@ -308,16 +336,27 @@ onNavigationStatusChanged(
         maybeDispatchReady(view as? MapView)
     }
 
-    private val rendererSetupErrorListener = RendererSetupErrorListener { error ->
-        val message = "Mapbox renderer setup failed. EGL error code: ${error.eglErrorCode}."
-        diagnostics.error(
-            code = "renderer_setup_failed",
-            message = message,
-            surface = config.renderSurface,
-        )
-        onError(message)
-    }
+    private val rendererSetupErrorListener =
+        RendererSetupErrorListener { error ->
+            val message =
+                "Mapbox renderer setup failed. EGL error code: ${error.eglErrorCode}."
 
+            diagnostics.error(
+                code = "renderer_setup_failed",
+                message = message,
+                surface = config.renderSurface,
+            )
+
+            onError(message)
+        }
+
+    /**
+     * Applies new configuration without resetting the live map camera.
+     *
+     * initialLatitude, initialLongitude, initialZoom and initialBearing
+     * are initialization inputs only. The current camera belongs to
+     * NavigationCamera, route preview or explicit map controls.
+     */
     fun update(nextConfig: SaMiMapboxConfig) {
         if (disposed) return
 
@@ -336,12 +375,16 @@ onNavigationStatusChanged(
 
         host?.let { ensureNavigationAttached(it) }
 
-        if (mapView != null && previous.accessToken != config.accessToken) {
+        if (
+            mapView != null &&
+            previous.accessToken != config.accessToken
+        ) {
             diagnostics.info(
                 code = "access_token_changed",
                 message = "Recreating MapView after an access token change.",
                 surface = config.renderSurface,
             )
+
             recreateMapView("access_token_changed")
             return
         }
@@ -357,6 +400,7 @@ onNavigationStatusChanged(
                 message = "Recreating MapView to use the ${config.renderSurface} rendering surface.",
                 surface = config.renderSurface,
             )
+
             recreateMapView("render_surface_changed")
             return
         }
@@ -364,7 +408,9 @@ onNavigationStatusChanged(
         if (previous.mapStyleURL != config.mapStyleURL) {
             cancelPendingStyleRetry()
             styleRetryAttempts = 0
+
             val currentMapView = mapView ?: return
+
             styleController?.applyStyle(
                 mapView = currentMapView,
                 styleUri = config.mapStyleURL,
@@ -377,29 +423,23 @@ onNavigationStatusChanged(
             )
         }
 
-if (previous.mapStylePreset != config.mapStylePreset && mapLoaded) {
-    mapView?.let { currentMapView ->
-        styleController?.applyStandardStyleConfig(
-            mapView = currentMapView,
-            lightPreset = config.mapStylePreset,
-            surface = config.renderSurface,
-        )
-    }
-}
-
         if (
-            previous.initialLatitude != config.initialLatitude ||
-            previous.initialLongitude != config.initialLongitude ||
-            previous.initialZoom != config.initialZoom ||
-            previous.initialBearing != config.initialBearing
+            previous.mapStylePreset != config.mapStylePreset &&
+            mapLoaded
         ) {
-            restoredCamera = null
-            applyInitialCamera()
+            mapView?.let { currentMapView ->
+                styleController?.applyStandardStyleConfig(
+                    mapView = currentMapView,
+                    lightPreset = config.mapStylePreset,
+                    surface = config.renderSurface,
+                )
+            }
         }
 
-        // Location first. Its camera-path update must run BEFORE route
-        // updates so that when a route arrives a moment later, the puck
-        // is already settled in its follow position.
+        // Do not call setCamera() when initial camera props change.
+        // They may contain a snapshot of the live NavigationCamera frame.
+        // Explicit movement is handled by the camera controllers.
+
         locationController?.update(config)
         syncNavigationState()
     }
@@ -415,6 +455,7 @@ if (previous.mapStylePreset != config.mapStylePreset && mapLoaded) {
 
         host = parent
         hostAttached = true
+
         ensureNavigationAttached(parent)
 
         diagnostics.info(
@@ -428,21 +469,29 @@ if (previous.mapStylePreset != config.mapStylePreset && mapLoaded) {
         }
     }
 
+    /**
+     * Preserves the actual live camera state, including navigation pitch.
+     *
+     * Camera pitch is perspective framing. It does not enable 3D
+     * buildings or change the 2D basemap style.
+     */
     private fun captureCameraStateForRestore(candidate: MapView?) {
         val currentMapView = candidate ?: return
 
         runCatching {
             val state = currentMapView.mapboxMap.cameraState
+
             restoredCamera = CameraOptions.Builder()
                 .center(state.center)
                 .zoom(state.zoom)
                 .bearing(state.bearing)
-                .pitch(0.0)
+                .pitch(state.pitch)
                 .build()
         }.onFailure { error ->
             diagnostics.warning(
                 code = "map_camera_snapshot_failed",
-                message = error.message ?: "Could not snapshot the current camera before replacing MapView.",
+                message = error.message
+                    ?: "Could not snapshot the current camera before replacing MapView.",
                 surface = config.renderSurface,
             )
         }
@@ -453,16 +502,20 @@ if (previous.mapStylePreset != config.mapStylePreset && mapLoaded) {
 
         hostAttached = false
         recreationSequence += 1L
+
         cancelPendingStyleRetry()
+
         firstFrameRendered = false
         readyDispatched = false
 
         captureCameraStateForRestore(mapView)
+
         diagnostics.info(
             code = "native_host_detached",
             message = "SaMi Maps host detached; disposing this MapView and preserving its camera for a fresh view on reattachment.",
             surface = config.renderSurface,
         )
+
         destroyCurrentMapView()
     }
 
@@ -472,23 +525,40 @@ if (previous.mapStylePreset != config.mapStylePreset && mapLoaded) {
         disposed = true
         hostAttached = false
         recreationSequence += 1L
+
         cancelPendingStyleRetry()
         destroyCurrentMapView()
+
         voiceGuidanceController.dispose()
+
         mapboxNavigation?.let { navigation ->
-            if (tripSessionStarted) runCatching { navigation.stopTripSession() }
+            if (tripSessionStarted) {
+                runCatching {
+                    navigation.stopTripSession()
+                }
+            }
         }
+
         tripSessionStarted = false
+
         if (navigationObserverRegistered) {
-            runCatching { MapboxNavigationApp.unregisterObserver(navigationObserver) }
+            runCatching {
+                MapboxNavigationApp.unregisterObserver(navigationObserver)
+            }
+
             navigationObserverRegistered = false
         }
+
         if (navigationOwnerAttached) {
             navigationLifecycleOwner?.let { owner ->
-                runCatching { MapboxNavigationApp.detach(owner) }
+                runCatching {
+                    MapboxNavigationApp.detach(owner)
+                }
             }
+
             navigationOwnerAttached = false
         }
+
         navigationLifecycleOwner = null
         mapboxNavigation = null
         host = null
@@ -502,7 +572,11 @@ if (previous.mapStylePreset != config.mapStylePreset && mapLoaded) {
 
     private fun ensureNavigationAttached(parent: ViewGroup) {
         if (config.accessToken.isBlank()) return
-        val owner = parent.findViewTreeLifecycleOwner() ?: resolveLifecycleOwner(parent.context)
+
+        val owner =
+            parent.findViewTreeLifecycleOwner()
+                ?: resolveLifecycleOwner(parent.context)
+
         if (owner == null) {
             diagnostics.warning(
                 code = "navigation_lifecycle_owner_missing",
@@ -514,6 +588,7 @@ if (previous.mapStylePreset != config.mapStylePreset && mapLoaded) {
 
         try {
             MapboxOptions.accessToken = config.accessToken
+
             if (!MapboxNavigationApp.isSetup()) {
                 MapboxNavigationApp.setup {
                     NavigationOptions.Builder(context.applicationContext)
@@ -531,6 +606,7 @@ if (previous.mapStylePreset != config.mapStylePreset && mapLoaded) {
                         )
                         .build()
                 }
+
                 navigationAppConfigured = true
             } else if (!navigationAppConfigured) {
                 throw IllegalStateException(
@@ -541,9 +617,12 @@ if (previous.mapStylePreset != config.mapStylePreset && mapLoaded) {
             if (navigationLifecycleOwner !== owner) {
                 if (navigationOwnerAttached) {
                     navigationLifecycleOwner?.let { previous ->
-                        runCatching { MapboxNavigationApp.detach(previous) }
+                        runCatching {
+                            MapboxNavigationApp.detach(previous)
+                        }
                     }
                 }
+
                 navigationLifecycleOwner = owner
                 navigationOwnerAttached = false
             }
@@ -552,140 +631,150 @@ if (previous.mapStylePreset != config.mapStylePreset && mapLoaded) {
                 MapboxNavigationApp.attach(owner)
                 navigationOwnerAttached = true
             }
+
             if (!navigationObserverRegistered) {
                 MapboxNavigationApp.registerObserver(navigationObserver)
                 navigationObserverRegistered = true
             }
+
             syncNavigationState()
         } catch (error: Exception) {
             diagnostics.error(
                 code = "navigation_sdk_initialization_failed",
-                message = error.message ?: "SaMi turn-by-turn navigation could not be initialized.",
+                message = error.message
+                    ?: "SaMi turn-by-turn navigation could not be initialized.",
                 surface = config.renderSurface,
             )
-            onError(error.message ?: "SaMi turn-by-turn navigation could not be initialized.")
+
+            onError(
+                error.message
+                    ?: "SaMi turn-by-turn navigation could not be initialized.",
+            )
         }
     }
 
     private fun resolveLifecycleOwner(candidate: Context): LifecycleOwner? {
         var current: Context? = candidate
+
         while (current != null) {
-            if (current is LifecycleOwner) return current
+            if (current is LifecycleOwner) {
+                return current
+            }
+
             current = (current as? ContextWrapper)?.baseContext
         }
+
         return null
     }
 
     /**
      * Applies SaMi Location fixes and the current errand route.
      *
-     * Order of operations — this is the Google-Maps-feel plumbing:
+     * Order:
+     * 1. Feed the SDK location provider.
+     * 2. Start or stop the Navigation SDK trip session.
+     * 3. Set camera mode before enabling following.
+     * 4. Apply north-up state and speed.
+     * 5. Process explicit recenter and overview requests.
+     * 6. Establish route-preview camera ownership.
+     * 7. Push route targets and origin into route guidance.
+     * 8. Apply voice mute state.
+     * 9. Emit navigation status.
      *
-     *   1. Feed the SDK location provider (feeds Navigation SDK matching).
-     *   2. Start / stop the trip session based on navigationActive.
-     *   3. Hand camera ownership to the route controller
-     *      (`setCameraMode`) BEFORE any route changes. This is what
-     *      prevents the route controller from fitting a wide preview
-     *      camera after the location controller has already taken over.
-     *   4. Push destination and waypoint to the route controller.
-     *   5. Push navigation-active state.
-     *   6. Feed the current origin fix.
-     *   7. Mute / unmute voice guidance.
-     *   8. Emit navigation status.
-     *
-     * If a single sync changes both cameraMode and the route (i.e. a new
-     * incoming errand arrives while the runner was in dashboard follow
-     * mode), step 3 lands first so the arriving route event already
-     * knows not to grab the camera.
+     * The camera mode is applied before navigation following is enabled.
+     * This ensures active guidance keeps its perspective pitch even if
+     * the route is temporarily unavailable.
      */
+    private fun currentNavigationModeFromConfig(): String {
+        val hasDestination =
+            config.hasRouteDestination &&
+                config.routeDestinationLatitude.isFinite() &&
+                config.routeDestinationLatitude in -90.0..90.0 &&
+                config.routeDestinationLongitude.isFinite() &&
+                config.routeDestinationLongitude in -180.0..180.0
 
-     private fun currentNavigationModeFromConfig(): String {
-    val hasDestination =
-        config.hasRouteDestination &&
-            config.routeDestinationLatitude.isFinite() &&
-            config.routeDestinationLatitude in -90.0..90.0 &&
-            config.routeDestinationLongitude.isFinite() &&
-            config.routeDestinationLongitude in -180.0..180.0
-
-    return when {
-        hasDestination -> "active_guidance"
-        config.navigationActive -> "free_drive"
-        else -> "idle"
+        return when {
+            hasDestination -> "active_guidance"
+            config.navigationActive -> "free_drive"
+            else -> "idle"
+        }
     }
-}
 
-private fun dispatchNavigationStatus(mode: String) {
-    onNavigationStatusChanged(
-        mapOf(
-            "active" to config.navigationActive,
-            "mode" to mode,
-            "cameraState" to navigationCameraState,
-        ),
-    )
-}
+    private fun dispatchNavigationStatus(mode: String) {
+        onNavigationStatusChanged(
+            mapOf(
+                "active" to config.navigationActive,
+                "mode" to mode,
+                "cameraState" to navigationCameraState,
+            ),
+        )
+    }
 
     private fun syncNavigationState() {
         val navigation = mapboxNavigation ?: return
 
-        // 1. Location provider feed
+        // 1. Feed SaMi's existing location into the Navigation SDK provider.
         if (config.hasUserLocation) {
             SaMiMapboxNavigationLocationProviderHolder.shared.updateFromSaMiLocation(
                 latitude = config.userLatitude,
                 longitude = config.userLongitude,
-                bearing = if (config.hasUserBearing) config.userBearing else null,
+                bearing = if (config.hasUserBearing) {
+                    config.userBearing
+                } else {
+                    null
+                },
                 speedMetersPerSecond = config.userSpeedMetersPerSecond,
                 horizontalAccuracyMeters = config.userHorizontalAccuracyMeters,
             )
         }
 
-       
-        // 2. Determine whether the map needs Navigation SDK location tracking.
-        //
-        // "follow"       = dashboard free-drive following
-        // "navigation"   = accepted-errand turn-by-turn navigation
-        // navigationActive also keeps the trip session alive when the
-        // runner is actively tracking an errand.
-        //
-        // "free" incoming previews deliberately do not start a trip session.
+        // 2. Determine whether Navigation SDK location tracking is required.
         val cameraNavigationEnabled =
             config.navigationActive ||
                 config.cameraMode == "follow" ||
                 config.cameraMode == "navigation"
 
-        // 3. Trip session lifecycle.
-        //
-        // Follow mode uses a free-drive Navigation SDK session so the
-        // NavigationCamera receives enhanced, road-matched locations.
-        // SaMiMapboxNavigationLocationProviderHolder remains the only
-        // hardware location source.
+        // 3. Manage the trip session.
         if (cameraNavigationEnabled && !tripSessionStarted) {
-            runCatching { navigation.startTripSession() }
-                .onSuccess { tripSessionStarted = true }
-                .onFailure { error ->
-                    diagnostics.error(
-                        code = "navigation_trip_session_start_failed",
-                        message = error.message
-                            ?: "Navigation tracking could not be started.",
-                        surface = config.renderSurface,
-                    )
-                    onError(
-                        error.message
-                            ?: "Navigation tracking could not be started.",
-                    )
-                }
+            runCatching {
+                navigation.startTripSession()
+            }.onSuccess {
+                tripSessionStarted = true
+            }.onFailure { error ->
+                diagnostics.error(
+                    code = "navigation_trip_session_start_failed",
+                    message = error.message
+                        ?: "Navigation tracking could not be started.",
+                    surface = config.renderSurface,
+                )
+
+                onError(
+                    error.message
+                        ?: "Navigation tracking could not be started.",
+                )
+            }
         } else if (!cameraNavigationEnabled && tripSessionStarted) {
-            runCatching { navigation.stopTripSession() }
+            runCatching {
+                navigation.stopTripSession()
+            }
+
             tripSessionStarted = false
         }
 
-        // 4. NavigationCamera owns both dashboard follow and active guidance.
-        // Incoming previews remain under route-preview camera control.
-        // Feed current SaMi speed into the navigation viewport.
-// NavigationCamera remains the only camera animation owner.
-navigationCameraController?.updateSpeed(
-    config.userSpeedMetersPerSecond,
-)
-navigationCameraController?.setNorthUp(config.northUp)
+        // 4. NavigationCamera is the sole camera owner in follow/navigation.
+        // The mode must be applied before enabling following.
+        navigationCameraController?.setNavigationMode(
+            config.cameraMode,
+        )
+
+        navigationCameraController?.updateSpeed(
+            config.userSpeedMetersPerSecond,
+        )
+
+        navigationCameraController?.setNorthUp(
+            config.northUp,
+        )
+
         navigationCameraController?.setNavigationEnabled(
             cameraNavigationEnabled,
         )
@@ -700,24 +789,23 @@ navigationCameraController?.setNorthUp(config.northUp)
 
             navigationCameraController?.recenter()
         }
-         //  Route overview is an explicit camera request.
-//  It does not change the route or the active navigation session.
-if (
-    lastNavigationCameraOverviewRequestId !=
-    config.overviewRequestId
-) {
-    lastNavigationCameraOverviewRequestId =
-        config.overviewRequestId
 
-    navigationCameraController?.showOverview()
-}
+        // Route overview is an explicit camera request.
+        if (
+            lastNavigationCameraOverviewRequestId !=
+            config.overviewRequestId
+        ) {
+            lastNavigationCameraOverviewRequestId =
+                config.overviewRequestId
 
-        // 3. Camera ownership and route-preview policy.
-// Both must be set before destination and origin updates.
-routeGuidanceController?.setCameraMode(config.cameraMode)
-routeGuidanceController?.setRoutePreviewMode(config.routePreviewMode)
+            navigationCameraController?.showOverview()
+        }
 
-        // 4. Route targets
+        // 6. Set route-preview ownership before changing route targets.
+        routeGuidanceController?.setCameraMode(config.cameraMode)
+        routeGuidanceController?.setRoutePreviewMode(config.routePreviewMode)
+
+        // 7. Validate route destination.
         val destination = if (
             config.hasRouteDestination &&
             config.routeDestinationLatitude.isFinite() &&
@@ -725,13 +813,18 @@ routeGuidanceController?.setRoutePreviewMode(config.routePreviewMode)
             config.routeDestinationLongitude.isFinite() &&
             config.routeDestinationLongitude in -180.0..180.0
         ) {
-            Point.fromLngLat(config.routeDestinationLongitude, config.routeDestinationLatitude)
+            Point.fromLngLat(
+                config.routeDestinationLongitude,
+                config.routeDestinationLatitude,
+            )
         } else {
             null
         }
-         if (destination == null) {
-    maneuverGuidanceController?.hide()
-}
+
+        if (destination == null) {
+            maneuverGuidanceController?.hide()
+        }
+
         val waypoint = if (
             config.hasRouteDestination &&
             config.hasRouteWaypoint &&
@@ -740,7 +833,10 @@ routeGuidanceController?.setRoutePreviewMode(config.routePreviewMode)
             config.routeWaypointLongitude.isFinite() &&
             config.routeWaypointLongitude in -180.0..180.0
         ) {
-            Point.fromLngLat(config.routeWaypointLongitude, config.routeWaypointLatitude)
+            Point.fromLngLat(
+                config.routeWaypointLongitude,
+                config.routeWaypointLatitude,
+            )
         } else {
             null
         }
@@ -748,9 +844,11 @@ routeGuidanceController?.setRoutePreviewMode(config.routePreviewMode)
         val destinationKey = destination?.let {
             "d:${it.latitude()},${it.longitude()},${config.routeProfile}"
         } ?: "d:null"
+
         val waypointKey = waypoint?.let {
             "w:${it.latitude()},${it.longitude()}"
         } ?: "w:null"
+
         val routeKey = "$destinationKey|$waypointKey"
 
         if (routeKey != lastRouteKey) {
@@ -769,36 +867,46 @@ routeGuidanceController?.setRoutePreviewMode(config.routePreviewMode)
             label = config.routeWaypointLabel,
         )
 
-        // 5. Navigation-active state
+        // 8. Navigation-active state.
         routeGuidanceController?.setNavigationActive(
             config.navigationActive,
         )
 
-        // 6. Origin feed
+        // 9. Feed the current SaMi origin fix.
         if (config.hasUserLocation) {
             routeGuidanceController?.updateOrigin(
-                Point.fromLngLat(config.userLongitude, config.userLatitude),
+                Point.fromLngLat(
+                    config.userLongitude,
+                    config.userLatitude,
+                ),
             )
         }
 
-        // 7. Voice mute
+        // 10. Voice mute state.
         voiceGuidanceController.setMuted(config.voiceGuidanceMuted)
 
-       // 8. Status
-dispatchNavigationStatus(
-    mode = when {
-        destination != null -> "active_guidance"
-        config.navigationActive -> "free_drive"
-        else -> "idle"
-    },
-)
+        // 11. Navigation status.
+        dispatchNavigationStatus(
+            mode = when {
+                destination != null -> "active_guidance"
+                config.navigationActive -> "free_drive"
+                else -> "idle"
+            },
+        )
     }
 
     private fun createMapView() {
         if (disposed || mapView != null) return
 
         val parent = host
-        if (!hostAttached || parent == null || !parent.isAttachedToWindow) return
+
+        if (
+            !hostAttached ||
+            parent == null ||
+            !parent.isAttachedToWindow
+        ) {
+            return
+        }
 
         if (config.accessToken.isBlank()) {
             reportError(
@@ -811,9 +919,11 @@ dispatchNavigationStatus(
         try {
             MapboxOptions.accessToken = config.accessToken
 
-            val pluginsWithoutScaleBar = MapInitOptions.defaultPluginList.filterNot { plugin ->
-                plugin.id == Plugin.MAPBOX_SCALEBAR_PLUGIN_ID
-            }
+            val pluginsWithoutScaleBar =
+                MapInitOptions.defaultPluginList.filterNot { plugin ->
+                    plugin.id == Plugin.MAPBOX_SCALEBAR_PLUGIN_ID
+                }
+
             val initOptions = MapInitOptions(
                 context = context,
                 plugins = pluginsWithoutScaleBar,
@@ -824,6 +934,7 @@ dispatchNavigationStatus(
             )
 
             val createdMapView = MapView(context, initOptions)
+
             createdMapView.layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -831,49 +942,73 @@ dispatchNavigationStatus(
 
             mapView = createdMapView
             mapGeneration += 1
+
             mapLoaded = false
             firstFrameRendered = false
             readyDispatched = false
             firstUsableLayoutLogged = false
             styleRetryAttempts = 0
-            styleController = SaMiMapboxStyleController(diagnostics).also {
-                it.recordInitialStyle(config.mapStyleURL)
+
+            styleController =
+                SaMiMapboxStyleController(diagnostics).also {
+                    it.recordInitialStyle(config.mapStyleURL)
+                }
+
+            createdMapView.addRendererSetupErrorListener(
+                rendererSetupErrorListener,
+            )
+
+            createdMapView.addOnLayoutChangeListener(
+                layoutChangeListener,
+            )
+
+            configureMapControls(createdMapView)
+            attachManeuverGuidanceView(createdMapView)
+
+            // One NavigationCamera instance belongs to this MapView lifecycle.
+            navigationCameraController =
+                SaMiNavigationCameraController(createdMapView) { state ->
+                    navigationCameraState = state.name
+
+                    dispatchNavigationStatus(
+                        mode = currentNavigationModeFromConfig(),
+                    )
+                }
+
+            locationController =
+                SaMiMapboxLocationController(
+                    createdMapView,
+                    diagnostics,
+                )
+
+            routeGuidanceController =
+                SaMiRouteGuidanceController(
+                    context = context,
+                    mapView = createdMapView,
+                    onRouteEvent = onRouteChanged,
+                )
+
+            // Restore the active route if Navigation was attached before
+            // the native MapView was created.
+            mapboxNavigation
+                ?.getNavigationRoutes()
+                ?.firstOrNull()
+                ?.let { route ->
+                    navigationCameraController?.updateRoute(route)
+                }
+
+            mapboxNavigation?.let {
+                routeGuidanceController?.attach(it)
             }
 
-            createdMapView.addRendererSetupErrorListener(rendererSetupErrorListener)
-            createdMapView.addOnLayoutChangeListener(layoutChangeListener)
-           configureMapControls(createdMapView)
-           attachManeuverGuidanceView(createdMapView)
+            mapboxNavigation?.let {
+                voiceGuidanceController.attach(it)
+            }
 
-// One NavigationCamera instance belongs to this MapView lifecycle.
-navigationCameraController =
-    SaMiNavigationCameraController(createdMapView) { state ->
-        navigationCameraState = state.name
-
-        dispatchNavigationStatus(
-            mode = currentNavigationModeFromConfig(),
-        )
-    }
-
-locationController =
-    SaMiMapboxLocationController(createdMapView, diagnostics)
-
-routeGuidanceController = SaMiRouteGuidanceController(
-    context = context,
-    mapView = createdMapView,
-    onRouteEvent = onRouteChanged,
-)
-
-// Restore the active route if Navigation was attached before
-// the native MapView was created.
-mapboxNavigation?.getNavigationRoutes()
-    ?.firstOrNull()
-    ?.let { route ->
-        navigationCameraController?.updateRoute(route)
-    }
-            mapboxNavigation?.let { routeGuidanceController?.attach(it) }
-            voiceGuidanceController.let { controller -> mapboxNavigation?.let(controller::attach) }
-            subscribeToMapEvents(createdMapView, mapGeneration)
+            subscribeToMapEvents(
+                createdMapView,
+                mapGeneration,
+            )
 
             parent.addView(
                 createdMapView,
@@ -882,6 +1017,7 @@ mapboxNavigation?.getNavigationRoutes()
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 ),
             )
+
             parent.requestLayout()
             parent.invalidate()
 
@@ -891,143 +1027,211 @@ mapboxNavigation?.getNavigationRoutes()
                 surface = config.renderSurface,
             )
 
-            // Location first, then route — same ordering invariant as
-            // update(). Keeps the puck settled before any route
-            // calculation is kicked off.
+            // Location first, then route — same ordering invariant as update().
             locationController?.update(config)
             syncNavigationState()
         } catch (error: Exception) {
             destroyCurrentMapView()
+
             reportError(
                 code = "map_view_creation_failed",
-                message = error.message ?: "SaMi Maps could not create the native MapView.",
+                message = error.message
+                    ?: "SaMi Maps could not create the native MapView.",
             )
         }
     }
 
     private fun configureMapControls(nativeMapView: MapView) {
-        SaMiMapboxCameraController.applyTwoDimensionalGesturePolicy(nativeMapView)
+        SaMiMapboxCameraController.applyTwoDimensionalGesturePolicy(
+            nativeMapView,
+        )
+
         nativeMapView.logo.enabled = true
         nativeMapView.attribution.enabled = true
 
-        // The MapView extends under the Android status bar. Move only the
-        // built-in Mapbox compass below the system icons; do not move the
-        // SaMi manoeuvre banner or the separate recenter control.
-        val density = nativeMapView.resources.displayMetrics.density
-            .takeIf { it.isFinite() && it > 0f } ?: 1f
-        val statusBarResource = nativeMapView.resources.getIdentifier(
-            "status_bar_height",
-            "dimen",
-            "android",
-        )
-        val statusBarHeightPx = if (statusBarResource > 0) {
-            nativeMapView.resources.getDimensionPixelSize(statusBarResource).toFloat()
-        } else {
-            24f * density
-        }
+        // Move the built-in Mapbox compass below Android system icons.
+        val density =
+            nativeMapView.resources.displayMetrics.density
+                .takeIf { it.isFinite() && it > 0f }
+                ?: 1f
+
+        val statusBarResource =
+            nativeMapView.resources.getIdentifier(
+                "status_bar_height",
+                "dimen",
+                "android",
+            )
+
+        val statusBarHeightPx =
+            if (statusBarResource > 0) {
+                nativeMapView.resources.getDimensionPixelSize(
+                    statusBarResource,
+                ).toFloat()
+            } else {
+                24f * density
+            }
+
         nativeMapView.compass.updateSettings {
-            marginTop = statusBarHeightPx + (14f * density)
+            // Position the compass below the maneuver banner so
+            // it's visible during active guidance. The banner is
+            // anchored at statusBar + 8dp with a WRAP_CONTENT
+            // height of ~110-130dp depending on instruction
+            // length. 150dp places the compass just below the
+            // banner bottom with a small gap.
+            marginTop = statusBarHeightPx + (150f * density)
         }
     }
-    
+
     private fun attachManeuverGuidanceView(
-    nativeMapView: MapView,
-) {
-    val maneuverView = LayoutInflater.from(context)
-    .inflate(
-        R.layout.sami_maneuver_guidance,
-        nativeMapView,
-        false,
-    ) as MapboxManeuverView
+        nativeMapView: MapView,
+    ) {
+        val maneuverView =
+            LayoutInflater.from(context).inflate(
+                R.layout.sami_maneuver_guidance,
+                nativeMapView,
+                false,
+            ) as MapboxManeuverView
 
-val controller = SaMiManeuverGuidanceController(
-    context = context,
-    view = maneuverView,
-)
+        val controller = SaMiManeuverGuidanceController(
+            context = context,
+            view = maneuverView,
+        )
 
-    val density = nativeMapView.resources.displayMetrics.density
-        .takeIf { it.isFinite() && it > 0f } ?: 1f
+        val density =
+            nativeMapView.resources.displayMetrics.density
+                .takeIf { it.isFinite() && it > 0f }
+                ?: 1f
 
-    val statusBarResource = nativeMapView.resources.getIdentifier(
-        "status_bar_height",
-        "dimen",
-        "android",
-    )
+        val statusBarResource =
+            nativeMapView.resources.getIdentifier(
+                "status_bar_height",
+                "dimen",
+                "android",
+            )
 
-    val statusBarHeightPx = if (statusBarResource > 0) {
-        nativeMapView.resources.getDimensionPixelSize(statusBarResource)
-    } else {
-        (24f * density).toInt()
+        val statusBarHeightPx =
+            if (statusBarResource > 0) {
+                nativeMapView.resources.getDimensionPixelSize(
+                    statusBarResource,
+                )
+            } else {
+                (24f * density).toInt()
+            }
+
+        val layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+        ).apply {
+            leftMargin = (12f * density).toInt()
+            rightMargin = (12f * density).toInt()
+            topMargin = statusBarHeightPx + (8f * density).toInt()
+        }
+
+        nativeMapView.addView(
+            controller.view,
+            layoutParams,
+        )
+
+        maneuverGuidanceController = controller
     }
-
-    val layoutParams = FrameLayout.LayoutParams(
-        FrameLayout.LayoutParams.MATCH_PARENT,
-        FrameLayout.LayoutParams.WRAP_CONTENT,
-        Gravity.TOP or Gravity.CENTER_HORIZONTAL,
-    ).apply {
-        leftMargin = (12f * density).toInt()
-        rightMargin = (12f * density).toInt()
-        topMargin = statusBarHeightPx + (8f * density).toInt()
-    }
-
-    nativeMapView.addView(controller.view, layoutParams)
-
-    maneuverGuidanceController = controller
-}
 
     private fun subscribeToMapEvents(
         nativeMapView: MapView,
         generation: Int,
     ) {
         subscriptions += nativeMapView.mapboxMap.subscribeMapLoaded {
-            if (generation != mapGeneration || disposed) return@subscribeMapLoaded
+            if (
+                generation != mapGeneration ||
+                disposed
+            ) {
+                return@subscribeMapLoaded
+            }
 
             nativeMapView.post {
-                if (generation != mapGeneration || disposed) return@post
+                if (
+                    generation != mapGeneration ||
+                    disposed
+                ) {
+                    return@post
+                }
 
                 mapLoaded = true
+
                 styleController?.applyStandardStyleConfig(
-    mapView = nativeMapView,
-    lightPreset = config.mapStylePreset,
-    surface = config.renderSurface,
-)
+                    mapView = nativeMapView,
+                    lightPreset = config.mapStylePreset,
+                    surface = config.renderSurface,
+                )
+
                 routeGuidanceController?.onStyleLoaded()
+
                 styleRetryAttempts = 0
                 cancelPendingStyleRetry()
+
                 diagnostics.info(
                     code = "map_loaded",
                     message = "Mapbox reported that the style and visible map tiles have loaded.",
                     surface = config.renderSurface,
                 )
+
                 maybeDispatchReady(nativeMapView)
             }
         }
 
-        subscriptions += nativeMapView.mapboxMap.subscribeMapLoadingError { error ->
-            if (generation != mapGeneration || disposed) return@subscribeMapLoadingError
+        subscriptions += nativeMapView.mapboxMap.subscribeMapLoadingError {
+            error ->
+            if (
+                generation != mapGeneration ||
+                disposed
+            ) {
+                return@subscribeMapLoadingError
+            }
 
             val message = error.message
                 ?: "Mapbox reported an unspecified style or tile loading error."
 
             nativeMapView.post {
-                if (generation != mapGeneration || disposed) return@post
+                if (
+                    generation != mapGeneration ||
+                    disposed
+                ) {
+                    return@post
+                }
+
                 reportError(
                     code = "map_loading_error",
                     message = message,
                 )
-                scheduleStyleRetry(nativeMapView, generation)
+
+                scheduleStyleRetry(
+                    nativeMapView,
+                    generation,
+                )
             }
         }
 
         subscriptions += nativeMapView.mapboxMap.subscribeRenderFrameFinished {
-            if (generation != mapGeneration || disposed) return@subscribeRenderFrameFinished
+            if (
+                generation != mapGeneration ||
+                disposed
+            ) {
+                return@subscribeRenderFrameFinished
+            }
 
             nativeMapView.post {
-                if (generation != mapGeneration || disposed) return@post
+                if (
+                    generation != mapGeneration ||
+                    disposed
+                ) {
+                    return@post
+                }
+
                 if (!mapLoaded) return@post
 
                 if (!firstFrameRendered) {
                     firstFrameRendered = true
+
                     diagnostics.info(
                         code = "first_render_frame_after_map_loaded",
                         message = "Mapbox completed a render frame after the active style and visible tiles loaded.",
@@ -1040,24 +1244,47 @@ val controller = SaMiManeuverGuidanceController(
         }
 
         subscriptions += nativeMapView.mapboxMap.subscribeCameraChanged {
-            if (generation != mapGeneration || disposed) return@subscribeCameraChanged
+            if (
+                generation != mapGeneration ||
+                disposed
+            ) {
+                return@subscribeCameraChanged
+            }
 
             nativeMapView.post {
-                if (generation != mapGeneration || disposed) return@post
+                if (
+                    generation != mapGeneration ||
+                    disposed
+                ) {
+                    return@post
+                }
+
+                // Store the real camera for lifecycle restoration only.
                 captureCameraStateForRestore(nativeMapView)
+
                 onCameraChanged(
-                    SaMiMapboxCameraController.cameraPayload(nativeMapView),
+                    SaMiMapboxCameraController.cameraPayload(
+                        nativeMapView,
+                    ),
                 )
             }
         }
 
         nativeMapView.gestures.addOnMapClickListener { point: Point ->
-            if (generation == mapGeneration && !disposed) {
+            if (
+                generation == mapGeneration &&
+                !disposed
+            ) {
                 nativeMapView.post {
-                    if (generation != mapGeneration || disposed) return@post
-                    // If the tap is close to a displayed alternative route,
-                    // make it the primary route before forwarding the map tap.
+                    if (
+                        generation != mapGeneration ||
+                        disposed
+                    ) {
+                        return@post
+                    }
+
                     routeGuidanceController?.selectAlternativeRouteAt(point)
+
                     onMapTap(
                         mapOf(
                             "latitude" to point.latitude(),
@@ -1066,11 +1293,15 @@ val controller = SaMiManeuverGuidanceController(
                     )
                 }
             }
+
             true
         }
     }
 
-    private fun scheduleStyleRetry(nativeMapView: MapView, generation: Int) {
+    private fun scheduleStyleRetry(
+        nativeMapView: MapView,
+        generation: Int,
+    ) {
         if (styleRetryAttempts >= MAX_STYLE_RETRIES) {
             diagnostics.error(
                 code = "map_style_retry_exhausted",
@@ -1081,15 +1312,36 @@ val controller = SaMiManeuverGuidanceController(
         }
 
         styleRetryAttempts += 1
+
         val attempt = styleRetryAttempts
         val delayMs = 1_500L * attempt
+
         cancelPendingStyleRetry()
 
         val retry = Runnable {
             pendingStyleRetry = null
-            if (disposed || !hostAttached || generation != mapGeneration) return@Runnable
-            if (mapView !== nativeMapView || !nativeMapView.isAttachedToWindow) return@Runnable
-            if (nativeMapView.width <= 0 || nativeMapView.height <= 0) return@Runnable
+
+            if (
+                disposed ||
+                !hostAttached ||
+                generation != mapGeneration
+            ) {
+                return@Runnable
+            }
+
+            if (
+                mapView !== nativeMapView ||
+                !nativeMapView.isAttachedToWindow
+            ) {
+                return@Runnable
+            }
+
+            if (
+                nativeMapView.width <= 0 ||
+                nativeMapView.height <= 0
+            ) {
+                return@Runnable
+            }
 
             diagnostics.warning(
                 code = "map_style_retry",
@@ -1111,6 +1363,7 @@ val controller = SaMiManeuverGuidanceController(
 
         pendingStyleRetry = retry
         mainHandler.postDelayed(retry, delayMs)
+
         diagnostics.warning(
             code = "map_style_retry_scheduled",
             message = "Mapbox style loading failed; retry $attempt of $MAX_STYLE_RETRIES is scheduled in ${delayMs}ms.",
@@ -1119,18 +1372,23 @@ val controller = SaMiManeuverGuidanceController(
     }
 
     private fun cancelPendingStyleRetry() {
-        pendingStyleRetry?.let { mainHandler.removeCallbacks(it) }
+        pendingStyleRetry?.let {
+            mainHandler.removeCallbacks(it)
+        }
+
         pendingStyleRetry = null
     }
 
     private fun maybeDispatchReady(candidate: MapView?) {
         val currentMapView = candidate ?: return
+
         if (disposed || readyDispatched) return
         if (!hostAttached || !currentMapView.isAttachedToWindow) return
         if (currentMapView.width <= 0 || currentMapView.height <= 0) return
         if (!mapLoaded || !firstFrameRendered) return
 
         readyDispatched = true
+
         val payload = mapOf(
             "ready" to true,
             "styleLoaded" to true,
@@ -1146,22 +1404,8 @@ val controller = SaMiManeuverGuidanceController(
             message = "SaMi Maps is ready: style loaded, first frame rendered, and native view has a non-zero size.",
             surface = config.renderSurface,
         )
+
         onReady(payload)
-    }
-
-    private fun applyInitialCamera() {
-        val nativeMapView = mapView ?: return
-
-        try {
-            nativeMapView.mapboxMap.setCamera(
-                SaMiMapboxCameraController.createInitialCamera(config),
-            )
-        } catch (error: Exception) {
-            reportError(
-                code = "camera_update_failed",
-                message = error.message ?: "SaMi Maps could not apply the initial camera.",
-            )
-        }
     }
 
     private fun recreateMapView(reason: String) {
@@ -1187,9 +1431,21 @@ val controller = SaMiManeuverGuidanceController(
         )
 
         targetHost.postOnAnimation {
-            if (request != recreationSequence) return@postOnAnimation
-            if (disposed || !hostAttached || host !== targetHost) return@postOnAnimation
-            if (mapView != null) return@postOnAnimation
+            if (request != recreationSequence) {
+                return@postOnAnimation
+            }
+
+            if (
+                disposed ||
+                !hostAttached ||
+                host !== targetHost
+            ) {
+                return@postOnAnimation
+            }
+
+            if (mapView != null) {
+                return@postOnAnimation
+            }
 
             if (!targetHost.isAttachedToWindow) {
                 diagnostics.warning(
@@ -1206,39 +1462,53 @@ val controller = SaMiManeuverGuidanceController(
 
     private fun destroyCurrentMapView() {
         cancelPendingStyleRetry()
+
         subscriptions.forEach { cancelable ->
-            runCatching { cancelable.cancel() }
+            runCatching {
+                cancelable.cancel()
+            }
         }
+
         subscriptions.clear()
 
         val currentMapView = mapView
-mapView = null
+        mapView = null
 
-navigationCameraController?.dispose()
-navigationCameraController = null
-maneuverGuidanceController?.dispose()
-maneuverGuidanceController = null
+        navigationCameraController?.dispose()
+        navigationCameraController = null
 
-styleController = null
-locationController?.dispose()
+        maneuverGuidanceController?.dispose()
+        maneuverGuidanceController = null
+
+        styleController = null
+
+        locationController?.dispose()
         locationController = null
+
         routeGuidanceController?.dispose()
         routeGuidanceController = null
 
         if (currentMapView != null) {
-            currentMapView.removeOnLayoutChangeListener(layoutChangeListener)
+            currentMapView.removeOnLayoutChangeListener(
+                layoutChangeListener,
+            )
+
             runCatching {
-                currentMapView.removeRendererSetupErrorListener(rendererSetupErrorListener)
+                currentMapView.removeRendererSetupErrorListener(
+                    rendererSetupErrorListener,
+                )
             }
 
             val parent = currentMapView.parent as? ViewGroup
+
             if (parent != null) {
                 runCatching {
                     parent.removeView(currentMapView)
                 }.onFailure { error ->
                     diagnostics.warning(
                         code = "map_view_detach_warning",
-                        message = error.message ?: "Android could not detach the previous MapView from the parent.",
+                        message = error.message
+                            ?: "Android could not detach the previous MapView from the parent.",
                         surface = config.renderSurface,
                     )
                 }
@@ -1257,7 +1527,8 @@ locationController?.dispose()
             }.onFailure { error ->
                 diagnostics.warning(
                     code = "map_view_destroy_warning",
-                    message = error.message ?: "Mapbox MapView cleanup returned a warning.",
+                    message = error.message
+                        ?: "Mapbox MapView cleanup returned a warning.",
                     surface = config.renderSurface,
                 )
             }
@@ -1270,43 +1541,66 @@ locationController?.dispose()
         styleRetryAttempts = 0
     }
 
-    private fun reportError(code: String, message: String) {
+    private fun reportError(
+        code: String,
+        message: String,
+    ) {
         diagnostics.error(
             code = code,
             message = message,
             surface = config.renderSurface,
         )
+
         onError(message)
     }
 
     private fun normalize(input: SaMiMapboxConfig): SaMiMapboxConfig {
-        val latitude = input.initialLatitude.takeIf {
-            it.isFinite() && it in -90.0..90.0
-        } ?: SaMiMapboxDefaults.DEFAULT_LATITUDE
+        val latitude =
+            input.initialLatitude.takeIf {
+                it.isFinite() && it in -90.0..90.0
+            } ?: SaMiMapboxDefaults.DEFAULT_LATITUDE
 
-        val longitude = input.initialLongitude.takeIf {
-            it.isFinite() && it in -180.0..180.0
-        } ?: SaMiMapboxDefaults.DEFAULT_LONGITUDE
+        val longitude =
+            input.initialLongitude.takeIf {
+                it.isFinite() && it in -180.0..180.0
+            } ?: SaMiMapboxDefaults.DEFAULT_LONGITUDE
 
-        val zoom = input.initialZoom.takeIf { it.isFinite() } ?: 14.5
-        val bearing = input.initialBearing.takeIf { it.isFinite() } ?: 0.0
-    val style = input.mapStyleURL.trim().ifBlank {
-    SaMiMapboxDefaults.STANDARD_STYLE
-}
-val surface = "texture"
-        val userLatitude = input.userLatitude.takeIf {
-            it.isFinite() && it in -90.0..90.0
-        } ?: SaMiMapboxDefaults.DEFAULT_LATITUDE
-        val userLongitude = input.userLongitude.takeIf {
-            it.isFinite() && it in -180.0..180.0
-        } ?: SaMiMapboxDefaults.DEFAULT_LONGITUDE
-        val userBearing = input.userBearing.takeIf {
-            it.isFinite() && it >= 0.0 && it < 360.0
-        } ?: 0.0
+        val zoom =
+            input.initialZoom.takeIf {
+                it.isFinite()
+            } ?: 14.5
 
-        val userCompassHeading = input.userCompassHeading.takeIf {
-            it.isFinite() && it >= 0.0 && it < 360.0
-        } ?: 0.0
+        val bearing =
+            input.initialBearing.takeIf {
+                it.isFinite()
+            } ?: 0.0
+
+        val style =
+            input.mapStyleURL.trim().ifBlank {
+                SaMiMapboxDefaults.STANDARD_STYLE
+            }
+
+        val surface = "texture"
+
+        val userLatitude =
+            input.userLatitude.takeIf {
+                it.isFinite() && it in -90.0..90.0
+            } ?: SaMiMapboxDefaults.DEFAULT_LATITUDE
+
+        val userLongitude =
+            input.userLongitude.takeIf {
+                it.isFinite() && it in -180.0..180.0
+            } ?: SaMiMapboxDefaults.DEFAULT_LONGITUDE
+
+        val userBearing =
+            input.userBearing.takeIf {
+                it.isFinite() && it >= 0.0 && it < 360.0
+            } ?: 0.0
+
+        val userCompassHeading =
+            input.userCompassHeading.takeIf {
+                it.isFinite() && it >= 0.0 && it < 360.0
+            } ?: 0.0
 
         val hasUserCompassHeading =
             input.hasUserCompassHeading &&
@@ -1314,26 +1608,36 @@ val surface = "texture"
                 input.userCompassHeading >= 0.0 &&
                 input.userCompassHeading < 360.0
 
-        val userCompassCalibration = input.userCompassCalibration.takeIf {
-            it.isFinite() && it in 0.0..3.0
-        } ?: -1.0
+        val userCompassCalibration =
+            input.userCompassCalibration.takeIf {
+                it.isFinite() && it in 0.0..3.0
+            } ?: -1.0
 
-        val userCompassTimestamp = input.userCompassTimestamp.takeIf {
-            it.isFinite() && it > 0.0
-        } ?: 0.0
+        val userCompassTimestamp =
+            input.userCompassTimestamp.takeIf {
+                it.isFinite() && it > 0.0
+            } ?: 0.0
 
-        val cameraMode = input.cameraMode.takeIf {
-            it == "free" || it == "follow" || it == "navigation"
-        } ?: "free"
-val routePreviewMode = input.routePreviewMode.takeIf {
-    it == "default" || it == "incoming" || it == "pickup"
-} ?: "default"
+        val cameraMode =
+            input.cameraMode.takeIf {
+                it == "free" ||
+                    it == "follow" ||
+                    it == "navigation"
+            } ?: "free"
 
-val lightPreset = input.mapStylePreset.takeIf {
-    it == "day" || it == "night"
-} ?: "day"
+        val routePreviewMode =
+            input.routePreviewMode.takeIf {
+                it == "default" ||
+                    it == "incoming" ||
+                    it == "pickup"
+            } ?: "default"
 
-return input.copy(
+        val lightPreset =
+            input.mapStylePreset.takeIf {
+                it == "day" || it == "night"
+            } ?: "day"
+
+        return input.copy(
             accessToken = input.accessToken.trim(),
             mapStyleURL = style,
             mapStylePreset = lightPreset,
@@ -1357,6 +1661,8 @@ return input.copy(
 
     private companion object {
         const val MAX_STYLE_RETRIES = 3
-        @Volatile var navigationAppConfigured = false
+
+        @Volatile
+        var navigationAppConfigured = false
     }
 }

@@ -12,7 +12,6 @@ function SaMiMapboxView(props: SaMiMapboxViewProps) {
   return (
     <NativeSaMiMapboxView
       {...props}
-      style={props.style}
       accessToken={accessToken}
 mapStyleURL={
   props.mapStyleURL ?? "mapbox://styles/mapbox/standard"
@@ -24,7 +23,15 @@ mapStylePreset={props.mapStylePreset ?? "day"}
       initialBearing={props.initialBearing ?? 0}
       renderSurface="texture"
       showUserLocation={props.showUserLocation ?? false}
-      hasUserLocation={props.hasUserLocation ?? false}
+      hasUserLocation={
+        Boolean(
+          props.hasUserLocation &&
+          typeof props.userLatitude === "number" &&
+          Number.isFinite(props.userLatitude) &&
+          typeof props.userLongitude === "number" &&
+          Number.isFinite(props.userLongitude)
+        )
+      }
       userLatitude={props.userLatitude ?? props.initialLatitude ?? -1.2921}
       userLongitude={props.userLongitude ?? props.initialLongitude ?? 36.8219}
       userBearing={props.userBearing ?? 0}

@@ -9,8 +9,10 @@ import {
   stopRunnerLocationTracking,
   subscribeToRunnerLocation,
 } from "@/location/runner-location-service";
+
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
+  isRunnerDeviceRotating,
   startRunnerMotionTracking,
   stopRunnerMotionTracking,
 } from "@/location/runner-motion-service";
@@ -117,6 +119,11 @@ export function useRunnerDashboard() {
   const locationRef = useRef<MapLocation | null>(null);
   locationRef.current = location;
   const [currentLocationName, setCurrentLocationName] = useState("");
+  const [compassHeading, setCompassHeading] = useState<{
+  heading: number;
+  calibration: number;
+  timestamp: number;
+} | null>(null);
 
   const lastReverseGeocodeAtRef = useRef(0);
   const reverseGeocodeInFlightRef = useRef(false);
@@ -423,6 +430,80 @@ const mapStylePreset: "day" | "night" =
     activeJobIsTrackable,
     signingOut,
   ]);
+   
+    // Compass subscription. Supplies userCompassHeading, etc., to the
+  // native map controller's fallback bearing logic. Runs whenever
+  // the screen might display a puck — including the incoming-errand
+  // preview where the motion service is not active.
+  useEffect(() => {
+    let subscription: Location.LocationSubscription | null = null;
+    let cancelled = false;
+
+    async function startCompass() {
+      try {
+        const permission =
+          await Location.getForegroundPermissionsAsync();
+
+        if (!permission.granted || cancelled) return;
+
+        subscription = await Location.watchHeadingAsync((heading) => {
+          if (!mountedRef.current || cancelled) return;
+
+          // During active navigation, prefer the road-matched GPS
+          // course while moving. Only consume compass heading when
+          // the puck would otherwise freeze — i.e., at rest or when
+          // the user is intentionally rotating the device.
+          //
+          // Motion service returns false during previews (it isn't
+          // running) so this check passes through there.
+          const rotating = isRunnerDeviceRotating();
+
+          // Use trueHeading when available (needs magnetometer +
+          // GPS for declination correction). Fall back to magHeading.
+          const rawHeading =
+            heading.trueHeading >= 0
+              ? heading.trueHeading
+              : heading.magHeading;
+
+          if (
+            !Number.isFinite(rawHeading) ||
+            rawHeading < 0 ||
+            rawHeading >= 360
+          ) {
+            return;
+          }
+
+          // expo-location returns accuracy 0-3.
+          // 0 = poor (ignore), 3 = high confidence.
+          const calibration = heading.accuracy ?? 0;
+
+          // Reject when calibration is too poor AND not rotating —
+          // uncalibrated magnetometer with no rotation signal is
+          // almost certainly noise.
+          if (calibration < 1 && !rotating) return;
+
+          setCompassHeading({
+            heading: rawHeading,
+            calibration,
+            timestamp: Date.now(),
+          });
+        });
+      } catch {
+        // Compass is optional. GPS course still drives the puck
+        // while moving. Only the at-rest rotation experience is
+        // lost.
+      }
+    }
+
+    void startCompass();
+
+    return () => {
+      cancelled = true;
+      subscription?.remove();
+      subscription = null;
+      setCompassHeading(null);
+    };
+  }, []);
 
   useEffect(() => {
     const subscription = AppState.addEventListener(
@@ -1542,7 +1623,13 @@ const mapStylePreset: "day" | "night" =
     greetingName,
     locationAccuracyLabel,
     locationQualityLabel,
-
+        // Compass — independent of GPS course. Feeds the native
+    // location controller's fallback bearing when the puck
+    // would otherwise freeze at rest.
+    userCompassHeading: compassHeading?.heading ?? 0,
+    hasUserCompassHeading: compassHeading != null,
+    userCompassCalibration: compassHeading?.calibration ?? -1,
+    userCompassTimestamp: compassHeading?.timestamp ?? 0,
     goToSignedOut,
     goToProfile,
     goToApplicationStatus,
