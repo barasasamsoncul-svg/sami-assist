@@ -1,3 +1,4 @@
+
 import {
   Alert,
   Linking,
@@ -27,6 +28,8 @@ type ErrandStage =
   | "pickup_arrived"
   | "delivery_in_progress"
   | "completion_submitted";
+
+type NavigationArrivalNotice = "pickup" | "dropoff" | "waypoint" | null;
 
 type RunnerErrandJob = RunnerJob & {
   errandStage?: string | null;
@@ -163,6 +166,16 @@ export function RunnerErrandExperience({
   const [now, setNow] = useState(Date.now());
   const [panelExpanded, setPanelExpanded] = useState(false);
 
+  // Arrival notifications remain visible after the one-shot native event
+  // has passed. The Runner's explicit stage action clears the notification.
+  const [navigationArrivalNotice, setNavigationArrivalNotice] =
+    useState<NavigationArrivalNotice>(null);
+
+  const previousArrivalFlagsRef = useRef({
+    arrival: false,
+    waypoint: false,
+  });
+
   const panelExpandedRef = useRef(false);
   const panelStartHeight = useRef(0);
   const collapsedPanelHeight = useRef(0);
@@ -205,6 +218,34 @@ export function RunnerErrandExperience({
           icon: "navigate-circle-outline" as const,
           color: colors.warning,
           background: colors.warningSoft,
+        };
+
+      default:
+        return null;
+    }
+  })();
+
+  const arrivalPrompt = (() => {
+    switch (navigationArrivalNotice) {
+      case "pickup":
+        return {
+          title: "Pickup reached",
+          description:
+            "You appear to have reached the pickup location. Expand this panel and tap ARRIVED to confirm.",
+        };
+
+      case "dropoff":
+        return {
+          title: "Destination reached",
+          description:
+            "You appear to have reached the drop-off. Expand this panel and tap COMPLETE ERRAND when the handoff is finished.",
+        };
+
+      case "waypoint":
+        return {
+          title: "Waypoint reached",
+          description:
+            "You have reached the intermediate stop. Continue toward the final destination.",
         };
 
       default:
@@ -431,6 +472,54 @@ export function RunnerErrandExperience({
               }}
             >
               {offRouteNotice.description}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+
+      {arrivalPrompt ? (
+        <View
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+            paddingHorizontal: 12,
+            paddingVertical: 10,
+            marginBottom: 9,
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: colors.success,
+            backgroundColor: colors.surface,
+          }}
+        >
+          <Ionicons
+            name="checkmark-circle"
+            size={22}
+            color={colors.success}
+          />
+
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text
+              style={{
+                color: colors.success,
+                fontSize: 12,
+                fontWeight: "900",
+              }}
+            >
+              {arrivalPrompt.title}
+            </Text>
+
+            <Text
+              style={{
+                color: colors.text,
+                fontSize: 11,
+                lineHeight: 16,
+                fontWeight: "600",
+              }}
+            >
+              {arrivalPrompt.description}
             </Text>
           </View>
         </View>
@@ -666,6 +755,51 @@ export function RunnerErrandExperience({
     panelHeight.setValue(0);
   }, [job?.id, panelHeight]);
 
+  // Clear the previous arrival notification when the errand or its stage
+  // changes. This never changes the server-side errand stage.
+  useEffect(() => {
+    setNavigationArrivalNotice(null);
+  }, [job?.id, stage]);
+
+  // Consume only the rising edge of each native one-shot event. The native
+  // route progress observer emits false on ordinary subsequent updates.
+  const destinationArrival =
+    routeState.status === "active" &&
+    routeState.arrivalNotice === true;
+
+  const waypointArrival =
+    routeState.status === "active" &&
+    routeState.waypointArrivalNotice === true;
+
+  useEffect(() => {
+    const previous = previousArrivalFlagsRef.current;
+
+    const destinationArrivalRaised =
+      destinationArrival && !previous.arrival;
+
+    const waypointArrivalRaised =
+      waypointArrival && !previous.waypoint;
+
+    previousArrivalFlagsRef.current = {
+      arrival: destinationArrival,
+      waypoint: waypointArrival,
+    };
+
+    if (destinationArrivalRaised) {
+      if (stage === "pickup_en_route") {
+        setNavigationArrivalNotice("pickup");
+      } else if (stage === "delivery_in_progress") {
+        setNavigationArrivalNotice("dropoff");
+      }
+    } else if (waypointArrivalRaised) {
+      setNavigationArrivalNotice("waypoint");
+    }
+  }, [
+    destinationArrival,
+    waypointArrival,
+    stage,
+  ]);
+
   useEffect(() => {
     const interval =
       stage === "pickup_arrived"
@@ -746,6 +880,7 @@ export function RunnerErrandExperience({
         setLocalPickupArrivedAt(result.pickupArrivedAt);
         setNow(Date.now());
       }
+      setNavigationArrivalNotice(null);
       setRouteState({ status: "idle" });
       setVoiceInstruction(null);
       await loadDashboard(true);
@@ -981,9 +1116,5 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     borderWidth: 1,
     marginBottom: 8,
-  },
-  voiceGuidanceControlText: {
-    fontSize: 11,
-    fontWeight: "800",
   },
 });

@@ -35,9 +35,6 @@ internal class SaMiManeuverGuidanceController(
     private var roadShieldRequestGeneration = 0L
 
     @Volatile
-    private var lastRenderedInstructionKey: String? = null
-
-    @Volatile
     private var disposed = false
 
     private var renderCurrentRoadShields: (() -> Unit)? = null
@@ -82,7 +79,6 @@ internal class SaMiManeuverGuidanceController(
                     if (disposed) return@post
 
                     renderCurrentRoadShields = null
-                    lastRenderedInstructionKey = null
                     view.visibility = View.GONE
                 }
 
@@ -96,7 +92,6 @@ internal class SaMiManeuverGuidanceController(
                         if (disposed) return@post
 
                         renderCurrentRoadShields = null
-                        lastRenderedInstructionKey = null
 
                         if (view.visibility == View.VISIBLE) {
                             view.animate()
@@ -115,23 +110,30 @@ internal class SaMiManeuverGuidanceController(
                     val requestKey = roadShieldRequestKey(progress)
                     val requestGeneration = beginRoadShieldRequest(requestKey)
 
-                    val instructionKey =
-                        "${requestKey}:${maneuvers.size}"
-
-                    if (instructionKey == lastRenderedInstructionKey) {
-                        return@fold
-                    }
-
-                    lastRenderedInstructionKey = instructionKey
-
+                    /*
+                     * Important:
+                     *
+                     * Maneuver progress must be rendered on every SDK
+                     * progress update. The same instruction can remain
+                     * active while its remaining distance and duration
+                     * continue changing.
+                     *
+                     * Road-shield downloads remain deduplicated by
+                     * requestKey, independently of maneuver rendering.
+                     */
                     view.post {
                         if (disposed) return@post
 
+                        // A new step/leg/route invalidates the previous
+                        // shield renderer while its replacement loads.
                         if (requestGeneration != null) {
                             renderCurrentRoadShields = null
                         }
 
+                        // Always render the latest maneuver progress.
                         view.renderManeuvers(result)
+
+                        // Reapply the current shield when one is available.
                         renderCurrentRoadShields?.invoke()
 
                         if (view.visibility != View.VISIBLE) {
@@ -146,6 +148,7 @@ internal class SaMiManeuverGuidanceController(
                         }
                     }
 
+                    // Fetch shields only when the road/step request key changes.
                     requestGeneration?.let { generation ->
                         maneuverApi.getRoadShields(
                             "mapbox",
@@ -230,7 +233,6 @@ internal class SaMiManeuverGuidanceController(
             if (disposed) return@post
 
             renderCurrentRoadShields = null
-            lastRenderedInstructionKey = null
 
             view.animate()
                 .alpha(0f)
@@ -263,7 +265,6 @@ internal class SaMiManeuverGuidanceController(
 
         view.post {
             renderCurrentRoadShields = null
-            lastRenderedInstructionKey = null
             view.visibility = View.GONE
         }
     }

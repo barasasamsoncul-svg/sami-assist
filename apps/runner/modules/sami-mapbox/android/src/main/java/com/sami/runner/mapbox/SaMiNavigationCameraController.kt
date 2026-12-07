@@ -76,7 +76,7 @@ internal class SaMiNavigationCameraController(
 
     private val followingFrameTransitionOptions =
         NavigationCameraTransitionOptions.Builder()
-            .maxDuration(350L)
+            .maxDuration(1_000L)
             .build()
 
     private var navigationEnabled = false

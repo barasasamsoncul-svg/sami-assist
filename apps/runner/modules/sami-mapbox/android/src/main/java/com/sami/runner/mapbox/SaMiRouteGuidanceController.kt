@@ -9,6 +9,7 @@ import android.content.Context
 import android.graphics.Color
 
 import com.mapbox.maps.extension.style.expressions.dsl.generated.literal
+import com.mapbox.maps.extension.style.expressions.dsl.generated.interpolate
 import com.mapbox.maps.extension.style.layers.properties.generated.IconAnchor
 import com.mapbox.maps.plugin.annotation.annotations
 import com.mapbox.maps.plugin.annotation.generated.PointAnnotation
@@ -201,37 +202,228 @@ internal class SaMiRouteGuidanceController(
      * - Route: 0.95x
      * - Traffic: 0.90x
      */
+    /**
+     * Zoom-responsive route widths, expressed in Mapbox style pixels.
+     *
+     * The primary route is deliberately prominent at navigation zoom:
+     * - White casing provides separation from the basemap.
+     * - Blue route is thick enough to remain visible while moving.
+     * - Traffic overlay is narrower so the main route colour remains
+     *   visible around its edges.
+     *
+     * Alternative routes remain substantially thinner and muted.
+     */
     private val routeLineScaleExpressions =
         RouteLineScaleExpressions.Builder()
 
-            // Primary route casing.
+            // ---------------------------------------------------------
+            // PRIMARY ROUTE CASING — white outer edge
+            // ---------------------------------------------------------
             .routeCasingLineScaleExpression(
-                literal(2.00)
+                interpolate {
+                    linear()
+                    zoom()
+
+                    stop {
+                        literal(4.0)
+                        literal(5.0)
+                    }
+                    stop {
+                        literal(10.0)
+                        literal(7.0)
+                    }
+                    stop {
+                        literal(13.0)
+                        literal(10.5)
+                    }
+                    stop {
+                        literal(16.0)
+                        literal(15.5)
+                    }
+                    stop {
+                        literal(19.0)
+                        literal(20.0)
+                    }
+                    stop {
+                        literal(22.0)
+                        literal(24.0)
+                    }
+                }
             )
 
-            // Primary blue route.
+            // ---------------------------------------------------------
+            // PRIMARY ROUTE — thick Google Maps-style blue
+            // ---------------------------------------------------------
             .routeLineScaleExpression(
-                literal(1.70)
+                interpolate {
+                    linear()
+                    zoom()
+
+                    stop {
+                        literal(4.0)
+                        literal(3.4)
+                    }
+                    stop {
+                        literal(10.0)
+                        literal(5.0)
+                    }
+                    stop {
+                        literal(13.0)
+                        literal(8.0)
+                    }
+                    stop {
+                        literal(16.0)
+                        literal(12.6)
+                    }
+                    stop {
+                        literal(19.0)
+                        literal(16.5)
+                    }
+                    stop {
+                        literal(22.0)
+                        literal(20.0)
+                    }
+                }
             )
 
-            // Keep the traffic stripe inside the blue route edges.
+            // ---------------------------------------------------------
+            // PRIMARY TRAFFIC — narrower than the blue route
+            // ---------------------------------------------------------
             .routeTrafficLineScaleExpression(
-                literal(1.45)
+                interpolate {
+                    linear()
+                    zoom()
+
+                    stop {
+                        literal(4.0)
+                        literal(2.4)
+                    }
+                    stop {
+                        literal(10.0)
+                        literal(3.8)
+                    }
+                    stop {
+                        literal(13.0)
+                        literal(6.0)
+                    }
+                    stop {
+                        literal(16.0)
+                        literal(10.0)
+                    }
+                    stop {
+                        literal(19.0)
+                        literal(13.3)
+                    }
+                    stop {
+                        literal(22.0)
+                        literal(16.5)
+                    }
+                }
             )
 
-            // Alternative casing.
+            // ---------------------------------------------------------
+            // ALTERNATIVE ROUTE CASING
+            // ---------------------------------------------------------
             .alternativeRouteCasingLineScaleExpression(
-                literal(1.20)
+                interpolate {
+                    linear()
+                    zoom()
+
+                    stop {
+                        literal(4.0)
+                        literal(3.5)
+                    }
+                    stop {
+                        literal(10.0)
+                        literal(5.0)
+                    }
+                    stop {
+                        literal(13.0)
+                        literal(6.8)
+                    }
+                    stop {
+                        literal(16.0)
+                        literal(9.5)
+                    }
+                    stop {
+                        literal(19.0)
+                        literal(12.5)
+                    }
+                    stop {
+                        literal(22.0)
+                        literal(15.5)
+                    }
+                }
             )
 
-            // Alternative charcoal route.
+            // ---------------------------------------------------------
+            // ALTERNATIVE ROUTE — muted charcoal
+            // ---------------------------------------------------------
             .alternativeRouteLineScaleExpression(
-                literal(0.95)
+                interpolate {
+                    linear()
+                    zoom()
+
+                    stop {
+                        literal(4.0)
+                        literal(2.0)
+                    }
+                    stop {
+                        literal(10.0)
+                        literal(2.9)
+                    }
+                    stop {
+                        literal(13.0)
+                        literal(4.3)
+                    }
+                    stop {
+                        literal(16.0)
+                        literal(6.2)
+                    }
+                    stop {
+                        literal(19.0)
+                        literal(8.3)
+                    }
+                    stop {
+                        literal(22.0)
+                        literal(10.5)
+                    }
+                }
             )
 
-            // Alternative traffic remains inside the muted route.
+            // ---------------------------------------------------------
+            // ALTERNATIVE TRAFFIC — narrower translucent overlay
+            // ---------------------------------------------------------
             .alternativeRouteTrafficLineScaleExpression(
-                literal(0.90)
+                interpolate {
+                    linear()
+                    zoom()
+
+                    stop {
+                        literal(4.0)
+                        literal(1.4)
+                    }
+                    stop {
+                        literal(10.0)
+                        literal(2.1)
+                    }
+                    stop {
+                        literal(13.0)
+                        literal(3.2)
+                    }
+                    stop {
+                        literal(16.0)
+                        literal(4.8)
+                    }
+                    stop {
+                        literal(19.0)
+                        literal(6.5)
+                    }
+                    stop {
+                        literal(22.0)
+                        literal(8.2)
+                    }
+                }
             )
 
             .build()
@@ -361,7 +553,7 @@ internal class SaMiRouteGuidanceController(
     // Tracks the last SDK leg index observed. When the SDK advances
     // this from N to N+1, the Runner has reached the current leg's
     // endpoint (the waypoint on a two-leg route).
-    private var lastObservedLegIndex: Int? = null
+    private var lastObservedLegIndex = 0
 
     // ── Per-leg summaries ────────────────────────────────────────────
 
@@ -475,7 +667,6 @@ internal class SaMiRouteGuidanceController(
     /* ------------------------------------------------------------------ */
     /* ROUTE OBSERVER                                                     */
     /* ------------------------------------------------------------------ */
-
     private val routesObserver = object : RoutesObserver {
         override fun onRoutesChanged(result: RoutesUpdatedResult) {
             if (disposed) return
@@ -486,7 +677,10 @@ internal class SaMiRouteGuidanceController(
             if (nextPrimaryRouteId != activeNavigationRouteId) {
                 activeNavigationRouteId = nextPrimaryRouteId
                 routeProgressRenderGeneration += 1L
-                lastObservedLegIndex = null
+
+                // Do not reset arrival tracking here.
+                // A route ID change can represent a reroute or refresh
+                // within the same errand, not a new journey.
 
                 if (nextPrimaryRouteId != null) {
                     val clearGeneration = routeProgressRenderGeneration
@@ -513,8 +707,10 @@ internal class SaMiRouteGuidanceController(
                 activeRouteGeometry = null
                 clearLegCaches()
                 routeActive = false
-                arrivalEmitted = false
-                waypointArrivalEmitted = false
+
+                // Arrival flags deliberately survive temporary route clears.
+                // A genuinely new errand resets them in setDestination/setWaypoint.
+
                 clearRenderedRoute()
 
                 emitRouteEvent(
@@ -537,8 +733,9 @@ internal class SaMiRouteGuidanceController(
             }
 
             routeActive = true
-            arrivalEmitted = false
-            waypointArrivalEmitted = false
+
+            // Do not reset arrival flags on route refresh, rerouting,
+            // or alternative-route updates.
             populateLegCaches(routes.firstOrNull()?.directionsRoute)
             renderRoutes(routes)
             emitRouteEvent(status = "active")
@@ -631,20 +828,27 @@ internal class SaMiRouteGuidanceController(
         val routeProgressComplete =
             progress.currentState == RouteProgressState.COMPLETE
 
-        // Intermediate waypoint arrival — fires once when the SDK
-        // advances to a new leg. For a two-leg route (origin → pickup
-        // → dropoff), the SDK auto-increments `currentLegIndex` from
-        // 0 to 1 the moment the Runner reaches pickup. The route state
-        // stays TRACKING; COMPLETE only fires at the final dropoff.
-        val legIndexAdvanced =
-            currentLegIndex != null &&
-                lastObservedLegIndex != null &&
-                currentLegIndex > lastObservedLegIndex!!
+        // Intermediate waypoint arrival.
+        //
+        // A two-leg route is:
+        //   leg 0: runner → pickup
+        //   leg 1: pickup → drop-off
+        //
+        // The tracker starts at 0 and follows progress across route ID
+        // changes. This detects the transition into leg 1 once, without
+        // relying on a nullable previous index.
+        val previousLegIndex = lastObservedLegIndex
+
+        val waypointLegReached =
+            hasActiveWaypoint &&
+                currentLegIndex != null &&
+                previousLegIndex < 1 &&
+                currentLegIndex >= 1
 
         val waypointArrivalNotice =
-            legIndexAdvanced && !waypointArrivalEmitted
+            waypointLegReached && !waypointArrivalEmitted
 
-        if (legIndexAdvanced) {
+        if (currentLegIndex != null) {
             lastObservedLegIndex = currentLegIndex
         }
 
@@ -735,14 +939,10 @@ internal class SaMiRouteGuidanceController(
         if (existingRoutes.isNotEmpty()) {
             latestRoutes = existingRoutes
             routeActive = true
-            arrivalEmitted = false
-            waypointArrivalEmitted = false
             populateLegCaches(existingRoutes.firstOrNull()?.directionsRoute)
             renderRoutes(existingRoutes)
         } else {
             routeActive = false
-            arrivalEmitted = false
-            waypointArrivalEmitted = false
             clearLegCaches()
             requestRouteWhenReady()
         }
@@ -827,6 +1027,7 @@ internal class SaMiRouteGuidanceController(
         previewCameraFitted = cameraMode != "free"
         arrivalEmitted = false
         waypointArrivalEmitted = false
+        lastObservedLegIndex = 0
         clearLegCaches()
 
         navigation?.setNavigationRoutes(emptyList())
@@ -867,6 +1068,7 @@ internal class SaMiRouteGuidanceController(
          previewCameraFitted = cameraMode != "free"
         arrivalEmitted = false
         waypointArrivalEmitted = false
+        lastObservedLegIndex = 0
         clearLegCaches()
 
         navigation?.setNavigationRoutes(emptyList())
@@ -1326,8 +1528,11 @@ internal class SaMiRouteGuidanceController(
             .voiceInstructions(true)
             .voiceUnits(DirectionsCriteria.METRIC)
             .language("en")
-            .alternatives(true)
-            .build()
+           .alternatives(true)
+           .enableRefresh(
+           routingProfile == DirectionsCriteria.PROFILE_DRIVING_TRAFFIC
+           )
+           .build()
 
         val requestId = currentNavigation.requestRoutes(
             routeOptions,
