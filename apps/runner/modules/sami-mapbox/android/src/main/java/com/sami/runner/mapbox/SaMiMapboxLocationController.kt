@@ -140,6 +140,12 @@ private var lastBearingUpdateAtMillis = 0L
         }
 
         if (!enabled) return
+                // During navigation, keep the puck on the last road-matched
+        // position until a fresh enhanced location is available.
+        // Never switch the displayed puck back to raw GPS.
+        if (navigationSessionActive && matchedLocation == null) {
+            return
+        }
          // Reject unreliable raw GPS fixes.
 // A fresh Navigation SDK matched location takes priority.
 val rawAccuracyMeters =

@@ -597,7 +597,7 @@ export async function startRunnerLocationTracking(): Promise<void> {
           RUNNER_LOCATION_TASK,
           {
             accuracy: Location.Accuracy.BestForNavigation,
-            timeInterval: 2_000,
+            timeInterval: 1_000,
             distanceInterval: 5,
             deferredUpdatesInterval: 0,
             deferredUpdatesDistance: 0,

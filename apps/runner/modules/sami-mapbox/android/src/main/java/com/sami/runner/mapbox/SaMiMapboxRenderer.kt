@@ -485,7 +485,7 @@ internal class SaMiMapboxRenderer(
                 .center(state.center)
                 .zoom(state.zoom)
                 .bearing(state.bearing)
-                .pitch(state.pitch)
+                .pitch(0.0)
                 .build()
         }.onFailure { error ->
             diagnostics.warning(

@@ -157,33 +157,29 @@ internal class SaMiRouteGuidanceController(
             // ---------------------------------------------------------
             // ALTERNATIVE ROUTES — translucent charcoal
             // ---------------------------------------------------------
+.alternativeRouteDefaultColor(
+    Color.parseColor("#99404B5F")
+)
+.alternativeRouteCasingColor(
+    Color.parseColor("#CFFFFFFF")
+)
 
-            .alternativeRouteDefaultColor(
-                Color.parseColor("#80000000")
-            )
-            .alternativeRouteCasingColor(
-                Color.parseColor("#35000000")
-            )
+.alternativeRouteLowCongestionColor(
+    Color.parseColor("#99404B5F")
+)
 
-            // Normal alternative roads remain translucent black.
-            .alternativeRouteLowCongestionColor(
-                Color.parseColor("#80000000")
-            )
-
-            // Traffic on alternatives uses translucent red shades.
-            // These blend into the charcoal alternative route.
-            .alternativeRouteModerateCongestionColor(
-                Color.parseColor("#99B3261E")
-            )
-            .alternativeRouteHeavyCongestionColor(
-                Color.parseColor("#B3EA4335")
-            )
-            .alternativeRouteSevereCongestionColor(
-                Color.parseColor("#D9B3261E")
-            )
-            .alternativeRouteUnknownCongestionColor(
-                Color.parseColor("#80000000")
-            )
+.alternativeRouteModerateCongestionColor(
+    Color.parseColor("#99B3261E")
+)
+.alternativeRouteHeavyCongestionColor(
+    Color.parseColor("#B3EA4335")
+)
+.alternativeRouteSevereCongestionColor(
+    Color.parseColor("#D9B3261E")
+)
+.alternativeRouteUnknownCongestionColor(
+    Color.parseColor("#99404B5F")
+)
 
             .build()
 
@@ -330,27 +326,27 @@ internal class SaMiRouteGuidanceController(
                     zoom()
 
                     stop {
-                        literal(4.0)
+                        literal(5.0)
                         literal(3.5)
                     }
                     stop {
-                        literal(10.0)
+                        literal(7.0)
                         literal(5.0)
                     }
                     stop {
-                        literal(13.0)
+                        literal(10.5)
                         literal(6.8)
                     }
                     stop {
-                        literal(16.0)
+                        literal(15.5)
                         literal(9.5)
                     }
                     stop {
-                        literal(19.0)
+                        literal(20.0)
                         literal(12.5)
                     }
                     stop {
-                        literal(22.0)
+                        literal(24.0)
                         literal(15.5)
                     }
                 }
@@ -365,27 +361,27 @@ internal class SaMiRouteGuidanceController(
                     zoom()
 
                     stop {
-                        literal(4.0)
+                        literal(3.4)
                         literal(2.0)
                     }
                     stop {
-                        literal(10.0)
+                        literal(5.0)
                         literal(2.9)
                     }
                     stop {
-                        literal(13.0)
+                        literal(8.0)
                         literal(4.3)
                     }
                     stop {
-                        literal(16.0)
+                        literal(12.6)
                         literal(6.2)
                     }
                     stop {
-                        literal(19.0)
+                        literal(16.5)
                         literal(8.3)
                     }
                     stop {
-                        literal(22.0)
+                        literal(20.0)
                         literal(10.5)
                     }
                 }
@@ -957,16 +953,11 @@ internal class SaMiRouteGuidanceController(
 
         latestOrigin = point
 
-        val enhancedLocationExpected = usesEnhancedLocation()
-        val hasFreshMatchedLocation =
-            latestMatchedPointIfFresh() != null
+       val enhancedLocationExpected = usesEnhancedLocation()
 
-        if (
-            routeActive &&
-            (!enhancedLocationExpected || !hasFreshMatchedLocation)
-        ) {
-            updateTravelledRouteLine(point)
-        }
+       if (routeActive && !enhancedLocationExpected) {
+         updateTravelledRouteLine(point)
+         }
 
         requestRouteWhenReady()
     }

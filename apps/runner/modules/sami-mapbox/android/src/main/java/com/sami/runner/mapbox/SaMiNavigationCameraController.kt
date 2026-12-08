@@ -1,5 +1,6 @@
 package com.sami.runner.mapbox
-
+import com.mapbox.geojson.Point
+import com.mapbox.navigation.ui.maps.camera.data.FollowingCameraFramingStrategy
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -170,13 +171,33 @@ internal class SaMiNavigationCameraController(
 
         val followingOptions =
             viewportDataSource.options.followingFrameOptions
+            // Keep the runner's matched location as the only geometry
+// controlling the Following camera position.
+// The route remains visible, but its remaining geometry
+// must not pull the camera away from the runner.
+followingOptions.framingStrategy =
+    object : FollowingCameraFramingStrategy {
+
+        override fun getPointsToFrameOnCurrentStep(
+            routeProgress: RouteProgress,
+            followingFrameOptions: FollowingFrameOptions,
+            averageIntersectionDistancesOnRoute: List<List<Double>>,
+        ): List<Point> = emptyList()
+
+        override fun getPointsToFrameAfterCurrentManeuver(
+            routeProgress: RouteProgress,
+            followingFrameOptions: FollowingFrameOptions,
+            postManeuverFramingPoints: List<List<List<Point>>>,
+        ): List<Point> = emptyList()
+    }
 
         followingOptions.defaultPitch = FREE_DRIVE_PITCH_DEGREES
-        followingOptions.pitchUpdatesAllowed = true
+        followingOptions.pitchUpdatesAllowed = false
         followingOptions.bearingUpdatesAllowed = true
 
         followingOptions.bearingSmoothing.enabled = true
         followingOptions.bearingSmoothing.maxBearingAngleDiff = 18.0
+        followingOptions.bearingUpdatesAllowed = true        
 
         followingOptions.zoomUpdatesAllowed = true
         followingOptions.minZoom = 12.5
@@ -265,10 +286,9 @@ internal class SaMiNavigationCameraController(
         if (disposed) return
 
         if (navigationGuidanceMode || hasRoute) {
-            viewportDataSource.followingZoomPropertyOverride(null)
-            return
-        }
-
+        viewportDataSource.followingZoomPropertyOverride(null)
+        return
+         }
         val targetZoom =
             calculateSpeedZoom(latestSpeedMetersPerSecond)
 
@@ -637,7 +657,7 @@ fun updateRouteProgress(progress: RouteProgress) {
 
     private companion object {
 
-        const val NAVIGATION_PITCH_DEGREES = 50.0
+       const val NAVIGATION_PITCH_DEGREES = 0.0
 
         const val FREE_DRIVE_PITCH_DEGREES = 0.0
 
