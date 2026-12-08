@@ -391,7 +391,7 @@ export function RunnerDashboardMapLayer({
             style={{
               position: "absolute",
               right: 16,
-              bottom: panelBottom(296),
+              bottom: panelBottom(272),
             }}
           >
             <Pressable
@@ -527,7 +527,7 @@ export function RunnerDashboardMapLayer({
             style={{
               position: "absolute",
               right: 16,
-              bottom: panelBottom(240),
+              bottom: panelBottom(216),
             }}
           >
             <Pressable
@@ -562,7 +562,7 @@ export function RunnerDashboardMapLayer({
             style={{
               position: "absolute",
               right: 16,
-              bottom: panelBottom(184),
+              bottom: panelBottom(160),
             }}
           >
             <Pressable
