@@ -406,9 +406,9 @@ const mapStylePreset: "day" | "night" =
     activeJobIsTrackable,
   ]);
 
-    useEffect(() => {
+
+  useEffect(() => {
     const shouldUseMotion =
-      isDashboardFocused &&
       appIsActive &&
       authorized &&
       activeJobIsTrackable &&
@@ -424,12 +424,12 @@ const mapStylePreset: "day" | "night" =
       stopRunnerMotionTracking();
     };
   }, [
-    isDashboardFocused,
     appIsActive,
     authorized,
     activeJobIsTrackable,
     signingOut,
   ]);
+
    
     // Compass subscription. Supplies userCompassHeading, etc., to the
   // native map controller's fallback bearing logic. Runs whenever

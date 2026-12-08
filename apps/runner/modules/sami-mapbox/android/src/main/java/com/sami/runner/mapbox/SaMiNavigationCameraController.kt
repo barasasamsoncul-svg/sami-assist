@@ -1,5 +1,4 @@
 package com.sami.runner.mapbox
-import com.mapbox.geojson.Point
 import com.mapbox.navigation.ui.maps.camera.data.FollowingCameraFramingStrategy
 import android.os.Handler
 import android.os.Looper
@@ -171,25 +170,19 @@ internal class SaMiNavigationCameraController(
 
         val followingOptions =
             viewportDataSource.options.followingFrameOptions
+            followingOptions.framingStrategy =
+    FollowingCameraFramingStrategy.Default
+            val afterManeuverOptions =
+    followingOptions.frameGeometryAfterManeuver
+
+afterManeuverOptions.enabled = true
+afterManeuverOptions.distanceToFrameAfterManeuver = 120.0
+afterManeuverOptions.distanceToCoalesceCompoundManeuvers = 150.0
             // Keep the runner's matched location as the only geometry
 // controlling the Following camera position.
 // The route remains visible, but its remaining geometry
 // must not pull the camera away from the runner.
-followingOptions.framingStrategy =
-    object : FollowingCameraFramingStrategy {
 
-        override fun getPointsToFrameOnCurrentStep(
-            routeProgress: RouteProgress,
-            followingFrameOptions: FollowingFrameOptions,
-            averageIntersectionDistancesOnRoute: List<List<Double>>,
-        ): List<Point> = emptyList()
-
-        override fun getPointsToFrameAfterCurrentManeuver(
-            routeProgress: RouteProgress,
-            followingFrameOptions: FollowingFrameOptions,
-            postManeuverFramingPoints: List<List<List<Point>>>,
-        ): List<Point> = emptyList()
-    }
 
         followingOptions.defaultPitch = FREE_DRIVE_PITCH_DEGREES
         followingOptions.pitchUpdatesAllowed = false

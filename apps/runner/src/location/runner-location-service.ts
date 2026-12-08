@@ -3,22 +3,34 @@ import * as Location from "expo-location";
 import * as TaskManager from "expo-task-manager";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
+
 import { createRunnerLocationEstimator } from "./runner-location-estimator";
-import { getRunnerSession, publishRunnerLocation } from "@/api";
-import { isRunnerDeviceRotating } from "./runner-motion-service";
+import {
+  isRunnerDeviceRotating,
+  subscribeToRunnerMotion,
+} from "./runner-motion-service";
+
+import {
+  getRunnerSession,
+  publishRunnerLocation,
+} from "@/api";
+
 /**
  * One location pipeline for SaMi Runner.
  *
- * Expo Location is the only device-location source.
- * GPS updates are shared with map subscribers and published to SaMi.
- * Compass heading is supplementary and does not replace GPS course.
+ * GPS remains the absolute position source.
+ * IMU samples feed the GPS-anchored location estimator.
+ * Compass heading remains supplementary.
  *
- * Mapbox must consume these fixes through SaMi's custom LocationProvider.
- * It must not start another GPS provider.
+ * Mapbox consumes the resulting fixes through SaMi's
+ * custom LocationProvider. It must not start another GPS provider.
  */
-export const RUNNER_LOCATION_TASK = "sami-runner-live-location-v1";
+export const RUNNER_LOCATION_TASK =
+  "sami-runner-live-location-v1";
 
-const TRACKING_ENABLED_KEY = "sami_runner_location_tracking_enabled";
+const TRACKING_ENABLED_KEY =
+  "sami_runner_location_tracking_enabled";
+
 const MIN_PUBLISH_INTERVAL_MS = 5_000;
 const MIN_PUBLISH_DISTANCE_METERS = 10;
 const MAX_CACHED_FIX_AGE_MS = 15_000;
@@ -27,16 +39,15 @@ export type RunnerLocationFix = {
   latitude: number;
   longitude: number;
 
-  // GPS direction of travel.
   bearing: number | null;
 
-  // Independent device compass heading.
   compassHeading?: number | null;
   compassCalibration?: number | null;
   compassTimestamp?: number | null;
 
   speedMetersPerSecond: number | null;
   horizontalAccuracyMeters: number | null;
+
   timestamp: number;
   enhanced: false;
 };
@@ -51,20 +62,33 @@ type LocationTaskPayload = {
   locations?: Location.LocationObject[];
 };
 
-type LocationListener = (fix: RunnerLocationFix) => void;
+type LocationListener = (
+  fix: RunnerLocationFix,
+) => void;
 
 const listeners = new Set<LocationListener>();
 
 let latestFix: RunnerLocationFix | null = null;
-const locationEstimator = createRunnerLocationEstimator();
+
+const locationEstimator =
+  createRunnerLocationEstimator();
+
 let latestCompassFix: RunnerCompassFix = {
   compassHeading: null,
   compassCalibration: null,
   compassTimestamp: null,
 };
 
-let headingSubscription: Location.LocationSubscription | null = null;
+let headingSubscription:
+  | Location.LocationSubscription
+  | null = null;
+
 let headingStartInFlight: Promise<void> | null = null;
+
+// Foreground IMU subscription.
+// The motion service owns the sensor listener.
+// This service forwards samples to the location estimator.
+let motionUnsubscribe: (() => void) | null = null;
 
 let lastPublishedAt = 0;
 
@@ -79,9 +103,35 @@ let stopInFlight: Promise<void> | null = null;
 function finiteOrNull(
   value: number | null | undefined,
 ): number | null {
-  return typeof value === "number" && Number.isFinite(value)
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value)
+  )
     ? value
     : null;
+}
+
+/**
+ * Connects the DeviceMotion stream to the GPS estimator.
+ *
+ * Safe to call more than once.
+ */
+function startRunnerMotionInput(): void {
+  if (motionUnsubscribe) return;
+
+  motionUnsubscribe = subscribeToRunnerMotion(
+    (sample) => {
+      locationEstimator.addMotionSample(sample);
+    },
+  );
+}
+
+/**
+ * Disconnects the estimator from the motion stream.
+ */
+function stopRunnerMotionInput(): void {
+  motionUnsubscribe?.();
+  motionUnsubscribe = null;
 }
 
 function normalizeLocation(
@@ -105,12 +155,14 @@ function normalizeLocation(
   ) {
     return null;
   }
-   if (
+
+  if (
     !Number.isFinite(location.timestamp) ||
     location.timestamp <= 0
   ) {
     return null;
   }
+
   const normalizedHeading = finiteOrNull(heading);
   const normalizedSpeed = finiteOrNull(speed);
   const normalizedAccuracy = finiteOrNull(accuracy);
@@ -129,12 +181,14 @@ function normalizeLocation(
     ...latestCompassFix,
 
     speedMetersPerSecond:
-      normalizedSpeed !== null && normalizedSpeed >= 0
+      normalizedSpeed !== null &&
+      normalizedSpeed >= 0
         ? normalizedSpeed
         : null,
 
     horizontalAccuracyMeters:
-      normalizedAccuracy !== null && normalizedAccuracy >= 0
+      normalizedAccuracy !== null &&
+      normalizedAccuracy >= 0
         ? normalizedAccuracy
         : null,
 
@@ -183,7 +237,9 @@ function distanceBetweenMeters(
   );
 }
 
-function emitFix(fix: RunnerLocationFix): void {
+function emitFix(
+  fix: RunnerLocationFix,
+): void {
   latestFix = fix;
 
   for (const listener of listeners) {
@@ -191,7 +247,7 @@ function emitFix(fix: RunnerLocationFix): void {
       listener(fix);
     } catch {
       // A screen listener must not interrupt
-      // the background location task.
+      // background location processing.
     }
   }
 }
@@ -205,8 +261,6 @@ function emitFix(fix: RunnerLocationFix): void {
 function emitCompassHeading(
   heading: Location.LocationHeadingObject,
 ): void {
-  // Discard stale compass data while the handset is rotating.
-  // GPS course remains available and is not affected.
   if (isRunnerDeviceRotating()) {
     latestCompassFix = {
       compassHeading: null,
@@ -227,6 +281,7 @@ function emitCompassHeading(
   const trueHeading = finiteOrNull(
     heading.trueHeading,
   );
+
   const magneticHeading = finiteOrNull(
     heading.magHeading,
   );
@@ -257,8 +312,6 @@ function emitCompassHeading(
     compassTimestamp: Date.now(),
   };
 
-  // Notify map subscribers without inventing a new GPS
-  // coordinate or changing the GPS location timestamp.
   if (latestFix) {
     emitFix({
       ...latestFix,
@@ -302,19 +355,22 @@ async function handleLocationTask(
 ): Promise<void> {
   const locations = payload.locations;
 
-  if (!Array.isArray(locations) || locations.length === 0) {
+  if (
+    !Array.isArray(locations) ||
+    locations.length === 0
+  ) {
     return;
   }
 
-  // Prevent stale scheduled callbacks from publishing
-  // after the Runner has gone offline or signed out.
   let trackingEnabled = false;
 
   try {
     trackingEnabled =
-      (await SecureStore.getItemAsync(
-        TRACKING_ENABLED_KEY,
-      )) === "1";
+      (
+        await SecureStore.getItemAsync(
+          TRACKING_ENABLED_KEY,
+        )
+      ) === "1";
   } catch {
     return;
   }
@@ -324,44 +380,51 @@ async function handleLocationTask(
   const latestLocation =
     locations[locations.length - 1];
 
- const rawFix = normalizeLocation(latestLocation);
+  const rawFix = normalizeLocation(
+    latestLocation,
+  );
 
-if (!rawFix) return;
+  if (!rawFix) return;
 
-const estimatedFix = locationEstimator.estimate(rawFix);
+  // GPS fixes are corrected using the available IMU samples.
+  const estimatedFix =
+    locationEstimator.estimate(rawFix);
 
-if (!estimatedFix) return;
+  if (!estimatedFix) return;
 
-emitFix(estimatedFix);
+  emitFix(estimatedFix);
 
-if (!shouldPublish(rawFix)) return;
+  // Preserve raw GPS publishing behaviour.
+  // The backend continues receiving actual GPS measurements.
+  if (!shouldPublish(rawFix)) return;
 
   try {
     const session = await getRunnerSession();
 
     if (!session) return;
 
-    // Continue sending GPS course to the backend.
-    // Do not substitute the device compass heading here.
-   await publishRunnerLocation({
-  latitude: rawFix.latitude,
-  longitude: rawFix.longitude,
-  accuracy: rawFix.horizontalAccuracyMeters,
-  heading: rawFix.bearing,
-  speed: rawFix.speedMetersPerSecond,
-});
+    await publishRunnerLocation({
+      latitude: rawFix.latitude,
+      longitude: rawFix.longitude,
+      accuracy: rawFix.horizontalAccuracyMeters,
+      heading: rawFix.bearing,
+      speed: rawFix.speedMetersPerSecond,
+    });
   } catch {
-    // Location collection continues through transient
-    // network errors. The next qualifying fix retries.
+    // Retry on the next qualifying GPS update.
   }
 }
 
-// Must be declared at module scope for Expo's background runtime.
+// Must remain at module scope for Expo's background runtime.
 if (!TaskManager.isTaskDefined(RUNNER_LOCATION_TASK)) {
   TaskManager.defineTask(
     RUNNER_LOCATION_TASK,
     async ({ data, error }) => {
-      if (error || !data || typeof data !== "object") {
+      if (
+        error ||
+        !data ||
+        typeof data !== "object"
+      ) {
         return;
       }
 
@@ -388,8 +451,6 @@ export function subscribeToRunnerLocation(
 
 /**
  * Starts the independent foreground compass stream.
- *
- * Compass failure must never prevent GPS tracking.
  */
 async function startRunnerCompassTracking(): Promise<void> {
   if (headingSubscription) return;
@@ -400,14 +461,11 @@ async function startRunnerCompassTracking(): Promise<void> {
 
   const starting = (async () => {
     try {
-      // Use the callback and error-handler signature accepted
-      // by the installed Expo Location TypeScript declarations.
       headingSubscription =
         await Location.watchHeadingAsync(
           emitCompassHeading,
           () => {
-            // Compass is supplementary.
-            // GPS tracking remains operational if heading fails.
+            // GPS and IMU continue independently.
           },
         );
     } catch {
@@ -454,7 +512,8 @@ async function stopRunnerCompassTracking(): Promise<void> {
 export async function requestRunnerCurrentLocation(): Promise<RunnerLocationFix> {
   if (
     latestFix &&
-    Date.now() - latestFix.timestamp <= MAX_CACHED_FIX_AGE_MS
+    Date.now() - latestFix.timestamp <=
+      MAX_CACHED_FIX_AGE_MS
   ) {
     return latestFix;
   }
@@ -478,42 +537,41 @@ export async function requestRunnerCurrentLocation(): Promise<RunnerLocationFix>
       mayShowUserSettingsDialog: true,
     });
 
- const rawFix = normalizeLocation(position);
+  const rawFix = normalizeLocation(position);
 
-if (!rawFix) {
-  throw new Error(
-    "Your device returned an invalid location. Try again.",
-  );
-}
-const fix = locationEstimator.estimate(rawFix);
-
-if (!fix) {
-  const cachedFixAge = latestFix
-    ? Date.now() - latestFix.timestamp
-    : Number.POSITIVE_INFINITY;
-
-  if (
-    latestFix &&
-    cachedFixAge >= 0 &&
-    cachedFixAge <= MAX_CACHED_FIX_AGE_MS
-  ) {
-    return latestFix;
+  if (!rawFix) {
+    throw new Error(
+      "Your device returned an invalid location. Try again.",
+    );
   }
 
-  throw new Error(
-    "Your GPS fix is inaccurate or inconsistent with the previous position. Move to a clearer area and try again.",
-  );
+  const fix = locationEstimator.estimate(rawFix);
+
+  if (!fix) {
+    const cachedFixAge = latestFix
+      ? Date.now() - latestFix.timestamp
+      : Number.POSITIVE_INFINITY;
+
+    if (
+      latestFix &&
+      cachedFixAge >= 0 &&
+      cachedFixAge <= MAX_CACHED_FIX_AGE_MS
+    ) {
+      return latestFix;
+    }
+
+    throw new Error(
+      "Your GPS fix is inaccurate or inconsistent with the previous position. Move to a clearer area and try again.",
+    );
+  }
+
+  emitFix(fix);
+
+  return fix;
 }
 
-emitFix(fix);
-
-return fix;
-}
 /**
  * Requests foreground and background location permissions.
- *
- * The caller must explain background location usage before
- * requesting the background permission.
  */
 export async function requestRunnerLocationPermissions(): Promise<void> {
   const currentForeground =
@@ -551,7 +609,9 @@ export async function requestRunnerLocationPermissions(): Promise<void> {
 
 /**
  * Starts the single Expo GPS location stream.
- * Also starts the independent compass stream.
+ *
+ * Connects the foreground IMU stream to the estimator,
+ * then starts compass tracking.
  */
 export async function startRunnerLocationTracking(): Promise<void> {
   if (startInFlight) return startInFlight;
@@ -569,7 +629,10 @@ export async function startRunnerLocationTracking(): Promise<void> {
     const background =
       await Location.getBackgroundPermissionsAsync();
 
-    if (!foreground.granted || !background.granted) {
+    if (
+      !foreground.granted ||
+      !background.granted
+    ) {
       throw new Error(
         "Enable foreground and background location permissions in SaMi Runner settings to resume live tracking.",
       );
@@ -621,9 +684,15 @@ export async function startRunnerLocationTracking(): Promise<void> {
         );
       }
 
+      // Attach first. The dashboard starts DeviceMotion tracking
+      // independently, and its next samples will reach the estimator.
+      startRunnerMotionInput();
+
       // Compass is supplementary and cannot interrupt GPS tracking.
       await startRunnerCompassTracking();
     } catch (error) {
+      stopRunnerMotionInput();
+
       await SecureStore.deleteItemAsync(
         TRACKING_ENABLED_KEY,
       ).catch(() => undefined);
@@ -649,6 +718,9 @@ export async function stopRunnerLocationTracking(): Promise<void> {
   if (stopInFlight) return stopInFlight;
 
   stopInFlight = (async () => {
+    // Disconnect sensor input before resetting estimator state.
+    stopRunnerMotionInput();
+
     await stopRunnerCompassTracking();
 
     await SecureStore.deleteItemAsync(
@@ -668,8 +740,10 @@ export async function stopRunnerLocationTracking(): Promise<void> {
       }
     } finally {
       latestFix = null;
+
       lastPublishedAt = 0;
       lastPublishedCoordinates = null;
+
       locationEstimator.reset();
     }
   })();
