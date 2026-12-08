@@ -2,10 +2,12 @@ package com.sami.runner.mapbox
 
 import android.content.Context
 import android.view.View
+import android.widget.TextView
 
 import com.mapbox.navigation.base.ExperimentalPreviewMapboxNavigationAPI
 import com.mapbox.navigation.base.formatter.DistanceFormatterOptions
 import com.mapbox.navigation.base.trip.model.RouteProgress
+import com.mapbox.navigation.base.trip.model.RouteProgressState
 import com.mapbox.navigation.core.formatter.MapboxDistanceFormatter
 import com.mapbox.navigation.tripdata.maneuver.api.MapboxManeuverApi
 import com.mapbox.navigation.tripdata.shield.model.RouteShieldCallback
@@ -19,6 +21,7 @@ import com.mapbox.navigation.ui.components.maneuver.view.MapboxManeuverView
 internal class SaMiManeuverGuidanceController(
     context: Context,
     val view: MapboxManeuverView,
+    val reroutingView: TextView,
 ) {
 
     private val formatterOptions =
@@ -68,6 +71,26 @@ internal class SaMiManeuverGuidanceController(
 
     fun update(progress: RouteProgress) {
         if (disposed) return
+
+        // Do not keep showing a stale turn instruction while the Navigation
+        // SDK has detected that the runner is off the active route.
+        if (progress.currentState == RouteProgressState.OFF_ROUTE) {
+            invalidateRoadShieldRequest()
+            view.post {
+                if (disposed) return@post
+                view.visibility = View.GONE
+                reroutingView.text = "Rerouting…"
+                reroutingView.visibility = View.VISIBLE
+                reroutingView.bringToFront()
+            }
+            return
+        }
+
+        view.post {
+            if (!disposed) {
+                reroutingView.visibility = View.GONE
+            }
+        }
 
         val result = maneuverApi.getManeuvers(progress)
 
@@ -230,6 +253,7 @@ internal class SaMiManeuverGuidanceController(
         invalidateRoadShieldRequest()
 
         view.post {
+            reroutingView.visibility = View.GONE
             if (disposed) return@post
 
             renderCurrentRoadShields = null
@@ -265,6 +289,7 @@ internal class SaMiManeuverGuidanceController(
 
         view.post {
             renderCurrentRoadShields = null
+            reroutingView.visibility = View.GONE
             view.visibility = View.GONE
         }
     }
