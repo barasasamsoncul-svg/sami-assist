@@ -4,8 +4,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import com.mapbox.common.location.Location
-import com.mapbox.geojson.LineString
-import com.mapbox.geojson.Point
 import com.mapbox.maps.EdgeInsets
 import com.mapbox.maps.MapView
 import com.mapbox.maps.plugin.animation.camera
@@ -18,10 +16,7 @@ import com.mapbox.navigation.ui.maps.camera.lifecycle.NavigationBasicGesturesHan
 import com.mapbox.navigation.ui.maps.camera.state.NavigationCameraState
 import com.mapbox.navigation.ui.maps.camera.state.NavigationCameraStateChangedObserver
 import com.mapbox.navigation.ui.maps.camera.transition.NavigationCameraTransitionOptions
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.math.sqrt
+
 
 /**
  * Owns navigation camera behavior for one MapView lifecycle.
@@ -97,9 +92,6 @@ internal class SaMiNavigationCameraController(
     private var smoothedFreeDriveZoom: Double? = null
     private var lastZoomUpdateAtMillis = 0L
 
-    private var lookAheadGeometryKey: String? = null
-    private var lookAheadCoordinates: List<Point> = emptyList()
-    private var lookAheadCumulativeMeters = DoubleArray(0)
 
     private var viewportDirty = false
     private var viewportEvaluationPending = false
@@ -351,7 +343,6 @@ internal class SaMiNavigationCameraController(
                 return@dispatchToMain
             }
 
-            cacheLookAheadGeometry(route)
 
             hasRoute = true
 
@@ -381,10 +372,6 @@ internal class SaMiNavigationCameraController(
         if (disposed || !hasRoute) return
 
         hasRoute = false
-
-        lookAheadGeometryKey = null
-        lookAheadCoordinates = emptyList()
-        lookAheadCumulativeMeters = DoubleArray(0)
 
         viewportDataSource.additionalPointsToFrameForFollowing(
             emptyList(),
@@ -426,186 +413,17 @@ internal class SaMiNavigationCameraController(
      * Updates the viewport with current route progress and upcoming
      * route geometry. It does not directly animate the map camera.
      */
-    fun updateRouteProgress(progress: RouteProgress) {
-        dispatchToMain {
-            if (disposed || !hasRoute) return@dispatchToMain
+fun updateRouteProgress(progress: RouteProgress) {
+    dispatchToMain {
+        if (disposed || !hasRoute) return@dispatchToMain
 
-            cacheLookAheadGeometry(progress.navigationRoute)
+        viewportDataSource.onRouteProgressChanged(progress)
 
-            viewportDataSource.onRouteProgressChanged(progress)
-
-            val lookAheadPoints = buildLookAheadPoints(
-                progress.distanceTraveled.toDouble(),
-            )
-
-            viewportDataSource.additionalPointsToFrameForFollowing(
-                lookAheadPoints,
-            )
-
-            scheduleViewportEvaluation()
-        }
+        scheduleViewportEvaluation()
     }
+}
 
-    private fun cacheLookAheadGeometry(route: NavigationRoute?) {
-        val encodedGeometry =
-            route?.directionsRoute?.geometry()?.trim().orEmpty()
 
-        if (encodedGeometry == lookAheadGeometryKey) {
-            return
-        }
-
-        lookAheadGeometryKey = encodedGeometry
-
-        val coordinates =
-            try {
-                if (encodedGeometry.isBlank()) {
-                    emptyList()
-                } else {
-                    LineString.fromPolyline(
-                        encodedGeometry,
-                        ROUTE_POLYLINE_PRECISION,
-                    ).coordinates()
-                }
-            } catch (_: Exception) {
-                emptyList()
-            }
-
-        lookAheadCoordinates = coordinates
-
-        if (coordinates.size < 2) {
-            lookAheadCumulativeMeters = DoubleArray(0)
-            return
-        }
-
-        val cumulativeDistances = DoubleArray(coordinates.size)
-
-        for (index in 1 until coordinates.size) {
-            cumulativeDistances[index] =
-                cumulativeDistances[index - 1] +
-                    distanceBetweenPointsMeters(
-                        coordinates[index - 1],
-                        coordinates[index],
-                    )
-        }
-
-        lookAheadCumulativeMeters = cumulativeDistances
-    }
-
-    private fun buildLookAheadPoints(
-        distanceTraveledMeters: Double,
-    ): List<Point> {
-        if (
-            !distanceTraveledMeters.isFinite() ||
-            lookAheadCoordinates.size < 2 ||
-            lookAheadCumulativeMeters.size != lookAheadCoordinates.size
-        ) {
-            return emptyList()
-        }
-
-        val totalDistance = lookAheadCumulativeMeters.last()
-
-        val currentDistance =
-            distanceTraveledMeters.coerceIn(0.0, totalDistance)
-
-        val targetDistance =
-            (currentDistance + ROUTE_LOOK_AHEAD_METERS)
-                .coerceAtMost(totalDistance)
-
-        if (targetDistance - currentDistance < 1.0) {
-            return emptyList()
-        }
-
-        val points = mutableListOf<Point>()
-
-        var sampleDistance =
-            currentDistance + ROUTE_LOOK_AHEAD_SAMPLE_METERS
-
-        while (sampleDistance < targetDistance) {
-            pointAtRouteDistance(sampleDistance)?.let(points::add)
-            sampleDistance += ROUTE_LOOK_AHEAD_SAMPLE_METERS
-        }
-
-        pointAtRouteDistance(targetDistance)?.let(points::add)
-
-        return points
-    }
-
-    private fun pointAtRouteDistance(
-        distanceMeters: Double,
-    ): Point? {
-        val coordinates = lookAheadCoordinates
-        val cumulative = lookAheadCumulativeMeters
-
-        if (
-            coordinates.size < 2 ||
-            cumulative.size != coordinates.size ||
-            !distanceMeters.isFinite()
-        ) {
-            return null
-        }
-
-        val target = distanceMeters.coerceIn(
-            0.0,
-            cumulative.last(),
-        )
-
-        for (index in 1..coordinates.lastIndex) {
-            val startDistance = cumulative[index - 1]
-            val endDistance = cumulative[index]
-
-            if (target > endDistance) continue
-
-            val segmentDistance = endDistance - startDistance
-
-            if (segmentDistance <= 0.000001) continue
-
-            val fraction =
-                ((target - startDistance) / segmentDistance)
-                    .coerceIn(0.0, 1.0)
-
-            val start = coordinates[index - 1]
-            val end = coordinates[index]
-
-            return Point.fromLngLat(
-                start.longitude() +
-                    (end.longitude() - start.longitude()) * fraction,
-                start.latitude() +
-                    (end.latitude() - start.latitude()) * fraction,
-            )
-        }
-
-        return coordinates.last()
-    }
-
-    private fun distanceBetweenPointsMeters(
-        start: Point,
-        end: Point,
-    ): Double {
-        val startLatitude = Math.toRadians(start.latitude())
-        val endLatitude = Math.toRadians(end.latitude())
-
-        val latitudeDifference = endLatitude - startLatitude
-
-        val longitudeDifference = Math.toRadians(
-            end.longitude() - start.longitude(),
-        )
-
-        val sinLatitude = sin(latitudeDifference / 2.0)
-        val sinLongitude = sin(longitudeDifference / 2.0)
-
-        val haversine =
-            sinLatitude * sinLatitude +
-                cos(startLatitude) *
-                cos(endLatitude) *
-                sinLongitude *
-                sinLongitude
-
-        return 2.0 * EARTH_RADIUS_METERS *
-            atan2(
-                sqrt(haversine.coerceIn(0.0, 1.0)),
-                sqrt((1.0 - haversine).coerceIn(0.0, 1.0)),
-            )
-    }
 
     private fun scheduleViewportEvaluation() {
         if (disposed) return
@@ -814,20 +632,10 @@ internal class SaMiNavigationCameraController(
 
         hasLocation = false
         hasRoute = false
-
-        lookAheadGeometryKey = null
-        lookAheadCoordinates = emptyList()
-        lookAheadCumulativeMeters = DoubleArray(0)
-    }
+ 
+     }
 
     private companion object {
-        const val ROUTE_POLYLINE_PRECISION = 6
-
-        const val EARTH_RADIUS_METERS = 6_371_000.0
-
-        const val ROUTE_LOOK_AHEAD_METERS = 3_000.0
-
-        const val ROUTE_LOOK_AHEAD_SAMPLE_METERS = 500.0
 
         const val NAVIGATION_PITCH_DEGREES = 50.0
 
