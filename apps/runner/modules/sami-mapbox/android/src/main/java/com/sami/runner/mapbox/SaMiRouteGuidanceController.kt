@@ -798,6 +798,42 @@ internal class SaMiRouteGuidanceController(
 
         val routeSummary = latestRoutes.firstOrNull()?.directionsRoute
 
+        // Compare the live remaining ETA with the remaining typical ETA.
+        // durationTypical is supplied by Mapbox for driving-traffic routes
+        // in supported traffic-coverage regions; do not infer congestion
+        // when that baseline is unavailable.
+        val typicalRemainingSeconds = routeSummary
+            ?.durationTypical()
+            ?.let { typicalDuration ->
+                typicalDuration *
+                    (1.0 - progress.fractionTraveled.toDouble())
+                        .coerceIn(0.0, 1.0)
+            }
+
+        val trafficDelaySeconds = typicalRemainingSeconds
+            ?.takeIf { it > 0.0 }
+            ?.let {
+                (progress.durationRemaining - it).coerceAtLeast(0.0)
+            }
+
+        val trafficLevel = if (
+            routingProfile != DirectionsCriteria.PROFILE_DRIVING_TRAFFIC ||
+            typicalRemainingSeconds == null ||
+            typicalRemainingSeconds <= 0.0
+        ) {
+            "unknown"
+        } else {
+            val etaRatio =
+                progress.durationRemaining / typicalRemainingSeconds
+
+            when {
+                etaRatio >= 1.45 -> "severe"
+                etaRatio >= 1.25 -> "heavy"
+                etaRatio >= 1.10 -> "moderate"
+                else -> "normal"
+            }
+        }
+
         val routeGeometry = routeGeometryFor(progress.navigationRoute)
         val freshMatchedPoint = latestMatchedPointIfFresh()
 
@@ -896,6 +932,8 @@ internal class SaMiRouteGuidanceController(
 
                 "distanceRemainingMeters" to progress.distanceRemaining,
                 "durationRemainingSeconds" to progress.durationRemaining,
+                "trafficDelaySeconds" to trafficDelaySeconds,
+                "trafficLevel" to trafficLevel,
                 "fractionTraveled" to progress.fractionTraveled,
                 "nextInstruction" to bannerInstructions?.primary()?.text(),
                 "secondaryInstruction" to bannerInstructions?.secondary()?.text(),
