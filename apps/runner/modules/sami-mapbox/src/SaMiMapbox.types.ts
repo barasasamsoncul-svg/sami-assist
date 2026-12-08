@@ -84,6 +84,8 @@ export type SaMiNavigationStatusEvent = {
   active: boolean;
   mode: "free_drive" | "active_guidance" | "idle";
   cameraState?: SaMiNavigationCameraState;
+  /** Native Mapbox compass orientation state. */
+  northUp?: boolean;
 };
 
 export type SaMiRouteStatus =
@@ -145,6 +147,10 @@ export type SaMiRouteChangedEvent = {
   // ── Progress along the full route ─────────────────────────────────
   distanceRemainingMeters?: number;
   durationRemainingSeconds?: number;
+  /** Traffic delay compared with typical remaining journey time. */
+  trafficDelaySeconds?: number;
+  /** Mapbox live-traffic ETA severity, when supported by the route profile and region. */
+  trafficLevel?: "unknown" | "normal" | "moderate" | "heavy" | "severe";
   fractionTraveled?: number;
 
   /** Projection of the matched location onto the active route. */
