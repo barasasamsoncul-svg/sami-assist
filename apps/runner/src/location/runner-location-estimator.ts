@@ -1,5 +1,5 @@
 
-import { Platform } from "react-native";
+
 import type { RunnerLocationFix } from "./runner-location-service";
 import type { RunnerMotionSample } from "./runner-motion-service";
 
@@ -264,8 +264,9 @@ function moveByEastNorth(
  */
 function createDeviceRotationMatrix(
   sample: RunnerMotionSample,
+  enableAndroidInertialFusion: boolean,
 ): RotationMatrix | null {
-  if (Platform.OS !== "android") {
+  if (!enableAndroidInertialFusion) {
     return null;
   }
 
@@ -391,6 +392,7 @@ function capAccelerationMagnitude(
 
 export function createRunnerLocationEstimator(
   now: () => number = Date.now,
+  enableAndroidInertialFusion: boolean = false,
 ) {
   let filteredSpeed: number | null = null;
   let lastSpeedTimestamp: number | null = null;
@@ -462,7 +464,7 @@ export function createRunnerLocationEstimator(
   ): void {
     // Until a platform-specific attitude transform has been
     // validated, do not attempt inertial prediction on iOS.
-    if (Platform.OS !== "android") return;
+    if (!enableAndroidInertialFusion) return;
 
     if (
       !Number.isFinite(sample.timestamp) ||
@@ -703,7 +705,10 @@ export function createRunnerLocationEstimator(
       return;
     }
 
-    const matrix = createDeviceRotationMatrix(sample);
+    const matrix = createDeviceRotationMatrix(
+  sample,
+  enableAndroidInertialFusion,
+);
 
     if (!matrix) return;
 
@@ -738,12 +743,12 @@ export function createRunnerLocationEstimator(
   function getHorizontalAcceleration(
     sample: RunnerMotionSample,
   ): HorizontalAcceleration | null {
-    if (
-      Platform.OS !== "android" ||
-      deviceToNorthOffsetRadians === null
-    ) {
-      return null;
-    }
+   if (
+  !enableAndroidInertialFusion ||
+  deviceToNorthOffsetRadians === null
+) {
+  return null;
+}
 
     const acceleration = sample.acceleration;
 
@@ -765,7 +770,10 @@ export function createRunnerLocationEstimator(
       return null;
     }
 
-    const matrix = createDeviceRotationMatrix(sample);
+    const matrix = createDeviceRotationMatrix(
+  sample,
+  enableAndroidInertialFusion,
+);
 
     if (!matrix) return null;
 
@@ -1325,11 +1333,10 @@ export function createRunnerLocationEstimator(
 
     const usableMotionSamples =
       processMotionSamplesUntil(timestamp);
-
-    const motionFusionActive =
-      Platform.OS === "android" &&
-      deviceToNorthOffsetRadians !== null &&
-      usableMotionSamples > 0;
+const motionFusionActive =
+  enableAndroidInertialFusion &&
+  deviceToNorthOffsetRadians !== null &&
+  usableMotionSamples > 0;
 
     if (motionFusionActive && fusionState) {
       integrateFusionTo(timestamp);

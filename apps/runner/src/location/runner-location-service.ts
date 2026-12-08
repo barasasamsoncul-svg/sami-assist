@@ -71,7 +71,10 @@ const listeners = new Set<LocationListener>();
 let latestFix: RunnerLocationFix | null = null;
 
 const locationEstimator =
-  createRunnerLocationEstimator();
+  createRunnerLocationEstimator(
+    Date.now,
+    Platform.OS === "android",
+  );
 
 let latestCompassFix: RunnerCompassFix = {
   compassHeading: null,
