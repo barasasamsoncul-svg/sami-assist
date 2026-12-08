@@ -23,6 +23,8 @@ import com.mapbox.common.location.Location
 import com.mapbox.navigation.base.options.LocationOptions
 import com.mapbox.navigation.base.options.LocationOptions.LocationProviderType
 import com.mapbox.navigation.core.MapboxNavigation
+import com.mapbox.navigation.core.reroute.RerouteState
+import com.mapbox.navigation.core.reroute.RerouteStateObserver
 import com.mapbox.navigation.core.trip.session.LocationMatcherResult
 import com.mapbox.navigation.core.trip.session.LocationObserver
 import com.mapbox.navigation.base.options.NavigationOptions
@@ -156,6 +158,19 @@ internal class SaMiMapboxRenderer(
         }
 
     private var mapboxNavigation: MapboxNavigation? = null
+    private var rerouteInProgress = false
+
+    private val navigationRerouteStateObserver =
+        RerouteStateObserver { state ->
+            val isFetchingRoute = state == RerouteState.FetchingRoute
+
+            mainHandler.post {
+                if (disposed) return@post
+
+                rerouteInProgress = isFetchingRoute
+                maneuverGuidanceController?.setRerouting(isFetchingRoute)
+            }
+        }
     private var navigationLifecycleOwner: LifecycleOwner? = null
     private var navigationOwnerAttached = false
     private var navigationObserverRegistered = false
@@ -259,6 +274,12 @@ override fun onAttached(mapboxNavigation: MapboxNavigation) {
             routeGuidanceController?.attach(mapboxNavigation)
             voiceGuidanceController.attach(mapboxNavigation)
 
+            mapboxNavigation
+                .getRerouteController()
+                ?.registerRerouteStateObserver(
+                    navigationRerouteStateObserver,
+                )
+
             mapboxNavigation.registerLocationObserver(
                 navigationLocationObserver,
             )
@@ -278,6 +299,15 @@ override fun onAttached(mapboxNavigation: MapboxNavigation) {
             if (this@SaMiMapboxRenderer.mapboxNavigation !== mapboxNavigation) {
                 return
             }
+
+            runCatching {
+                mapboxNavigation
+                    .getRerouteController()
+                    ?.unregisterRerouteStateObserver(
+                        navigationRerouteStateObserver,
+                    )
+            }
+            rerouteInProgress = false
 
             runCatching {
                 mapboxNavigation.unregisterLocationObserver(
@@ -1199,6 +1229,7 @@ voiceGuidanceController.detach()
         )
 
         maneuverGuidanceController = controller
+        controller.setRerouting(rerouteInProgress)
     }
 
     private fun subscribeToMapEvents(
