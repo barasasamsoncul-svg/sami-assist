@@ -1,6 +1,6 @@
 import { Alert, Animated, Linking, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Ionicons } from "@expo/vector-icons";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { SaMiMapboxView } from "../../../../modules/sami-mapbox/src";
 import { styles } from "../styles";
 import { IconButton } from "./RunnerDashboardPrimitives";
@@ -491,7 +491,7 @@ export function RunnerDashboardMapLayer({
               <Ionicons
                 name="alert-circle-outline"
                 size={22}
-                color={colors.navy}
+                color={colors.text}
               />
               {nearbyNavigationReports.length > 0 ? (
                 <View
