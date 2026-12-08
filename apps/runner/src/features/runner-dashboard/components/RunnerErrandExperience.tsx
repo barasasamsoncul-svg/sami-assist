@@ -277,12 +277,12 @@ export function RunnerErrandExperience({
     : "—";
 
   const isWaitingAtPickup = stage === "pickup_arrived";
-  const summaryPrimary =
+  const summaryPrimary: string =
     stage === "completion_submitted"
       ? "Submitted"
       : isWaitingAtPickup
         ? waitingLabel
-        : navigationTimeLabel;
+        : navigationTimeLabel ?? "Stage errand";
 
   const etaColor =
     routeState.trafficLevel === "heavy" ||
