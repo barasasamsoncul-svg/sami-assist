@@ -627,12 +627,15 @@ export function RunnerDashboardMapLayer({
 
                 const destination =
                   `${routeTarget.latitude},${routeTarget.longitude}`;
+                const googleMode = routeProfile === "cycling" ? "b" : "d";
+                const googleTravelMode =
+                  routeProfile === "cycling" ? "bicycling" : "driving";
                 const url =
                   Platform.OS === "android"
-                    ? `google.navigation:q=${destination}&mode=d`
-                    : `https://www.google.com/maps/dir/?api=1&destination=${destination}&travelmode=driving`;
+                    ? `google.navigation:q=${destination}&mode=${googleMode}`
+                    : `https://www.google.com/maps/dir/?api=1&destination=${destination}&travelmode=${googleTravelMode}`;
                 const fallbackUrl =
-                  `https://www.google.com/maps/dir/?api=1&destination=${destination}&travelmode=driving`;
+                  `https://www.google.com/maps/dir/?api=1&destination=${destination}&travelmode=${googleTravelMode}`;
 
                 void Linking.openURL(url).catch(() =>
                   Linking.openURL(fallbackUrl).catch(() =>
