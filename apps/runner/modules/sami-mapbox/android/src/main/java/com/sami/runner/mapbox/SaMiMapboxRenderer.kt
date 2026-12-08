@@ -1,7 +1,10 @@
 package com.sami.runner.mapbox
 
 import android.view.Gravity
+import android.graphics.Color
+import android.graphics.Typeface
 import android.widget.FrameLayout
+import android.widget.TextView
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Handler
@@ -35,6 +38,7 @@ import com.mapbox.maps.plugin.Plugin
 import com.mapbox.maps.renderer.RendererSetupErrorListener
 import com.mapbox.maps.plugin.attribution.attribution
 import com.mapbox.maps.plugin.compass.compass
+import com.mapbox.maps.plugin.compass.OnCompassClickListener
 import com.mapbox.maps.plugin.gestures.gestures
 import com.mapbox.maps.plugin.logo.logo
 
@@ -142,6 +146,7 @@ internal class SaMiMapboxRenderer(
     private var maneuverGuidanceController: SaMiManeuverGuidanceController? = null
 
     private var navigationCameraState = "IDLE"
+    private var compassClickListener: OnCompassClickListener? = null
     private var lastNavigationCameraRecenterRequestId = 0
     private var lastNavigationCameraOverviewRequestId = 0
 
@@ -730,6 +735,7 @@ voiceGuidanceController.detach()
                 "active" to config.navigationActive,
                 "mode" to mode,
                 "cameraState" to navigationCameraState,
+                "northUp" to config.northUp,
             ),
         )
     }
@@ -1074,37 +1080,41 @@ voiceGuidanceController.detach()
         nativeMapView.logo.enabled = true
         nativeMapView.attribution.enabled = true
 
-        // Move the built-in Mapbox compass below Android system icons.
         val density =
             nativeMapView.resources.displayMetrics.density
                 .takeIf { it.isFinite() && it > 0f }
                 ?: 1f
 
-        val statusBarResource =
-            nativeMapView.resources.getIdentifier(
-                "status_bar_height",
-                "dimen",
-                "android",
-            )
-
-        val statusBarHeightPx =
-            if (statusBarResource > 0) {
-                nativeMapView.resources.getDimensionPixelSize(
-                    statusBarResource,
-                ).toFloat()
-            } else {
-                24f * density
-            }
-
+        // Keep Mapbox's native compass as the only compass control. It
+        // lives between Sound and Google Maps in the right-side stack.
         nativeMapView.compass.updateSettings {
-            // Position the compass below the maneuver banner so
-            // it's visible during active guidance. The banner is
-            // anchored at statusBar + 8dp with a WRAP_CONTENT
-            // height of ~110-130dp depending on instruction
-            // length. 150dp places the compass just below the
-            // banner bottom with a small gap.
-            marginTop = statusBarHeightPx + (150f * density)
+            enabled = config.showCompass
+            clickable = true
+            fadeWhenFacingNorth = false
+            position = Gravity.BOTTOM or Gravity.RIGHT
+            marginBottom = 120f * density
+            marginRight = 16f * density
         }
+
+        compassClickListener?.let { previous ->
+            runCatching {
+                nativeMapView.compass.removeCompassClickListener(previous)
+            }
+        }
+
+        val listener = OnCompassClickListener {
+            // Mapbox's native compass click recentres north. On the next
+            // press, re-enable direction-of-travel following.
+            val nextNorthUp = !config.northUp
+            config = config.copy(northUp = nextNorthUp)
+            navigationCameraController?.setNorthUp(nextNorthUp)
+            dispatchNavigationStatus(
+                mode = currentNavigationModeFromConfig(),
+            )
+        }
+
+        compassClickListener = listener
+        nativeMapView.compass.addCompassClickListener(listener)
     }
 
     private fun attachManeuverGuidanceView(
@@ -1117,12 +1127,34 @@ voiceGuidanceController.detach()
                 false,
             ) as MapboxManeuverView
 
+        val density =
+            nativeMapView.resources.displayMetrics.density
+                .takeIf { it.isFinite() && it > 0f }
+                ?: 1f
+
+        val reroutingView = TextView(context).apply {
+            text = "Rerouting…"
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(
+                (18f * density).toInt(),
+                (18f * density).toInt(),
+                (18f * density).toInt(),
+                (18f * density).toInt(),
+            )
+            setBackgroundColor(Color.BLACK)
+            elevation = 12f * density
+            visibility = View.GONE
+        }
+
         val controller = SaMiManeuverGuidanceController(
             context = context,
             view = maneuverView,
+            reroutingView = reroutingView,
         )
 
-        val density =
             nativeMapView.resources.displayMetrics.density
                 .takeIf { it.isFinite() && it > 0f }
                 ?: 1f
@@ -1155,6 +1187,10 @@ voiceGuidanceController.detach()
 
         nativeMapView.addView(
             controller.view,
+            layoutParams,
+        )
+        nativeMapView.addView(
+            controller.reroutingView,
             layoutParams,
         )
 
