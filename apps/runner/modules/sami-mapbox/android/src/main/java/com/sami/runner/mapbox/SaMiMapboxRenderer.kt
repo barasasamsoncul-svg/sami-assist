@@ -1155,10 +1155,6 @@ voiceGuidanceController.detach()
             reroutingView = reroutingView,
         )
 
-            nativeMapView.resources.displayMetrics.density
-                .takeIf { it.isFinite() && it > 0f }
-                ?: 1f
-
         val statusBarResource =
             nativeMapView.resources.getIdentifier(
                 "status_bar_height",
