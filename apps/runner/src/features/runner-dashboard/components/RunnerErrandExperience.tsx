@@ -188,43 +188,6 @@ export function RunnerErrandExperience({
   );
   const stage = localStage ?? serverStage;
 
-  const offRouteNotice = (() => {
-    switch (routeState.offRouteStatus) {
-      case "suspected_off_route":
-        return {
-          title: "Checking route position",
-          description:
-            "Verifying your location before confirming a route departure.",
-          icon: "alert-circle-outline" as const,
-          color: colors.warning,
-          background: colors.warningSoft,
-        };
-
-      case "off_route":
-        return {
-          title: "You are off route",
-          description:
-            "You are away from the active route. Follow the map's current directions.",
-          icon: "warning-outline" as const,
-          color: colors.danger,
-          background: colors.dangerSoft,
-        };
-
-      case "recovering":
-        return {
-          title: "Route reacquired",
-          description:
-            "Your position is back near the route. Confirming stable tracking.",
-          icon: "navigate-circle-outline" as const,
-          color: colors.warning,
-          background: colors.warningSoft,
-        };
-
-      default:
-        return null;
-    }
-  })();
-
   const arrivalPrompt = (() => {
     switch (navigationArrivalNotice) {
       case "pickup":
@@ -273,18 +236,34 @@ export function RunnerErrandExperience({
 
   const arrivalSeconds =
     routeState.durationRemainingSeconds ?? routeState.routeDurationSeconds;
-  const navigationTimeLabel =
-    dashboard.routeRemainingTime !== "—"
+
+  const hasActiveRouteEta =
+    routeState.status === "active" &&
+    typeof arrivalSeconds === "number" &&
+    Number.isFinite(arrivalSeconds) &&
+    arrivalSeconds >= 0;
+
+  const navigationTimeLabel = hasActiveRouteEta
+    ? dashboard.routeRemainingTime !== "—"
       ? dashboard.routeRemainingTime
-      : formatRouteDuration(arrivalSeconds);
-  const navigationDistanceCandidate =
-    dashboard.routeRemainingDistance !== "â€”"
+      : formatRouteDuration(arrivalSeconds)
+    : routeState.status === "requesting"
+      ? "Calculating..."
+      : routeState.status === "waiting_for_location"
+        ? "Waiting for GPS"
+        : "Stage errand";
+
+  const navigationDistanceCandidate = hasActiveRouteEta
+    ? dashboard.routeRemainingDistance !== "—" &&
+      dashboard.routeRemainingDistance !== "â€”"
       ? dashboard.routeRemainingDistance
       : formatRouteDistance(
           routeState.routeProjectionRemainingMeters ??
             routeState.distanceRemainingMeters ??
             routeState.routeDistanceMeters,
-        );
+        )
+    : null;
+
   const navigationDistanceLabel =
     typeof navigationDistanceCandidate === "string" &&
     navigationDistanceCandidate.trim() !== "" &&
@@ -292,7 +271,10 @@ export function RunnerErrandExperience({
     navigationDistanceCandidate.trim().toLowerCase() !== "undefined"
       ? navigationDistanceCandidate.trim()
       : null;
-  const arrivalTimeLabel = formatArrivalTime(now, arrivalSeconds);
+
+  const arrivalTimeLabel = hasActiveRouteEta
+    ? formatArrivalTime(now, arrivalSeconds)
+    : "—";
 
   const isWaitingAtPickup = stage === "pickup_arrived";
   const summaryPrimary =
@@ -301,10 +283,29 @@ export function RunnerErrandExperience({
       : isWaitingAtPickup
         ? waitingLabel
         : navigationTimeLabel;
-  const summarySecondary =
+
+  const etaColor =
+    routeState.trafficLevel === "heavy" ||
+    routeState.trafficLevel === "severe"
+      ? colors.danger
+      : routeState.trafficLevel === "moderate"
+        ? colors.warning
+        : colors.text;
+
+  const summaryPrimaryColor =
+    hasActiveRouteEta && !isWaitingAtPickup
+      ? etaColor
+      : colors.text;
+
+  const summaryDistance =
     isWaitingAtPickup || stage === "completion_submitted"
-      ? ""
-      : `${navigationDistanceLabel ?? "Distance pending"} · ${arrivalTimeLabel}`;
+      ? "—"
+      : navigationDistanceLabel ?? "—";
+
+  const summaryArrival =
+    isWaitingAtPickup || stage === "completion_submitted"
+      ? "—"
+      : arrivalTimeLabel;
 
   const customerName = job?.customerName?.trim() ?? "";
   const customerRating =
@@ -343,139 +344,57 @@ export function RunnerErrandExperience({
     <>
       <View style={styles.handle} />
 
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          width: "100%",
-        }}
-      >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Call customer"
-          onPress={() => {
-            const phone = job?.customerPhone?.trim();
-            if (!phone) {
-              Alert.alert(
-                "Customer phone unavailable",
-                "A contact number has not been provided for this errand.",
-              );
-              return;
-            }
-            void Linking.openURL(`tel:${phone}`).catch(() => {
-              Alert.alert(
-                "Call unavailable",
-                "Your device could not open the phone dialer.",
-              );
-            });
-          }}
-          style={({ pressed }) => ({
-            width: 43,
-            height: 43,
-            borderRadius: 22,
-            borderWidth: 1,
-            borderColor: colors.border,
-            backgroundColor: colors.paper,
-            alignItems: "center",
-            justifyContent: "center",
-            opacity: pressed ? 0.7 : 1,
-          })}
-        >
-          <Ionicons name="call-outline" size={20} color={colors.text} />
-        </Pressable>
-
-        <View
-          style={[styles.sheetSummary, { flex: 1, minWidth: 0 }]}
-        >
+      {/* Google Maps-style trip summary: ETA, remaining distance and arrival. */}
+      <View style={styles.navigationMetrics}>
+        <View style={styles.navigationMetric}>
+          <Text style={[styles.navigationMetricLabel, { color: colors.textMuted }]}>
+            ETA
+          </Text>
           <Text
-            style={[styles.sheetSummaryPrimary, { color: colors.text }]}
+            style={[
+              styles.navigationMetricValue,
+              {
+                color: summaryPrimaryColor,
+                fontSize: summaryPrimary.length > 10 ? 12 : 20,
+              },
+            ]}
             numberOfLines={1}
+            adjustsFontSizeToFit
           >
             {summaryPrimary}
           </Text>
-
-          {summarySecondary ? (
-            <Text
-              style={[
-                styles.sheetSummarySecondary,
-                { color: colors.textMuted },
-              ]}
-              numberOfLines={1}
-            >
-              {summarySecondary}
-            </Text>
-          ) : null}
         </View>
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open Runner menu"
-          accessibilityHint="Opens the Runner workspace. Compass, sound and road-report controls remain on the map."
-          onPress={() => setWorkspaceExpanded(true)}
-          style={({ pressed }) => ({
-            width: 43,
-            height: 43,
-            borderRadius: 22,
-            borderWidth: 1,
-            borderColor: colors.border,
-            backgroundColor: colors.paper,
-            alignItems: "center",
-            justifyContent: "center",
-            opacity: pressed ? 0.7 : 1,
-          })}
-        >
-          <Ionicons name="menu" size={22} color={colors.text} />
-        </Pressable>
+        <View style={[styles.navigationMetricDivider, { backgroundColor: colors.border }]} />
+
+        <View style={styles.navigationMetric}>
+          <Text style={[styles.navigationMetricLabel, { color: colors.textMuted }]}>
+            REMAINING
+          </Text>
+          <Text
+            style={[styles.navigationMetricValue, { color: colors.text }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            {summaryDistance}
+          </Text>
+        </View>
+
+        <View style={[styles.navigationMetricDivider, { backgroundColor: colors.border }]} />
+
+        <View style={styles.navigationMetric}>
+          <Text style={[styles.navigationMetricLabel, { color: colors.textMuted }]}>
+            ARRIVAL
+          </Text>
+          <Text
+            style={[styles.navigationMetricValue, { color: colors.text }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            {summaryArrival}
+          </Text>
+        </View>
       </View>
-
-      {offRouteNotice ? (
-        <View
-          accessibilityRole="alert"
-          accessibilityLiveRegion="polite"
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 10,
-            paddingHorizontal: 12,
-            paddingVertical: 10,
-            marginBottom: 9,
-            borderRadius: 12,
-            borderWidth: 1,
-            borderColor: offRouteNotice.color,
-            backgroundColor: offRouteNotice.background,
-          }}
-        >
-          <Ionicons
-            name={offRouteNotice.icon}
-            size={22}
-            color={offRouteNotice.color}
-          />
-
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text
-              style={{
-                color: offRouteNotice.color,
-                fontSize: 12,
-                fontWeight: "900",
-              }}
-            >
-              {offRouteNotice.title}
-            </Text>
-
-            <Text
-              style={{
-                color: colors.text,
-                fontSize: 11,
-                lineHeight: 16,
-                fontWeight: "600",
-              }}
-            >
-              {offRouteNotice.description}
-            </Text>
-          </View>
-        </View>
-      ) : null}
 
       {arrivalPrompt ? (
         <View
@@ -529,6 +448,52 @@ export function RunnerErrandExperience({
 
   const expandedDetails = (
     <View style={styles.sheetDetails}>
+      <View style={styles.sheetUtilityActions}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Call customer"
+          onPress={() => {
+            const phone = job?.customerPhone?.trim();
+            if (!phone) {
+              Alert.alert(
+                "Customer phone unavailable",
+                "A contact number has not been provided for this errand.",
+              );
+              return;
+            }
+            void Linking.openURL(`tel:${phone}`).catch(() => {
+              Alert.alert(
+                "Call unavailable",
+                "Your device could not open the phone dialer.",
+              );
+            });
+          }}
+          style={[
+            styles.utilityIcon,
+            {
+              borderColor: colors.border,
+              backgroundColor: colors.paper,
+            },
+          ]}
+        >
+          <Ionicons name="call-outline" size={19} color={colors.text} />
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open Runner menu"
+          onPress={() => setWorkspaceExpanded(true)}
+          style={[
+            styles.utilityIcon,
+            {
+              borderColor: colors.border,
+              backgroundColor: colors.paper,
+            },
+          ]}
+        >
+          <Ionicons name="menu" size={21} color={colors.text} />
+        </Pressable>
+      </View>
       <View style={styles.detailAddressRow}>
         <Ionicons name="location" size={22} color={colors.blue} />
         <View style={styles.detailAddressCopy}>
@@ -987,6 +952,41 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     marginBottom: 8,
     backgroundColor: "#AAB1BF",
+  },
+  navigationMetrics: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 2,
+    paddingTop: 3,
+    paddingBottom: 10,
+    gap: 7,
+  },
+  navigationMetric: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+  },
+  navigationMetricLabel: {
+    fontSize: 9,
+    lineHeight: 12,
+    fontWeight: "900",
+    letterSpacing: 0.55,
+    textAlign: "center",
+  },
+  navigationMetricValue: {
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: "900",
+    fontVariant: ["tabular-nums"],
+    textAlign: "center",
+  },
+  navigationMetricDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 32,
   },
   sheetSummary: {
     alignItems: "center",
