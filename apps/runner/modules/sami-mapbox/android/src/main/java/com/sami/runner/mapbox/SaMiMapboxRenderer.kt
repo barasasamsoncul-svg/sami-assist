@@ -465,6 +465,14 @@ voiceGuidanceController.detach()
             }
         }
 
+        // The map stays mounted while an incoming preview becomes an
+        // accepted errand. Apply native compass visibility on prop updates.
+        mapView?.compass?.updateSettings {
+            enabled = config.showCompass
+            clickable = true
+            fadeWhenFacingNorth = false
+        }
+
         // Do not call setCamera() when initial camera props change.
         // They may contain a snapshot of the live NavigationCamera frame.
         // Explicit movement is handled by the camera controllers.
