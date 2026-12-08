@@ -72,24 +72,12 @@ internal class SaMiManeuverGuidanceController(
     fun update(progress: RouteProgress) {
         if (disposed) return
 
-        // Do not keep showing a stale turn instruction while the Navigation
-        // SDK has detected that the runner is off the active route.
+        // OFF_ROUTE progress is a fast fallback. The RerouteController
+        // state observer owns the full fetch lifecycle and hides this banner
+        // only when the request is fetched, failed or interrupted.
         if (progress.currentState == RouteProgressState.OFF_ROUTE) {
-            invalidateRoadShieldRequest()
-            view.post {
-                if (disposed) return@post
-                view.visibility = View.GONE
-                reroutingView.text = "Rerouting…"
-                reroutingView.visibility = View.VISIBLE
-                reroutingView.bringToFront()
-            }
+            setRerouting(true)
             return
-        }
-
-        view.post {
-            if (!disposed) {
-                reroutingView.visibility = View.GONE
-            }
         }
 
         val result = maneuverApi.getManeuvers(progress)
@@ -201,6 +189,39 @@ internal class SaMiManeuverGuidanceController(
                 Unit
             },
         )
+    }
+
+    fun setRerouting(rerouting: Boolean) {
+        if (disposed) return
+
+        if (rerouting) {
+            invalidateRoadShieldRequest()
+        }
+
+        view.post {
+            if (disposed) return@post
+
+            if (rerouting) {
+                view.animate().cancel()
+                view.alpha = 0f
+                view.visibility = View.GONE
+                reroutingView.text = "Rerouting…"
+                reroutingView.alpha = 1f
+                reroutingView.visibility = View.VISIBLE
+                reroutingView.bringToFront()
+            } else {
+                reroutingView.animate()
+                    .alpha(0f)
+                    .setDuration(BANNER_FADE_DURATION_MS)
+                    .withEndAction {
+                        if (!disposed) {
+                            reroutingView.visibility = View.GONE
+                            reroutingView.alpha = 1f
+                        }
+                    }
+                    .start()
+            }
+        }
     }
 
     private fun roadShieldRequestKey(
