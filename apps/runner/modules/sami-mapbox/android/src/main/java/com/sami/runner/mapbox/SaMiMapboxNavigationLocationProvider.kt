@@ -1,3 +1,4 @@
+
 package com.sami.runner.mapbox
 
 import android.app.PendingIntent
@@ -17,8 +18,7 @@ import com.mapbox.common.location.Location
  * PendingIntent entry points are intentionally inert.
  *
  * Incoming SaMi fixes are validated and their course bearing is stabilized
- * before being passed to the Navigation SDK location matcher. This helps
- * prevent noisy GPS heading changes from destabilizing the navigation camera.
+ * before being passed to the Navigation SDK location matcher.
  */
 internal class SaMiMapboxNavigationLocationProvider :
     BaseLocationProvider(),
@@ -26,36 +26,49 @@ internal class SaMiMapboxNavigationLocationProvider :
 
     @Volatile
     private var latestLocation: Location? = null
+
     private var lastAcceptedFixTimestampMillis = 0L
     private var latestLocationReceivedAtElapsedRealtimeMs = 0L
+
     private var lastStableBearing: Double? = null
     private var lastBearingUpdateAtMillis: Long = 0L
 
     @Synchronized
     fun updateFromSaMiLocation(
-    latitude: Double,
-    longitude: Double,
-    bearing: Double?,
-    speedMetersPerSecond: Double?,
-    horizontalAccuracyMeters: Double?,
-    locationTimestampMillis: Double,
-    if (fixTimestampMillis <= lastAcceptedFixTimestampMillis) {
-    return
-}
-     ) {
+        latitude: Double,
+        longitude: Double,
+        bearing: Double?,
+        speedMetersPerSecond: Double?,
+        horizontalAccuracyMeters: Double?,
+        locationTimestampMillis: Double,
+    ) {
+        // Validate the original GPS fix timestamp.
         val fixTimestampMillis = locationTimestampMillis
-    .takeIf { it.isFinite() && it > 0.0 }
-    ?.toLong()
-    ?: return
+            .takeIf { it.isFinite() && it > 0.0 }
+            ?.toLong()
+            ?: return
 
-val fixAgeMillis =
-    System.currentTimeMillis() - fixTimestampMillis
+        // Reject duplicate or older fixes.
+        if (fixTimestampMillis <= lastAcceptedFixTimestampMillis) {
+            return
+        }
 
-if (fixAgeMillis !in -1_000L..MAX_LOCATION_AGE_MS) {
-    return
-}
-        if (!latitude.isFinite() || latitude !in -90.0..90.0) return
-        if (!longitude.isFinite() || longitude !in -180.0..180.0) return
+        // Reject stale fixes and allow a small clock-skew tolerance.
+        val fixAgeMillis =
+            System.currentTimeMillis() - fixTimestampMillis
+
+        if (fixAgeMillis !in -1_000L..MAX_LOCATION_AGE_MS) {
+            return
+        }
+
+        // Validate coordinates.
+        if (!latitude.isFinite() || latitude !in -90.0..90.0) {
+            return
+        }
+
+        if (!longitude.isFinite() || longitude !in -180.0..180.0) {
+            return
+        }
 
         val safeSpeed = speedMetersPerSecond?.takeIf {
             it.isFinite() && it >= 0.0
@@ -93,18 +106,22 @@ if (fixAgeMillis !in -1_000L..MAX_LOCATION_AGE_MS) {
 
         val location = builder.build()
 
-latestLocation = location
-lastAcceptedFixTimestampMillis = fixTimestampMillis
-notifyLocationUpdate(listOf(location))
+        // Update the location cache and both freshness trackers together.
+        latestLocation = location
+        lastAcceptedFixTimestampMillis = fixTimestampMillis
+        latestLocationReceivedAtElapsedRealtimeMs =
+            SystemClock.elapsedRealtime()
+
+        notifyLocationUpdate(listOf(location))
     }
 
     /**
      * Stabilizes GPS course before it reaches the Navigation SDK.
      *
      * - Below the movement threshold, retain the last stable direction.
-     * - Do not accept noisy stationary GPS bearings as a new direction.
-     * - While moving, smooth the bearing over time.
-     * - Always interpolate across the shortest angular path.
+     * - Reject noisy stationary GPS bearings.
+     * - Smooth bearing changes while moving.
+     * - Interpolate along the shortest angular path.
      */
     private fun stabilizeBearing(
         candidateBearing: Double?,
@@ -114,15 +131,18 @@ notifyLocationUpdate(listOf(location))
 
         val isMoving =
             speedMetersPerSecond != null &&
-                speedMetersPerSecond >= MIN_BEARING_SPEED_METERS_PER_SECOND
+                speedMetersPerSecond >=
+                MIN_BEARING_SPEED_METERS_PER_SECOND
 
-        // Stationary GPS course is unreliable. Keep the last direction.
+        // Stationary GPS course is unreliable.
         if (!isMoving) {
             return previous
         }
 
         val target = candidateBearing
-            ?.takeIf { it.isFinite() && it >= 0.0 && it < 360.0 }
+            ?.takeIf {
+                it.isFinite() && it >= 0.0 && it < 360.0
+            }
             ?.let(::normalizeBearing)
             ?: return previous
 
@@ -170,24 +190,32 @@ notifyLocationUpdate(listOf(location))
             normalized
         }
     }
-override fun getLastLocation(
-    callback: GetLocationCallback,
-): Cancelable {
-    val now = SystemClock.elapsedRealtime()
 
-    val freshLocation = latestLocation?.takeIf {
-        val age =
-            now - latestLocationReceivedAtElapsedRealtimeMs
+    /**
+     * Returns only a recently accepted location.
+     *
+     * Uses the monotonic clock so changes to the device wall clock
+     * cannot make a stale cached location appear fresh.
+     */
+    @Synchronized
+    override fun getLastLocation(
+        callback: GetLocationCallback,
+    ): Cancelable {
+        val now = SystemClock.elapsedRealtime()
 
-        age in 0L..MAX_LAST_LOCATION_AGE_MS
+        val freshLocation = latestLocation?.takeIf {
+            val age =
+                now - latestLocationReceivedAtElapsedRealtimeMs
+
+            age in 0L..MAX_LAST_LOCATION_AGE_MS
+        }
+
+        callback.run(freshLocation)
+
+        return object : Cancelable {
+            override fun cancel() = Unit
+        }
     }
-
-    callback.run(freshLocation)
-
-    return object : Cancelable {
-        override fun cancel() = Unit
-    }
-}
 
     /**
      * The SDK must never start a platform location request behind SaMi's back.
@@ -203,22 +231,29 @@ override fun getLastLocation(
         pendingIntent: PendingIntent,
     ) = Unit
 
-   @Synchronized
-   fun reset() {
-    latestLocation = null
-    latestLocationReceivedAtElapsedRealtimeMs = 0L
-    lastStableBearing = null
-    lastBearingUpdateAtMillis = 0L
-    lastAcceptedFixTimestampMillis = 0L
+    /**
+     * Clears all cached location and bearing state when the navigation
+     * session is detached.
+     */
+    @Synchronized
+    fun reset() {
+        latestLocation = null
+        lastAcceptedFixTimestampMillis = 0L
+        latestLocationReceivedAtElapsedRealtimeMs = 0L
+
+        lastStableBearing = null
+        lastBearingUpdateAtMillis = 0L
     }
 
     private companion object {
         const val MIN_BEARING_SPEED_METERS_PER_SECOND = 1.5
+
+        const val MAX_LOCATION_AGE_MS = 2_500L
         const val MAX_LAST_LOCATION_AGE_MS = 2_500L
+
         const val BEARING_SMOOTHING_TIME_CONSTANT_MS = 450.0
         const val MIN_BEARING_SMOOTHING_ALPHA = 0.18
         const val MAX_BEARING_SMOOTHING_ALPHA = 0.72
-        const val MAX_LOCATION_AGE_MS = 2_500L
     }
 }
 

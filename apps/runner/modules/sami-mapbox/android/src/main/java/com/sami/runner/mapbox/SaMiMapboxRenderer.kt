@@ -158,6 +158,7 @@ internal class SaMiMapboxRenderer(
 
     private var lastRouteKey: String? = null
     private var lastObservedNavigationRouteId: String? = null
+    private var lastAcceptedEnhancedLocationTimestampMillis = 0L
 
     private val navigationLocationObserver = object : LocationObserver {
         override fun onNewRawLocation(rawLocation: Location) = Unit
@@ -165,12 +166,30 @@ internal class SaMiMapboxRenderer(
         override fun onNewLocationMatcherResult(
             locationMatcherResult: LocationMatcherResult,
         ) {
-            val enhanced = locationMatcherResult.enhancedLocation
+           val enhanced = locationMatcherResult.enhancedLocation
 
-            val point = Point.fromLngLat(
-                enhanced.longitude,
-                enhanced.latitude,
-            )
+val enhancedAgeMillis =
+    System.currentTimeMillis() - enhanced.timestamp
+
+if (
+    enhancedAgeMillis !in -1_000L..2_500L
+) {
+    return
+}
+if (
+    enhanced.timestamp <=
+        lastAcceptedEnhancedLocationTimestampMillis
+) {
+    return
+}
+
+lastAcceptedEnhancedLocationTimestampMillis =
+    enhanced.timestamp
+
+val point = Point.fromLngLat(
+    enhanced.longitude,
+    enhanced.latitude,
+)
 
             // NavigationCamera receives the enhanced road-matched fix.
             navigationCameraController?.updateLocation(enhanced)
@@ -227,8 +246,10 @@ internal class SaMiMapboxRenderer(
         }
 
     private val navigationObserver = object : MapboxNavigationObserver {
-        override fun onAttached(mapboxNavigation: MapboxNavigation) {
-            this@SaMiMapboxRenderer.mapboxNavigation = mapboxNavigation
+override fun onAttached(mapboxNavigation: MapboxNavigation) {
+    this@SaMiMapboxRenderer.mapboxNavigation = mapboxNavigation
+
+    lastAcceptedEnhancedLocationTimestampMillis = 0L
 
             routeGuidanceController?.attach(mapboxNavigation)
             voiceGuidanceController.attach(mapboxNavigation)
@@ -727,7 +748,6 @@ voiceGuidanceController.detach()
                     null
                 },
                 speedMetersPerSecond = config.userSpeedMetersPerSecond,
-                horizontalAccuracyMeters = config.userHorizontalAccuracyMeters,
                 horizontalAccuracyMeters = config.userHorizontalAccuracyMeters,
                 locationTimestampMillis = config.userLocationTimestamp,
             )
