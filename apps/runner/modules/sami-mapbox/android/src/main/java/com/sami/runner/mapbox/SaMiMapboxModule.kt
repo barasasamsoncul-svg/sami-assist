@@ -89,7 +89,10 @@ class SaMiMapboxModule : Module() {
             Prop("userHorizontalAccuracyMeters", 0.0) { view: SaMiMapboxView, value: Double ->
                 view.setUserHorizontalAccuracyMeters(value)
             }
-
+            
+            Prop("userLocationTimestamp", 0.0) { view: SaMiMapboxView, value: Double ->
+                 view.setUserLocationTimestamp(value)
+            }
             Prop("hasUserBearing", false) { view: SaMiMapboxView, value: Boolean ->
                 view.setHasUserBearing(value)
             }

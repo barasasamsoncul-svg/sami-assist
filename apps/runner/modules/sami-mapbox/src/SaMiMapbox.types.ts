@@ -278,6 +278,9 @@ export type SaMiMapboxViewProps = {
   userSpeedMetersPerSecond?: number;
   userHorizontalAccuracyMeters?: number;
 
+  /** Original GPS fix timestamp, in milliseconds since Unix epoch. */
+  userLocationTimestamp?: number;
+
   /**
    * Independent device compass heading in degrees.
    * This is not the GPS direction of travel.

@@ -156,6 +156,12 @@ class SaMiMapboxView(
         }
     }
 
+    fun setUserLocationTimestamp(value: Double) {
+    updateConfig {
+        it.copy(userLocationTimestamp = value)
+    }
+}
+
     fun setHasUserBearing(value: Boolean) {
         updateConfig { it.copy(hasUserBearing = value) }
     }

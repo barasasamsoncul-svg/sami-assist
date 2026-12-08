@@ -164,8 +164,9 @@ export function RunnerDashboardMapLayer({
             userBearing={location?.bearing ?? 0}
             userSpeedMetersPerSecond={location?.speedMetersPerSecond ?? 0}
             userHorizontalAccuracyMeters={
-              location?.horizontalAccuracyMeters ?? 0
+            location?.horizontalAccuracyMeters ?? 0
             }
+            userLocationTimestamp={location?.timestamp ?? 0}
             hasUserBearing={location?.bearing != null}
             userCompassHeading={
               hasCompassHeading

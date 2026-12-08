@@ -71,8 +71,8 @@ internal data class SaMiMapboxConfig(
     val northUp: Boolean = false,
     val userSpeedMetersPerSecond: Double = 0.0,
     val userHorizontalAccuracyMeters: Double = 0.0,
+    val userLocationTimestamp: Double = 0.0,
     val navigationActive: Boolean = false,
-
     // Single-leg route.
     val hasRouteDestination: Boolean = false,
     val routeDestinationLatitude: Double = 0.0,
@@ -179,6 +179,7 @@ internal class SaMiMapboxRenderer(
             locationController?.updateMatchedLocation(
                 latitude = enhanced.latitude,
                 longitude = enhanced.longitude,
+                timestampMillis = enhanced.timestamp,
                 bearing = enhanced.bearing?.takeIf {
                     it.isFinite() && it >= 0.0 && it < 360.0
                 },
@@ -278,8 +279,10 @@ internal class SaMiMapboxRenderer(
 
             tripSessionStarted = false
 
-            routeGuidanceController?.detach()
-            voiceGuidanceController.detach()
+SaMiMapboxNavigationLocationProviderHolder.shared.reset()
+
+routeGuidanceController?.detach()
+voiceGuidanceController.detach()
 
             lastObservedNavigationRouteId = null
             maneuverGuidanceController?.hide()
@@ -725,6 +728,8 @@ internal class SaMiMapboxRenderer(
                 },
                 speedMetersPerSecond = config.userSpeedMetersPerSecond,
                 horizontalAccuracyMeters = config.userHorizontalAccuracyMeters,
+                horizontalAccuracyMeters = config.userHorizontalAccuracyMeters,
+                locationTimestampMillis = config.userLocationTimestamp,
             )
         }
 

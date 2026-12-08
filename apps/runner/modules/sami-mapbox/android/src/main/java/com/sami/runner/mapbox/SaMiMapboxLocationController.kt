@@ -55,7 +55,7 @@ internal class SaMiMapboxLocationController(
     val longitude: Double,
     val bearing: Double?,
     val speedMetersPerSecond: Double?,
-    val receivedAtMillis: Long,
+    val timestampMillis: Long,
 )
 private var latestConfig: SaMiMapboxConfig? = null
 private var matchedLocationFix: MatchedLocationFix? = null
@@ -111,11 +111,10 @@ private var lastBearingUpdateAtMillis = 0L
         val navigationSessionActive = usesEnhancedLocation(config)
 
         val now = System.currentTimeMillis()
-
-        val matchedLocation = matchedLocationFix?.takeIf {
-            navigationSessionActive &&
-                now - it.receivedAtMillis in 0L..MATCHED_LOCATION_MAX_AGE_MS
-        }
+val matchedLocation = matchedLocationFix?.takeIf {
+    navigationSessionActive &&
+        now - it.timestampMillis in -1_000L..MATCHED_LOCATION_MAX_AGE_MS
+}
 
         val enabled =
             config.showUserLocation && config.hasUserLocation
@@ -223,15 +222,24 @@ provider.update(
      *
      * This updates the location puck only. It does not move the camera.
      */
-   fun updateMatchedLocation(
+fun updateMatchedLocation(
     latitude: Double,
     longitude: Double,
     bearing: Double?,
     speedMetersPerSecond: Double?,
-){
+    timestampMillis: Long,
+) {
         if (!latitude.isFinite() || latitude !in -90.0..90.0) return
         if (!longitude.isFinite() || longitude !in -180.0..180.0) return
+        val locationAgeMillis =
+    System.currentTimeMillis() - timestampMillis
 
+if (
+    timestampMillis <= 0L ||
+    locationAgeMillis !in -1_000L..MATCHED_LOCATION_MAX_AGE_MS
+) {
+    return
+}
         val config = latestConfig ?: return
 
         if (!usesEnhancedLocation(config)) {
@@ -250,7 +258,7 @@ matchedLocationFix = MatchedLocationFix(
     longitude = longitude,
     bearing = safeBearing,
     speedMetersPerSecond = safeSpeed,
-    receivedAtMillis = System.currentTimeMillis(),
+    timestampMillis = timestampMillis,
 )
 
 

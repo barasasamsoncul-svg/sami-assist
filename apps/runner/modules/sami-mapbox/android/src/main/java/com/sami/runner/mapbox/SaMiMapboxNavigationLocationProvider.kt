@@ -26,18 +26,34 @@ internal class SaMiMapboxNavigationLocationProvider :
 
     @Volatile
     private var latestLocation: Location? = null
-
+    private var lastAcceptedFixTimestampMillis = 0L
+    private var latestLocationReceivedAtElapsedRealtimeMs = 0L
     private var lastStableBearing: Double? = null
     private var lastBearingUpdateAtMillis: Long = 0L
 
     @Synchronized
     fun updateFromSaMiLocation(
-        latitude: Double,
-        longitude: Double,
-        bearing: Double?,
-        speedMetersPerSecond: Double?,
-        horizontalAccuracyMeters: Double?,
-    ) {
+    latitude: Double,
+    longitude: Double,
+    bearing: Double?,
+    speedMetersPerSecond: Double?,
+    horizontalAccuracyMeters: Double?,
+    locationTimestampMillis: Double,
+    if (fixTimestampMillis <= lastAcceptedFixTimestampMillis) {
+    return
+}
+     ) {
+        val fixTimestampMillis = locationTimestampMillis
+    .takeIf { it.isFinite() && it > 0.0 }
+    ?.toLong()
+    ?: return
+
+val fixAgeMillis =
+    System.currentTimeMillis() - fixTimestampMillis
+
+if (fixAgeMillis !in -1_000L..MAX_LOCATION_AGE_MS) {
+    return
+}
         if (!latitude.isFinite() || latitude !in -90.0..90.0) return
         if (!longitude.isFinite() || longitude !in -180.0..180.0) return
 
@@ -57,7 +73,7 @@ internal class SaMiMapboxNavigationLocationProvider :
         val builder = Location.Builder()
             .latitude(latitude)
             .longitude(longitude)
-            .timestamp(System.currentTimeMillis())
+            .timestamp(fixTimestampMillis)
             .monotonicTimestamp(SystemClock.elapsedRealtimeNanos())
             .source("sami-location")
 
@@ -77,8 +93,9 @@ internal class SaMiMapboxNavigationLocationProvider :
 
         val location = builder.build()
 
-        latestLocation = location
-        notifyLocationUpdate(listOf(location))
+latestLocation = location
+lastAcceptedFixTimestampMillis = fixTimestampMillis
+notifyLocationUpdate(listOf(location))
     }
 
     /**
@@ -153,16 +170,24 @@ internal class SaMiMapboxNavigationLocationProvider :
             normalized
         }
     }
+override fun getLastLocation(
+    callback: GetLocationCallback,
+): Cancelable {
+    val now = SystemClock.elapsedRealtime()
 
-    override fun getLastLocation(
-        callback: GetLocationCallback,
-    ): Cancelable {
-        callback.run(latestLocation)
+    val freshLocation = latestLocation?.takeIf {
+        val age =
+            now - latestLocationReceivedAtElapsedRealtimeMs
 
-        return object : Cancelable {
-            override fun cancel() = Unit
-        }
+        age in 0L..MAX_LAST_LOCATION_AGE_MS
     }
+
+    callback.run(freshLocation)
+
+    return object : Cancelable {
+        override fun cancel() = Unit
+    }
+}
 
     /**
      * The SDK must never start a platform location request behind SaMi's back.
@@ -178,19 +203,22 @@ internal class SaMiMapboxNavigationLocationProvider :
         pendingIntent: PendingIntent,
     ) = Unit
 
-    @Synchronized
-    fun reset() {
-        latestLocation = null
-        lastStableBearing = null
-        lastBearingUpdateAtMillis = 0L
+   @Synchronized
+   fun reset() {
+    latestLocation = null
+    latestLocationReceivedAtElapsedRealtimeMs = 0L
+    lastStableBearing = null
+    lastBearingUpdateAtMillis = 0L
+    lastAcceptedFixTimestampMillis = 0L
     }
 
     private companion object {
         const val MIN_BEARING_SPEED_METERS_PER_SECOND = 1.5
-
+        const val MAX_LAST_LOCATION_AGE_MS = 2_500L
         const val BEARING_SMOOTHING_TIME_CONSTANT_MS = 450.0
         const val MIN_BEARING_SMOOTHING_ALPHA = 0.18
         const val MAX_BEARING_SMOOTHING_ALPHA = 0.72
+        const val MAX_LOCATION_AGE_MS = 2_500L
     }
 }
 

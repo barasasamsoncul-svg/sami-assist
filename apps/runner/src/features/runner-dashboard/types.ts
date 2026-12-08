@@ -31,6 +31,10 @@ export type MapLocation = Coordinates & {
 
   speedMetersPerSecond: number | null;
   horizontalAccuracyMeters: number | null;
+
+  /** Timestamp of the original GPS fix, in milliseconds since Unix epoch. */
+  timestamp: number;
+
   enhanced: boolean;
 };
 
