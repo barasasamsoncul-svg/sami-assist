@@ -184,18 +184,6 @@ export function RunnerDashboardMapLayer({
       ? Animated.add(errandPanelHeight, offset)
       : insets.bottom + offset;
 
-  // Keep route overview available while the navigation camera is
-  // following. Once the runner touches or drags the map, NavigationCamera
-  // moves to IDLE/OVERVIEW and the direct recenter control takes priority.
-  const showRouteOverviewControl =
-    Platform.OS === "android" &&
-    mapNavigationActive &&
-    isNavigationCameraFollowing;
-
-  const showCameraRecenterControl =
-    !showIncomingErrand &&
-    (!isNavigationCameraFollowing || isNavigationCameraOverview);
-
   const mapCameraMode = activeRouteTarget
     ? "navigation"
     : incomingPreviewActive
