@@ -443,22 +443,22 @@ internal class SaMiNavigationCameraController(
      * Updates the viewport with current route progress and upcoming
      * route geometry. It does not directly animate the map camera.
      */
-fun updateRouteProgress(progress: RouteProgress) {
-    dispatchToMain {
-        if (disposed || !hasRoute) return@dispatchToMain
+    fun updateRouteProgress(progress: RouteProgress) {
+        dispatchToMain {
+            if (disposed || !hasRoute) return@dispatchToMain
 
-        viewportDataSource.onRouteProgressChanged(progress)
-        latestManeuverDistanceMeters =
-            progress.currentLegProgress
-                ?.currentStepProgress
-                ?.distanceRemaining
-                ?.toDouble()
-                ?.takeIf { it.isFinite() && it >= 0.0 }
+            viewportDataSource.onRouteProgressChanged(progress)
+            latestManeuverDistanceMeters =
+                progress.currentLegProgress
+                    ?.currentStepProgress
+                    ?.distanceRemaining
+                    ?.toDouble()
+                    ?.takeIf { it.isFinite() && it >= 0.0 }
 
-        updateFollowingZoomOverride()
-        scheduleViewportEvaluation()
+            updateFollowingZoomOverride()
+            scheduleViewportEvaluation()
+        }
     }
-}
 
 
 
