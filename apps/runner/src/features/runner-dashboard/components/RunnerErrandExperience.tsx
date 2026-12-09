@@ -345,6 +345,9 @@ export function RunnerErrandExperience({
       <View style={styles.navigationMetrics}>
         <Text
           style={{
+            position: "absolute",
+            left: 54,
+            top: 18,
             width: 70,
             color: colors.text,
             fontSize: 12,
@@ -948,13 +951,11 @@ const styles = StyleSheet.create({
   navigationMetrics: {
     width: "100%",
     minHeight: 52,
-    flexDirection: "row",
+    position: "relative",
     alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 54,
+    justifyContent: "center",
     paddingTop: 1,
     paddingBottom: 8,
-    gap: 7,
   },
   navigationMetric: {
     flex: 1,
