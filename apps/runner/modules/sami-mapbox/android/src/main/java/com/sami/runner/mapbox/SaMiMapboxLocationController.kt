@@ -75,8 +75,9 @@ private var lastBearingUpdateAtMillis = 0L
             enabled = false
         }
 
-        // Keep the map strictly 2D. Navigation camera pitch is also
-        // disabled independently in SaMiNavigationCameraController.
+        // Start dashboard and preview gestures top-down. The renderer
+        // enables pitch gestures only in active turn-by-turn navigation.
+        // Camera tilt is independent from the basemap's flat 2D styling.
         mapView.gestures.updateSettings {
             scrollEnabled = true
             scrollDecelerationEnabled = true
