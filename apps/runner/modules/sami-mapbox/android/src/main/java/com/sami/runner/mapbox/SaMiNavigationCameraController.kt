@@ -206,6 +206,21 @@ afterManeuverOptions.distanceToCoalesceCompoundManeuvers = 150.0
     }
 
     /**
+     * Applies camera pitch independently from the basemap 2D/3D layers.
+     * Dashboard follow and route preview remain top-down; turn-by-turn uses
+     * a tilted perspective and allows the Navigation SDK to update pitch.
+     */
+    private fun applyFollowingPitchPolicy() {
+        val options = viewportDataSource.options.followingFrameOptions
+        options.defaultPitch = if (navigationPitchActive) {
+            NAVIGATION_PITCH_DEGREES
+        } else {
+            FREE_DRIVE_PITCH_DEGREES
+        }
+        options.pitchUpdatesAllowed = navigationPitchActive
+    }
+
+    /**
      * "navigation" keeps perspective pitch even when route data is absent.
      * "follow" uses the flat dashboard-follow camera.
      * "free" leaves preview framing to the route-preview controller.
@@ -224,12 +239,7 @@ afterManeuverOptions.distanceToCoalesceCompoundManeuvers = 150.0
             navigationPitchActive =
                 navigationEnabled && navigationGuidanceMode
 
-            viewportDataSource.options.followingFrameOptions.defaultPitch =
-                if (navigationPitchActive) {
-                    NAVIGATION_PITCH_DEGREES
-                } else {
-                    FREE_DRIVE_PITCH_DEGREES
-                }
+            applyFollowingPitchPolicy()
 
             updateFollowingZoomOverride()
             scheduleViewportEvaluation()
@@ -364,12 +374,7 @@ afterManeuverOptions.distanceToCoalesceCompoundManeuvers = 150.0
             navigationPitchActive =
                 navigationEnabled && navigationGuidanceMode
 
-            viewportDataSource.options.followingFrameOptions.defaultPitch =
-                if (navigationPitchActive) {
-                    NAVIGATION_PITCH_DEGREES
-                } else {
-                    FREE_DRIVE_PITCH_DEGREES
-                }
+            applyFollowingPitchPolicy()
 
             updateFollowingZoomOverride()
             scheduleViewportEvaluation()
@@ -395,12 +400,7 @@ afterManeuverOptions.distanceToCoalesceCompoundManeuvers = 150.0
         navigationPitchActive =
             navigationEnabled && navigationGuidanceMode
 
-        viewportDataSource.options.followingFrameOptions.defaultPitch =
-            if (navigationPitchActive) {
-                NAVIGATION_PITCH_DEGREES
-            } else {
-                FREE_DRIVE_PITCH_DEGREES
-            }
+        applyFollowingPitchPolicy()
 
         updateFollowingZoomOverride()
         scheduleViewportEvaluation()
@@ -492,12 +492,7 @@ fun updateRouteProgress(progress: RouteProgress) {
             navigationPitchActive =
                 enabled && navigationGuidanceMode
 
-            viewportDataSource.options.followingFrameOptions.defaultPitch =
-                if (navigationPitchActive) {
-                    NAVIGATION_PITCH_DEGREES
-                } else {
-                    FREE_DRIVE_PITCH_DEGREES
-                }
+            applyFollowingPitchPolicy()
 
             updateFollowingZoomOverride()
             scheduleViewportEvaluation()
@@ -650,7 +645,7 @@ fun updateRouteProgress(progress: RouteProgress) {
 
     private companion object {
 
-       const val NAVIGATION_PITCH_DEGREES = 0.0
+       const val NAVIGATION_PITCH_DEGREES = 45.0
 
         const val FREE_DRIVE_PITCH_DEGREES = 0.0
 
