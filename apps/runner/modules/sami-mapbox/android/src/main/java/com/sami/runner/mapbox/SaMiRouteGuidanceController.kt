@@ -465,10 +465,6 @@ internal class SaMiRouteGuidanceController(
     // Tracks the primary SDK route independently of traffic refreshes.
     private var activeNavigationRouteId: String? = null
 
-    // Prevents repeated route-set normalization if the SDK re-emits an
-    // alternative list after the shortest route has already been selected.
-    private var shortestOnlyRouteId: String? = null
-
     // Rejects progress-render callbacks that belong to older updates.
     private var routeProgressRenderGeneration = 0L
 
@@ -680,7 +676,6 @@ internal class SaMiRouteGuidanceController(
             if (incomingRoutes.size > 1) {
                 val shortest = routes.firstOrNull()
                 if (shortest != null) {
-                    shortestOnlyRouteId = shortest.id
                     navigation?.setNavigationRoutes(listOf(shortest))
                     return
                 }
@@ -716,7 +711,6 @@ internal class SaMiRouteGuidanceController(
             }
 
             if (routes.isEmpty()) {
-                shortestOnlyRouteId = null
                 latestRoutes = emptyList()
                 resetOffRouteState()
                 activeRouteGeometry = null
@@ -1616,7 +1610,6 @@ internal class SaMiRouteGuidanceController(
 
                     manualRouteSelection = false
                     val routesToActivate = prioritizeShortestRoute(routes)
-                    shortestOnlyRouteId = routesToActivate.firstOrNull()?.id
                     currentNavigation.setNavigationRoutes(routesToActivate)
                 }
 
@@ -2264,7 +2257,6 @@ internal class SaMiRouteGuidanceController(
         observersRegistered = false
         navigation = null
         activeNavigationRouteId = null
-        shortestOnlyRouteId = null
         routeProgressRenderGeneration += 1L
         routeDrawGeneration += 1L
     }
