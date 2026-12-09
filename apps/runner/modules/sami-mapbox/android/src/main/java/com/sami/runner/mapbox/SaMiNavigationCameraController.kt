@@ -89,7 +89,8 @@ internal class SaMiNavigationCameraController(
     private var cameraState = NavigationCameraState.IDLE
 
     private var latestSpeedMetersPerSecond = 0.0
-    private var smoothedFreeDriveZoom: Double? = null
+    private var latestManeuverDistanceMeters: Double? = null
+    private var smoothedFollowingZoom: Double? = null
     private var lastZoomUpdateAtMillis = 0L
 
 
@@ -248,8 +249,8 @@ internal class SaMiNavigationCameraController(
     /**
      * Receives current SaMi speed.
      *
-     * Dashboard follow can use speed-based zoom.
-     * Turn-by-turn navigation uses the Navigation SDK's following zoom.
+     * Both follow modes use speed-based framing. Active guidance also
+     * tightens toward the runner as the next maneuver approaches.
      */
     fun updateSpeed(speedMetersPerSecond: Double) {
         dispatchToMain {
@@ -284,20 +285,36 @@ internal class SaMiNavigationCameraController(
         }
     }
 
+    private fun calculateNavigationZoom(speed: Double): Double {
+        val speedZoom = calculateSpeedZoom(speed)
+        val distanceToManeuver = latestManeuverDistanceMeters
+
+        val turnZoomBoost = when {
+            distanceToManeuver == null -> 0.0
+            distanceToManeuver <= 60.0 -> 0.85
+            distanceToManeuver <= 140.0 -> 0.60
+            distanceToManeuver <= 260.0 -> 0.35
+            distanceToManeuver <= 420.0 -> 0.15
+            else -> 0.0
+        }
+
+        return (speedZoom + turnZoomBoost).coerceIn(14.8, 17.8)
+    }
+
     private fun updateFollowingZoomOverride() {
         if (disposed) return
 
-        if (navigationGuidanceMode || hasRoute) {
-        viewportDataSource.followingZoomPropertyOverride(null)
-        return
-         }
         val targetZoom =
-            calculateSpeedZoom(latestSpeedMetersPerSecond)
+            if (navigationGuidanceMode) {
+                calculateNavigationZoom(latestSpeedMetersPerSecond)
+            } else {
+                calculateSpeedZoom(latestSpeedMetersPerSecond)
+            }
 
         val now = SystemClock.uptimeMillis()
 
         val previousZoom =
-            smoothedFreeDriveZoom
+            smoothedFollowingZoom
                 ?: runCatching {
                     mapView.mapboxMap.cameraState.zoom
                 }.getOrDefault(targetZoom)
@@ -322,7 +339,7 @@ internal class SaMiNavigationCameraController(
         val nextZoom =
             previousZoom + (targetZoom - previousZoom) * alpha
 
-        smoothedFreeDriveZoom = nextZoom
+        smoothedFollowingZoom = nextZoom
         lastZoomUpdateAtMillis = now
 
         viewportDataSource.followingZoomPropertyOverride(nextZoom)
@@ -389,6 +406,7 @@ internal class SaMiNavigationCameraController(
         if (disposed || !hasRoute) return
 
         hasRoute = false
+        latestManeuverDistanceMeters = null
 
         viewportDataSource.additionalPointsToFrameForFollowing(
             emptyList(),
@@ -430,7 +448,14 @@ fun updateRouteProgress(progress: RouteProgress) {
         if (disposed || !hasRoute) return@dispatchToMain
 
         viewportDataSource.onRouteProgressChanged(progress)
+        latestManeuverDistanceMeters =
+            progress.currentLegProgress
+                ?.currentStepProgress
+                ?.distanceRemaining
+                ?.toDouble()
+                ?.takeIf { it.isFinite() && it >= 0.0 }
 
+        updateFollowingZoomOverride()
         scheduleViewportEvaluation()
     }
 }
