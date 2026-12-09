@@ -185,17 +185,19 @@ internal class SaMiNavigationCameraController(
             followingOptions.pitchUpdatesAllowed = false
             followingOptions.bearingUpdatesAllowed = true
 
-            // The location matcher supplies the runner's road-aligned
-            // heading. Do not blend the camera toward a future maneuver;
-            // the runner-anchored camera should rotate with the matched fix.
-            followingOptions.bearingSmoothing.enabled = false
+            // Smooth the matched road bearing through bends and roundabouts.
+            // The Navigation SDK remains the location-matching authority.
+            followingOptions.bearingSmoothing.enabled = true
+            followingOptions.bearingSmoothing.maxBearingAngleDiff = 18.0
 
         followingOptions.zoomUpdatesAllowed = true
         followingOptions.minZoom = 12.5
-        followingOptions.maxZoom = 17.2
+        followingOptions.maxZoom = 18.0
 
+        // Keep the matched runner in the lower portion of the screen,
+        // leaving more visible road ahead for Google Maps-style look-ahead.
         followingOptions.focalPoint =
-            FollowingFrameOptions.FocalPoint(0.5, 0.82)
+            FollowingFrameOptions.FocalPoint(0.5, 0.78)
 
         followingOptions.maximizeViewableGeometryWhenPitchZero = false
 
@@ -291,14 +293,22 @@ internal class SaMiNavigationCameraController(
 
         val turnZoomBoost = when {
             distanceToManeuver == null -> 0.0
-            distanceToManeuver <= 60.0 -> 0.85
-            distanceToManeuver <= 140.0 -> 0.60
-            distanceToManeuver <= 260.0 -> 0.35
-            distanceToManeuver <= 420.0 -> 0.15
+            distanceToManeuver <= 60.0 -> 0.95
+            distanceToManeuver <= 140.0 -> 0.70
+            distanceToManeuver <= 260.0 -> 0.40
+            distanceToManeuver <= 420.0 -> 0.20
             else -> 0.0
         }
 
-        return (speedZoom + turnZoomBoost).coerceIn(14.8, 17.8)
+        // Low-speed manoeuvres need a closer road view, not a route overview.
+        val lowSpeedZoomBoost = when {
+            speed <= 1.5 -> 0.20
+            speed <= 3.5 -> 0.10
+            else -> 0.0
+        }
+
+        return (speedZoom + turnZoomBoost + lowSpeedZoomBoost)
+            .coerceIn(14.8, 17.9)
     }
 
     private fun updateFollowingZoomOverride() {

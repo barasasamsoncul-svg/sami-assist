@@ -273,7 +273,7 @@ export function RunnerDashboardMapLayer({
             style={{
               position: "absolute",
               left: 12,
-              bottom: panelBottom(-68),
+              bottom: panelBottom(-75),
               zIndex: 32,
               elevation: 18,
             }}
@@ -322,7 +322,7 @@ export function RunnerDashboardMapLayer({
             style={{
               position: "absolute",
               right: 12,
-              bottom: panelBottom(-68),
+              bottom: panelBottom(-75),
               zIndex: 32,
               elevation: 18,
             }}
