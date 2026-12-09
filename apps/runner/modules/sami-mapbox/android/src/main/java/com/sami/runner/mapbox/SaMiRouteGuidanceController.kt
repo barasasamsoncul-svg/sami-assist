@@ -674,11 +674,12 @@ internal class SaMiRouteGuidanceController(
             val incomingRoutes = result.navigationRoutes
             val routes = prioritizeShortestRoute(incomingRoutes)
 
-            // A reroute or route refresh can deliver alternative routes too.
-            // Keep the SDK's active set to the shortest road-distance route.
+            // A reroute or traffic refresh can deliver alternatives again.
+            // Normalize every multi-route update, even when the shortest
+            // route ID is unchanged, so alternatives cannot reappear.
             if (incomingRoutes.size > 1) {
                 val shortest = routes.firstOrNull()
-                if (shortest != null && shortest.id != shortestOnlyRouteId) {
+                if (shortest != null) {
                     shortestOnlyRouteId = shortest.id
                     navigation?.setNavigationRoutes(listOf(shortest))
                     return
