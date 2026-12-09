@@ -527,6 +527,7 @@ internal class SaMiRouteGuidanceController(
     // Explicit preview intent. "free" camera mode is also used by
     // non-incoming screens, so it must not be used to infer offer preview.
     private var routePreviewMode = "default"
+    private var routePreference = "shortest"
     private var manualRouteSelection = false
 
     // ── Incoming pickup marker ────────────────────────────────────────
@@ -626,8 +627,26 @@ internal class SaMiRouteGuidanceController(
             latestRoutes.size > 1
         ) {
             navigation?.setNavigationRoutes(
-                prioritizeShortestRoute(latestRoutes)
+                prioritizeRoutes(latestRoutes)
             )
+        }
+    }
+
+    /**
+     * Orders route candidates by the selected preference while preserving
+     * alternatives for route-line display and direct map-tap selection.
+     */
+    fun setRoutePreference(preference: String) {
+        if (disposed) return
+
+        val normalized = if (preference == "fastest") "fastest" else "shortest"
+        if (routePreference == normalized) return
+
+        routePreference = normalized
+        manualRouteSelection = false
+
+        if (latestRoutes.size > 1) {
+            navigation?.setNavigationRoutes(prioritizeRoutes(latestRoutes))
         }
     }
 
@@ -668,17 +687,16 @@ internal class SaMiRouteGuidanceController(
             if (disposed) return
 
             val incomingRoutes = result.navigationRoutes
-            val routes = prioritizeShortestRoute(incomingRoutes)
+            val routes = prioritizeRoutes(incomingRoutes)
 
-            // A reroute or traffic refresh can deliver alternatives again.
-            // Normalize every multi-route update, even when the shortest
-            // route ID is unchanged, so alternatives cannot reappear.
-            if (incomingRoutes.size > 1) {
-                val shortest = routes.firstOrNull()
-                if (shortest != null) {
-                    navigation?.setNavigationRoutes(listOf(shortest))
-                    return
-                }
+            // Keep Mapbox's alternative candidates. Reorder only when the
+            // selected preference changes which candidate should be primary.
+            if (
+                routes.size > 1 &&
+                routes.map { it.id } != incomingRoutes.map { it.id }
+            ) {
+                navigation?.setNavigationRoutes(routes)
+                return
             }
 
             val nextPrimaryRouteId = routes.firstOrNull()?.id
@@ -1158,17 +1176,17 @@ internal class SaMiRouteGuidanceController(
         val currentNavigation = navigation ?: return
         if (disposed || routes.isEmpty()) return
 
-        val shortestRoutes = prioritizeShortestRoute(routes)
-        val primaryRoute = shortestRoutes.firstOrNull() ?: return
+        val orderedRoutes = prioritizeRoutes(routes)
+        val primaryRoute = orderedRoutes.firstOrNull() ?: return
         val renderGeneration = ++routeDrawGeneration
 
-        // SaMi displays only the selected shortest road-distance route.
-        // No dimmed alternative polylines are rendered behind it.
+        // The selected route is primary; Mapbox's available alternatives remain
+        // as muted lines and can be selected directly by tapping the map.
         val alternativesMetadata =
-            currentNavigation.getAlternativeMetadataFor(shortestRoutes)
+            currentNavigation.getAlternativeMetadataFor(orderedRoutes)
 
         routeLineApi.setNavigationRoutes(
-            shortestRoutes,
+            orderedRoutes,
             alternativesMetadata,
         ) { drawData ->
             mapView.post {
@@ -1609,7 +1627,7 @@ internal class SaMiRouteGuidanceController(
                     }
 
                     manualRouteSelection = false
-                    val routesToActivate = prioritizeShortestRoute(routes)
+                    val routesToActivate = prioritizeRoutes(routes)
                     currentNavigation.setNavigationRoutes(routesToActivate)
                 }
 
@@ -1654,41 +1672,39 @@ internal class SaMiRouteGuidanceController(
     }
 
     /**
-     * Chooses the shortest road-distance option supplied by Mapbox.
+     * Sort route candidates so the requested preference becomes primary.
+     * driving-traffic durations are traffic-adjusted when coverage exists.
      */
-    private fun selectShortestRoute(
+    private fun prioritizeRoutes(
         routes: List<NavigationRoute>,
-    ): NavigationRoute? {
-        if (routes.isEmpty()) return null
+    ): List<NavigationRoute> {
+        if (routes.size < 2 || manualRouteSelection) return routes
 
-        return routes
-            .filter { route ->
-                val distance = route.directionsRoute.distance()
-                distance != null && distance.isFinite() && distance > 0.0
-            }
-            .minWithOrNull(
+        return if (routePreference == "fastest") {
+            routes.sortedWith(
                 compareBy<NavigationRoute> {
-                    it.directionsRoute.distance() ?: Double.POSITIVE_INFINITY
-                }.thenBy {
                     it.directionsRoute.duration()
-                        ?.takeIf { duration ->
-                            duration.isFinite() && duration >= 0.0
-                        }
+                        ?.takeIf { duration -> duration.isFinite() && duration >= 0.0 }
+                        ?: Double.POSITIVE_INFINITY
+                }.thenBy {
+                    it.directionsRoute.distance()
+                        ?.takeIf { distance -> distance.isFinite() && distance > 0.0 }
                         ?: Double.POSITIVE_INFINITY
                 }
             )
-            ?: routes.firstOrNull()
-    }
-
-    /**
-     * Return only the shortest road-distance candidate. SaMi's active
-     * guidance and map presentation intentionally show one route.
-     */
-    private fun prioritizeShortestRoute(
-        routes: List<NavigationRoute>,
-    ): List<NavigationRoute> {
-        val shortest = selectShortestRoute(routes) ?: return routes
-        return listOf(shortest)
+        } else {
+            routes.sortedWith(
+                compareBy<NavigationRoute> {
+                    it.directionsRoute.distance()
+                        ?.takeIf { distance -> distance.isFinite() && distance > 0.0 }
+                        ?: Double.POSITIVE_INFINITY
+                }.thenBy {
+                    it.directionsRoute.duration()
+                        ?.takeIf { duration -> duration.isFinite() && duration >= 0.0 }
+                        ?: Double.POSITIVE_INFINITY
+                }
+            )
+        }
     }
 
     /**
@@ -2311,6 +2327,7 @@ internal class SaMiRouteGuidanceController(
                 "message" to message,
                 "routeDistanceMeters" to routeSummary?.distance(),
                 "routeDurationSeconds" to routeSummary?.duration(),
+                "alternativeRoutesAvailable" to (latestRoutes.size > 1),
                 "waypointLeg" to activeWaypointLeg,
                 "destinationLeg" to activeDestinationLeg,
             )
