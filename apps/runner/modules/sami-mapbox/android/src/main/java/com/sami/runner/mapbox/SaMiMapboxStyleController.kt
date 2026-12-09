@@ -33,13 +33,11 @@ internal class SaMiMapboxStyleController(
     }
 
     /**
-     * Applies SaMi's light navigation basemap configuration.
+     * Applies SaMi's Google Maps-inspired Standard basemap configuration.
      *
-     * Keep useful road and place context, but reduce decorative
-     * labels, landmark clutter and detailed road infrastructure.
-     *
-     * The Faded theme makes the route and location puck easier
-     * to distinguish from the basemap.
+     * Preserve the normal road palette, road hierarchy, place labels and
+     * transit context. The route line supplies navigation emphasis; 3D
+     * buildings, trees, landmarks and other extrusions remain disabled.
      */
     fun applyStandardStyleConfig(
         mapView: MapView,
@@ -64,7 +62,7 @@ internal class SaMiMapboxStyleController(
                     style.setStyleImportConfigProperty(
                         importId,
                         "theme",
-                        Value.valueOf("faded"),
+                        Value.valueOf("default"),
                     )
 
                     // Keep the road network readable for navigation.
@@ -84,7 +82,7 @@ internal class SaMiMapboxStyleController(
                     style.setStyleImportConfigProperty(
                         importId,
                         "showHdRoads",
-                        Value.valueOf(false),
+                        Value.valueOf(true),
                     )
 
                     // Keep useful POIs, but use the lowest supported density.
@@ -104,7 +102,7 @@ internal class SaMiMapboxStyleController(
                     style.setStyleImportConfigProperty(
                         importId,
                         "showTransitLabels",
-                        Value.valueOf(false),
+                        Value.valueOf(true),
                     )
 
                     style.setStyleImportConfigProperty(
@@ -160,7 +158,7 @@ internal class SaMiMapboxStyleController(
                     diagnostics.info(
                         code = "standard_style_config_applied",
                         message =
-                            "Applied SaMi light faded 2D navigation basemap; 3D objects and excess map detail disabled.",
+                            "Applied full-colour Standard road styling with useful road and transit detail; 3D objects disabled.",
                         surface = surface,
                     )
                 } catch (error: Exception) {
