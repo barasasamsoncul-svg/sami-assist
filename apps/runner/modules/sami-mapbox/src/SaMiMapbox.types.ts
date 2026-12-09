@@ -5,6 +5,7 @@ export type SaMiMapRenderSurface = "texture";
 export type SaMiMapCameraMode = "free" | "follow" | "navigation";
 export type SaMiPuckBearing = "course" | "heading";
 export type SaMiRouteProfile = "driving-traffic" | "cycling";
+export type SaMiRoutePreference = "shortest" | "fastest";
 export type SaMiRoutePreviewMode = "default" | "incoming" | "pickup";
 export type SaMiMapStylePreset = "day" | "night";
 
@@ -124,6 +125,8 @@ export type SaMiRouteChangedEvent = {
    */
   routeDistanceMeters?: number | null;
   routeDurationSeconds?: number | null;
+  /** True when Mapbox returned at least one alternate route candidate. */
+  alternativeRoutesAvailable?: boolean;
 
   /**
    * Origin → waypoint leg. Present only when the map is rendering a
@@ -350,6 +353,8 @@ showScaleBar?: boolean;
   routeDestinationLongitude?: number;
   routeDestinationLabel?: string;
   routeProfile?: SaMiRouteProfile;
+  /** Select primary route by road distance or traffic-adjusted duration. */
+  routePreference?: SaMiRoutePreference;
 
   // ── Waypoint (optional second leg) ────────────────────────────────
   /**
