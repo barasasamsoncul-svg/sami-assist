@@ -41,7 +41,7 @@ import com.mapbox.navigation.ui.maps.camera.transition.NavigationCameraTransitio
  *   remains active.
  *
  * Presentation:
- * - Active turn-by-turn mode uses a 50-degree camera pitch.
+ * - Active turn-by-turn mode uses a 45-degree camera pitch.
  * - Dashboard follow uses a flat camera.
  * - Map buildings and map layers remain 2D.
  */
