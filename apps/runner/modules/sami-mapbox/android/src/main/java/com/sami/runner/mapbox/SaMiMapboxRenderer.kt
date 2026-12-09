@@ -92,6 +92,7 @@ internal data class SaMiMapboxConfig(
     val routeWaypointLabel: String = "",
 
     val routeProfile: String = "driving-traffic",
+    val routePreference: String = "shortest",
     val voiceGuidanceMuted: Boolean = false,
 )
 
@@ -882,6 +883,7 @@ voiceGuidanceController.detach()
         // 6. Set route-preview ownership before changing route targets.
         routeGuidanceController?.setCameraMode(config.cameraMode)
         routeGuidanceController?.setRoutePreviewMode(config.routePreviewMode)
+        routeGuidanceController?.setRoutePreference(config.routePreference)
 
         // 7. Validate route destination.
         val destination = if (
