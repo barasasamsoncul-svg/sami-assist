@@ -71,7 +71,6 @@ export function RunnerDashboardMapLayer({
   const [navigationMenuOpen, setNavigationMenuOpen] = useState(false);
 
   const resumeNavigationFollowing = useCallback(() => {
-    setManualExploration(false);
     setCameraFollowing(true);
     setMapRecenterRequestId((current) => current + 1);
   }, [setCameraFollowing, setMapRecenterRequestId]);
@@ -678,7 +677,7 @@ export function RunnerDashboardMapLayer({
               {isNavigationCameraOverview ? (
                 <Ionicons name="navigate" size={22} color="#FFFFFF" />
               ) : (
-                <MaterialCommunityIcons name="route" size={23} color="#FFFFFF" />
+                <MaterialCommunityIcons name="routes" size={23} color="#FFFFFF" />
               )}
             </Pressable>
           </Animated.View>
