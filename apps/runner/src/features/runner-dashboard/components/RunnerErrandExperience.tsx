@@ -290,20 +290,13 @@ export function RunnerErrandExperience({
   const etaColor =
     routeState.trafficLevel === "heavy" ||
     routeState.trafficLevel === "severe"
-      ? colors.danger
+      ? "#FF8A80"
       : routeState.trafficLevel === "moderate"
-        ? colors.warning
-        : colors.text;
+        ? "#FFD166"
+        : "#FFFFFF";
 
   const summaryPrimaryColor =
-    hasActiveRouteEta && !isWaitingAtPickup
-      ? routeState.trafficLevel === "heavy" ||
-        routeState.trafficLevel === "severe"
-        ? "#FF8A80"
-        : routeState.trafficLevel === "moderate"
-          ? "#FFD166"
-          : "#FFFFFF"
-      : "#FFFFFF";
+    hasActiveRouteEta && !isWaitingAtPickup ? etaColor : "#FFFFFF";
 
   const summaryDistance =
     isWaitingAtPickup || stage === "completion_submitted"
