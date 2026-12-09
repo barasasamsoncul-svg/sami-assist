@@ -204,6 +204,10 @@ class SaMiMapboxModule : Module() {
                 view.setRouteProfile(value)
             }
 
+            Prop("routePreference", "shortest") { view: SaMiMapboxView, value: String ->
+                view.setRoutePreference(value)
+            }
+
             Prop("voiceGuidanceMuted", false) { view: SaMiMapboxView, value: Boolean ->
                 view.setVoiceGuidanceMuted(value)
             }

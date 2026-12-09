@@ -41,7 +41,7 @@ import com.mapbox.navigation.ui.maps.camera.transition.NavigationCameraTransitio
  *   remains active.
  *
  * Presentation:
- * - Active turn-by-turn mode uses a 50-degree camera pitch.
+ * - Active turn-by-turn mode uses a 45-degree camera pitch.
  * - Dashboard follow uses a flat camera.
  * - Map buildings and map layers remain 2D.
  */
@@ -89,7 +89,8 @@ internal class SaMiNavigationCameraController(
     private var cameraState = NavigationCameraState.IDLE
 
     private var latestSpeedMetersPerSecond = 0.0
-    private var smoothedFreeDriveZoom: Double? = null
+    private var latestManeuverDistanceMeters: Double? = null
+    private var smoothedFollowingZoom: Double? = null
     private var lastZoomUpdateAtMillis = 0L
 
 
@@ -173,36 +174,52 @@ internal class SaMiNavigationCameraController(
             followingOptions.framingStrategy =
     FollowingCameraFramingStrategy.Default
             val afterManeuverOptions =
-    followingOptions.frameGeometryAfterManeuver
+                followingOptions.frameGeometryAfterManeuver
 
-afterManeuverOptions.enabled = true
-afterManeuverOptions.distanceToFrameAfterManeuver = 120.0
-afterManeuverOptions.distanceToCoalesceCompoundManeuvers = 150.0
-            // Keep the runner's matched location as the only geometry
-// controlling the Following camera position.
-// The route remains visible, but its remaining geometry
-// must not pull the camera away from the runner.
+            // Keep the following camera anchored to the runner's matched
+            // location. Do not extend the camera frame around upcoming
+            // maneuvers; that can make the map subtly drift or reframe.
+            afterManeuverOptions.enabled = false
 
+            followingOptions.defaultPitch = FREE_DRIVE_PITCH_DEGREES
+            followingOptions.pitchUpdatesAllowed = false
+            followingOptions.bearingUpdatesAllowed = true
 
-        followingOptions.defaultPitch = FREE_DRIVE_PITCH_DEGREES
-        followingOptions.pitchUpdatesAllowed = false
-        followingOptions.bearingUpdatesAllowed = true
-
-        followingOptions.bearingSmoothing.enabled = true
-        followingOptions.bearingSmoothing.maxBearingAngleDiff = 18.0
-        followingOptions.bearingUpdatesAllowed = true        
+            // Smooth the matched road bearing through bends and roundabouts.
+            // The Navigation SDK remains the location-matching authority.
+            followingOptions.bearingSmoothing.enabled = true
+            followingOptions.bearingSmoothing.maxBearingAngleDiff = 18.0
 
         followingOptions.zoomUpdatesAllowed = true
         followingOptions.minZoom = 12.5
-        followingOptions.maxZoom = 17.2
+        followingOptions.maxZoom = 18.0
 
+        // Keep the matched runner in the lower portion of the screen,
+        // leaving more visible road ahead for Google Maps-style look-ahead.
         followingOptions.focalPoint =
-            FollowingFrameOptions.FocalPoint(0.5, 0.82)
+            FollowingFrameOptions.FocalPoint(0.5, 0.78)
 
         followingOptions.maximizeViewableGeometryWhenPitchZero = false
 
         viewportDataSource.evaluate()
         lastViewportEvaluationAtMillis = SystemClock.uptimeMillis()
+    }
+
+    /**
+     * Applies camera pitch independently from the basemap 2D/3D layers.
+     * Dashboard follow and route preview remain top-down. Active turn-by-turn
+     * uses a stable 45-degree perspective; the Runner may adjust it manually.
+     */
+    private fun applyFollowingPitchPolicy() {
+        val options = viewportDataSource.options.followingFrameOptions
+        options.defaultPitch = if (navigationPitchActive) {
+            NAVIGATION_PITCH_DEGREES
+        } else {
+            FREE_DRIVE_PITCH_DEGREES
+        }
+        // Keep the perspective angle stable while following. Manual
+        // two-finger pitch gestures remain available during navigation.
+        options.pitchUpdatesAllowed = false
     }
 
     /**
@@ -224,12 +241,7 @@ afterManeuverOptions.distanceToCoalesceCompoundManeuvers = 150.0
             navigationPitchActive =
                 navigationEnabled && navigationGuidanceMode
 
-            viewportDataSource.options.followingFrameOptions.defaultPitch =
-                if (navigationPitchActive) {
-                    NAVIGATION_PITCH_DEGREES
-                } else {
-                    FREE_DRIVE_PITCH_DEGREES
-                }
+            applyFollowingPitchPolicy()
 
             updateFollowingZoomOverride()
             scheduleViewportEvaluation()
@@ -239,8 +251,8 @@ afterManeuverOptions.distanceToCoalesceCompoundManeuvers = 150.0
     /**
      * Receives current SaMi speed.
      *
-     * Dashboard follow can use speed-based zoom.
-     * Turn-by-turn navigation uses the Navigation SDK's following zoom.
+     * Both follow modes use speed-based framing. Active guidance also
+     * tightens toward the runner as the next maneuver approaches.
      */
     fun updateSpeed(speedMetersPerSecond: Double) {
         dispatchToMain {
@@ -275,20 +287,44 @@ afterManeuverOptions.distanceToCoalesceCompoundManeuvers = 150.0
         }
     }
 
+    private fun calculateNavigationZoom(speed: Double): Double {
+        val speedZoom = calculateSpeedZoom(speed)
+        val distanceToManeuver = latestManeuverDistanceMeters
+
+        val turnZoomBoost = when {
+            distanceToManeuver == null -> 0.0
+            distanceToManeuver <= 60.0 -> 0.95
+            distanceToManeuver <= 140.0 -> 0.70
+            distanceToManeuver <= 260.0 -> 0.40
+            distanceToManeuver <= 420.0 -> 0.20
+            else -> 0.0
+        }
+
+        // Low-speed manoeuvres need a closer road view, not a route overview.
+        val lowSpeedZoomBoost = when {
+            speed <= 1.5 -> 0.20
+            speed <= 3.5 -> 0.10
+            else -> 0.0
+        }
+
+        return (speedZoom + turnZoomBoost + lowSpeedZoomBoost)
+            .coerceIn(14.8, 17.9)
+    }
+
     private fun updateFollowingZoomOverride() {
         if (disposed) return
 
-        if (navigationGuidanceMode || hasRoute) {
-        viewportDataSource.followingZoomPropertyOverride(null)
-        return
-         }
         val targetZoom =
-            calculateSpeedZoom(latestSpeedMetersPerSecond)
+            if (navigationGuidanceMode) {
+                calculateNavigationZoom(latestSpeedMetersPerSecond)
+            } else {
+                calculateSpeedZoom(latestSpeedMetersPerSecond)
+            }
 
         val now = SystemClock.uptimeMillis()
 
         val previousZoom =
-            smoothedFreeDriveZoom
+            smoothedFollowingZoom
                 ?: runCatching {
                     mapView.mapboxMap.cameraState.zoom
                 }.getOrDefault(targetZoom)
@@ -313,7 +349,7 @@ afterManeuverOptions.distanceToCoalesceCompoundManeuvers = 150.0
         val nextZoom =
             previousZoom + (targetZoom - previousZoom) * alpha
 
-        smoothedFreeDriveZoom = nextZoom
+        smoothedFollowingZoom = nextZoom
         lastZoomUpdateAtMillis = now
 
         viewportDataSource.followingZoomPropertyOverride(nextZoom)
@@ -364,12 +400,7 @@ afterManeuverOptions.distanceToCoalesceCompoundManeuvers = 150.0
             navigationPitchActive =
                 navigationEnabled && navigationGuidanceMode
 
-            viewportDataSource.options.followingFrameOptions.defaultPitch =
-                if (navigationPitchActive) {
-                    NAVIGATION_PITCH_DEGREES
-                } else {
-                    FREE_DRIVE_PITCH_DEGREES
-                }
+            applyFollowingPitchPolicy()
 
             updateFollowingZoomOverride()
             scheduleViewportEvaluation()
@@ -385,6 +416,7 @@ afterManeuverOptions.distanceToCoalesceCompoundManeuvers = 150.0
         if (disposed || !hasRoute) return
 
         hasRoute = false
+        latestManeuverDistanceMeters = null
 
         viewportDataSource.additionalPointsToFrameForFollowing(
             emptyList(),
@@ -395,12 +427,7 @@ afterManeuverOptions.distanceToCoalesceCompoundManeuvers = 150.0
         navigationPitchActive =
             navigationEnabled && navigationGuidanceMode
 
-        viewportDataSource.options.followingFrameOptions.defaultPitch =
-            if (navigationPitchActive) {
-                NAVIGATION_PITCH_DEGREES
-            } else {
-                FREE_DRIVE_PITCH_DEGREES
-            }
+        applyFollowingPitchPolicy()
 
         updateFollowingZoomOverride()
         scheduleViewportEvaluation()
@@ -426,15 +453,22 @@ afterManeuverOptions.distanceToCoalesceCompoundManeuvers = 150.0
      * Updates the viewport with current route progress and upcoming
      * route geometry. It does not directly animate the map camera.
      */
-fun updateRouteProgress(progress: RouteProgress) {
-    dispatchToMain {
-        if (disposed || !hasRoute) return@dispatchToMain
+    fun updateRouteProgress(progress: RouteProgress) {
+        dispatchToMain {
+            if (disposed || !hasRoute) return@dispatchToMain
 
-        viewportDataSource.onRouteProgressChanged(progress)
+            viewportDataSource.onRouteProgressChanged(progress)
+            latestManeuverDistanceMeters =
+                progress.currentLegProgress
+                    ?.currentStepProgress
+                    ?.distanceRemaining
+                    ?.toDouble()
+                    ?.takeIf { it.isFinite() && it >= 0.0 }
 
-        scheduleViewportEvaluation()
+            updateFollowingZoomOverride()
+            scheduleViewportEvaluation()
+        }
     }
-}
 
 
 
@@ -492,12 +526,7 @@ fun updateRouteProgress(progress: RouteProgress) {
             navigationPitchActive =
                 enabled && navigationGuidanceMode
 
-            viewportDataSource.options.followingFrameOptions.defaultPitch =
-                if (navigationPitchActive) {
-                    NAVIGATION_PITCH_DEGREES
-                } else {
-                    FREE_DRIVE_PITCH_DEGREES
-                }
+            applyFollowingPitchPolicy()
 
             updateFollowingZoomOverride()
             scheduleViewportEvaluation()
@@ -650,7 +679,7 @@ fun updateRouteProgress(progress: RouteProgress) {
 
     private companion object {
 
-       const val NAVIGATION_PITCH_DEGREES = 0.0
+       const val NAVIGATION_PITCH_DEGREES = 45.0
 
         const val FREE_DRIVE_PITCH_DEGREES = 0.0
 

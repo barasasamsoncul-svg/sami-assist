@@ -51,6 +51,7 @@ import type {
   SaMiCameraEvent,
   SaMiNavigationCameraState,
   SaMiRouteChangedEvent,
+  SaMiRoutePreference,
   SaMiRouteProfile,
   SaMiVoiceInstructionChangedEvent,
 } from "../../../modules/sami-mapbox/src";
@@ -114,6 +115,8 @@ export function useRunnerDashboard() {
   const [mapRecenterRequestId, setMapRecenterRequestId] = useState(0);
   const [mapOverviewRequestId, setMapOverviewRequestId] = useState(0);
   const [northUp, setNorthUp] = useState(false);
+  const [routePreference, setRoutePreference] =
+    useState<SaMiRoutePreference>("shortest");
   const [nearbyNavigationReports, setNearbyNavigationReports] = useState<RunnerNavigationReport[]>([]);
   const [location, setLocation] = useState<MapLocation | null>(null);
   const locationRef = useRef<MapLocation | null>(null);
@@ -1579,6 +1582,8 @@ const mapStylePreset: "day" | "night" =
     setMapOverviewRequestId,
     northUp,
     setNorthUp,
+    routePreference,
+    setRoutePreference,
     nearbyNavigationReports,
     reportNavigationIssue,
     location,

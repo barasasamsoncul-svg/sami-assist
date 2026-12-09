@@ -1,5 +1,5 @@
-import { Alert, Animated, Linking, Platform, Pressable, StyleSheet, Text, View } from "react-native";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Alert, Animated, Linking, Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useState } from "react";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { SaMiMapboxView } from "../../../../modules/sami-mapbox/src";
 import { styles } from "../styles";
@@ -7,6 +7,7 @@ import { IconButton } from "./RunnerDashboardPrimitives";
 import type { useRunnerDashboard } from "../useRunnerDashboard";
 import { RunnerDashboardGoogleMap } from "./RunnerDashboardGoogleMap";
 import type { NavigationMode } from "../types";
+import type { RunnerDashboardSection } from "@/components/RunnerDashboardChrome";
 
 type Props = {
   dashboard: ReturnType<typeof useRunnerDashboard>;
@@ -32,6 +33,7 @@ export function RunnerDashboardMapLayer({
     setVoiceGuidanceMuted,
     northUp,
     setNorthUp,
+    routePreference,
     nearbyNavigationReports,
     reportNavigationIssue,
 
@@ -60,33 +62,18 @@ export function RunnerDashboardMapLayer({
     setNavigationCameraState,
     setRouteState,
     setVoiceInstruction,
+    openDashboardSection,
     routeProfile,
     mapOverviewRequestId,
     setMapOverviewRequestId,
   } = dashboard;
 
-  const manualResumeTimerRef =
-    useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hasEnteredFollowingRef = useRef(false);
-  const [manualExploration, setManualExploration] = useState(false);
-
-  const clearManualResumeTimer = useCallback(() => {
-    if (manualResumeTimerRef.current !== null) {
-      clearTimeout(manualResumeTimerRef.current);
-      manualResumeTimerRef.current = null;
-    }
-  }, []);
+  const [navigationMenuOpen, setNavigationMenuOpen] = useState(false);
 
   const resumeNavigationFollowing = useCallback(() => {
-    clearManualResumeTimer();
-    setManualExploration(false);
     setCameraFollowing(true);
     setMapRecenterRequestId((current) => current + 1);
-  }, [
-    clearManualResumeTimer,
-    setCameraFollowing,
-    setMapRecenterRequestId,
-  ]);
+  }, [setCameraFollowing, setMapRecenterRequestId]);
 
   /*
    * An accepted errand takes priority over an incoming preview.
@@ -118,66 +105,13 @@ export function RunnerDashboardMapLayer({
       !incomingPreviewActive,
   );
 
-  const isNavigationCameraFollowing =
-    navigationCameraState === "FOLLOWING" ||
-    navigationCameraState === "TRANSITION_TO_FOLLOWING";
-
   const isNavigationCameraOverview =
     navigationCameraState === "OVERVIEW" ||
     navigationCameraState === "TRANSITION_TO_OVERVIEW";
 
-  const scheduleAutomaticRecenter = useCallback(() => {
-    if (!mapNavigationActive || !hasEnteredFollowingRef.current) return;
-
-    setManualExploration(true);
-    clearManualResumeTimer();
-
-    manualResumeTimerRef.current = setTimeout(() => {
-      resumeNavigationFollowing();
-    }, 5000);
-  }, [
-    mapNavigationActive,
-    clearManualResumeTimer,
-    resumeNavigationFollowing,
-  ]);
-
   useEffect(() => {
-    if (!mapNavigationActive) {
-      clearManualResumeTimer();
-      hasEnteredFollowingRef.current = false;
-      setManualExploration(false);
-      return;
-    }
-
-    if (isNavigationCameraFollowing) {
-      hasEnteredFollowingRef.current = true;
-      clearManualResumeTimer();
-      setManualExploration(false);
-    } else if (
-      navigationCameraState === "IDLE" &&
-      hasEnteredFollowingRef.current
-    ) {
-      scheduleAutomaticRecenter();
-    }
-  }, [
-    mapNavigationActive,
-    isNavigationCameraFollowing,
-    navigationCameraState,
-    scheduleAutomaticRecenter,
-    clearManualResumeTimer,
-  ]);
-
-  useEffect(() => {
-    return () => clearManualResumeTimer();
-  }, [clearManualResumeTimer]);
-
-  const showCameraRecenterControl =
-    mapNavigationActive &&
-    (
-      manualExploration ||
-      isNavigationCameraOverview ||
-      (navigationCameraState === "IDLE" && hasEnteredFollowingRef.current)
-    );
+    if (!mapNavigationActive) setNavigationMenuOpen(false);
+  }, [mapNavigationActive]);
 
   const panelBottom = (offset: number) =>
     errandPanelHeight
@@ -192,7 +126,7 @@ export function RunnerDashboardMapLayer({
         ? "follow"
         : "free";
 
-  // Keep the selected shortest pickup route through acceptance. The native
+  // Keep the current route preference through acceptance. The native
   // controller removes the incoming pickup marker but retains that same road.
   const mapRoutePreviewMode = incomingPreviewActive
     ? "incoming"
@@ -208,7 +142,13 @@ export function RunnerDashboardMapLayer({
   );
 
   return (
-    <>
+    <View
+      pointerEvents="box-none"
+      style={[
+        StyleSheet.absoluteFill,
+        mapNavigationActive ? { zIndex: 30 } : undefined,
+      ]}
+    >
       {mapboxShouldRender ? (
         <Animated.View
           style={[
@@ -253,7 +193,7 @@ export function RunnerDashboardMapLayer({
             recenterRequestId={mapRecenterRequestId}
             overviewRequestId={mapOverviewRequestId}
             northUp={northUp}
-            showCompass={mapNavigationActive}
+            showCompass={false}
             showScaleBar={false}
             screenActive={mapScreenActive}
             navigationActive={mapNavigationActive}
@@ -267,6 +207,7 @@ export function RunnerDashboardMapLayer({
             routeDestinationLongitude={routeTarget?.longitude ?? 0}
             routeDestinationLabel={routeTarget?.label ?? ""}
             routeProfile={routeProfile}
+            {...(Platform.OS === "android" ? { routePreference } : {})}
             routePreviewMode={mapRoutePreviewMode}
             voiceGuidanceMuted={voiceGuidanceMuted}
             onMapReady={() => {
@@ -275,16 +216,6 @@ export function RunnerDashboardMapLayer({
             }}
             onCameraChanged={(event) => {
               rememberMapCamera(event.nativeEvent);
-
-              // While NavigationCamera is idle after a user gesture, every
-              // camera update restarts the five-second return-to-follow timer.
-              if (
-                mapNavigationActive &&
-                hasEnteredFollowingRef.current &&
-                navigationCameraState === "IDLE"
-              ) {
-                scheduleAutomaticRecenter();
-              }
             }}
             onMapError={(event) => {
               // A transient map or tile failure must not interrupt
@@ -337,19 +268,210 @@ export function RunnerDashboardMapLayer({
           same animated errand-panel offset so their positions stay aligned. */}
       {mapNavigationActive ? (
         <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+          {/* Customer call and Runner menu stay on the lower edge of the animated sheet. */}
+          <Animated.View
+            style={{
+              position: "absolute",
+              left: 12,
+              bottom: panelBottom(-75),
+              zIndex: 32,
+              elevation: 18,
+            }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Call customer"
+              onPress={() => {
+                const phone = activeJob?.customerPhone?.trim();
+                if (!phone) {
+                  Alert.alert(
+                    "Customer phone unavailable",
+                    "A contact number has not been provided for this errand.",
+                  );
+                  return;
+                }
+                void Linking.openURL(`tel:${phone}`).catch(() => {
+                  Alert.alert(
+                    "Call unavailable",
+                    "Your device could not open the phone dialer.",
+                  );
+                });
+              }}
+              style={({ pressed }) => ({
+                width: 48,
+                height: 48,
+                borderRadius: 24,
+                borderWidth: 1,
+                borderColor: "#25336B",
+                backgroundColor: "#000535",
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.72 : 1,
+                elevation: 8,
+                shadowColor: "#000000",
+                shadowOpacity: 0.28,
+                shadowRadius: 8,
+                shadowOffset: { width: 0, height: 2 },
+              })}
+            >
+              <Ionicons name="call-outline" size={22} color="#FFFFFF" />
+            </Pressable>
+          </Animated.View>
+
+          <Animated.View
+            style={{
+              position: "absolute",
+              right: 12,
+              bottom: panelBottom(-75),
+              zIndex: 32,
+              elevation: 18,
+            }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open Runner menu"
+              onPress={() => setNavigationMenuOpen(true)}
+              style={({ pressed }) => ({
+                width: 48,
+                height: 48,
+                borderRadius: 24,
+                borderWidth: 1,
+                borderColor: "#25336B",
+                backgroundColor: "#000535",
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.72 : 1,
+                elevation: 8,
+                shadowColor: "#000000",
+                shadowOpacity: 0.28,
+                shadowRadius: 8,
+                shadowOffset: { width: 0, height: 2 },
+              })}
+            >
+              <Ionicons name="menu" size={24} color="#FFFFFF" />
+            </Pressable>
+          </Animated.View>
+
+          <Modal
+            visible={navigationMenuOpen}
+            transparent
+            animationType="fade"
+            statusBarTranslucent
+            onRequestClose={() => setNavigationMenuOpen(false)}
+          >
+            <View
+              style={{
+                flex: 1,
+                flexDirection: "row",
+                backgroundColor: "rgba(0,0,0,0.45)",
+              }}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close Runner menu"
+                onPress={() => setNavigationMenuOpen(false)}
+                style={StyleSheet.absoluteFill}
+              />
+              <View
+                style={{
+                  width: "82%",
+                  maxWidth: 340,
+                  height: "100%",
+                  paddingTop: insets.top + 22,
+                  paddingBottom: Math.max(insets.bottom, 18),
+                  paddingHorizontal: 20,
+                  backgroundColor: colors.surface,
+                  borderRightWidth: 1,
+                  borderColor: colors.border,
+                  elevation: 18,
+                  gap: 18,
+                }}
+              >
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <View style={{ gap: 3 }}>
+                    <Text style={{ color: colors.text, fontSize: 20, fontWeight: "900" }}>
+                      SaMi Runner
+                    </Text>
+                    <Text style={{ color: colors.textMuted, fontSize: 12, fontWeight: "600" }}>
+                      Runner menu
+                    </Text>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Close Runner menu"
+                    onPress={() => setNavigationMenuOpen(false)}
+                    hitSlop={10}
+                    style={{
+                      width: 42,
+                      height: 42,
+                      borderRadius: 21,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: colors.paper,
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                    }}
+                  >
+                    <Ionicons name="close" size={22} color={colors.text} />
+                  </Pressable>
+                </View>
+
+                <View style={{ height: 1, backgroundColor: colors.border }} />
+
+                {([
+                  ["performance", "Performance", "speedometer-outline"],
+                  ["earnings", "Earnings", "wallet-outline"],
+                  ["settings", "Settings", "settings-outline"],
+                  ["privacy", "Privacy", "shield-checkmark-outline"],
+                  ["menu", "Runner profile & account", "person-circle-outline"],
+                  ["help", "Help & support", "headset-outline"],
+                ] as const).map(([section, label, iconName]) => (
+                  <Pressable
+                    key={section}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setNavigationMenuOpen(false);
+                      openDashboardSection(section as RunnerDashboardSection);
+                    }}
+                    style={({ pressed }) => ({
+                      minHeight: 52,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 14,
+                      paddingHorizontal: 12,
+                      borderRadius: 14,
+                      backgroundColor: pressed ? colors.paper : "transparent",
+                    })}
+                  >
+                    <Ionicons name={iconName} size={21} color={colors.textMuted} />
+                    <Text style={{ color: colors.text, fontSize: 14, fontWeight: "700" }}>
+                      {label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          </Modal>
+
           {/* Left-side speedometer */}
           <Animated.View
             pointerEvents="none"
             style={{
               position: "absolute",
               left: 12,
-              bottom: panelBottom(180),
-              width: 66,
-              minHeight: 58,
-              borderRadius: 14,
+              bottom: panelBottom(64),
+              width: 80,
+              minHeight: 52,
+              borderRadius: 12,
               borderWidth: 1,
-              borderColor: colors.border,
-              backgroundColor: colors.surface,
+              borderColor: "#25336B",
+              backgroundColor: "#000535",
               alignItems: "center",
               justifyContent: "center",
               paddingVertical: 7,
@@ -362,7 +484,7 @@ export function RunnerDashboardMapLayer({
           >
             <Text
               style={{
-                color: colors.text,
+                color: "#FFFFFF",
                 fontSize: 19,
                 lineHeight: 22,
                 fontWeight: "900",
@@ -376,7 +498,7 @@ export function RunnerDashboardMapLayer({
             </Text>
             <Text
               style={{
-                color: colors.textMuted,
+                color: "#E1E8FF",
                 fontSize: 9,
                 fontWeight: "900",
                 letterSpacing: 0.5,
@@ -390,8 +512,8 @@ export function RunnerDashboardMapLayer({
           <Animated.View
             style={{
               position: "absolute",
-              right: 16,
-              bottom: panelBottom(272),
+              right: 12,
+              bottom: panelBottom(64),
             }}
           >
             <Pressable
@@ -476,14 +598,14 @@ export function RunnerDashboardMapLayer({
                 height: 48,
                 borderRadius: 24,
                 borderWidth: 1,
-                borderColor: colors.border,
-                backgroundColor: colors.surface,
+                borderColor: "#25336B",
+                backgroundColor: "#000535",
                 alignItems: "center",
                 justifyContent: "center",
                 opacity: pressed ? 0.72 : 1,
                 elevation: 7,
                 shadowColor: "#000000",
-                shadowOpacity: mode === "dark" ? 0.3 : 0.14,
+                shadowOpacity: 0.28,
                 shadowRadius: 8,
                 shadowOffset: { width: 0, height: 2 },
               })}
@@ -491,7 +613,7 @@ export function RunnerDashboardMapLayer({
               <Ionicons
                 name="alert-circle-outline"
                 size={22}
-                color={colors.text}
+                color="#FFFFFF"
               />
               {nearbyNavigationReports.length > 0 ? (
                 <View
@@ -522,38 +644,47 @@ export function RunnerDashboardMapLayer({
             </Pressable>
           </Animated.View>
 
-          {/* 2. Overview */}
+          {/* Overview: route icon toggles back to live navigation. */}
           <Animated.View
             style={{
               position: "absolute",
-              right: 16,
-              bottom: panelBottom(216),
+              left: 12,
+              bottom: panelBottom(8),
+              zIndex: 24,
             }}
           >
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Show complete route overview"
-              onPress={() =>
-                setMapOverviewRequestId((current) => current + 1)
-              }
+              accessibilityLabel={isNavigationCameraOverview ? "Return to live navigation" : "Show complete route overview"}
+              onPress={() => {
+                if (isNavigationCameraOverview) {
+                  resumeNavigationFollowing();
+                } else {
+                  setMapOverviewRequestId((current) => current + 1);
+                }
+              }}
               style={({ pressed }) => ({
                 width: 48,
                 height: 48,
                 borderRadius: 24,
                 borderWidth: 1,
-                borderColor: colors.border,
-                backgroundColor: colors.surface,
+                borderColor: "#25336B",
+                backgroundColor: "#000535",
                 alignItems: "center",
                 justifyContent: "center",
                 opacity: pressed ? 0.72 : 1,
                 elevation: 7,
                 shadowColor: "#000000",
-                shadowOpacity: mode === "dark" ? 0.3 : 0.14,
+                shadowOpacity: 0.28,
                 shadowRadius: 8,
                 shadowOffset: { width: 0, height: 2 },
               })}
             >
-              <Ionicons name="map-outline" size={23} color={colors.navy} />
+              {isNavigationCameraOverview ? (
+                <Ionicons name="navigate" size={22} color="#FFFFFF" />
+              ) : (
+                <MaterialCommunityIcons name="routes" size={23} color="#FFFFFF" />
+              )}
             </Pressable>
           </Animated.View>
 
@@ -561,8 +692,8 @@ export function RunnerDashboardMapLayer({
           <Animated.View
             style={{
               position: "absolute",
-              right: 16,
-              bottom: panelBottom(160),
+              right: 12,
+              bottom: panelBottom(120),
             }}
           >
             <Pressable
@@ -581,14 +712,14 @@ export function RunnerDashboardMapLayer({
                 height: 48,
                 borderRadius: 24,
                 borderWidth: 1,
-                borderColor: colors.border,
-                backgroundColor: colors.surface,
+                borderColor: "#25336B",
+                backgroundColor: "#000535",
                 alignItems: "center",
                 justifyContent: "center",
                 opacity: pressed ? 0.72 : 1,
                 elevation: 7,
                 shadowColor: "#000000",
-                shadowOpacity: mode === "dark" ? 0.3 : 0.14,
+                shadowOpacity: 0.28,
                 shadowRadius: 8,
                 shadowOffset: { width: 0, height: 2 },
               })}
@@ -596,20 +727,56 @@ export function RunnerDashboardMapLayer({
               <Ionicons
                 name={voiceGuidanceMuted ? "volume-mute" : "volume-high"}
                 size={23}
-                color={colors.navy}
+                color="#FFFFFF"
               />
             </Pressable>
           </Animated.View>
 
-          {/* 4. Native Mapbox compass occupies the reserved slot below Sound.
-              No second React Native compass button is rendered. */}
+          {/* Compass: N locks north-up; the arrow restores heading-up. */}
+          <Animated.View
+            style={{
+              position: "absolute",
+              right: 12,
+              bottom: panelBottom(176),
+              zIndex: 24,
+            }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={northUp ? "Switch to heading-up orientation" : "Switch to north-up orientation"}
+              accessibilityState={{ selected: northUp }}
+              onPress={() => setNorthUp((current) => !current)}
+              style={({ pressed }) => ({
+                width: 48,
+                height: 48,
+                borderRadius: 24,
+                borderWidth: 1,
+                borderColor: "#25336B",
+                backgroundColor: "#000535",
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.72 : 1,
+                elevation: 7,
+                shadowColor: "#000000",
+                shadowOpacity: 0.28,
+                shadowRadius: 8,
+                shadowOffset: { width: 0, height: 2 },
+              })}
+            >
+              {northUp ? (
+                <Text style={{ color: "#FFFFFF", fontSize: 17, fontWeight: "900" }}>N</Text>
+              ) : (
+                <Ionicons name="navigate-outline" size={22} color="#FFFFFF" />
+              )}
+            </Pressable>
+          </Animated.View>
 
           {/* 5. Google Maps — the active stage destination, never a generic map. */}
           <Animated.View
             style={{
               position: "absolute",
-              right: 16,
-              bottom: panelBottom(64),
+              right: 12,
+              bottom: panelBottom(232),
             }}
           >
             <Pressable
@@ -651,56 +818,55 @@ export function RunnerDashboardMapLayer({
                 height: 48,
                 borderRadius: 24,
                 borderWidth: 1,
-                borderColor: colors.border,
-                backgroundColor: colors.surface,
+                borderColor: "#25336B",
+                backgroundColor: "#000535",
                 alignItems: "center",
                 justifyContent: "center",
                 opacity: !routeTarget ? 0.45 : pressed ? 0.72 : 1,
                 elevation: 7,
                 shadowColor: "#000000",
-                shadowOpacity: mode === "dark" ? 0.3 : 0.14,
+                shadowOpacity: 0.28,
                 shadowRadius: 8,
                 shadowOffset: { width: 0, height: 2 },
               })}
             >
-              <Ionicons name="logo-google" size={21} color={colors.navy} />
+              <MaterialCommunityIcons name="google-maps" size={25} color="#FFFFFF" />
             </Pressable>
           </Animated.View>
 
-          {/* Recenter sits below every other navigation control. */}
-          {showCameraRecenterControl ? (
-            <Animated.View
-              style={{
-                position: "absolute",
-                right: 16,
-                bottom: panelBottom(8),
-              }}
+          {/* Locate Me remains visible in all camera states. */}
+          <Animated.View
+            style={{
+              position: "absolute",
+              right: 12,
+              bottom: panelBottom(8),
+              zIndex: 24,
+            }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Locate me and resume navigation following"
+              onPress={resumeNavigationFollowing}
+              style={({ pressed }) => ({
+                width: 48,
+                height: 48,
+                borderRadius: 24,
+                borderWidth: 1,
+                borderColor: "#25336B",
+                backgroundColor: "#000535",
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.72 : 1,
+                elevation: 8,
+                shadowColor: "#000000",
+                shadowOpacity: 0.28,
+                shadowRadius: 8,
+                shadowOffset: { width: 0, height: 2 },
+              })}
             >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Recenter and resume navigation following"
-                onPress={resumeNavigationFollowing}
-                style={({ pressed }) => ({
-                  width: 48,
-                  height: 48,
-                  borderRadius: 24,
-                  borderWidth: 1,
-                  borderColor: colors.border,
-                  backgroundColor: colors.surface,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  opacity: pressed ? 0.72 : 1,
-                  elevation: 8,
-                  shadowColor: "#000000",
-                  shadowOpacity: mode === "dark" ? 0.3 : 0.16,
-                  shadowRadius: 8,
-                  shadowOffset: { width: 0, height: 2 },
-                })}
-              >
-                <Ionicons name="locate" size={24} color={colors.navy} />
-              </Pressable>
-            </Animated.View>
-          ) : null}
+              <Ionicons name="locate" size={24} color="#FFFFFF" />
+            </Pressable>
+          </Animated.View>
         </View>
       ) : !showIncomingErrand && !activeJob ? (
         <Animated.View
@@ -772,6 +938,6 @@ export function RunnerDashboardMapLayer({
           </Text>
         </View>
       </View>
-    </>
+    </View>
   );
 }

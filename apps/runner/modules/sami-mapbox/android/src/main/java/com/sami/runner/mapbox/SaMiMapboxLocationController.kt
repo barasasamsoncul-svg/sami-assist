@@ -9,6 +9,7 @@ import android.graphics.Path
 import com.mapbox.maps.plugin.gestures.gestures
 import com.mapbox.maps.ImageHolder
 import com.mapbox.maps.MapView
+import com.mapbox.maps.MapboxExperimental
 import com.mapbox.maps.plugin.LocationPuck2D
 import com.mapbox.maps.plugin.PuckBearing
 import com.mapbox.maps.plugin.locationcomponent.createDefault2DPuck
@@ -30,6 +31,7 @@ import com.mapbox.maps.plugin.locationcomponent.location
  *
  * This controller never starts another device GPS or compass provider.
  */
+@OptIn(MapboxExperimental::class)
 internal class SaMiMapboxLocationController(
     private val mapView: MapView,
     private val diagnostics: SaMiMapboxDiagnostics,
@@ -75,11 +77,14 @@ private var lastBearingUpdateAtMillis = 0L
             enabled = false
         }
 
-        // Keep the map strictly 2D. Navigation camera pitch is also
-        // disabled independently in SaMiNavigationCameraController.
+        // Start dashboard and preview gestures top-down. The renderer
+        // enables pitch gestures only in active turn-by-turn navigation.
+        // Camera tilt is independent from the basemap's flat 2D styling.
         mapView.gestures.updateSettings {
             scrollEnabled = true
             scrollDecelerationEnabled = true
+            // Use Android OverScroller physics for a natural, fast map fling.
+            useNativeFlingDeceleration = true
             pinchToZoomEnabled = true
             pinchToZoomDecelerationEnabled = true
             rotateEnabled = true

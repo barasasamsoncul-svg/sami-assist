@@ -1,7 +1,5 @@
 
 import {
-  Alert,
-  Linking,
   ActivityIndicator,
   Animated,
   BackHandler,
@@ -78,12 +76,18 @@ function formatRouteDuration(seconds: number | null | undefined): string {
   }
   const minutes = Math.ceil(seconds / 60);
   if (minutes < 1) return "<1 min";
-  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 60) return `${minutes} ${minutes === 1 ? "min" : "mins"}`;
   const hours = Math.floor(minutes / 60);
   const remaining = minutes % 60;
   return remaining === 0
     ? `${hours} hr`
-    : `${hours} hr ${remaining} min`;
+    : `${hours} hr ${remaining} ${remaining === 1 ? "min" : "mins"}`;
+}
+
+function pluralizeMinutes(label: string): string {
+  return label.replace(/\b(\d+)\s+min\b/g, (_match, count: string) =>
+    `${count} ${count === "1" ? "min" : "mins"}`,
+  );
 }
 
 export function formatRouteDistance(
@@ -149,7 +153,6 @@ export function RunnerErrandExperience({
     routeState,
     setRouteState,
     setVoiceInstruction,
-    setWorkspaceExpanded,
     loadDashboard,
     voiceGuidanceMuted,
     setVoiceGuidanceMuted,
@@ -244,8 +247,9 @@ export function RunnerErrandExperience({
     arrivalSeconds >= 0;
 
   const navigationTimeLabel = hasActiveRouteEta
-    ? dashboard.routeRemainingTime !== "—"
-      ? dashboard.routeRemainingTime
+    ? typeof dashboard.routeRemainingTime === "string" &&
+      dashboard.routeRemainingTime !== "—"
+      ? pluralizeMinutes(dashboard.routeRemainingTime)
       : formatRouteDuration(arrivalSeconds)
     : routeState.status === "requesting"
       ? "Calculating..."
@@ -287,15 +291,13 @@ export function RunnerErrandExperience({
   const etaColor =
     routeState.trafficLevel === "heavy" ||
     routeState.trafficLevel === "severe"
-      ? colors.danger
+      ? "#FF8A80"
       : routeState.trafficLevel === "moderate"
-        ? colors.warning
-        : colors.text;
+        ? "#FFD166"
+        : "#FFFFFF";
 
   const summaryPrimaryColor =
-    hasActiveRouteEta && !isWaitingAtPickup
-      ? etaColor
-      : colors.text;
+    hasActiveRouteEta && !isWaitingAtPickup ? etaColor : "#FFFFFF";
 
   const summaryDistance =
     isWaitingAtPickup || stage === "completion_submitted"
@@ -306,6 +308,15 @@ export function RunnerErrandExperience({
     isWaitingAtPickup || stage === "completion_submitted"
       ? "—"
       : arrivalTimeLabel;
+
+  const summarySecondary =
+    summaryDistance !== "—" && summaryArrival !== "—"
+      ? `${summaryDistance} · ${summaryArrival.toLowerCase()}`
+      : summaryDistance !== "—"
+        ? summaryDistance
+        : summaryArrival !== "—"
+          ? summaryArrival.toLowerCase()
+          : "—";
 
   const customerName = job?.customerName?.trim() ?? "";
   const customerRating =
@@ -344,54 +355,35 @@ export function RunnerErrandExperience({
     <>
       <View style={styles.handle} />
 
-      {/* Google Maps-style trip summary: ETA, remaining distance and arrival. */}
+      {/* Call and menu flank a centered ETA; distance and arrival sit beneath it. */}
       <View style={styles.navigationMetrics}>
-        <View style={styles.navigationMetric}>
-          <Text style={[styles.navigationMetricLabel, { color: colors.textMuted }]}>
-            ETA
-          </Text>
+        <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 1 }}>
           <Text
-            style={[
-              styles.navigationMetricValue,
-              {
-                color: summaryPrimaryColor,
-                fontSize: summaryPrimary.length > 10 ? 12 : 20,
-              },
-            ]}
+            style={{
+              color: summaryPrimaryColor,
+              fontSize: summaryPrimary.length > 10 ? 15 : 24,
+              lineHeight: 28,
+              fontWeight: "900",
+              fontVariant: ["tabular-nums"],
+              textAlign: "center",
+            }}
             numberOfLines={1}
             adjustsFontSizeToFit
           >
             {summaryPrimary}
           </Text>
-        </View>
-
-        <View style={[styles.navigationMetricDivider, { backgroundColor: colors.border }]} />
-
-        <View style={styles.navigationMetric}>
-          <Text style={[styles.navigationMetricLabel, { color: colors.textMuted }]}>
-            REMAINING
-          </Text>
           <Text
-            style={[styles.navigationMetricValue, { color: colors.text }]}
+            style={{
+              color: "#FFFFFF",
+              fontSize: 13,
+              lineHeight: 17,
+              fontWeight: "800",
+              fontVariant: ["tabular-nums"],
+              textAlign: "center",
+            }}
             numberOfLines={1}
-            adjustsFontSizeToFit
           >
-            {summaryDistance}
-          </Text>
-        </View>
-
-        <View style={[styles.navigationMetricDivider, { backgroundColor: colors.border }]} />
-
-        <View style={styles.navigationMetric}>
-          <Text style={[styles.navigationMetricLabel, { color: colors.textMuted }]}>
-            ARRIVAL
-          </Text>
-          <Text
-            style={[styles.navigationMetricValue, { color: colors.text }]}
-            numberOfLines={1}
-            adjustsFontSizeToFit
-          >
-            {summaryArrival}
+            {summarySecondary}
           </Text>
         </View>
       </View>
@@ -409,20 +401,20 @@ export function RunnerErrandExperience({
             marginBottom: 9,
             borderRadius: 12,
             borderWidth: 1,
-            borderColor: colors.success,
-            backgroundColor: colors.surface,
+            borderColor: "#8DE6A4",
+            backgroundColor: "#081548",
           }}
         >
           <Ionicons
             name="checkmark-circle"
             size={22}
-            color={colors.success}
+            color={"#8DE6A4"}
           />
 
           <View style={{ flex: 1, gap: 2 }}>
             <Text
               style={{
-                color: colors.success,
+                color: "#8DE6A4",
                 fontSize: 12,
                 fontWeight: "900",
               }}
@@ -432,7 +424,7 @@ export function RunnerErrandExperience({
 
             <Text
               style={{
-                color: colors.text,
+                color: "#FFFFFF",
                 fontSize: 11,
                 lineHeight: 16,
                 fontWeight: "600",
@@ -448,59 +440,57 @@ export function RunnerErrandExperience({
 
   const expandedDetails = (
     <View style={styles.sheetDetails}>
-      <View style={styles.sheetUtilityActions}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Call customer"
-          onPress={() => {
-            const phone = job?.customerPhone?.trim();
-            if (!phone) {
-              Alert.alert(
-                "Customer phone unavailable",
-                "A contact number has not been provided for this errand.",
-              );
-              return;
-            }
-            void Linking.openURL(`tel:${phone}`).catch(() => {
-              Alert.alert(
-                "Call unavailable",
-                "Your device could not open the phone dialer.",
-              );
-            });
+      {routeState.status === "active" && routeState.alternativeRoutesAvailable ? (
+        <View
+          style={{
+            gap: 8,
+            padding: 12,
+            borderRadius: 14,
+            borderWidth: 1,
+            borderColor: "#25336B",
+            backgroundColor: "#081548",
           }}
-          style={[
-            styles.utilityIcon,
-            {
-              borderColor: colors.border,
-              backgroundColor: colors.paper,
-            },
-          ]}
         >
-          <Ionicons name="call-outline" size={19} color={colors.text} />
-        </Pressable>
+          <Text style={{ color: "#C8D4F0", fontSize: 10, fontWeight: "900", letterSpacing: 0.7 }}>
+            ROUTE PREFERENCE
+          </Text>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            {(["shortest", "fastest"] as const).map((preference) => {
+              const selected = dashboard.routePreference === preference;
+              return (
+                <Pressable
+                  key={preference}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => dashboard.setRoutePreference(preference)}
+                  style={{
+                    flex: 1,
+                    minHeight: 40,
+                    borderRadius: 10,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: selected ? "#1A73E8" : "#102052",
+                    borderWidth: 1,
+                    borderColor: selected ? "#25336B" : "#25336B",
+                  }}
+                >
+                  <Text style={{ color: selected ? "#FFFFFF" : "#FFFFFF", fontSize: 12, fontWeight: "900" }}>
+                    {preference === "shortest" ? "Shortest" : "Fastest"}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open Runner menu"
-          onPress={() => setWorkspaceExpanded(true)}
-          style={[
-            styles.utilityIcon,
-            {
-              borderColor: colors.border,
-              backgroundColor: colors.paper,
-            },
-          ]}
-        >
-          <Ionicons name="menu" size={21} color={colors.text} />
-        </Pressable>
-      </View>
       <View style={styles.detailAddressRow}>
-        <Ionicons name="location" size={22} color={colors.blue} />
+        <Ionicons name="location" size={22} color={"#8AB4F8"} />
         <View style={styles.detailAddressCopy}>
           <Text
             style={[
               styles.detailAddressLabel,
-              { color: colors.textMuted },
+              { color: "#C8D4F0" },
             ]}
           >
             {showingDropoff ? "DROP-OFF LOCATION" : "PICKUP LOCATION"}
@@ -508,7 +498,7 @@ export function RunnerErrandExperience({
           <Text
             style={[
               styles.detailAddressValue,
-              { color: colors.text },
+              { color: "#FFFFFF" },
             ]}
             numberOfLines={2}
           >
@@ -522,7 +512,7 @@ export function RunnerErrandExperience({
           <Text
             style={[
               styles.customerNameText,
-              { color: colors.text },
+              { color: "#FFFFFF" },
             ]}
             numberOfLines={1}
           >
@@ -532,11 +522,11 @@ export function RunnerErrandExperience({
 
         {customerRating !== null ? (
           <View style={styles.customerRating}>
-            <Ionicons name="star" size={14} color={colors.amber} />
+            <Ionicons name="star" size={14} color={"#FFC857"} />
             <Text
               style={[
                 styles.customerRatingText,
-                { color: colors.text },
+                { color: "#FFFFFF" },
               ]}
             >
               {customerRating.toFixed(1)}
@@ -549,13 +539,13 @@ export function RunnerErrandExperience({
         <View
           style={[
             styles.earningsRow,
-            { borderColor: colors.border },
+            { borderColor: "#25336B" },
           ]}
         >
           <Text
             style={[
               styles.earningsLabel,
-              { color: colors.textMuted },
+              { color: "#C8D4F0" },
             ]}
           >
             NET PAYOUT · TAX INCLUDED
@@ -563,7 +553,7 @@ export function RunnerErrandExperience({
           <Text
             style={[
               styles.earningsValue,
-              { color: colors.success },
+              { color: "#8DE6A4" },
             ]}
             numberOfLines={1}
           >
@@ -582,16 +572,16 @@ export function RunnerErrandExperience({
           style={({ pressed }) => [
             styles.sheetActionButton,
             {
-              backgroundColor: colors.brand,
+              backgroundColor: "#FFFFFF",
               opacity: isBusy || pressed ? 0.75 : 1,
             },
           ]}
         >
           {isBusy ? (
-            <ActivityIndicator color="#FFFFFF" />
+            <ActivityIndicator color="#000535" />
           ) : (
             <>
-              <Ionicons name={action.icon} color="#FFFFFF" size={20} />
+              <Ionicons name={action.icon} color="#000535" size={20} />
               <Text style={styles.primaryButtonText}>{action.label}</Text>
             </>
           )}
@@ -600,7 +590,7 @@ export function RunnerErrandExperience({
 
       {actionError ? (
         <Text
-          style={[styles.errorText, { color: colors.danger }]}
+          style={[styles.errorText, { color: "#FF8A80" }]}
           numberOfLines={2}
         >
           {actionError}
@@ -896,8 +886,8 @@ export function RunnerErrandExperience({
           styles.panel,
           {
             height: panelHeight,
-            backgroundColor: colors.surface,
-            borderColor: colors.border,
+            backgroundColor: "#000535",
+            borderColor: "#25336B",
             paddingBottom: Math.max(insets.bottom, 12),
           },
         ]}
@@ -955,13 +945,13 @@ const styles = StyleSheet.create({
   },
   navigationMetrics: {
     width: "100%",
-    flexDirection: "row",
+    minHeight: 60,
+    position: "relative",
     alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 2,
-    paddingTop: 3,
-    paddingBottom: 10,
-    gap: 7,
+    justifyContent: "center",
+    paddingTop: 1,
+    paddingBottom: 6,
+    paddingHorizontal: 64,
   },
   navigationMetric: {
     flex: 1,
@@ -1054,20 +1044,6 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     fontVariant: ["tabular-nums"],
   },
-  sheetUtilityActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-    marginLeft: "auto",
-  },
-  utilityIcon: {
-    width: 37,
-    height: 37,
-    borderRadius: 19,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   earningsRow: {
     borderTopWidth: StyleSheet.hairlineWidth,
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -1095,7 +1071,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   primaryButtonText: {
-    color: "#FFFFFF",
+    color: "#000535",
     fontSize: 15,
     fontWeight: "900",
     letterSpacing: 0.55,

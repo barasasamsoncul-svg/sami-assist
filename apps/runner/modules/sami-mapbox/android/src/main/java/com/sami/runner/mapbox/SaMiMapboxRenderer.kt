@@ -92,6 +92,7 @@ internal data class SaMiMapboxConfig(
     val routeWaypointLabel: String = "",
 
     val routeProfile: String = "driving-traffic",
+    val routePreference: String = "shortest",
     val voiceGuidanceMuted: Boolean = false,
 )
 
@@ -552,7 +553,7 @@ voiceGuidanceController.detach()
                 .center(state.center)
                 .zoom(state.zoom)
                 .bearing(state.bearing)
-                .pitch(0.0)
+                .pitch(state.pitch)
                 .build()
         }.onFailure { error ->
             diagnostics.warning(
@@ -836,6 +837,15 @@ voiceGuidanceController.detach()
             config.cameraMode,
         )
 
+        // A tilted camera is reserved for active turn-by-turn guidance.
+        // This changes camera perspective only; the basemap remains flat 2D.
+        mapView?.let { currentMapView ->
+            SaMiMapboxCameraController.setPitchGestureEnabled(
+                currentMapView,
+                enabled = config.cameraMode == "navigation",
+            )
+        }
+
         navigationCameraController?.updateSpeed(
             config.userSpeedMetersPerSecond,
         )
@@ -873,6 +883,7 @@ voiceGuidanceController.detach()
         // 6. Set route-preview ownership before changing route targets.
         routeGuidanceController?.setCameraMode(config.cameraMode)
         routeGuidanceController?.setRoutePreviewMode(config.routePreviewMode)
+        routeGuidanceController?.setRoutePreference(config.routePreference)
 
         // 7. Validate route destination.
         val destination = if (

@@ -12,8 +12,8 @@
         name="SaMiManeuverViewStyle"
         parent="MapboxStyleManeuverView">
         <item name="maneuverViewBackgroundColor">#000000</item>
-        <item name="subManeuverViewBackgroundColor">#111111</item>
-        <item name="upcomingManeuverViewBackgroundColor">#111111</item>
+        <item name="subManeuverViewBackgroundColor">#000535</item>
+        <item name="upcomingManeuverViewBackgroundColor">#000535</item>
         <item name="maneuverViewIconStyle">@style/SaMiManeuverTurnIcon</item>
         <item name="laneGuidanceManeuverIconStyle">@style/SaMiManeuverTurnIcon</item>
         <item name="android:elevation">6dp</item>
