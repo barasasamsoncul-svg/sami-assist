@@ -693,7 +693,7 @@ internal class SaMiRouteGuidanceController(
             // selected preference changes which candidate should be primary.
             if (
                 routes.size > 1 &&
-                routes.map { it.id } != incomingRoutes.map { it.id }
+                routes.firstOrNull()?.id != incomingRoutes.firstOrNull()?.id
             ) {
                 navigation?.setNavigationRoutes(routes)
                 return
