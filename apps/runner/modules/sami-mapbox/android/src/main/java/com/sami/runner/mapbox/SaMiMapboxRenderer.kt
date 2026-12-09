@@ -24,7 +24,7 @@ import com.mapbox.navigation.base.options.LocationOptions
 import com.mapbox.navigation.base.options.LocationOptions.LocationProviderType
 import com.mapbox.navigation.core.MapboxNavigation
 import com.mapbox.navigation.core.reroute.RerouteState
-import com.mapbox.navigation.core.reroute.RerouteStateObserver
+import com.mapbox.navigation.core.reroute.RerouteController.RerouteStateObserver
 import com.mapbox.navigation.core.trip.session.LocationMatcherResult
 import com.mapbox.navigation.core.trip.session.LocationObserver
 import com.mapbox.navigation.base.options.NavigationOptions
@@ -552,7 +552,7 @@ voiceGuidanceController.detach()
                 .center(state.center)
                 .zoom(state.zoom)
                 .bearing(state.bearing)
-                .pitch(0.0)
+                .pitch(state.pitch)
                 .build()
         }.onFailure { error ->
             diagnostics.warning(
@@ -835,6 +835,15 @@ voiceGuidanceController.detach()
         navigationCameraController?.setNavigationMode(
             config.cameraMode,
         )
+
+        // A tilted camera is reserved for active turn-by-turn guidance.
+        // This changes camera perspective only; the basemap remains flat 2D.
+        mapView?.let { currentMapView ->
+            SaMiMapboxCameraController.setPitchGestureEnabled(
+                currentMapView,
+                enabled = config.cameraMode == "navigation",
+            )
+        }
 
         navigationCameraController?.updateSpeed(
             config.userSpeedMetersPerSecond,
