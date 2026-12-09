@@ -465,6 +465,10 @@ internal class SaMiRouteGuidanceController(
     // Tracks the primary SDK route independently of traffic refreshes.
     private var activeNavigationRouteId: String? = null
 
+    // Prevents repeated route-set normalization if the SDK re-emits an
+    // alternative list after the shortest route has already been selected.
+    private var shortestOnlyRouteId: String? = null
+
     // Rejects progress-render callbacks that belong to older updates.
     private var routeProgressRenderGeneration = 0L
 
@@ -667,7 +671,20 @@ internal class SaMiRouteGuidanceController(
         override fun onRoutesChanged(result: RoutesUpdatedResult) {
             if (disposed) return
 
-            val routes = result.navigationRoutes
+            val incomingRoutes = result.navigationRoutes
+            val routes = prioritizeShortestRoute(incomingRoutes)
+
+            // A reroute or route refresh can deliver alternative routes too.
+            // Keep the SDK's active set to the shortest road-distance route.
+            if (incomingRoutes.size > 1) {
+                val shortest = routes.firstOrNull()
+                if (shortest != null && shortest.id != shortestOnlyRouteId) {
+                    shortestOnlyRouteId = shortest.id
+                    navigation?.setNavigationRoutes(listOf(shortest))
+                    return
+                }
+            }
+
             val nextPrimaryRouteId = routes.firstOrNull()?.id
 
             if (nextPrimaryRouteId != activeNavigationRouteId) {
@@ -698,6 +715,7 @@ internal class SaMiRouteGuidanceController(
             }
 
             if (routes.isEmpty()) {
+                shortestOnlyRouteId = null
                 latestRoutes = emptyList()
                 resetOffRouteState()
                 activeRouteGeometry = null
@@ -1145,15 +1163,17 @@ internal class SaMiRouteGuidanceController(
         val currentNavigation = navigation ?: return
         if (disposed || routes.isEmpty()) return
 
+        val shortestRoutes = prioritizeShortestRoute(routes)
+        val primaryRoute = shortestRoutes.firstOrNull() ?: return
         val renderGeneration = ++routeDrawGeneration
 
-        // Metadata keeps alternative routes visually independent and
-        // prevents shared route sections from being drawn redundantly.
+        // SaMi displays only the selected shortest road-distance route.
+        // No dimmed alternative polylines are rendered behind it.
         val alternativesMetadata =
-            currentNavigation.getAlternativeMetadataFor(routes)
+            currentNavigation.getAlternativeMetadataFor(shortestRoutes)
 
         routeLineApi.setNavigationRoutes(
-            routes,
+            shortestRoutes,
             alternativesMetadata,
         ) { drawData ->
             mapView.post {
@@ -1174,7 +1194,7 @@ internal class SaMiRouteGuidanceController(
                     !navigationActive &&
                     !previewCameraFitted
                 ) {
-                    fitPreviewCamera(routes.first())
+                    fitPreviewCamera(primaryRoute)
                 }
             }
         }
@@ -1593,17 +1613,9 @@ internal class SaMiRouteGuidanceController(
                         return
                     }
 
-                    val routesToActivate =
-                        if (
-                            (routePreviewMode == "incoming" ||
-                                routePreviewMode == "pickup") &&
-                            !manualRouteSelection
-                        ) {
-                            prioritizeShortestRoute(routes)
-                        } else {
-                            routes
-                        }
-
+                    manualRouteSelection = false
+                    val routesToActivate = prioritizeShortestRoute(routes)
+                    shortestOnlyRouteId = routesToActivate.firstOrNull()?.id
                     currentNavigation.setNavigationRoutes(routesToActivate)
                 }
 
@@ -1675,14 +1687,14 @@ internal class SaMiRouteGuidanceController(
     }
 
     /**
-     * Put the shortest road-distance candidate first without discarding
-     * the remaining alternatives.
+     * Return only the shortest road-distance candidate. SaMi's active
+     * guidance and map presentation intentionally show one route.
      */
     private fun prioritizeShortestRoute(
         routes: List<NavigationRoute>,
     ): List<NavigationRoute> {
         val shortest = selectShortestRoute(routes) ?: return routes
-        return listOf(shortest) + routes.filterNot { it == shortest }
+        return listOf(shortest)
     }
 
     /**
@@ -2251,6 +2263,7 @@ internal class SaMiRouteGuidanceController(
         observersRegistered = false
         navigation = null
         activeNavigationRouteId = null
+        shortestOnlyRouteId = null
         routeProgressRenderGeneration += 1L
         routeDrawGeneration += 1L
     }
