@@ -1,7 +1,5 @@
 
 import {
-  Alert,
-  Linking,
   ActivityIndicator,
   Animated,
   BackHandler,
@@ -149,7 +147,6 @@ export function RunnerErrandExperience({
     routeState,
     setRouteState,
     setVoiceInstruction,
-    setWorkspaceExpanded,
     loadDashboard,
     voiceGuidanceMuted,
     setVoiceGuidanceMuted,
@@ -448,52 +445,6 @@ export function RunnerErrandExperience({
 
   const expandedDetails = (
     <View style={styles.sheetDetails}>
-      <View style={styles.sheetUtilityActions}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Call customer"
-          onPress={() => {
-            const phone = job?.customerPhone?.trim();
-            if (!phone) {
-              Alert.alert(
-                "Customer phone unavailable",
-                "A contact number has not been provided for this errand.",
-              );
-              return;
-            }
-            void Linking.openURL(`tel:${phone}`).catch(() => {
-              Alert.alert(
-                "Call unavailable",
-                "Your device could not open the phone dialer.",
-              );
-            });
-          }}
-          style={[
-            styles.utilityIcon,
-            {
-              borderColor: colors.border,
-              backgroundColor: colors.paper,
-            },
-          ]}
-        >
-          <Ionicons name="call-outline" size={19} color={colors.text} />
-        </Pressable>
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open Runner menu"
-          onPress={() => setWorkspaceExpanded(true)}
-          style={[
-            styles.utilityIcon,
-            {
-              borderColor: colors.border,
-              backgroundColor: colors.paper,
-            },
-          ]}
-        >
-          <Ionicons name="menu" size={21} color={colors.text} />
-        </Pressable>
-      </View>
       <View style={styles.detailAddressRow}>
         <Ionicons name="location" size={22} color={colors.blue} />
         <View style={styles.detailAddressCopy}>
@@ -1053,20 +1004,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "800",
     fontVariant: ["tabular-nums"],
-  },
-  sheetUtilityActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-    marginLeft: "auto",
-  },
-  utilityIcon: {
-    width: 37,
-    height: 37,
-    borderRadius: 19,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
   },
   earningsRow: {
     borderTopWidth: StyleSheet.hairlineWidth,
