@@ -204,8 +204,8 @@ internal class SaMiNavigationCameraController(
 
     /**
      * Applies camera pitch independently from the basemap 2D/3D layers.
-     * Dashboard follow and route preview remain top-down; turn-by-turn uses
-     * a tilted perspective and allows the Navigation SDK to update pitch.
+     * Dashboard follow and route preview remain top-down. Active turn-by-turn
+     * uses a stable 45-degree perspective; the Runner may adjust it manually.
      */
     private fun applyFollowingPitchPolicy() {
         val options = viewportDataSource.options.followingFrameOptions
