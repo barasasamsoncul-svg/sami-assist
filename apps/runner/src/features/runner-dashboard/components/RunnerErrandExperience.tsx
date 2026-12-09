@@ -341,54 +341,51 @@ export function RunnerErrandExperience({
     <>
       <View style={styles.handle} />
 
-      {/* Google Maps-style trip summary: ETA, remaining distance and arrival. */}
+      {/* Arrival time on the left; ETA and remaining distance centered. */}
       <View style={styles.navigationMetrics}>
-        <View style={styles.navigationMetric}>
-          <Text style={[styles.navigationMetricLabel, { color: colors.textMuted }]}>
-            ETA
-          </Text>
+        <Text
+          style={{
+            width: 70,
+            color: colors.text,
+            fontSize: 12,
+            lineHeight: 16,
+            fontWeight: "800",
+            fontVariant: ["tabular-nums"],
+            textAlign: "left",
+          }}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+        >
+          {summaryArrival.toLowerCase()}
+        </Text>
+
+        <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 1 }}>
           <Text
-            style={[
-              styles.navigationMetricValue,
-              {
-                color: summaryPrimaryColor,
-                fontSize: summaryPrimary.length > 10 ? 12 : 20,
-              },
-            ]}
+            style={{
+              color: summaryPrimaryColor,
+              fontSize: summaryPrimary.length > 10 ? 15 : 24,
+              lineHeight: 28,
+              fontWeight: "900",
+              fontVariant: ["tabular-nums"],
+              textAlign: "center",
+            }}
             numberOfLines={1}
             adjustsFontSizeToFit
           >
             {summaryPrimary}
           </Text>
-        </View>
-
-        <View style={[styles.navigationMetricDivider, { backgroundColor: colors.border }]} />
-
-        <View style={styles.navigationMetric}>
-          <Text style={[styles.navigationMetricLabel, { color: colors.textMuted }]}>
-            REMAINING
-          </Text>
           <Text
-            style={[styles.navigationMetricValue, { color: colors.text }]}
+            style={{
+              color: colors.text,
+              fontSize: 13,
+              lineHeight: 17,
+              fontWeight: "800",
+              fontVariant: ["tabular-nums"],
+              textAlign: "center",
+            }}
             numberOfLines={1}
-            adjustsFontSizeToFit
           >
             {summaryDistance}
-          </Text>
-        </View>
-
-        <View style={[styles.navigationMetricDivider, { backgroundColor: colors.border }]} />
-
-        <View style={styles.navigationMetric}>
-          <Text style={[styles.navigationMetricLabel, { color: colors.textMuted }]}>
-            ARRIVAL
-          </Text>
-          <Text
-            style={[styles.navigationMetricValue, { color: colors.text }]}
-            numberOfLines={1}
-            adjustsFontSizeToFit
-          >
-            {summaryArrival}
           </Text>
         </View>
       </View>
@@ -445,6 +442,50 @@ export function RunnerErrandExperience({
 
   const expandedDetails = (
     <View style={styles.sheetDetails}>
+      {routeState.status === "active" && routeState.alternativeRoutesAvailable ? (
+        <View
+          style={{
+            gap: 8,
+            padding: 12,
+            borderRadius: 14,
+            borderWidth: 1,
+            borderColor: colors.border,
+            backgroundColor: colors.paper,
+          }}
+        >
+          <Text style={{ color: colors.textMuted, fontSize: 10, fontWeight: "900", letterSpacing: 0.7 }}>
+            ROUTE PREFERENCE
+          </Text>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            {(["shortest", "fastest"] as const).map((preference) => {
+              const selected = dashboard.routePreference === preference;
+              return (
+                <Pressable
+                  key={preference}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => dashboard.setRoutePreference(preference)}
+                  style={{
+                    flex: 1,
+                    minHeight: 40,
+                    borderRadius: 10,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: selected ? "#000535" : colors.surface,
+                    borderWidth: 1,
+                    borderColor: selected ? "#25336B" : colors.border,
+                  }}
+                >
+                  <Text style={{ color: selected ? "#FFFFFF" : colors.text, fontSize: 12, fontWeight: "900" }}>
+                    {preference === "shortest" ? "Shortest" : "Fastest"}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
+
       <View style={styles.detailAddressRow}>
         <Ionicons name="location" size={22} color={colors.blue} />
         <View style={styles.detailAddressCopy}>
@@ -906,12 +947,13 @@ const styles = StyleSheet.create({
   },
   navigationMetrics: {
     width: "100%",
+    minHeight: 52,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 2,
-    paddingTop: 3,
-    paddingBottom: 10,
+    paddingHorizontal: 54,
+    paddingTop: 1,
+    paddingBottom: 8,
     gap: 7,
   },
   navigationMetric: {
