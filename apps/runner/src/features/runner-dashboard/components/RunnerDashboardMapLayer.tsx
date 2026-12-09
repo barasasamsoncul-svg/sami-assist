@@ -142,7 +142,13 @@ export function RunnerDashboardMapLayer({
   );
 
   return (
-    <>
+    <View
+      pointerEvents="box-none"
+      style={[
+        StyleSheet.absoluteFill,
+        mapNavigationActive ? { zIndex: 30 } : undefined,
+      ]}
+    >
       {mapboxShouldRender ? (
         <Animated.View
           style={[
@@ -932,6 +938,6 @@ export function RunnerDashboardMapLayer({
           </Text>
         </View>
       </View>
-    </>
+    </View>
   );
 }
