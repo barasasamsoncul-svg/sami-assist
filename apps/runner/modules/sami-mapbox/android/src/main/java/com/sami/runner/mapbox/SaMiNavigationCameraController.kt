@@ -173,24 +173,21 @@ internal class SaMiNavigationCameraController(
             followingOptions.framingStrategy =
     FollowingCameraFramingStrategy.Default
             val afterManeuverOptions =
-    followingOptions.frameGeometryAfterManeuver
+                followingOptions.frameGeometryAfterManeuver
 
-afterManeuverOptions.enabled = true
-afterManeuverOptions.distanceToFrameAfterManeuver = 120.0
-afterManeuverOptions.distanceToCoalesceCompoundManeuvers = 150.0
-            // Keep the runner's matched location as the only geometry
-// controlling the Following camera position.
-// The route remains visible, but its remaining geometry
-// must not pull the camera away from the runner.
+            // Keep the following camera anchored to the runner's matched
+            // location. Do not extend the camera frame around upcoming
+            // maneuvers; that can make the map subtly drift or reframe.
+            afterManeuverOptions.enabled = false
 
+            followingOptions.defaultPitch = FREE_DRIVE_PITCH_DEGREES
+            followingOptions.pitchUpdatesAllowed = false
+            followingOptions.bearingUpdatesAllowed = true
 
-        followingOptions.defaultPitch = FREE_DRIVE_PITCH_DEGREES
-        followingOptions.pitchUpdatesAllowed = false
-        followingOptions.bearingUpdatesAllowed = true
-
-        followingOptions.bearingSmoothing.enabled = true
-        followingOptions.bearingSmoothing.maxBearingAngleDiff = 18.0
-        followingOptions.bearingUpdatesAllowed = true        
+            // The location matcher supplies the runner's road-aligned
+            // heading. Do not blend the camera toward a future maneuver;
+            // the runner-anchored camera should rotate with the matched fix.
+            followingOptions.bearingSmoothing.enabled = false
 
         followingOptions.zoomUpdatesAllowed = true
         followingOptions.minZoom = 12.5
@@ -217,7 +214,9 @@ afterManeuverOptions.distanceToCoalesceCompoundManeuvers = 150.0
         } else {
             FREE_DRIVE_PITCH_DEGREES
         }
-        options.pitchUpdatesAllowed = navigationPitchActive
+        // Keep the perspective angle stable while following. Manual
+        // two-finger pitch gestures remain available during navigation.
+        options.pitchUpdatesAllowed = false
     }
 
     /**
