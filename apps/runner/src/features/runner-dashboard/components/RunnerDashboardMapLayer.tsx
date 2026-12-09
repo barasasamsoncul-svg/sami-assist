@@ -553,7 +553,7 @@ export function RunnerDashboardMapLayer({
                 shadowOffset: { width: 0, height: 2 },
               })}
             >
-              <Ionicons name="map-outline" size={23} color={colors.navy} />
+              <Ionicons name="map-outline" size={23} color={colors.text} />
             </Pressable>
           </Animated.View>
 
@@ -596,7 +596,7 @@ export function RunnerDashboardMapLayer({
               <Ionicons
                 name={voiceGuidanceMuted ? "volume-mute" : "volume-high"}
                 size={23}
-                color={colors.navy}
+                color={colors.text}
               />
             </Pressable>
           </Animated.View>
@@ -663,7 +663,7 @@ export function RunnerDashboardMapLayer({
                 shadowOffset: { width: 0, height: 2 },
               })}
             >
-              <Ionicons name="logo-google" size={21} color={colors.navy} />
+              <MaterialCommunityIcons name="google-maps" size={25} color={colors.text} />
             </Pressable>
           </Animated.View>
 
@@ -697,7 +697,7 @@ export function RunnerDashboardMapLayer({
                   shadowOffset: { width: 0, height: 2 },
                 })}
               >
-                <Ionicons name="locate" size={24} color={colors.navy} />
+                <Ionicons name="locate" size={24} color={colors.text} />
               </Pressable>
             </Animated.View>
           ) : null}
