@@ -24,7 +24,7 @@ import com.mapbox.navigation.base.options.LocationOptions
 import com.mapbox.navigation.base.options.LocationOptions.LocationProviderType
 import com.mapbox.navigation.core.MapboxNavigation
 import com.mapbox.navigation.core.reroute.RerouteState
-import com.mapbox.navigation.core.reroute.RerouteStateObserver
+import com.mapbox.navigation.core.reroute.RerouteController.RerouteStateObserver
 import com.mapbox.navigation.core.trip.session.LocationMatcherResult
 import com.mapbox.navigation.core.trip.session.LocationObserver
 import com.mapbox.navigation.base.options.NavigationOptions
