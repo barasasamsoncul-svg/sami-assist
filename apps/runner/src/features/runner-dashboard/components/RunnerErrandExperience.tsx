@@ -247,7 +247,8 @@ export function RunnerErrandExperience({
     arrivalSeconds >= 0;
 
   const navigationTimeLabel = hasActiveRouteEta
-    ? dashboard.routeRemainingTime !== "—"
+    ? typeof dashboard.routeRemainingTime === "string" &&
+      dashboard.routeRemainingTime !== "—"
       ? pluralizeMinutes(dashboard.routeRemainingTime)
       : formatRouteDuration(arrivalSeconds)
     : routeState.status === "requesting"
