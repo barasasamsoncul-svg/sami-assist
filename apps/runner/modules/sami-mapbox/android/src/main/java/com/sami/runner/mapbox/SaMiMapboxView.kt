@@ -303,6 +303,12 @@ class SaMiMapboxView(
         updateConfig { it.copy(routeProfile = value) }
     }
 
+    fun setRoutePreference(value: String) {
+        updateConfig {
+            it.copy(routePreference = if (value == "fastest") "fastest" else "shortest")
+        }
+    }
+
     fun setVoiceGuidanceMuted(value: Boolean) {
         updateConfig { it.copy(voiceGuidanceMuted = value) }
     }
