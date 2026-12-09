@@ -127,7 +127,7 @@ export function RunnerDashboardMapLayer({
         ? "follow"
         : "free";
 
-  // Keep the selected shortest pickup route through acceptance. The native
+  // Keep the current route preference through acceptance. The native
   // controller removes the incoming pickup marker but retains that same road.
   const mapRoutePreviewMode = incomingPreviewActive
     ? "incoming"
@@ -202,7 +202,7 @@ export function RunnerDashboardMapLayer({
             routeDestinationLongitude={routeTarget?.longitude ?? 0}
             routeDestinationLabel={routeTarget?.label ?? ""}
             routeProfile={routeProfile}
-            routePreference={routePreference}
+            {...(Platform.OS === "android" ? { routePreference } : {})}
             routePreviewMode={mapRoutePreviewMode}
             voiceGuidanceMuted={voiceGuidanceMuted}
             onMapReady={() => {
@@ -461,9 +461,9 @@ export function RunnerDashboardMapLayer({
               position: "absolute",
               left: 12,
               bottom: panelBottom(64),
-              width: 66,
-              minHeight: 58,
-              borderRadius: 14,
+              width: 80,
+              minHeight: 52,
+              borderRadius: 12,
               borderWidth: 1,
               borderColor: "#25336B",
               backgroundColor: "#000535",
