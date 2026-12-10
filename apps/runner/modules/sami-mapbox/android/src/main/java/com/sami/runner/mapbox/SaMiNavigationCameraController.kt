@@ -148,62 +148,71 @@ internal class SaMiNavigationCameraController(
         }
     }
 
-    private fun configureFollowingViewport() {
-        val density =
-            mapView.resources.displayMetrics.density
-                .takeIf { it.isFinite() && it > 0f }
-                ?.toDouble()
-                ?: 1.0
+private fun configureFollowingViewport() {
+    val density =
+        mapView.resources.displayMetrics.density
+            .takeIf { it.isFinite() && it > 0f }
+            ?.toDouble()
+            ?: 1.0
 
-        viewportDataSource.followingPadding = EdgeInsets(
-            160.0 * density,
-            24.0 * density,
-            72.0 * density,
-            24.0 * density,
-        )
+    // The MapView ends at the upper edge of the errand panel.
+    // Keep the runner approximately 56–65dp above that edge.
+    viewportDataSource.followingPadding = EdgeInsets(
+        160.0 * density,
+        24.0 * density,
+        56.0 * density,
+        24.0 * density,
+    )
 
-        viewportDataSource.overviewPadding = EdgeInsets(
-            160.0 * density,
-            24.0 * density,
-            72.0 * density,
-            24.0 * density,
-        )
+    viewportDataSource.overviewPadding = EdgeInsets(
+        160.0 * density,
+        24.0 * density,
+        72.0 * density,
+        24.0 * density,
+    )
 
-        val followingOptions =
-            viewportDataSource.options.followingFrameOptions
-            followingOptions.framingStrategy =
-    FollowingCameraFramingStrategy.Default
-            val afterManeuverOptions =
-                followingOptions.frameGeometryAfterManeuver
+    val followingOptions =
+        viewportDataSource.options.followingFrameOptions
 
-            // Keep the following camera anchored to the runner's matched
-            // location. Do not extend the camera frame around upcoming
-            // maneuvers; that can make the map subtly drift or reframe.
-            afterManeuverOptions.enabled = false
+    followingOptions.framingStrategy =
+        FollowingCameraFramingStrategy.Default
 
-            followingOptions.defaultPitch = FREE_DRIVE_PITCH_DEGREES
-            followingOptions.pitchUpdatesAllowed = false
-            followingOptions.bearingUpdatesAllowed = true
+    // Keep additional post-maneuver framing disabled for this
+    // first adjustment. We will tune forward look-ahead separately.
+val afterManeuverOptions =
+    followingOptions.frameGeometryAfterManeuver
 
-            // Smooth the matched road bearing through bends and roundabouts.
-            // The Navigation SDK remains the location-matching authority.
-            followingOptions.bearingSmoothing.enabled = true
-            followingOptions.bearingSmoothing.maxBearingAngleDiff = 18.0
+// Include road geometry beyond the upcoming maneuver.
+afterManeuverOptions.enabled = true
+afterManeuverOptions.distanceToFrameAfterManeuver = 150.0
 
-        followingOptions.zoomUpdatesAllowed = true
-        followingOptions.minZoom = 12.5
-        followingOptions.maxZoom = 18.0
+// Treat closely spaced turns as a compound maneuver.
+afterManeuverOptions.distanceToCoalesceCompoundManeuvers = 100.0
 
-        // Keep the matched runner in the lower portion of the screen,
-        // leaving more visible road ahead for Google Maps-style look-ahead.
-        followingOptions.focalPoint =
-            FollowingFrameOptions.FocalPoint(0.5, 0.78)
+    // Active navigation applies the 45-degree perspective.
+    followingOptions.defaultPitch = FREE_DRIVE_PITCH_DEGREES
+    followingOptions.pitchUpdatesAllowed = false
 
-        followingOptions.maximizeViewableGeometryWhenPitchZero = false
+    // Rotate the map according to the enhanced matched road direction.
+    followingOptions.bearingUpdatesAllowed = true
+    followingOptions.bearingSmoothing.enabled = true
+    followingOptions.bearingSmoothing.maxBearingAngleDiff = 18.0
 
-        viewportDataSource.evaluate()
-        lastViewportEvaluationAtMillis = SystemClock.uptimeMillis()
-    }
+    // Prevent the viewport from forcing an excessively close route view.
+    followingOptions.zoomUpdatesAllowed = true
+    followingOptions.minZoom = 13.5
+    followingOptions.maxZoom = 16.5
+
+    // Keep the runner near the bottom of the usable map viewport.
+    // The MapView moves with the errand panel, so this anchor follows it.
+    followingOptions.focalPoint =
+        FollowingFrameOptions.FocalPoint(0.5, 0.98)
+
+    followingOptions.maximizeViewableGeometryWhenPitchZero = false
+
+    viewportDataSource.evaluate()
+    lastViewportEvaluationAtMillis = SystemClock.uptimeMillis()
+}
 
     /**
      * Applies camera pitch independently from the basemap 2D/3D layers.
@@ -268,93 +277,57 @@ internal class SaMiNavigationCameraController(
         }
     }
 
-    private fun calculateSpeedZoom(speed: Double): Double {
-        val safeSpeed = speed.coerceIn(0.0, 35.0)
+private fun calculateSpeedZoom(speed: Double): Double {
+    val safeSpeed = speed.coerceIn(0.0, 35.0)
 
-        return when {
-            safeSpeed <= 5.0 ->
-                17.2 - (safeSpeed / 5.0) * 0.35
+    return when {
+        safeSpeed <= 5.0 ->
+            16.0 - (safeSpeed / 5.0) * 0.25
 
-            safeSpeed <= 12.0 ->
-                16.85 - ((safeSpeed - 5.0) / 7.0) * 0.75
+        safeSpeed <= 12.0 ->
+            15.75 - ((safeSpeed - 5.0) / 7.0) * 0.65
 
-            safeSpeed <= 22.0 ->
-                16.1 - ((safeSpeed - 12.0) / 10.0) * 0.8
+        safeSpeed <= 22.0 ->
+            15.1 - ((safeSpeed - 12.0) / 10.0) * 0.65
 
-            else ->
-                (15.3 - ((safeSpeed - 22.0) / 13.0) * 0.5)
-                    .coerceAtLeast(14.8)
-        }
+        else ->
+            (14.45 - ((safeSpeed - 22.0) / 13.0) * 0.55)
+                .coerceAtLeast(13.9)
+    }
+}
+
+private fun calculateNavigationZoom(speed: Double): Double {
+    val speedZoom = calculateSpeedZoom(speed)
+    val distanceToManeuver = latestManeuverDistanceMeters
+
+    // Smaller zoom adjustments near turns instead of sudden close-ups.
+    val turnZoomBoost = when {
+        distanceToManeuver == null -> 0.0
+        distanceToManeuver <= 60.0 -> 0.22
+        distanceToManeuver <= 140.0 -> 0.16
+        distanceToManeuver <= 260.0 -> 0.08
+        distanceToManeuver <= 420.0 -> 0.03
+        else -> 0.0
     }
 
-    private fun calculateNavigationZoom(speed: Double): Double {
-        val speedZoom = calculateSpeedZoom(speed)
-        val distanceToManeuver = latestManeuverDistanceMeters
-
-        val turnZoomBoost = when {
-            distanceToManeuver == null -> 0.0
-            distanceToManeuver <= 60.0 -> 0.95
-            distanceToManeuver <= 140.0 -> 0.70
-            distanceToManeuver <= 260.0 -> 0.40
-            distanceToManeuver <= 420.0 -> 0.20
-            else -> 0.0
-        }
-
-        // Low-speed manoeuvres need a closer road view, not a route overview.
-        val lowSpeedZoomBoost = when {
-            speed <= 1.5 -> 0.20
-            speed <= 3.5 -> 0.10
-            else -> 0.0
-        }
-
-        return (speedZoom + turnZoomBoost + lowSpeedZoomBoost)
-            .coerceIn(14.8, 17.9)
+    val lowSpeedZoomBoost = when {
+        speed <= 1.5 -> 0.05
+        speed <= 3.5 -> 0.025
+        else -> 0.0
     }
 
-    private fun updateFollowingZoomOverride() {
-        if (disposed) return
+    return (speedZoom + turnZoomBoost + lowSpeedZoomBoost)
+        .coerceIn(13.9, 16.2)
+}
 
-        val targetZoom =
-            if (navigationGuidanceMode) {
-                calculateNavigationZoom(latestSpeedMetersPerSecond)
-            } else {
-                calculateSpeedZoom(latestSpeedMetersPerSecond)
-            }
+   private fun updateFollowingZoomOverride() {
+    if (disposed) return
 
-        val now = SystemClock.uptimeMillis()
-
-        val previousZoom =
-            smoothedFollowingZoom
-                ?: runCatching {
-                    mapView.mapboxMap.cameraState.zoom
-                }.getOrDefault(targetZoom)
-
-        val elapsedMillis =
-            if (lastZoomUpdateAtMillis == 0L) {
-                0.0
-            } else {
-                (now - lastZoomUpdateAtMillis)
-                    .coerceIn(0L, 5_000L)
-                    .toDouble()
-            }
-
-        val alpha =
-            if (lastZoomUpdateAtMillis == 0L) {
-                1.0
-            } else {
-                (elapsedMillis / (1_000.0 + elapsedMillis))
-                    .coerceIn(0.12, 0.65)
-            }
-
-        val nextZoom =
-            previousZoom + (targetZoom - previousZoom) * alpha
-
-        smoothedFollowingZoom = nextZoom
-        lastZoomUpdateAtMillis = now
-
-        viewportDataSource.followingZoomPropertyOverride(nextZoom)
-    }
-
+    // Remove the custom zoom override.
+    // Mapbox now calculates zoom from the current location,
+    // route progress and upcoming maneuver geometry.
+    viewportDataSource.followingZoomPropertyOverride(null)
+}
     /**
      * Receives the enhanced Navigation SDK location.
      *
