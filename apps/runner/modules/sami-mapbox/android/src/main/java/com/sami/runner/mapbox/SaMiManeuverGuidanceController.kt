@@ -108,142 +108,142 @@ internal class SaMiManeuverGuidanceController(
         reroutingView.visibility = View.GONE
     }
 
-    fun update(progress: RouteProgress) {
-        if (disposed) return
+ 
+fun update(progress: RouteProgress) {
+    if (disposed) return
 
-        if (progress.currentState == RouteProgressState.OFF_ROUTE) {
-            setRerouting(true)
-            return
-        }
+    val hasReachedFinalDestination =
+        progress.currentState == RouteProgressState.COMPLETE &&
+            progress.remainingWaypoints <= 0
 
-        val result = maneuverApi.getManeuvers(progress)
+    if (hasReachedFinalDestination) {
+        hide()
+        return
+    }
 
-        result.fold(
-            { _ ->
-                invalidateRoadShieldRequest()
+    if (progress.currentState == RouteProgressState.OFF_ROUTE) {
+        setRerouting(true)
+        return
+    }
+
+    val result = maneuverApi.getManeuvers(progress)
+
+    result.fold(
+        { _ ->
+            // A transient Maneuver API error is not proof that the
+            // current instructions are invalid.
+            //
+            // Preserve the last valid current and upcoming instructions.
+            // Route changes and rerouting handle their own invalidation.
+            Unit
+        },
+        { maneuvers ->
+            if (maneuvers.isEmpty()) {
+                // An empty response while tracking is not sufficient
+                // evidence that the destination has been reached.
+                // Preserve the last valid instruction until a valid
+                // replacement or final-destination state arrives.
+                Unit
+            } else {
+                val requestKey = roadShieldRequestKey(progress)
+                val requestGeneration =
+                    beginRoadShieldRequest(requestKey)
 
                 view.post {
                     if (disposed) return@post
 
-                    renderCurrentRoadShields = null
-
-                    // Keep the last valid upcoming instruction during a
-                    // transient maneuver API error.
-                    view.visibility = View.GONE
-                }
-
-                Unit
-            },
-            { maneuvers ->
-                if (maneuvers.isEmpty()) {
-                    invalidateRoadShieldRequest()
-
-                    view.post {
-                        if (disposed) return@post
-
+                    if (requestGeneration != null) {
                         renderCurrentRoadShields = null
 
+                        // Discard shields belonging to the previous
+                        // route step before rendering the new preview.
+                        upcomingAdapter.updateShields(emptySet())
+
+                        // First item is current. Second item is the
+                        // single upcoming maneuver shown in SaMi.
+                        val nextManeuver =
+                            maneuvers.drop(1).take(1)
+
                         upcomingAdapter.addUpcomingManeuvers(
-                            emptyList(),
+                            nextManeuver,
                         )
-                        upcomingView.visibility = View.GONE
 
-                        if (view.visibility == View.VISIBLE) {
-                            view.animate()
-                                .alpha(0f)
-                                .setDuration(BANNER_FADE_DURATION_MS)
-                                .withEndAction {
-                                    if (!disposed) {
-                                        view.visibility = View.GONE
-                                        view.alpha = 0f
-                                    }
-                                }
-                                .start()
-                        }
-                    }
-                } else {
-                    val requestKey = roadShieldRequestKey(progress)
-                    val requestGeneration =
-                        beginRoadShieldRequest(requestKey)
-
-                    view.post {
-                        if (disposed) return@post
-
-                        if (requestGeneration != null) {
-                            renderCurrentRoadShields = null
-                            upcomingAdapter.updateShields(emptySet())
-
-                            // The first maneuver is current.
-                            // Display only the second maneuver separately.
-                            val nextManeuver =
-                                maneuvers.drop(1).take(1)
-
-                            upcomingAdapter.addUpcomingManeuvers(
-                                nextManeuver,
-                            )
-
-                            upcomingView.visibility =
-                                if (nextManeuver.isEmpty()) {
-                                    View.GONE
-                                } else {
-                                    View.VISIBLE
-                                }
-                        }
-                      val previewShields = shields.mapNotNull { expected ->
-    expected.value?.shield
-}.toSet()
-
-upcomingAdapter.updateShields(previewShields)
-                        // Continue refreshing the main instruction so its
-                        // distance and other progress information stay live.
-                        view.renderManeuvers(result)
-
-                        renderCurrentRoadShields?.invoke()
-
-                        if (view.visibility != View.VISIBLE) {
-                            view.alpha = 0f
-                            view.visibility = View.VISIBLE
-                            view.animate()
-                                .alpha(1f)
-                                .setDuration(BANNER_FADE_DURATION_MS)
-                                .start()
-                        } else {
-                            view.alpha = 1f
-                        }
+                        upcomingView.visibility =
+                            if (nextManeuver.isEmpty()) {
+                                View.GONE
+                            } else {
+                                View.VISIBLE
+                            }
                     }
 
-                    requestGeneration?.let { generation ->
-                        maneuverApi.getRoadShields(
-                            "mapbox",
-                            "standard",
-                            maneuvers,
-                            RouteShieldCallback { shields ->
-                                if (isRoadShieldRequestCurrent(generation)) {
-                                    view.post {
-                                        if (
-                                            !isRoadShieldRequestCurrent(
-                                                generation,
-                                            )
-                                        ) {
-                                            return@post
-                                        }
+                    // Refresh the main instruction on every progress
+                    // update so its remaining distance stays current.
+                    view.renderManeuvers(result)
 
-                                        renderCurrentRoadShields = {
-                                            view.renderManeuverWith(shields)
-                                        }
+                    renderCurrentRoadShields?.invoke()
 
-                                        renderCurrentRoadShields?.invoke()
-                                    }
-                                }
-                            },
-                        )
+                    if (view.visibility != View.VISIBLE) {
+                        view.alpha = 0f
+                        view.visibility = View.VISIBLE
+
+                        view.animate()
+                            .alpha(1f)
+                            .setDuration(BANNER_FADE_DURATION_MS)
+                            .start()
+                    } else {
+                        view.alpha = 1f
                     }
                 }
 
-                Unit
-            },
-        )
-    }
+                // Download shields only when the route/leg/step/
+                // instruction key changes.
+                requestGeneration?.let { generation ->
+                    maneuverApi.getRoadShields(
+                        "mapbox",
+                        "standard",
+                        maneuvers,
+                        RouteShieldCallback { shields ->
+                            if (
+                                isRoadShieldRequestCurrent(generation)
+                            ) {
+                                view.post {
+                                    if (
+                                        !isRoadShieldRequestCurrent(
+                                            generation,
+                                        )
+                                    ) {
+                                        return@post
+                                    }
+
+                                    // The upcoming adapter accepts
+                                    // Set<RouteShield>, while the
+                                    // callback returns Expected results.
+                                    val previewShields =
+                                        shields.mapNotNull { expected ->
+                                            expected.value?.shield
+                                        }.toSet()
+
+                                    upcomingAdapter.updateShields(
+                                        previewShields,
+                                    )
+
+                                    // Preserve the original full shield
+                                    // response for the main banner.
+                                    renderCurrentRoadShields = {
+                                        view.renderManeuverWith(shields)
+                                    }
+
+                                    renderCurrentRoadShields?.invoke()
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        },
+    )
+}
+
 
     fun setRerouting(rerouting: Boolean) {
         if (disposed) return
