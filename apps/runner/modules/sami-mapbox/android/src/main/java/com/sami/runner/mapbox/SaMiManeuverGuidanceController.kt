@@ -1,8 +1,12 @@
+
 package com.sami.runner.mapbox
 
 import android.content.Context
+import android.graphics.Color
 import android.view.View
 import android.widget.TextView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 
 import com.mapbox.navigation.base.ExperimentalPreviewMapboxNavigationAPI
 import com.mapbox.navigation.base.formatter.DistanceFormatterOptions
@@ -16,11 +20,13 @@ import com.mapbox.navigation.ui.components.maneuver.model.ManeuverSecondaryOptio
 import com.mapbox.navigation.ui.components.maneuver.model.ManeuverSubOptions
 import com.mapbox.navigation.ui.components.maneuver.model.ManeuverViewOptions
 import com.mapbox.navigation.ui.components.maneuver.view.MapboxManeuverView
+import com.mapbox.navigation.ui.components.maneuver.view.MapboxUpcomingManeuverAdapter
 
 @OptIn(ExperimentalPreviewMapboxNavigationAPI::class)
 internal class SaMiManeuverGuidanceController(
     context: Context,
     val view: MapboxManeuverView,
+    val upcomingView: RecyclerView,
     val reroutingView: TextView,
 ) {
 
@@ -33,6 +39,9 @@ internal class SaMiManeuverGuidanceController(
         MapboxDistanceFormatter(formatterOptions),
     )
 
+    private val upcomingAdapter =
+        MapboxUpcomingManeuverAdapter(context)
+
     private val roadShieldStateLock = Any()
     private var lastRoadShieldRequestKey: String? = null
     private var roadShieldRequestGeneration = 0L
@@ -43,8 +52,14 @@ internal class SaMiManeuverGuidanceController(
     private var renderCurrentRoadShields: (() -> Unit)? = null
 
     init {
-        view.updateManeuverViewOptions(
+        val maneuverViewOptions =
             ManeuverViewOptions.Builder()
+                .maneuverBackgroundColor(android.R.color.black)
+                .upcomingManeuverBackgroundColor(android.R.color.black)
+                .turnIconManeuver(R.style.SaMiManeuverTurnIcon)
+                .laneGuidanceTurnIconManeuver(
+                    R.style.SaMiManeuverTurnIcon,
+                )
                 .primaryManeuverOptions(
                     ManeuverPrimaryOptions.Builder()
                         .textAppearance(R.style.SaMiManeuverPrimaryText)
@@ -63,18 +78,39 @@ internal class SaMiManeuverGuidanceController(
                 .stepDistanceTextAppearance(
                     R.style.SaMiManeuverDistanceText,
                 )
-                .build(),
+                .build()
+
+        view.updateManeuverViewOptions(maneuverViewOptions)
+
+        // The main banner displays only the current maneuver.
+        // The separate RecyclerView displays the next maneuver.
+        view.upcomingManeuverRenderingEnabled = false
+
+        upcomingAdapter.updateManeuverViewOptions(
+            maneuverViewOptions,
         )
 
+        upcomingView.apply {
+            layoutManager = LinearLayoutManager(
+                context,
+                RecyclerView.VERTICAL,
+                false,
+            )
+            adapter = upcomingAdapter
+            isNestedScrollingEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            itemAnimator = null
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
+        }
+
         view.visibility = View.GONE
+        reroutingView.visibility = View.GONE
     }
 
     fun update(progress: RouteProgress) {
         if (disposed) return
 
-        // OFF_ROUTE progress is a fast fallback. The RerouteController
-        // state observer owns the full fetch lifecycle and hides this banner
-        // only when the request is fetched, failed or interrupted.
         if (progress.currentState == RouteProgressState.OFF_ROUTE) {
             setRerouting(true)
             return
@@ -90,6 +126,9 @@ internal class SaMiManeuverGuidanceController(
                     if (disposed) return@post
 
                     renderCurrentRoadShields = null
+
+                    // Keep the last valid upcoming instruction during a
+                    // transient maneuver API error.
                     view.visibility = View.GONE
                 }
 
@@ -103,6 +142,11 @@ internal class SaMiManeuverGuidanceController(
                         if (disposed) return@post
 
                         renderCurrentRoadShields = null
+
+                        upcomingAdapter.addUpcomingManeuvers(
+                            emptyList(),
+                        )
+                        upcomingView.visibility = View.GONE
 
                         if (view.visibility == View.VISIBLE) {
                             view.animate()
@@ -119,32 +163,36 @@ internal class SaMiManeuverGuidanceController(
                     }
                 } else {
                     val requestKey = roadShieldRequestKey(progress)
-                    val requestGeneration = beginRoadShieldRequest(requestKey)
+                    val requestGeneration =
+                        beginRoadShieldRequest(requestKey)
 
-                    /*
-                     * Important:
-                     *
-                     * Maneuver progress must be rendered on every SDK
-                     * progress update. The same instruction can remain
-                     * active while its remaining distance and duration
-                     * continue changing.
-                     *
-                     * Road-shield downloads remain deduplicated by
-                     * requestKey, independently of maneuver rendering.
-                     */
                     view.post {
                         if (disposed) return@post
 
-                        // A new step/leg/route invalidates the previous
-                        // shield renderer while its replacement loads.
                         if (requestGeneration != null) {
                             renderCurrentRoadShields = null
+
+                            // The first maneuver is current.
+                            // Display only the second maneuver separately.
+                            val nextManeuver =
+                                maneuvers.drop(1).take(1)
+
+                            upcomingAdapter.addUpcomingManeuvers(
+                                nextManeuver,
+                            )
+
+                            upcomingView.visibility =
+                                if (nextManeuver.isEmpty()) {
+                                    View.GONE
+                                } else {
+                                    View.VISIBLE
+                                }
                         }
 
-                        // Always render the latest maneuver progress.
+                        // Continue refreshing the main instruction so its
+                        // distance and other progress information stay live.
                         view.renderManeuvers(result)
 
-                        // Reapply the current shield when one is available.
                         renderCurrentRoadShields?.invoke()
 
                         if (view.visibility != View.VISIBLE) {
@@ -159,7 +207,6 @@ internal class SaMiManeuverGuidanceController(
                         }
                     }
 
-                    // Fetch shields only when the road/step request key changes.
                     requestGeneration?.let { generation ->
                         maneuverApi.getRoadShields(
                             "mapbox",
@@ -169,7 +216,9 @@ internal class SaMiManeuverGuidanceController(
                                 if (isRoadShieldRequestCurrent(generation)) {
                                     view.post {
                                         if (
-                                            !isRoadShieldRequestCurrent(generation)
+                                            !isRoadShieldRequestCurrent(
+                                                generation,
+                                            )
                                         ) {
                                             return@post
                                         }
@@ -205,6 +254,10 @@ internal class SaMiManeuverGuidanceController(
                 view.animate().cancel()
                 view.alpha = 0f
                 view.visibility = View.GONE
+
+                // The previous route's preview is temporarily invalid.
+                upcomingView.visibility = View.GONE
+
                 reroutingView.text = "Rerouting…"
                 reroutingView.alpha = 1f
                 reroutingView.visibility = View.VISIBLE
@@ -278,6 +331,7 @@ internal class SaMiManeuverGuidanceController(
             if (disposed) return@post
 
             renderCurrentRoadShields = null
+            upcomingView.visibility = View.GONE
 
             view.animate()
                 .alpha(0f)
@@ -310,6 +364,7 @@ internal class SaMiManeuverGuidanceController(
 
         view.post {
             renderCurrentRoadShields = null
+            upcomingView.visibility = View.GONE
             reroutingView.visibility = View.GONE
             view.visibility = View.GONE
         }

@@ -1,5 +1,5 @@
 package com.sami.runner.mapbox
-
+import androidx.recyclerview.widget.RecyclerView
 import android.view.Gravity
 import android.graphics.Color
 import android.graphics.Typeface
@@ -1160,82 +1160,140 @@ voiceGuidanceController.detach()
         nativeMapView.compass.addCompassClickListener(listener)
     }
 
-    private fun attachManeuverGuidanceView(
-        nativeMapView: MapView,
-    ) {
-        val maneuverView =
-            LayoutInflater.from(context).inflate(
-                R.layout.sami_maneuver_guidance,
-                nativeMapView,
-                false,
-            ) as MapboxManeuverView
+private fun attachManeuverGuidanceView(
+    nativeMapView: MapView,
+) {
+    val maneuverView =
+        LayoutInflater.from(context).inflate(
+            R.layout.sami_maneuver_guidance,
+            nativeMapView,
+            false,
+        ) as MapboxManeuverView
 
-        val density =
-            nativeMapView.resources.displayMetrics.density
-                .takeIf { it.isFinite() && it > 0f }
-                ?: 1f
+    val density =
+        nativeMapView.resources.displayMetrics.density
+            .takeIf { it.isFinite() && it > 0f }
+            ?: 1f
 
-        val reroutingView = TextView(context).apply {
-            text = "Rerouting…"
-            setTextColor(Color.WHITE)
-            textSize = 18f
-            setTypeface(typeface, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setPadding(
-                (18f * density).toInt(),
-                (18f * density).toInt(),
-                (18f * density).toInt(),
-                (18f * density).toInt(),
-            )
-            setBackgroundColor(Color.BLACK)
-            elevation = 12f * density
-            visibility = View.GONE
-        }
-
-        val controller = SaMiManeuverGuidanceController(
-            context = context,
-            view = maneuverView,
-            reroutingView = reroutingView,
-        )
-
-        val statusBarResource =
-            nativeMapView.resources.getIdentifier(
-                "status_bar_height",
-                "dimen",
-                "android",
-            )
-
-        val statusBarHeightPx =
-            if (statusBarResource > 0) {
-                nativeMapView.resources.getDimensionPixelSize(
-                    statusBarResource,
-                )
-            } else {
-                (24f * density).toInt()
-            }
-
-        val layoutParams = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.CENTER_HORIZONTAL,
-        ).apply {
-            leftMargin = (12f * density).toInt()
-            rightMargin = (12f * density).toInt()
-            topMargin = statusBarHeightPx + (8f * density).toInt()
-        }
-
-        nativeMapView.addView(
-            controller.view,
-            layoutParams,
-        )
-        nativeMapView.addView(
-            controller.reroutingView,
-            layoutParams,
-        )
-
-        maneuverGuidanceController = controller
-        controller.setRerouting(rerouteInProgress)
+    val upcomingManeuversView = RecyclerView(context).apply {
+        visibility = View.GONE
+        isNestedScrollingEnabled = false
+        overScrollMode = View.OVER_SCROLL_NEVER
+        itemAnimator = null
+        setBackgroundColor(Color.BLACK)
     }
+
+    val reroutingView = TextView(context).apply {
+        text = "Rerouting…"
+        setTextColor(Color.WHITE)
+        textSize = 18f
+        setTypeface(typeface, Typeface.BOLD)
+        gravity = Gravity.CENTER
+        setPadding(
+            (18f * density).toInt(),
+            (18f * density).toInt(),
+            (18f * density).toInt(),
+            (18f * density).toInt(),
+        )
+        setBackgroundColor(Color.BLACK)
+        elevation = 12f * density
+        visibility = View.GONE
+    }
+
+    val controller = SaMiManeuverGuidanceController(
+        context = context,
+        view = maneuverView,
+        upcomingView = upcomingManeuversView,
+        reroutingView = reroutingView,
+    )
+
+    val statusBarResource =
+        nativeMapView.resources.getIdentifier(
+            "status_bar_height",
+            "dimen",
+            "android",
+        )
+
+    val statusBarHeightPx =
+        if (statusBarResource > 0) {
+            nativeMapView.resources.getDimensionPixelSize(
+                statusBarResource,
+            )
+        } else {
+            (24f * density).toInt()
+        }
+
+    val mainLayoutParams = FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT,
+        FrameLayout.LayoutParams.WRAP_CONTENT,
+        Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+    ).apply {
+        leftMargin = (12f * density).toInt()
+        rightMargin = (12f * density).toInt()
+        topMargin = statusBarHeightPx + (8f * density).toInt()
+    }
+
+    // Compact, left-aligned upcoming-turn preview.
+    val upcomingLayoutParams = FrameLayout.LayoutParams(
+        (260f * density).toInt(),
+        FrameLayout.LayoutParams.WRAP_CONTENT,
+        Gravity.TOP or Gravity.START,
+    ).apply {
+        leftMargin = (12f * density).toInt()
+    }
+
+    nativeMapView.addView(
+        controller.view,
+        mainLayoutParams,
+    )
+
+    nativeMapView.addView(
+        controller.reroutingView,
+        mainLayoutParams,
+    )
+
+    nativeMapView.addView(
+        controller.upcomingView,
+        upcomingLayoutParams,
+    )
+
+    // Keep the preview directly below the main banner. The main banner
+    // can grow or shrink when lane guidance becomes available.
+    val upcomingGapPx = (8f * density).toInt()
+
+    controller.view.addOnLayoutChangeListener {
+            _, _, _, _, bottom, _, _, _, _ ->
+
+        val params =
+            controller.upcomingView.layoutParams
+                as? FrameLayout.LayoutParams
+
+        if (params != null) {
+            val nextTopMargin = bottom + upcomingGapPx
+
+            if (params.topMargin != nextTopMargin) {
+                params.topMargin = nextTopMargin
+                controller.upcomingView.layoutParams = params
+            }
+        }
+    }
+
+    controller.view.post {
+        val params =
+            controller.upcomingView.layoutParams
+                as? FrameLayout.LayoutParams
+
+        if (params != null) {
+            params.topMargin =
+                controller.view.bottom + upcomingGapPx
+
+            controller.upcomingView.layoutParams = params
+        }
+    }
+
+    maneuverGuidanceController = controller
+    controller.setRerouting(rerouteInProgress)
+}
 
     private fun subscribeToMapEvents(
         nativeMapView: MapView,
