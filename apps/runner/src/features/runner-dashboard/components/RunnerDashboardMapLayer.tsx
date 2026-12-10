@@ -27,6 +27,8 @@ type Props = {
 };
 
 const WHITE = "#FFFFFF";
+const GMAPS_BLUE = "#4285F4";
+const MAX_SPEED_KMH = 80;
 
 function navigationControlStyle(pressed: boolean, navy: string): ViewStyle {
   return {
@@ -45,6 +47,48 @@ function navigationControlStyle(pressed: boolean, navy: string): ViewStyle {
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 2 },
   };
+}
+
+/**
+ * Google Maps branded shortcut button.
+ *
+ * White background lets the MCI google-maps mark render in Google's
+ * actual brand blue (#4285F4) — on navy it would be white and read
+ * as just another navigation control. The external badge (open-outline)
+ * signals "this opens another app", which is the correct affordance
+ * for a Google Maps deep link.
+ */
+function GoogleMapsShortcut({
+  onPress,
+  disabled,
+}: {
+  onPress: () => void;
+  disabled: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Open active errand destination in Google Maps"
+      accessibilityHint="Opens Google Maps in another app for turn-by-turn navigation"
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.googleMapsButton,
+        {
+          opacity: disabled ? 0.45 : pressed ? 0.72 : 1,
+        },
+      ]}
+    >
+      <MaterialCommunityIcons
+        name="google-maps"
+        size={26}
+        color={GMAPS_BLUE}
+      />
+      <View style={styles.googleMapsExternalBadge}>
+        <Ionicons name="open-outline" size={9} color={WHITE} />
+      </View>
+    </Pressable>
+  );
 }
 
 export function RunnerDashboardMapLayer({
@@ -106,16 +150,14 @@ export function RunnerDashboardMapLayer({
     setMapRecenterRequestId((current) => current + 1);
   }, [setCameraFollowing, setMapRecenterRequestId]);
 
-  // An accepted errand takes priority over an incoming preview. Incoming
-  // assignments preview their pickup destination without starting guidance.
   const incomingPreviewActive = Boolean(
     showIncomingErrand && incomingRouteTarget && !activeJobIsTrackable,
   );
   const mapboxShouldRender = Boolean(
     activeJob || activeJobIsTrackable || showIncomingErrand,
   );
-  const routeTarget = activeRouteTarget ??
-    (incomingPreviewActive ? incomingRouteTarget : null);
+  const routeTarget =
+    activeRouteTarget ?? (incomingPreviewActive ? incomingRouteTarget : null);
 
   const mapNavigationActive = Boolean(
     navigationActive &&
@@ -132,8 +174,6 @@ export function RunnerDashboardMapLayer({
     if (!mapNavigationActive) setNavigationMenuOpen(false);
   }, [mapNavigationActive]);
 
-  // Every React Native floating control tracks the animated sheet height.
-  // The Mapbox compass is positioned by its existing native Mapbox control.
   const panelBottom = (offset: number) =>
     errandPanelHeight
       ? Animated.add(errandPanelHeight, offset)
@@ -173,11 +213,11 @@ export function RunnerDashboardMapLayer({
     const cycling = routeProfile === "cycling";
     const travelMode = cycling ? "bicycling" : "driving";
     const nativeMode = cycling ? "b" : "d";
-    const url = Platform.OS === "android"
-      ? `google.navigation:q=${destination}&mode=${nativeMode}`
-      : `https://www.google.com/maps/dir/?api=1&destination=${destination}&travelmode=${travelMode}`;
-    const fallbackUrl =
-      `https://www.google.com/maps/dir/?api=1&destination=${destination}&travelmode=${travelMode}`;
+    const url =
+      Platform.OS === "android"
+        ? `google.navigation:q=${destination}&mode=${nativeMode}`
+        : `https://www.google.com/maps/dir/?api=1&destination=${destination}&travelmode=${travelMode}`;
+    const fallbackUrl = `https://www.google.com/maps/dir/?api=1&destination=${destination}&travelmode=${travelMode}`;
 
     void Linking.openURL(url).catch(() => {
       void Linking.openURL(fallbackUrl).catch(() => {
@@ -212,9 +252,10 @@ export function RunnerDashboardMapLayer({
           .slice(0, 4)
           .map((report) => {
             const label = report.category.replace(/_/g, " ");
-            const distance = report.distanceMeters < 1000
-              ? `${Math.round(report.distanceMeters / 10) * 10} m`
-              : `${(report.distanceMeters / 1000).toFixed(1)} km`;
+            const distance =
+              report.distanceMeters < 1000
+                ? `${Math.round(report.distanceMeters / 10) * 10} m`
+                : `${(report.distanceMeters / 1000).toFixed(1)} km`;
             return `${label} · ${distance} away`;
           })
           .join("\n")
@@ -224,53 +265,59 @@ export function RunnerDashboardMapLayer({
       {
         text: "Report an issue",
         onPress: () => {
-          Alert.alert("Report a road issue", "Choose what you can see ahead.", [
-            {
-              text: "Accident",
-              onPress: () => {
-                void reportNavigationIssue("accident").catch((error) => {
-                  Alert.alert(
-                    "Report not sent",
-                    error instanceof Error ? error.message : "Try again.",
-                  );
-                });
+          Alert.alert(
+            "Report a road issue",
+            "Choose what you can see ahead.",
+            [
+              {
+                text: "Accident",
+                onPress: () => {
+                  void reportNavigationIssue("accident").catch((error) => {
+                    Alert.alert(
+                      "Report not sent",
+                      error instanceof Error ? error.message : "Try again.",
+                    );
+                  });
+                },
               },
-            },
-            {
-              text: "Road hazard",
-              onPress: () => {
-                void reportNavigationIssue("road_hazard").catch((error) => {
-                  Alert.alert(
-                    "Report not sent",
-                    error instanceof Error ? error.message : "Try again.",
-                  );
-                });
+              {
+                text: "Road hazard",
+                onPress: () => {
+                  void reportNavigationIssue("road_hazard").catch((error) => {
+                    Alert.alert(
+                      "Report not sent",
+                      error instanceof Error ? error.message : "Try again.",
+                    );
+                  });
+                },
               },
-            },
-            {
-              text: "Road closure",
-              onPress: () => {
-                void reportNavigationIssue("road_closure").catch((error) => {
-                  Alert.alert(
-                    "Report not sent",
-                    error instanceof Error ? error.message : "Try again.",
-                  );
-                });
+              {
+                text: "Road closure",
+                onPress: () => {
+                  void reportNavigationIssue("road_closure").catch((error) => {
+                    Alert.alert(
+                      "Report not sent",
+                      error instanceof Error ? error.message : "Try again.",
+                    );
+                  });
+                },
               },
-            },
-            {
-              text: "Heavy traffic",
-              onPress: () => {
-                void reportNavigationIssue("heavy_traffic").catch((error) => {
-                  Alert.alert(
-                    "Report not sent",
-                    error instanceof Error ? error.message : "Try again.",
+              {
+                text: "Heavy traffic",
+                onPress: () => {
+                  void reportNavigationIssue("heavy_traffic").catch(
+                    (error) => {
+                      Alert.alert(
+                        "Report not sent",
+                        error instanceof Error ? error.message : "Try again.",
+                      );
+                    },
                   );
-                });
+                },
               },
-            },
-            { text: "Cancel", style: "cancel" },
-          ]);
+              { text: "Cancel", style: "cancel" },
+            ],
+          );
         },
       },
       { text: "Close", style: "cancel" },
@@ -282,6 +329,18 @@ export function RunnerDashboardMapLayer({
     Number.isFinite(location.speedMetersPerSecond)
       ? Math.round(Math.max(0, location.speedMetersPerSecond) * 3.6)
       : 0;
+
+  const speedFillPercent = Math.min(
+    (speedKmh / MAX_SPEED_KMH) * 100,
+    100,
+  );
+
+  const speedFillColor =
+    speedKmh > 60
+      ? colors.danger
+      : speedKmh > 40
+        ? colors.warning
+        : colors.success;
 
   return (
     <View
@@ -321,7 +380,9 @@ export function RunnerDashboardMapLayer({
             userLocationTimestamp={location?.timestamp ?? 0}
             hasUserBearing={location?.bearing != null}
             userCompassHeading={
-              hasCompassHeading ? location?.compassHeading ?? undefined : undefined
+              hasCompassHeading
+                ? location?.compassHeading ?? undefined
+                : undefined
             }
             hasUserCompassHeading={hasCompassHeading}
             userCompassCalibration={location?.compassCalibration ?? undefined}
@@ -352,8 +413,6 @@ export function RunnerDashboardMapLayer({
               rememberMapCamera(event.nativeEvent);
             }}
             onMapError={(event) => {
-              // A transient map or tile failure must not interrupt the Runner's
-              // dashboard or incoming errand flow.
               setMapError(event.nativeEvent.message);
             }}
             onNavigationStatusChanged={(event) => {
@@ -400,7 +459,9 @@ export function RunnerDashboardMapLayer({
               accessibilityRole="button"
               accessibilityLabel="Call customer"
               onPress={callCustomer}
-              style={({ pressed }) => navigationControlStyle(pressed, colors.navy)}
+              style={({ pressed }) =>
+                navigationControlStyle(pressed, colors.navy)
+              }
             >
               <Ionicons name="call" size={21} color={WHITE} />
             </Pressable>
@@ -416,7 +477,9 @@ export function RunnerDashboardMapLayer({
               accessibilityRole="button"
               accessibilityLabel="Open Runner menu"
               onPress={() => setNavigationMenuOpen(true)}
-              style={({ pressed }) => navigationControlStyle(pressed, colors.navy)}
+              style={({ pressed }) =>
+                navigationControlStyle(pressed, colors.navy)
+              }
             >
               <Ionicons name="menu" size={25} color={WHITE} />
             </Pressable>
@@ -449,8 +512,19 @@ export function RunnerDashboardMapLayer({
               >
                 <View style={styles.menuHeader}>
                   <View style={styles.menuHeadingCopy}>
-                    <Text style={[styles.menuTitle, { color: colors.text }]}>SaMi Runner</Text>
-                    <Text style={[styles.menuSubtitle, { color: colors.textMuted }]}>Runner menu</Text>
+                    <Text
+                      style={[styles.menuTitle, { color: colors.text }]}
+                    >
+                      SaMi Runner
+                    </Text>
+                    <Text
+                      style={[
+                        styles.menuSubtitle,
+                        { color: colors.textMuted },
+                      ]}
+                    >
+                      Runner menu
+                    </Text>
                   </View>
                   <Pressable
                     accessibilityRole="button"
@@ -459,45 +533,90 @@ export function RunnerDashboardMapLayer({
                     hitSlop={10}
                     style={[
                       styles.menuCloseButton,
-                      { backgroundColor: colors.paper, borderColor: colors.border },
+                      {
+                        backgroundColor: colors.paper,
+                        borderColor: colors.border,
+                      },
                     ]}
                   >
                     <Ionicons name="close" size={22} color={colors.text} />
                   </Pressable>
                 </View>
 
-                <View style={[styles.menuDivider, { backgroundColor: colors.border }]} />
+                <View
+                  style={[
+                    styles.menuDivider,
+                    { backgroundColor: colors.border },
+                  ]}
+                />
 
-                {([
-                  ["performance", "Performance", "speedometer-outline"],
-                  ["earnings", "Earnings", "wallet-outline"],
-                  ["settings", "Settings", "settings-outline"],
-                  ["privacy", "Privacy", "shield-checkmark-outline"],
-                  ["menu", "Runner profile & account", "person-circle-outline"],
-                  ["help", "Help & support", "headset-outline"],
-                ] as const).map(([section, label, iconName]) => (
+                {(
+                  [
+                    [
+                      "performance",
+                      "Performance",
+                      "speedometer-outline",
+                    ],
+                    ["earnings", "Earnings", "wallet-outline"],
+                    ["settings", "Settings", "settings-outline"],
+                    [
+                      "privacy",
+                      "Privacy",
+                      "shield-checkmark-outline",
+                    ],
+                    [
+                      "menu",
+                      "Runner profile & account",
+                      "person-circle-outline",
+                    ],
+                    ["help", "Help & support", "headset-outline"],
+                  ] as const
+                ).map(([section, label, iconName]) => (
                   <Pressable
                     key={section}
                     accessibilityRole="button"
                     onPress={() => {
                       setNavigationMenuOpen(false);
-                      openDashboardSection(section as RunnerDashboardSection);
+                      openDashboardSection(
+                        section as RunnerDashboardSection,
+                      );
                     }}
                     style={({ pressed }) => [
                       styles.menuItem,
-                      { backgroundColor: pressed ? colors.paper : "transparent" },
+                      {
+                        backgroundColor: pressed
+                          ? colors.paper
+                          : "transparent",
+                      },
                     ]}
                   >
-                    <Ionicons name={iconName} size={22} color={colors.textMuted} />
-                    <Text style={[styles.menuItemText, { color: colors.text }]}>{label}</Text>
-                    <Ionicons name="chevron-forward" size={17} color={colors.textSubtle} />
+                    <Ionicons
+                      name={iconName}
+                      size={22}
+                      color={colors.textMuted}
+                    />
+                    <Text
+                      style={[
+                        styles.menuItemText,
+                        { color: colors.text },
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                    <Ionicons
+                      name="chevron-forward"
+                      size={17}
+                      color={colors.textSubtle}
+                    />
                   </Pressable>
                 ))}
               </View>
             </View>
           </Modal>
 
-          {/* Live speed is a read-only instrument, not an inert button. */}
+          {/* Live speed instrument. Real gauge bar with speed-based color
+              feedback, replacing the previous redundant speedometer icon
+              (the number and KM/H label already carry the meaning). */}
           <Animated.View
             pointerEvents="none"
             style={[
@@ -510,9 +629,19 @@ export function RunnerDashboardMapLayer({
               },
             ]}
           >
-            <MaterialCommunityIcons name="speedometer" size={20} color={WHITE} />
             <Text style={styles.speedValue}>{speedKmh}</Text>
-            <Text style={styles.speedUnit}>km/h</Text>
+            <Text style={styles.speedUnit}>KM/H</Text>
+            <View style={styles.speedGaugeTrack}>
+              <View
+                style={[
+                  styles.speedGaugeFill,
+                  {
+                    width: `${speedFillPercent}%`,
+                    backgroundColor: speedFillColor,
+                  },
+                ]}
+              />
+            </View>
           </Animated.View>
 
           {/* Left control: route overview / resume live navigation. */}
@@ -536,19 +665,23 @@ export function RunnerDashboardMapLayer({
                   setMapOverviewRequestId((current) => current + 1);
                 }
               }}
-              style={({ pressed }) => navigationControlStyle(pressed, colors.navy)}
+              style={({ pressed }) =>
+                navigationControlStyle(pressed, colors.navy)
+              }
             >
               {isNavigationCameraOverview ? (
                 <Ionicons name="navigate" size={22} color={WHITE} />
               ) : (
-                <MaterialCommunityIcons name="map-marker-path" size={25} color={WHITE} />
+                <MaterialCommunityIcons
+                  name="map-marker-path"
+                  size={25}
+                  color={WHITE}
+                />
               )}
             </Pressable>
           </Animated.View>
 
-          {/* Right stack: locate, report, native compass, sound, Maps shortcut.
-              The native compass sits between report and sound; it is enabled
-              using the already-existing showCompass prop above. */}
+          {/* Right stack: locate, report, native compass, sound, Maps shortcut. */}
           <Animated.View
             style={[
               styles.controlAnchor,
@@ -559,7 +692,9 @@ export function RunnerDashboardMapLayer({
               accessibilityRole="button"
               accessibilityLabel="Locate me and resume navigation following"
               onPress={resumeNavigationFollowing}
-              style={({ pressed }) => navigationControlStyle(pressed, colors.navy)}
+              style={({ pressed }) =>
+                navigationControlStyle(pressed, colors.navy)
+              }
             >
               <Ionicons name="locate" size={24} color={WHITE} />
             </Pressable>
@@ -575,12 +710,28 @@ export function RunnerDashboardMapLayer({
               accessibilityRole="button"
               accessibilityLabel={`Report a navigation issue. ${nearbyNavigationReports.length} nearby reports.`}
               onPress={showNearbyReports}
-              style={({ pressed }) => navigationControlStyle(pressed, colors.navy)}
+              style={({ pressed }) =>
+                navigationControlStyle(pressed, colors.navy)
+              }
             >
-              <MaterialCommunityIcons name="alert-circle-outline" size={24} color={WHITE} />
+              <MaterialCommunityIcons
+                name="alert-circle-outline"
+                size={24}
+                color={WHITE}
+              />
               {nearbyNavigationReports.length > 0 ? (
-                <View style={[styles.reportCount, { backgroundColor: colors.danger }]}>
-                  <Text style={[styles.reportCountText, { color: colors.onDanger }]}>
+                <View
+                  style={[
+                    styles.reportCount,
+                    { backgroundColor: colors.danger },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.reportCountText,
+                      { color: colors.onDanger },
+                    ]}
+                  >
                     {Math.min(nearbyNavigationReports.length, 9)}
                   </Text>
                 </View>
@@ -588,7 +739,7 @@ export function RunnerDashboardMapLayer({
             </Pressable>
           </Animated.View>
 
-          {/* Keep sound clear of the native compass' existing Mapbox position. */}
+          {/* Sound control clear of the native Mapbox compass. */}
           <Animated.View
             style={[
               styles.controlAnchor,
@@ -598,11 +749,15 @@ export function RunnerDashboardMapLayer({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={
-                voiceGuidanceMuted ? "Unmute voice navigation" : "Mute voice navigation"
+                voiceGuidanceMuted
+                  ? "Unmute voice navigation"
+                  : "Mute voice navigation"
               }
               accessibilityState={{ selected: voiceGuidanceMuted }}
               onPress={() => setVoiceGuidanceMuted((current) => !current)}
-              style={({ pressed }) => navigationControlStyle(pressed, colors.navy)}
+              style={({ pressed }) =>
+                navigationControlStyle(pressed, colors.navy)
+              }
             >
               <Ionicons
                 name={voiceGuidanceMuted ? "volume-mute" : "volume-high"}
@@ -612,24 +767,17 @@ export function RunnerDashboardMapLayer({
             </Pressable>
           </Animated.View>
 
+          {/* Google Maps branded shortcut. */}
           <Animated.View
             style={[
               styles.controlAnchor,
               { right: 12, bottom: panelBottom(232), zIndex: 24 },
             ]}
           >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Open active errand destination in Google Maps"
-              disabled={!routeTarget}
+            <GoogleMapsShortcut
               onPress={openGoogleMaps}
-              style={({ pressed }) => [
-                navigationControlStyle(pressed, colors.navy),
-                { opacity: !routeTarget ? 0.45 : pressed ? 0.72 : 1 },
-              ]}
-            >
-              <MaterialCommunityIcons name="google-maps" size={26} color={WHITE} />
-            </Pressable>
+              disabled={!routeTarget}
+            />
           </Animated.View>
         </View>
       ) : !showIncomingErrand && !activeJob ? (
@@ -657,8 +805,6 @@ export function RunnerDashboardMapLayer({
         </Animated.View>
       ) : null}
 
-      {/* Kept in the tree for the existing location-quality diagnostic state;
-          it remains hidden from active navigation chrome. */}
       <View
         style={[
           dashboardStyles.locationIndicator,
@@ -683,10 +829,20 @@ export function RunnerDashboardMapLayer({
           ]}
         />
         <View style={dashboardStyles.locationIndicatorCopy}>
-          <Text style={[dashboardStyles.locationIndicatorTitle, { color: colors.text }]}>
+          <Text
+            style={[
+              dashboardStyles.locationIndicatorTitle,
+              { color: colors.text },
+            ]}
+          >
             {locationQualityLabel}
           </Text>
-          <Text style={[dashboardStyles.locationIndicatorSubtitle, { color: colors.textMuted }]}>
+          <Text
+            style={[
+              dashboardStyles.locationIndicatorSubtitle,
+              { color: colors.textMuted },
+            ]}
+          >
             {locationAccuracyLabel}
           </Text>
         </View>
@@ -755,13 +911,15 @@ const styles = StyleSheet.create({
   },
   speedometer: {
     position: "absolute",
-    width: 80,
-    minHeight: 58,
+    width: 78,
+    minHeight: 64,
     borderRadius: 14,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    gap: 1,
     elevation: 7,
     shadowColor: "#000000",
     shadowOpacity: 0.28,
@@ -770,16 +928,28 @@ const styles = StyleSheet.create({
   },
   speedValue: {
     color: WHITE,
-    fontSize: 19,
+    fontSize: 20,
     lineHeight: 22,
     fontWeight: "900",
     fontVariant: ["tabular-nums"],
   },
   speedUnit: {
     color: "#E1E8FF",
-    fontSize: 9,
+    fontSize: 8.5,
     fontWeight: "900",
-    letterSpacing: 0.5,
+    letterSpacing: 0.6,
+    marginBottom: 3,
+  },
+  speedGaugeTrack: {
+    width: "100%",
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: "rgba(255,255,255,0.18)",
+    overflow: "hidden",
+  },
+  speedGaugeFill: {
+    height: "100%",
+    borderRadius: 2,
   },
   reportCount: {
     position: "absolute",
@@ -796,5 +966,33 @@ const styles = StyleSheet.create({
     color: WHITE,
     fontSize: 10,
     fontWeight: "900",
+  },
+  googleMapsButton: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: "#E5EAF1",
+    backgroundColor: WHITE,
+    alignItems: "center",
+    justifyContent: "center",
+    elevation: 8,
+    shadowColor: "#000000",
+    shadowOpacity: 0.28,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+  },
+  googleMapsExternalBadge: {
+    position: "absolute",
+    top: -2,
+    right: -2,
+    width: 15,
+    height: 15,
+    borderRadius: 7.5,
+    backgroundColor: GMAPS_BLUE,
+    borderWidth: 1.5,
+    borderColor: WHITE,
+    alignItems: "center",
+    justifyContent: "center",
   },
 });
