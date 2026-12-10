@@ -883,7 +883,7 @@ export function RunnerErrandExperience({ dashboard, panelHeight }: Props) {
 
 const styles = StyleSheet.create({
   root: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     overflow: "visible",
   },
   panel: {
