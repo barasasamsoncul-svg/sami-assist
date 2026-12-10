@@ -171,6 +171,7 @@ internal class SaMiManeuverGuidanceController(
 
                         if (requestGeneration != null) {
                             renderCurrentRoadShields = null
+                            upcomingAdapter.updateShields(emptySet())
 
                             // The first maneuver is current.
                             // Display only the second maneuver separately.
@@ -188,7 +189,11 @@ internal class SaMiManeuverGuidanceController(
                                     View.VISIBLE
                                 }
                         }
+                      val previewShields = shields.mapNotNull { expected ->
+    expected.value?.shield
+}.toSet()
 
+upcomingAdapter.updateShields(previewShields)
                         // Continue refreshing the main instruction so its
                         // distance and other progress information stay live.
                         view.renderManeuvers(result)
