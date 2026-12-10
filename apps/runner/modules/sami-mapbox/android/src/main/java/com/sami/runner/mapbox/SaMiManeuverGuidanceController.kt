@@ -27,6 +27,7 @@ internal class SaMiManeuverGuidanceController(
     context: Context,
     val view: MapboxManeuverView,
     val upcomingView: RecyclerView,
+    val upcomingStatusView: TextView,
     val reroutingView: TextView,
 ) {
 
@@ -161,6 +162,7 @@ fun update(progress: RouteProgress) {
 
     if (progress.currentState == RouteProgressState.OFF_ROUTE) {
         setRerouting(true)
+        
         return
     }
 
@@ -196,24 +198,23 @@ fun update(progress: RouteProgress) {
                         // Discard shields belonging to the previous
                         // route step before rendering the new preview.
                         upcomingAdapter.updateShields(emptySet())
+// First item is current. Second item is the next turn.
+val nextManeuver = maneuvers.drop(1).take(1)
 
-                        // First item is current. Second item is the
-                        // single upcoming maneuver shown in SaMi.
-                        val nextManeuver =
-                            maneuvers.drop(1).take(1)
+upcomingAdapter.addUpcomingManeuvers(nextManeuver)
 
-                        upcomingAdapter.addUpcomingManeuvers(
-                            nextManeuver,
-                        )
+if (nextManeuver.isEmpty()) {
+    // There is no further turn instruction, but navigation
+    // has not confirmed arrival. Keep the secondary banner.
+    upcomingView.visibility = View.GONE
+    upcomingStatusView.visibility = View.GONE
 
-                        upcomingView.visibility =
-                            if (nextManeuver.isEmpty()) {
-                                View.GONE
-                            } else {
-                                View.VISIBLE
-                            }
-                    }
-
+    upcomingStatusView.text = "Continue to destination"
+    upcomingStatusView.visibility = View.VISIBLE
+} else {
+    upcomingStatusView.visibility = View.GONE
+    upcomingView.visibility = View.VISIBLE
+}
                     // Refresh the main instruction on every progress
                     // update so its remaining distance stays current.
                     view.renderManeuvers(result)
@@ -375,6 +376,7 @@ fun update(progress: RouteProgress) {
 
             renderCurrentRoadShields = null
             upcomingView.visibility = View.GONE
+            upcomingStatusView.visibility = View.GONE
 
             view.animate()
                 .alpha(0f)
@@ -408,6 +410,7 @@ fun update(progress: RouteProgress) {
         view.post {
             renderCurrentRoadShields = null
             upcomingView.visibility = View.GONE
+            upcomingStatusView.visibility = View.GONE
             reroutingView.visibility = View.GONE
             view.visibility = View.GONE
         }

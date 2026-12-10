@@ -1183,6 +1183,24 @@ private fun attachManeuverGuidanceView(
         setBackgroundColor(Color.BLACK)
     }
 
+    val upcomingStatusView = TextView(context).apply {
+    setTextColor(Color.WHITE)
+    textSize = 14f
+    setTypeface(typeface, Typeface.BOLD)
+    gravity = Gravity.CENTER_VERTICAL
+
+    setPadding(
+        (14f * density).toInt(),
+        (10f * density).toInt(),
+        (14f * density).toInt(),
+        (10f * density).toInt(),
+    )
+
+    setBackgroundColor(Color.BLACK)
+    elevation = 8f * density
+    visibility = View.GONE
+}
+
     val reroutingView = TextView(context).apply {
         text = "Rerouting…"
         setTextColor(Color.WHITE)
@@ -1200,12 +1218,13 @@ private fun attachManeuverGuidanceView(
         visibility = View.GONE
     }
 
-    val controller = SaMiManeuverGuidanceController(
-        context = context,
-        view = maneuverView,
-        upcomingView = upcomingManeuversView,
-        reroutingView = reroutingView,
-    )
+val controller = SaMiManeuverGuidanceController(
+    context = context,
+    view = maneuverView,
+    upcomingView = upcomingManeuversView,
+    upcomingStatusView = upcomingStatusView,
+    reroutingView = reroutingView,
+)
 
     val statusBarResource =
         nativeMapView.resources.getIdentifier(
@@ -1246,6 +1265,11 @@ private fun attachManeuverGuidanceView(
         controller.view,
         mainLayoutParams,
     )
+    
+    nativeMapView.addView(
+    controller.upcomingStatusView,
+    FrameLayout.LayoutParams(upcomingLayoutParams),
+    )
 
     nativeMapView.addView(
         controller.reroutingView,
@@ -1261,35 +1285,42 @@ private fun attachManeuverGuidanceView(
     // can grow or shrink when lane guidance becomes available.
     val upcomingGapPx = (8f * density).toInt()
 
-    controller.view.addOnLayoutChangeListener {
-            _, _, _, _, bottom, _, _, _, _ ->
+   controller.view.addOnLayoutChangeListener {
+        _, _, _, _, bottom, _, _, _, _ ->
 
+    val nextTopMargin = bottom + upcomingGapPx
+
+    listOf(
+        controller.upcomingView,
+        controller.upcomingStatusView,
+    ).forEach { preview ->
         val params =
-            controller.upcomingView.layoutParams
-                as? FrameLayout.LayoutParams
+            preview.layoutParams as? FrameLayout.LayoutParams
+                ?: return@forEach
 
-        if (params != null) {
-            val nextTopMargin = bottom + upcomingGapPx
-
-            if (params.topMargin != nextTopMargin) {
-                params.topMargin = nextTopMargin
-                controller.upcomingView.layoutParams = params
-            }
+        if (params.topMargin != nextTopMargin) {
+            params.topMargin = nextTopMargin
+            preview.layoutParams = params
         }
     }
+}
 
-    controller.view.post {
+   controller.view.post {
+    val nextTopMargin =
+        controller.view.bottom + upcomingGapPx
+
+    listOf(
+        controller.upcomingView,
+        controller.upcomingStatusView,
+    ).forEach { preview ->
         val params =
-            controller.upcomingView.layoutParams
-                as? FrameLayout.LayoutParams
+            preview.layoutParams as? FrameLayout.LayoutParams
+                ?: return@forEach
 
-        if (params != null) {
-            params.topMargin =
-                controller.view.bottom + upcomingGapPx
-
-            controller.upcomingView.layoutParams = params
-        }
+        params.topMargin = nextTopMargin
+        preview.layoutParams = params
     }
+}
 
     maneuverGuidanceController = controller
     controller.setRerouting(rerouteInProgress)
