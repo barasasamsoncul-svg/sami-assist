@@ -5,15 +5,15 @@
         name="SaMiManeuverTurnIcon"
         parent="MapboxStyleTurnIconManeuver">
         <item name="maneuverTurnIconColor">#FFFFFF</item>
-        <item name="maneuverTurnIconShadowColor">#000535</item>
+        <item name="maneuverTurnIconShadowColor">#000000</item>
     </style>
 
     <style
         name="SaMiManeuverViewStyle"
         parent="MapboxStyleManeuverView">
         <item name="maneuverViewBackgroundColor">#000000</item>
-        <item name="subManeuverViewBackgroundColor">#000535</item>
-        <item name="upcomingManeuverViewBackgroundColor">#000535</item>
+        <item name="subManeuverViewBackgroundColor">#000000</item>
+        <item name="upcomingManeuverViewBackgroundColor">#000000</item>
         <item name="maneuverViewIconStyle">@style/SaMiManeuverTurnIcon</item>
         <item name="laneGuidanceManeuverIconStyle">@style/SaMiManeuverTurnIcon</item>
         <item name="android:elevation">6dp</item>
@@ -30,7 +30,7 @@
     <style
         name="SaMiManeuverSecondaryText"
         parent="@android:style/TextAppearance.Material">
-        <item name="android:textColor">#E1E8FF</item>
+        <item name="android:textColor">#FFFFFF</item>
         <item name="android:textSize">14sp</item>
     </style>
 
@@ -51,9 +51,32 @@
     </style>
 
     <style
+        name="SaMiUpcomingManeuverPrimaryText"
+        parent="@android:style/TextAppearance.Material">
+        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style
+        name="SaMiUpcomingManeuverSecondaryText"
+        parent="@android:style/TextAppearance.Material">
+        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+
+    <style
+        name="SaMiUpcomingManeuverDistanceText"
+        parent="@android:style/TextAppearance.Material">
+        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style
         name="SaMiManeuverExitNumberText"
         parent="@android:style/TextAppearance.Material">
-        <item name="android:textColor">#000535</item>
+        <item name="android:textColor">#FFFFFF</item>
         <item name="android:textSize">12sp</item>
         <item name="android:textStyle">bold</item>
     </style>

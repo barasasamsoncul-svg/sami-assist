@@ -52,43 +52,81 @@ internal class SaMiManeuverGuidanceController(
     private var renderCurrentRoadShields: (() -> Unit)? = null
 
     init {
-        val maneuverViewOptions =
-            ManeuverViewOptions.Builder()
-                .maneuverBackgroundColor(android.R.color.black)
-                .upcomingManeuverBackgroundColor(android.R.color.black)
-                .turnIconManeuver(R.style.SaMiManeuverTurnIcon)
-                .laneGuidanceTurnIconManeuver(
-                    R.style.SaMiManeuverTurnIcon,
-                )
-                .primaryManeuverOptions(
-                    ManeuverPrimaryOptions.Builder()
-                        .textAppearance(R.style.SaMiManeuverPrimaryText)
-                        .build(),
-                )
-                .secondaryManeuverOptions(
-                    ManeuverSecondaryOptions.Builder()
-                        .textAppearance(R.style.SaMiManeuverSecondaryText)
-                        .build(),
-                )
-                .subManeuverOptions(
-                    ManeuverSubOptions.Builder()
-                        .textAppearance(R.style.SaMiManeuverSubText)
-                        .build(),
-                )
-                .stepDistanceTextAppearance(
-                    R.style.SaMiManeuverDistanceText,
-                )
-                .build()
 
-        view.updateManeuverViewOptions(maneuverViewOptions)
-
-        // The main banner displays only the current maneuver.
-        // The separate RecyclerView displays the next maneuver.
-        view.upcomingManeuverRenderingEnabled = false
-
-        upcomingAdapter.updateManeuverViewOptions(
-            maneuverViewOptions,
+val maneuverViewOptions =
+    ManeuverViewOptions.Builder()
+        .maneuverBackgroundColor(android.R.color.black)
+        .subManeuverBackgroundColor(android.R.color.black)
+        .upcomingManeuverBackgroundColor(android.R.color.black)
+        .turnIconManeuver(R.style.SaMiManeuverTurnIcon)
+        .laneGuidanceTurnIconManeuver(
+            R.style.SaMiManeuverTurnIcon,
         )
+        .primaryManeuverOptions(
+            ManeuverPrimaryOptions.Builder()
+                .textAppearance(R.style.SaMiManeuverPrimaryText)
+                .build(),
+        )
+        .secondaryManeuverOptions(
+            ManeuverSecondaryOptions.Builder()
+                .textAppearance(R.style.SaMiManeuverSecondaryText)
+                .build(),
+        )
+        .subManeuverOptions(
+            ManeuverSubOptions.Builder()
+                .textAppearance(R.style.SaMiManeuverSubText)
+                .build(),
+        )
+        .stepDistanceTextAppearance(
+            R.style.SaMiManeuverDistanceText,
+        )
+        .build()
+
+view.updateManeuverViewOptions(maneuverViewOptions)
+
+// Keep the main banner dedicated to the current maneuver.
+// Lane guidance remains enabled.
+view.upcomingManeuverRenderingEnabled = false
+
+val upcomingManeuverViewOptions =
+    ManeuverViewOptions.Builder()
+        .maneuverBackgroundColor(android.R.color.black)
+        .subManeuverBackgroundColor(android.R.color.black)
+        .upcomingManeuverBackgroundColor(android.R.color.black)
+        .turnIconManeuver(R.style.SaMiManeuverTurnIcon)
+        .laneGuidanceTurnIconManeuver(
+            R.style.SaMiManeuverTurnIcon,
+        )
+        .primaryManeuverOptions(
+            ManeuverPrimaryOptions.Builder()
+                .textAppearance(
+                    R.style.SaMiUpcomingManeuverPrimaryText,
+                )
+                .build(),
+        )
+        .secondaryManeuverOptions(
+            ManeuverSecondaryOptions.Builder()
+                .textAppearance(
+                    R.style.SaMiUpcomingManeuverSecondaryText,
+                )
+                .build(),
+        )
+        .subManeuverOptions(
+            ManeuverSubOptions.Builder()
+                .textAppearance(
+                    R.style.SaMiUpcomingManeuverPrimaryText,
+                )
+                .build(),
+        )
+        .stepDistanceTextAppearance(
+            R.style.SaMiUpcomingManeuverDistanceText,
+        )
+        .build()
+
+upcomingAdapter.updateManeuverViewOptions(
+    upcomingManeuverViewOptions,
+)
+
 
         upcomingView.apply {
             layoutManager = LinearLayoutManager(
