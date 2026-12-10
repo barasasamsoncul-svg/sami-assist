@@ -102,8 +102,9 @@ internal class SaMiMapboxLocationController(
     // The shared provider controls which location may reach the puck.
     provider.setNavigationDisplayActive(navigationSessionActive)
 
-    val enabled =
-        config.showUserLocation && config.hasUserLocation
+val enabled =
+    config.showUserLocation &&
+        (config.hasUserLocation || navigationSessionActive)
 
     val selectedPuck =
         if (

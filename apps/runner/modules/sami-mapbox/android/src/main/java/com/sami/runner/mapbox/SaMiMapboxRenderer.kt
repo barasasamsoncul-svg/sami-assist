@@ -181,60 +181,60 @@ internal class SaMiMapboxRenderer(
     private var lastObservedNavigationRouteId: String? = null
     private var lastAcceptedEnhancedLocationTimestampMillis = 0L
 
-    private val navigationLocationObserver = object : LocationObserver {
-        override fun onNewRawLocation(rawLocation: Location) = Unit
+private val navigationLocationObserver = object : LocationObserver {
+    override fun onNewRawLocation(rawLocation: Location) = Unit
 
-        override fun onNewLocationMatcherResult(
-            locationMatcherResult: LocationMatcherResult,
+    override fun onNewLocationMatcherResult(
+        locationMatcherResult: LocationMatcherResult,
+    ) {
+        val enhanced = locationMatcherResult.enhancedLocation
+
+        val enhancedAgeMillis =
+            System.currentTimeMillis() - enhanced.timestamp
+
+        if (enhancedAgeMillis !in -1_000L..2_500L) {
+            return
+        }
+
+        if (
+            enhanced.timestamp <=
+                lastAcceptedEnhancedLocationTimestampMillis
         ) {
-           val enhanced = locationMatcherResult.enhancedLocation
+            return
+        }
 
-val enhancedAgeMillis =
-    System.currentTimeMillis() - enhanced.timestamp
+        lastAcceptedEnhancedLocationTimestampMillis =
+            enhanced.timestamp
 
-if (
-    enhancedAgeMillis !in -1_000L..2_500L
-) {
-    return
+        val point = Point.fromLngLat(
+            enhanced.longitude,
+            enhanced.latitude,
+        )
+
+        val enhancedBearing = enhanced.bearing?.takeIf {
+            it.isFinite() && it >= 0.0 && it < 360.0
+        }
+
+        val enhancedSpeed = enhanced.speed?.takeIf {
+            it.isFinite() && it >= 0.0
+        }
+
+        // Navigation camera receives the enhanced fix.
+        navigationCameraController?.updateLocation(enhanced)
+
+        // Puck receives the exact same enhanced fix.
+        SaMiMapboxNavigationLocationProviderHolder.shared
+            .updateMatchedMapLocation(enhanced)
+
+        // Route tracking receives metadata from that same fix.
+        routeGuidanceController?.updateMatchedLocation(
+            point = point,
+            bearingDegrees = enhancedBearing,
+            speedMetersPerSecond = enhancedSpeed,
+            timestampMillis = enhanced.timestamp,
+        )
+    }
 }
-if (
-    enhanced.timestamp <=
-        lastAcceptedEnhancedLocationTimestampMillis
-) {
-    return
-}
-
-lastAcceptedEnhancedLocationTimestampMillis =
-    enhanced.timestamp
-
-val point = Point.fromLngLat(
-    enhanced.longitude,
-    enhanced.latitude,
-)
-
-val enhancedBearing = enhanced.bearing?.takeIf {
-    it.isFinite() && it >= 0.0 && it < 360.0
-}
-
-val enhancedSpeed = enhanced.speed?.takeIf {
-    it.isFinite() && it >= 0.0
-}
-
-// 1. Navigation camera receives the original enhanced fix.
-navigationCameraController?.updateLocation(enhanced)
-
-// 2. Maps puck receives that exact same enhanced fix.
-SaMiMapboxNavigationLocationProviderHolder.shared
-    .updateMatchedMapLocation(enhanced)
-
-// 3. Route tracking receives coordinates and metadata from that fix.
-routeGuidanceController?.updateMatchedLocation(
-    point = point,
-    bearingDegrees = enhancedBearing,
-    speedMetersPerSecond = enhancedSpeed,
-    timestampMillis = enhanced.timestamp,
-)
-
     /**
      * Keeps NavigationCamera viewport data synchronized with the selected
      * route, including alternative-route changes and Mapbox rerouting.
