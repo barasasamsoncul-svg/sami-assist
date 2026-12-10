@@ -148,6 +148,7 @@ upcomingAdapter.updateManeuverViewOptions(
     }
 
  
+
 fun update(progress: RouteProgress) {
     if (disposed) return
 
@@ -162,7 +163,6 @@ fun update(progress: RouteProgress) {
 
     if (progress.currentState == RouteProgressState.OFF_ROUTE) {
         setRerouting(true)
-        
         return
     }
 
@@ -170,19 +170,14 @@ fun update(progress: RouteProgress) {
 
     result.fold(
         { _ ->
-            // A transient Maneuver API error is not proof that the
-            // current instructions are invalid.
-            //
-            // Preserve the last valid current and upcoming instructions.
-            // Route changes and rerouting handle their own invalidation.
+            // Preserve the last valid instructions during a
+            // transient Maneuver API error.
             Unit
         },
         { maneuvers ->
             if (maneuvers.isEmpty()) {
-                // An empty response while tracking is not sufficient
-                // evidence that the destination has been reached.
-                // Preserve the last valid instruction until a valid
-                // replacement or final-destination state arrives.
+                // Do not interpret an empty response as arrival.
+                // Keep the last valid instructions.
                 Unit
             } else {
                 val requestKey = roadShieldRequestKey(progress)
@@ -195,30 +190,30 @@ fun update(progress: RouteProgress) {
                     if (requestGeneration != null) {
                         renderCurrentRoadShields = null
 
-                        // Discard shields belonging to the previous
-                        // route step before rendering the new preview.
                         upcomingAdapter.updateShields(emptySet())
-// First item is current. Second item is the next turn.
-val nextManeuver = maneuvers.drop(1).take(1)
 
-upcomingAdapter.addUpcomingManeuvers(nextManeuver)
+                        val nextManeuver =
+                            maneuvers.drop(1).take(1)
 
-if (nextManeuver.isEmpty()) {
-    // There is no further turn instruction, but navigation
-    // has not confirmed arrival. Keep the secondary banner.
-    upcomingView.visibility = View.GONE
-    upcomingStatusView.visibility = View.GONE
+                        upcomingAdapter.addUpcomingManeuvers(
+                            nextManeuver,
+                        )
 
-    upcomingStatusView.text = "Continue to destination"
-    upcomingStatusView.visibility = View.VISIBLE
-} else {
-    upcomingStatusView.visibility = View.GONE
-    upcomingView.visibility = View.VISIBLE
-}
-                    // Refresh the main instruction on every progress
-                    // update so its remaining distance stays current.
+                        if (nextManeuver.isEmpty()) {
+                            upcomingView.visibility = View.GONE
+
+                            upcomingStatusView.text =
+                                "Continue to destination"
+
+                            upcomingStatusView.visibility =
+                                View.VISIBLE
+                        } else {
+                            upcomingStatusView.visibility = View.GONE
+                            upcomingView.visibility = View.VISIBLE
+                        }
+                    }
+
                     view.renderManeuvers(result)
-
                     renderCurrentRoadShields?.invoke()
 
                     if (view.visibility != View.VISIBLE) {
@@ -234,8 +229,6 @@ if (nextManeuver.isEmpty()) {
                     }
                 }
 
-                // Download shields only when the route/leg/step/
-                // instruction key changes.
                 requestGeneration?.let { generation ->
                     maneuverApi.getRoadShields(
                         "mapbox",
@@ -254,9 +247,6 @@ if (nextManeuver.isEmpty()) {
                                         return@post
                                     }
 
-                                    // The upcoming adapter accepts
-                                    // Set<RouteShield>, while the
-                                    // callback returns Expected results.
                                     val previewShields =
                                         shields.mapNotNull { expected ->
                                             expected.value?.shield
@@ -266,8 +256,6 @@ if (nextManeuver.isEmpty()) {
                                         previewShields,
                                     )
 
-                                    // Preserve the original full shield
-                                    // response for the main banner.
                                     renderCurrentRoadShields = {
                                         view.renderManeuverWith(shields)
                                     }
@@ -284,42 +272,43 @@ if (nextManeuver.isEmpty()) {
 }
 
 
-    fun setRerouting(rerouting: Boolean) {
-        if (disposed) return
+fun setRerouting(rerouting: Boolean) {
+    if (disposed) return
+
+    if (rerouting) {
+        invalidateRoadShieldRequest()
+    }
+
+    view.post {
+        if (disposed) return@post
 
         if (rerouting) {
-            invalidateRoadShieldRequest()
-        }
+            view.animate().cancel()
+            view.alpha = 0f
+            view.visibility = View.GONE
 
-        view.post {
-            if (disposed) return@post
+            // The previous route's preview is temporarily invalid.
+            upcomingView.visibility = View.GONE
+            upcomingStatusView.visibility = View.GONE
 
-            if (rerouting) {
-                view.animate().cancel()
-                view.alpha = 0f
-                view.visibility = View.GONE
-
-                // The previous route's preview is temporarily invalid.
-                upcomingView.visibility = View.GONE
-
-                reroutingView.text = "Rerouting…"
-                reroutingView.alpha = 1f
-                reroutingView.visibility = View.VISIBLE
-                reroutingView.bringToFront()
-            } else {
-                reroutingView.animate()
-                    .alpha(0f)
-                    .setDuration(BANNER_FADE_DURATION_MS)
-                    .withEndAction {
-                        if (!disposed) {
-                            reroutingView.visibility = View.GONE
-                            reroutingView.alpha = 1f
-                        }
+            reroutingView.text = "Rerouting…"
+            reroutingView.alpha = 1f
+            reroutingView.visibility = View.VISIBLE
+            reroutingView.bringToFront()
+        } else {
+            reroutingView.animate()
+                .alpha(0f)
+                .setDuration(BANNER_FADE_DURATION_MS)
+                .withEndAction {
+                    if (!disposed) {
+                        reroutingView.visibility = View.GONE
+                        reroutingView.alpha = 1f
                     }
-                    .start()
-            }
+                }
+                .start()
         }
     }
+}
 
     private fun roadShieldRequestKey(
         progress: RouteProgress,
