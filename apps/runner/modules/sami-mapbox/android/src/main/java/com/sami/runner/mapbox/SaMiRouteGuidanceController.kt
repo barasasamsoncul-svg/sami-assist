@@ -2218,11 +2218,12 @@ internal class SaMiRouteGuidanceController(
      * During follow or active navigation, this is the preferred
      * location source for the travelled-route line.
      */
-    fun updateMatchedLocation(
-        point: Point,
-        bearingDegrees: Double? = null,
-        speedMetersPerSecond: Double? = null,
-    ) {
+fun updateMatchedLocation(
+    point: Point,
+    bearingDegrees: Double? = null,
+    speedMetersPerSecond: Double? = null,
+    timestampMillis: Long,
+) {
         if (disposed || !usesEnhancedLocation()) return
 
         latestMatchedPoint = point
@@ -2237,7 +2238,7 @@ internal class SaMiRouteGuidanceController(
                 it.isFinite() && it >= 0.0
             }
 
-        latestMatchedLocationAtMillis = System.currentTimeMillis()
+        latestMatchedLocationAtMillis = timestampMillis
         latestMatchedLocationSequence += 1L
 
         if (!routeActive) return

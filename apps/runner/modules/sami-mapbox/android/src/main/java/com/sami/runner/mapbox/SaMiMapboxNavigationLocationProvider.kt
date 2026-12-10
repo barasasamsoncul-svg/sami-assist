@@ -3,7 +3,9 @@ package com.sami.runner.mapbox
 
 import android.app.PendingIntent
 import android.os.SystemClock
-
+import com.mapbox.geojson.Point
+import com.mapbox.maps.plugin.locationcomponent.LocationConsumer
+import com.mapbox.maps.plugin.locationcomponent.LocationProvider as MapsLocationProvider
 import com.mapbox.common.Cancelable
 import com.mapbox.common.location.BaseLocationProvider
 import com.mapbox.common.location.DeviceLocationProvider
@@ -22,17 +24,131 @@ import com.mapbox.common.location.Location
  */
 internal class SaMiMapboxNavigationLocationProvider :
     BaseLocationProvider(),
-    DeviceLocationProvider {
+    DeviceLocationProvider,
+    MapsLocationProvider {
 
     @Volatile
     private var latestLocation: Location? = null
+    // Mapbox Maps consumes the same provider instance.
+// It receives raw SaMi fixes outside navigation and enhanced
+// road-matched fixes during navigation.
+private var mapConsumer: LocationConsumer? = null
+private var latestMapPoint: Point? = null
+private var latestMapBearing: Double? = null
+
+@Volatile
+private var navigationDisplayActive = false
 
     private var lastAcceptedFixTimestampMillis = 0L
     private var latestLocationReceivedAtElapsedRealtimeMs = 0L
 
     private var lastStableBearing: Double? = null
     private var lastBearingUpdateAtMillis: Long = 0L
+    @Synchronized
+override fun registerLocationConsumer(
+    locationConsumer: LocationConsumer,
+) {
+    mapConsumer = locationConsumer
 
+    locationConsumer.onPuckLocationAnimatorDefaultOptionsUpdated {
+        duration = NAVIGATION_ANIMATION_DURATION_MS
+    }
+
+    locationConsumer.onPuckBearingAnimatorDefaultOptionsUpdated {
+        duration = NAVIGATION_ANIMATION_DURATION_MS
+    }
+
+    latestMapPoint?.let {
+        locationConsumer.onLocationUpdated(it)
+    }
+
+    latestMapBearing?.let {
+        locationConsumer.onBearingUpdated(it)
+    }
+}
+
+@Synchronized
+override fun unRegisterLocationConsumer(
+    locationConsumer: LocationConsumer,
+) {
+    if (mapConsumer === locationConsumer) {
+        mapConsumer = null
+    }
+}
+
+/**
+ * Switches the puck to enhanced road-matched updates during navigation.
+ */
+@Synchronized
+fun setNavigationDisplayActive(active: Boolean) {
+    if (navigationDisplayActive == active) return
+
+    navigationDisplayActive = active
+
+    if (active) {
+        // Do not replay a previous raw GPS position to a newly
+        // registered Maps location consumer during navigation.
+        latestMapPoint = null
+        latestMapBearing = null
+    }
+}
+
+/**
+ * Used outside active navigation for dashboard and route previews.
+ */
+@Synchronized
+fun updateRawMapLocation(
+    latitude: Double,
+    longitude: Double,
+    bearing: Double?,
+) {
+    if (navigationDisplayActive) return
+
+    publishMapLocation(latitude, longitude, bearing)
+}
+
+/**
+ * The puck receives the exact enhanced location produced by
+ * Navigation SDK's LocationMatcherResult.
+ */
+@Synchronized
+fun updateMatchedMapLocation(location: Location) {
+    if (!navigationDisplayActive) return
+
+    val age = System.currentTimeMillis() - location.timestamp
+
+    if (age !in -1_000L..MAX_LOCATION_AGE_MS) return
+
+    publishMapLocation(
+        latitude = location.latitude,
+        longitude = location.longitude,
+        bearing = location.bearing,
+    )
+}
+
+@Synchronized
+private fun publishMapLocation(
+    latitude: Double,
+    longitude: Double,
+    bearing: Double?,
+) {
+    if (!latitude.isFinite() || latitude !in -90.0..90.0) return
+    if (!longitude.isFinite() || longitude !in -180.0..180.0) return
+
+    val point = Point.fromLngLat(longitude, latitude)
+
+    latestMapPoint = point
+    mapConsumer?.onLocationUpdated(point)
+
+    val safeBearing = bearing?.takeIf {
+        it.isFinite() && it >= 0.0 && it < 360.0
+    }
+
+    if (safeBearing != null) {
+        latestMapBearing = safeBearing
+        mapConsumer?.onBearingUpdated(safeBearing)
+    }
+}
     @Synchronized
     fun updateFromSaMiLocation(
         latitude: Double,
@@ -250,7 +366,7 @@ internal class SaMiMapboxNavigationLocationProvider :
 
         const val MAX_LOCATION_AGE_MS = 2_500L
         const val MAX_LAST_LOCATION_AGE_MS = 2_500L
-
+        const val NAVIGATION_ANIMATION_DURATION_MS = 1_000L
         const val BEARING_SMOOTHING_TIME_CONSTANT_MS = 450.0
         const val MIN_BEARING_SMOOTHING_ALPHA = 0.18
         const val MAX_BEARING_SMOOTHING_ALPHA = 0.72

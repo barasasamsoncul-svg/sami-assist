@@ -212,33 +212,28 @@ val point = Point.fromLngLat(
     enhanced.latitude,
 )
 
-            // NavigationCamera receives the enhanced road-matched fix.
-            navigationCameraController?.updateLocation(enhanced)
+val enhancedBearing = enhanced.bearing?.takeIf {
+    it.isFinite() && it >= 0.0 && it < 360.0
+}
 
-            // Keep the puck on the same enhanced location.
-            locationController?.updateMatchedLocation(
-                latitude = enhanced.latitude,
-                longitude = enhanced.longitude,
-                timestampMillis = enhanced.timestamp,
-                bearing = enhanced.bearing?.takeIf {
-                    it.isFinite() && it >= 0.0 && it < 360.0
-                },
-                speedMetersPerSecond = enhanced.speed?.takeIf {
-                    it.isFinite() && it >= 0.0
-                },
-            )
+val enhancedSpeed = enhanced.speed?.takeIf {
+    it.isFinite() && it >= 0.0
+}
 
-            routeGuidanceController?.updateMatchedLocation(
-                point = point,
-                bearingDegrees = enhanced.bearing?.takeIf {
-                    it.isFinite() && it >= 0.0 && it < 360.0
-                },
-                speedMetersPerSecond = enhanced.speed?.takeIf {
-                    it.isFinite() && it >= 0.0
-                },
-            )
-        }
-    }
+// 1. Navigation camera receives the original enhanced fix.
+navigationCameraController?.updateLocation(enhanced)
+
+// 2. Maps puck receives that exact same enhanced fix.
+SaMiMapboxNavigationLocationProviderHolder.shared
+    .updateMatchedMapLocation(enhanced)
+
+// 3. Route tracking receives coordinates and metadata from that fix.
+routeGuidanceController?.updateMatchedLocation(
+    point = point,
+    bearingDegrees = enhancedBearing,
+    speedMetersPerSecond = enhancedSpeed,
+    timestampMillis = enhanced.timestamp,
+)
 
     /**
      * Keeps NavigationCamera viewport data synchronized with the selected
@@ -1056,9 +1051,8 @@ voiceGuidanceController.detach()
                 }
 
             locationController =
-                SaMiMapboxLocationController(
-                    createdMapView,
-                    diagnostics,
+              SaMiMapboxLocationController(
+              createdMapView,
                 )
 
             routeGuidanceController =

@@ -197,10 +197,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     // Do not restore the deprecated opaque Android status-bar configuration.
     androidStatusBar: undefined,
 
-  runtimeVersion:
-  process.env.SAMI_OTA_RUNTIME_VERSION?.trim() || {
-    policy: "fingerprint",
-  },
+    runtimeVersion: {
+      policy: "fingerprint",
+    },
 
     updates: {
       ...config.updates,
