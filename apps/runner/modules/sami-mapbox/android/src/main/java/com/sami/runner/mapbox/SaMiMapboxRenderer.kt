@@ -1,4 +1,5 @@
 package com.sami.runner.mapbox
+import android.graphics.drawable.GradientDrawable
 import androidx.recyclerview.widget.RecyclerView
 import android.view.Gravity
 import android.graphics.Color
@@ -1174,16 +1175,27 @@ private fun attachManeuverGuidanceView(
         nativeMapView.resources.displayMetrics.density
             .takeIf { it.isFinite() && it > 0f }
             ?: 1f
+val upcomingManeuversView = RecyclerView(context).apply {
+    visibility = View.GONE
+    isNestedScrollingEnabled = false
+    overScrollMode = View.OVER_SCROLL_NEVER
+    itemAnimator = null
 
-    val upcomingManeuversView = RecyclerView(context).apply {
-        visibility = View.GONE
-        isNestedScrollingEnabled = false
-        overScrollMode = View.OVER_SCROLL_NEVER
-        itemAnimator = null
-        setBackgroundColor(Color.BLACK)
+    background = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        setColor(Color.BLACK)
+        cornerRadius = 12f * density
+        setStroke(
+            (1f * density).toInt(),
+            Color.rgb(55, 55, 55),
+        )
     }
 
-    val upcomingStatusView = TextView(context).apply {
+    clipToOutline = true
+    elevation = 8f * density
+}
+
+   val upcomingStatusView = TextView(context).apply {
     setTextColor(Color.WHITE)
     textSize = 14f
     setTypeface(typeface, Typeface.BOLD)
@@ -1196,7 +1208,17 @@ private fun attachManeuverGuidanceView(
         (10f * density).toInt(),
     )
 
-    setBackgroundColor(Color.BLACK)
+    background = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        setColor(Color.BLACK)
+        cornerRadius = 12f * density
+        setStroke(
+            (1f * density).toInt(),
+            Color.rgb(55, 55, 55),
+        )
+    }
+
+    clipToOutline = true
     elevation = 8f * density
     visibility = View.GONE
 }
