@@ -127,6 +127,7 @@ export type RunnerJob = {
   status: string;
   errandStage?: string | null;
   pickupArrivedAt?: string | null;
+  acceptedAt?: string | null;
   deliveryStartedAt?: string | null;
   customerRating?: number | null;
   offerExpiresAt?: string | null;

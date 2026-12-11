@@ -1,4 +1,3 @@
-
 plugins {
     id 'com.android.library'
     id 'expo-module-gradle-plugin'
@@ -42,8 +41,10 @@ dependencies {
     // Maneuver and trip progress data.
     implementation 'com.mapbox.navigationcore:tripdata-ndk27:3.36.0'
 
+    // AndroidX UI dependencies.
     implementation 'androidx.constraintlayout:constraintlayout:2.2.2'
-    
+    implementation 'androidx.recyclerview:recyclerview:1.4.0'
+
     // Spoken turn-by-turn guidance.
     implementation 'com.mapbox.navigationcore:voice-ndk27:3.36.0'
 }

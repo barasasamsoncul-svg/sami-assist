@@ -16,7 +16,11 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
 
-import type { RunnerJob } from "@/api";
+import {
+  getRunnerIncomingPreviewRoute,
+  type RunnerJob,
+  type RunnerPreviewRoute,
+} from "@/api";
 import type { useRunnerDashboard } from "../useRunnerDashboard";
 import { updateRunnerErrandStage } from "../errand-actions";
 
@@ -163,6 +167,39 @@ function formatRunnerPayout(amount: number | null, currency: string): string {
   })}`;
 }
 
+function formatDisplayLabel(
+  value: string | null | undefined,
+  fallback = "Not provided",
+): string {
+  if (!value?.trim()) return fallback;
+
+  return value
+    .trim()
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function formatVehicleLabel(
+  value: string | null | undefined,
+): string {
+  const normalized = value?.trim().toLowerCase();
+
+  switch (normalized) {
+    case "bike":
+    case "bicycle":
+      return "Bike";
+    case "motorbike":
+    case "motorcycle":
+      return "Motorbike";
+    case "vehicle":
+    case "car":
+      return "Vehicle";
+    case "van":
+      return "Van";
+    default:
+      return formatDisplayLabel(value);
+  }
+}
 /** Safe accessors for optional fields on SaMiRouteChangedEvent. */
 function readTrafficLevel(routeState: object): string | undefined {
   const value = (routeState as { trafficLevel?: unknown }).trafficLevel;
@@ -183,6 +220,7 @@ export function RunnerErrandExperience({
   const {
     colors,
     insets,
+    runner,
     activeJob,
     routeState,
     setRouteState,
@@ -197,7 +235,11 @@ export function RunnerErrandExperience({
   const [actionError, setActionError] = useState("");
   const [now, setNow] = useState(Date.now());
   const [panelExpanded, setPanelExpanded] = useState(false);
+  const [pickupDropoffRoute, setPickupDropoffRoute] =
+  useState<RunnerPreviewRoute | null>(null);
 
+const [pickupDropoffRouteStatus, setPickupDropoffRouteStatus] =
+  useState<"idle" | "loading" | "ready" | "error">("idle");
   const [navigationArrivalNotice, setNavigationArrivalNotice] =
     useState<NavigationArrivalNotice>(null);
 
@@ -217,7 +259,73 @@ export function RunnerErrandExperience({
     [job],
   );
   const stage = localStage ?? serverStage;
+  const pickupLatitude = job?.pickupCoordinates?.latitude ?? null;
+const pickupLongitude = job?.pickupCoordinates?.longitude ?? null;
+const dropoffLatitude = job?.destinationCoordinates?.latitude ?? null;
+const dropoffLongitude = job?.destinationCoordinates?.longitude ?? null;
 
+useEffect(() => {
+  let cancelled = false;
+
+  setPickupDropoffRoute(null);
+
+  const validCoordinates =
+    typeof pickupLatitude === "number" &&
+    typeof pickupLongitude === "number" &&
+    typeof dropoffLatitude === "number" &&
+    typeof dropoffLongitude === "number" &&
+    Number.isFinite(pickupLatitude) &&
+    Number.isFinite(pickupLongitude) &&
+    Number.isFinite(dropoffLatitude) &&
+    Number.isFinite(dropoffLongitude) &&
+    pickupLatitude >= -90 &&
+    pickupLatitude <= 90 &&
+    pickupLongitude >= -180 &&
+    pickupLongitude <= 180 &&
+    dropoffLatitude >= -90 &&
+    dropoffLatitude <= 90 &&
+    dropoffLongitude >= -180 &&
+    dropoffLongitude <= 180;
+
+  if (!job || !validCoordinates) {
+    setPickupDropoffRouteStatus("error");
+    return;
+  }
+
+  setPickupDropoffRouteStatus("loading");
+
+  void getRunnerIncomingPreviewRoute(
+    {
+      latitude: pickupLatitude,
+      longitude: pickupLongitude,
+    },
+    {
+      latitude: dropoffLatitude,
+      longitude: dropoffLongitude,
+    },
+  )
+    .then((route) => {
+      if (cancelled) return;
+
+      setPickupDropoffRoute(route);
+      setPickupDropoffRouteStatus("ready");
+    })
+    .catch(() => {
+      if (cancelled) return;
+
+      setPickupDropoffRouteStatus("error");
+    });
+
+  return () => {
+    cancelled = true;
+  };
+}, [
+  job?.id,
+  pickupLatitude,
+  pickupLongitude,
+  dropoffLatitude,
+  dropoffLongitude,
+]);
   const arrivalPrompt = (() => {
     switch (navigationArrivalNotice) {
       case "pickup":
@@ -256,7 +364,16 @@ export function RunnerErrandExperience({
       ? Math.max(0, now - arrivalMilliseconds)
       : 0;
   const waitingLabel = formatElapsedTime(waitingElapsed);
+  const acceptedAtMilliseconds = job?.acceptedAt
+  ? Date.parse(job.acceptedAt)
+  : Number.NaN;
 
+const acceptedElapsedLabel =
+  Number.isFinite(acceptedAtMilliseconds)
+    ? formatElapsedTime(
+        Math.max(0, now - acceptedAtMilliseconds),
+      )
+    : "Unavailable";
   const showingDropoff =
     stage === "delivery_in_progress" ||
     stage === "completion_submitted";
@@ -350,7 +467,60 @@ export function RunnerErrandExperience({
         : summaryArrival !== "—"
           ? summaryArrival.toLowerCase()
           : "—";
+  const categoryLabel = formatDisplayLabel(job?.category);
 
+const vehicleLabel = formatVehicleLabel(
+  runner?.vehicleType,
+);
+
+const stageLabel = (() => {
+  switch (stage) {
+    case "accepted":
+      return "Accepted";
+    case "pickup_en_route":
+      return "En route to pickup";
+    case "pickup_arrived":
+      return "Arrived at pickup";
+    case "delivery_in_progress":
+      return "Delivery in progress";
+    case "completion_submitted":
+      return "Completion submitted";
+  }
+})();
+
+const pickupDropoffDistance =
+  pickupDropoffRoute?.distanceMeters ??
+  (typeof job?.distanceKm === "number" &&
+  Number.isFinite(job.distanceKm)
+    ? job.distanceKm * 1000
+    : null);
+
+const pickupDropoffDistanceLabel =
+  formatRouteDistance(pickupDropoffDistance) ??
+  "Unavailable";
+
+const pickupDropoffDurationLabel =
+  pickupDropoffRoute
+    ? formatRouteDuration(pickupDropoffRoute.durationSeconds)
+    : pickupDropoffRouteStatus === "loading"
+      ? "Calculating..."
+      : "Unavailable";
+
+const currentLegLabel = showingDropoff
+  ? "Current leg · Drop-off"
+  : "Current leg · Pickup";
+
+const currentLegDistanceLabel =
+  navigationDistanceLabel ?? "Awaiting route";
+
+const currentLegDurationLabel =
+  hasActiveRouteEta
+    ? navigationTimeLabel
+    : routeState.status === "requesting"
+      ? "Calculating..."
+      : routeState.status === "waiting_for_location"
+        ? "Waiting for GPS"
+        : "Awaiting route";
   const customerName = job?.customerName?.trim() ?? "";
   const customerPhone = job?.customerPhone?.trim() ?? "";
   const customerRating =
@@ -853,12 +1023,14 @@ export function RunnerErrandExperience({
   ]);
 
   useEffect(() => {
-    const interval =
-      stage === "pickup_arrived"
-        ? 1000
-        : stage === "pickup_en_route" || stage === "delivery_in_progress"
-          ? 30000
-          : null;
+const interval =
+  stage === "pickup_arrived"
+    ? 1000
+    : job?.acceptedAt ||
+        stage === "pickup_en_route" ||
+        stage === "delivery_in_progress"
+      ? 30000
+      : null;
     if (interval === null) return;
 
     setNow(Date.now());

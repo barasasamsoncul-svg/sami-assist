@@ -32,6 +32,7 @@ type RunnerJobRow = {
   errand_stage: string | null;
 
   pickup_arrived_at: string | null;
+  accepted_at: string | null;
   delivery_started_at: string | null;
   offer_expires_at: string | null;
 };
@@ -59,6 +60,7 @@ function shapeJob(row: RunnerJobRow) {
     customerPhone: row.customer_phone?.trim() || null,
 
     pickupLabel: row.pickup_label,
+    acceptedAt: row.accepted_at,
     pickupCoordinates: {
       latitude: nullableNumber(row.pickup_latitude),
       longitude: nullableNumber(row.pickup_longitude),
@@ -104,7 +106,6 @@ export async function GET(request: Request) {
            j.description,
            j.source_projection->>'customerName' AS customer_name,
            NULL::text AS customer_phone,
-
            j.pickup_label,
            j.pickup_latitude,
            j.pickup_longitude,
@@ -120,7 +121,7 @@ export async function GET(request: Request) {
            j.errand_stage,
            j.pickup_arrived_at,
            j.delivery_started_at,
-
+           NULL::timestamptz AS accepted_at,
            o.expires_at AS offer_expires_at
 
          FROM public.runner_job_offers AS o
@@ -164,6 +165,7 @@ export async function GET(request: Request) {
            j.status,
            j.errand_stage,
            j.pickup_arrived_at,
+           j.accepted_at,
            j.delivery_started_at,
 
            NULL::timestamptz AS offer_expires_at
