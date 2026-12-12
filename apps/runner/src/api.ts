@@ -131,6 +131,12 @@ export type RunnerJob = {
   deliveryStartedAt?: string | null;
   customerRating?: number | null;
   offerExpiresAt?: string | null;
+  serviceFeeAmount?: number | null;
+  distanceFeeAmount?: number | null;
+  itemSizeFeeAmount?: number | null;
+  valueSurchargeAmount?: number | null;
+  servicePaymentStatus?: string | null;
+  servicePaymentMethod?: string | null;
 };
 
 export type RunnerAuthenticatedAccount = {
@@ -1401,6 +1407,32 @@ export async function updateRunnerJobStatus(
   );
 }
 
+export type RunnerCashServicePaymentResult = {
+  ok: boolean;
+  message: string;
+  paymentStatus: "paid";
+  amount: number;
+  currency: string;
+  alreadyRecorded?: boolean;
+};
+
+export async function confirmRunnerCashServicePayment(
+  jobId: string,
+): Promise<RunnerCashServicePaymentResult> {
+  const normalizedId = jobId.trim();
+
+  if (!normalizedId) {
+    throw new Error("A valid Runner errand is required.");
+  }
+
+  return apiRequest<RunnerCashServicePaymentResult>(
+    `/api/runner/jobs/${encodeURIComponent(normalizedId)}/payment`,
+    {
+      method: "POST",
+      body: {},
+    },
+  );
+}
 /* -------------------------------------------------------------------------- */
 /* RUNNER NAVIGATION REPORTS                                                  */
 /* -------------------------------------------------------------------------- */

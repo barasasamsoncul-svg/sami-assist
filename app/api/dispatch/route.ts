@@ -254,7 +254,7 @@ export async function GET(request: Request) {
       let result;
       if (user.role === "admin") {
         result = await query(
-          "SELECT pr.*, e.public_code,e.title,e.status AS errand_status,c.full_name AS customer_name,p.full_name AS provider_name, recorder.full_name AS recorded_by_name FROM payment_records pr JOIN errands e ON e.id=pr.errand_id JOIN users c ON c.id=e.customer_id LEFT JOIN users p ON p.id=e.provider_id JOIN users recorder ON recorder.id=pr.recorded_by ORDER BY pr.created_at DESC LIMIT 300"
+          "SELECT pr.*, e.public_code,e.title,e.status AS errand_status,c.full_name AS customer_name,p.full_name AS provider_name, recorder.full_name AS recorded_by_name FROM payment_records pr JOIN errands e ON e.id=pr.errand_id JOIN users c ON c.id=e.customer_id LEFT JOIN users p ON p.id=e.provider_id LEFT JOIN users recorder ON recorder.id=pr.recorded_by ORDER BY pr.created_at DESC LIMIT 300"
         );
       } else if (user.role === "provider") {
         result = await query(

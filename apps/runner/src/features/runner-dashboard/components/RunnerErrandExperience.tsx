@@ -3,6 +3,7 @@ import {
   Alert,
   Animated,
   BackHandler,
+  Modal,
   PanResponder,
   Pressable,
   StyleSheet,

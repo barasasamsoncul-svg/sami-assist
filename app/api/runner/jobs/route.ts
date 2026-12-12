@@ -39,6 +39,15 @@ type CustomerProfileRow = {
   full_name: string | null;
   phone: string | null;
   rating: number | string | null;
+
+  service_fee_amount: number | string | null;
+  distance_fee_amount: number | string | null;
+  item_size_fee_amount: number | string | null;
+  value_surcharge_amount: number | string | null;
+
+  currency: string | null;
+  payment_status: string | null;
+  service_payment_method: string | null;
 };
 
 function nullableNumber(value: number | string | null): number | null {
@@ -97,6 +106,27 @@ function shapeJob(
     deliveryArrivedAt: row.delivery_arrived_at,
 
     offerExpiresAt: row.offer_expires_at,
+        serviceFeeAmount: nullableNumber(
+      customer?.service_fee_amount ?? null,
+    ),
+
+    distanceFeeAmount: nullableNumber(
+      customer?.distance_fee_amount ?? null,
+    ),
+
+    itemSizeFeeAmount: nullableNumber(
+      customer?.item_size_fee_amount ?? null,
+    ),
+
+    valueSurchargeAmount: nullableNumber(
+      customer?.value_surcharge_amount ?? null,
+    ),
+
+    servicePaymentStatus:
+      customer?.payment_status ?? null,
+
+    servicePaymentMethod:
+      customer?.service_payment_method ?? null,
   };
 }
 
@@ -213,6 +243,13 @@ export async function GET(request: Request) {
       try {
         const profiles = await customerQuery<CustomerProfileRow>(
           `SELECT
+            e.service_fee_amount,
+            e.distance_fee_amount,
+            e.item_size_fee_amount,
+            e.value_surcharge_amount,
+            e.currency,
+            e.payment_status,
+            e.service_payment_method,
              e.id::text AS customer_errand_ref,
              u.full_name,
              u.phone,
@@ -235,6 +272,7 @@ export async function GET(request: Request) {
              u.full_name,
              u.phone`,
           [errandRefs],
+          
         );
 
         for (const profile of profiles.rows) {

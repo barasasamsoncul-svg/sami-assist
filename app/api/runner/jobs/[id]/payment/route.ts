@@ -1,0 +1,363 @@
+import { NextResponse } from "next/server";
+
+import { authenticateRunner } from "@/apps/runner/server/auth";
+import {
+  databasePool as runnerDatabasePool,
+  query as runnerQuery,
+} from "@/apps/runner/server/db";
+import {
+  databasePool as customerDatabasePool,
+} from "@/lib/db";
+import { errorResponse } from "@/apps/runner/server/http";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+type RouteContext = {
+  params: Promise<{ id: string }> | { id: string };
+};
+
+type RunnerJobPaymentRow = {
+  customer_errand_ref: string;
+  public_code: string;
+  status: string;
+  errand_stage: string;
+};
+
+type CustomerErrandPaymentRow = {
+  id: string;
+  public_code: string;
+  status: string;
+  service_fee_amount: number | string;
+  currency: string;
+  payment_status: string;
+  service_payment_method: string;
+};
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    value,
+  );
+}
+
+export async function POST(
+  request: Request,
+  context: RouteContext,
+) {
+  const auth = await authenticateRunner(request);
+
+  if (auth.response) {
+    return auth.response;
+  }
+
+  const { id } = await context.params;
+
+  if (!isUuid(id)) {
+    return errorResponse("Invalid Runner job identifier.");
+  }
+
+  try {
+    // Verify the authenticated Runner owns this accepted job.
+    const runnerJobResult =
+      await runnerQuery<RunnerJobPaymentRow>(
+        `SELECT
+           customer_errand_ref,
+           public_code,
+           status,
+           errand_stage
+         FROM public.runner_jobs
+         WHERE id = $1
+           AND accepted_runner_id = $2
+         LIMIT 1`,
+        [id, auth.runner.id],
+      );
+
+    const runnerJob = runnerJobResult.rows[0];
+
+    if (!runnerJob) {
+      return errorResponse("Errand not found.", 404);
+    }
+
+    if (
+      runnerJob.status !== "in_progress" ||
+      runnerJob.errand_stage !== "delivery_arrived"
+    ) {
+      return errorResponse(
+        "Payment can only be collected after arriving at the destination.",
+        409,
+      );
+    }
+
+    const customerClient =
+      await customerDatabasePool().connect();
+
+    let transactionStarted = false;
+
+    try {
+      await customerClient.query("BEGIN");
+      transactionStarted = true;
+
+      const errandResult =
+        await customerClient.query<CustomerErrandPaymentRow>(
+          `SELECT
+             id,
+             public_code,
+             status,
+             service_fee_amount,
+             currency,
+             payment_status,
+             service_payment_method
+           FROM public.errands
+           WHERE id = $1
+           FOR UPDATE`,
+          [runnerJob.customer_errand_ref],
+        );
+
+      const errand = errandResult.rows[0];
+
+      if (!errand) {
+        await customerClient.query("ROLLBACK");
+        transactionStarted = false;
+
+        return errorResponse(
+          "The customer errand could not be found.",
+          404,
+        );
+      }
+
+      const amount = Number(errand.service_fee_amount);
+      const currency = errand.currency?.trim() || "KES";
+
+      // Idempotent response: never charge or record the same
+      // service fee a second time.
+      if (errand.payment_status === "paid") {
+        await customerClient.query("COMMIT");
+        transactionStarted = false;
+
+        return NextResponse.json({
+          ok: true,
+          message: "This errand service fee is already recorded as paid.",
+          paymentStatus: "paid",
+          amount,
+          currency,
+          alreadyRecorded: true,
+        });
+      }
+
+      // In-app payments must be verified by the payment provider.
+      // A Runner must never convert a pending M-Pesa payment into cash.
+      if (
+        errand.service_payment_method !== "cash" ||
+        errand.payment_status !== "unpaid"
+      ) {
+        await customerClient.query("ROLLBACK");
+        transactionStarted = false;
+
+        return errorResponse(
+          errand.payment_status === "pending"
+            ? "The M-Pesa payment is still awaiting confirmation."
+            : "This errand is not eligible for cash collection.",
+          409,
+        );
+      }
+
+      if (!Number.isFinite(amount) || amount <= 0) {
+        await customerClient.query("ROLLBACK");
+        transactionStarted = false;
+
+        return errorResponse(
+          "The saved customer service fee is invalid.",
+          409,
+        );
+      }
+
+      const idempotencyKey =
+        `runner-cash-service-fee:${auth.runner.id}`;
+
+      const inserted = await customerClient.query<{
+        id: string;
+      }>(
+        `INSERT INTO public.payment_records (
+           errand_id,
+           recorded_by,
+           runner_ref,
+           record_type,
+           amount,
+           currency,
+           method,
+           reference,
+           status,
+           notes,
+           idempotency_key
+         )
+         VALUES (
+           $1,
+           NULL,
+           $2,
+           'service_payment',
+           $3,
+           $4,
+           'Cash',
+           NULL,
+           'recorded',
+           $5,
+           $6
+         )
+         ON CONFLICT (errand_id, idempotency_key)
+         DO NOTHING
+         RETURNING id`,
+        [
+          errand.id,
+          auth.runner.id,
+          amount,
+          currency,
+          `Cash service fee collected by Runner ${auth.runner.id}.`,
+          idempotencyKey,
+        ],
+      );
+
+      let paymentRecordId = inserted.rows[0]?.id;
+
+      // A retry may encounter the idempotency record from an
+      // earlier successful request.
+      if (!paymentRecordId) {
+        const existing = await customerClient.query<{
+          id: string;
+          amount: number | string;
+          runner_ref: string | null;
+          record_type: string;
+        }>(
+          `SELECT
+             id,
+             amount,
+             runner_ref,
+             record_type
+           FROM public.payment_records
+           WHERE errand_id = $1
+             AND idempotency_key = $2
+           FOR UPDATE`,
+          [errand.id, idempotencyKey],
+        );
+
+        const previous = existing.rows[0];
+
+        if (
+          !previous ||
+          previous.runner_ref !== auth.runner.id ||
+          previous.record_type !== "service_payment" ||
+          Math.abs(Number(previous.amount) - amount) > 0.01
+        ) {
+          throw new Error(
+            "The existing payment record could not be verified.",
+          );
+        }
+
+        paymentRecordId = previous.id;
+      }
+
+      const updated = await customerClient.query(
+        `UPDATE public.errands
+         SET payment_status = 'paid',
+             payment_method = 'Cash',
+             payment_reference = NULL,
+             paid_at = now(),
+             version = version + 1,
+             updated_at = now()
+         WHERE id = $1
+           AND payment_status = 'unpaid'`,
+        [errand.id],
+      );
+
+      if (updated.rowCount !== 1) {
+        throw new Error(
+          "The customer payment status could not be updated.",
+        );
+      }
+
+      await customerClient.query(
+        `INSERT INTO public.errand_events (
+           errand_id,
+           actor_id,
+           event_type,
+           from_status,
+           to_status,
+           note,
+           metadata
+         )
+         VALUES (
+           $1,
+           NULL,
+           'runner_cash_service_payment_recorded',
+           $2,
+           $2,
+           $3,
+           $4::jsonb
+         )`,
+        [
+          errand.id,
+          errand.status,
+          `Runner recorded cash collection of ${currency} ${amount.toFixed(2)}.`,
+          JSON.stringify({
+            runnerRef: auth.runner.id,
+            runnerJobId: id,
+            paymentRecordId,
+            amount,
+            currency,
+            method: "Cash",
+          }),
+        ],
+      );
+
+      await customerClient.query("COMMIT");
+      transactionStarted = false;
+
+      return NextResponse.json(
+        {
+          ok: true,
+          message: "Cash service payment recorded successfully.",
+          paymentStatus: "paid",
+          amount,
+          currency,
+          alreadyRecorded: false,
+        },
+        {
+          headers: {
+            "Cache-Control": "no-store, private",
+          },
+        },
+      );
+    } catch (cause) {
+      if (transactionStarted) {
+        await customerClient
+          .query("ROLLBACK")
+          .catch(() => undefined);
+      }
+
+      console.error(
+        "[SaMi Runner payment] Cash collection failed.",
+        cause instanceof Error
+          ? cause.message
+          : "Unknown error",
+      );
+
+      return errorResponse(
+        "Cash payment could not be confirmed.",
+        503,
+      );
+    } finally {
+      customerClient.release();
+    }
+  } catch (cause) {
+    console.error(
+      "[SaMi Runner payment] Payment request failed.",
+      cause instanceof Error
+        ? cause.message
+        : "Unknown error",
+    );
+
+    return errorResponse(
+      "The payment could not be recorded.",
+      503,
+    );
+  }
+}
