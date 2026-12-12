@@ -881,10 +881,12 @@ export function RunnerErrandExperience({
 }
 
 const styles = StyleSheet.create({
-  root: {
-    ...StyleSheet.absoluteFill,
-    overflow: "visible",
-  },
+root: {
+  ...StyleSheet.absoluteFill,
+  overflow: "visible",
+  zIndex: 40,
+  elevation: 40,
+},
 
   panelMeasure: {
     position: "absolute",
