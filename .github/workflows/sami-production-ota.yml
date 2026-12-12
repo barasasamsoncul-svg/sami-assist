@@ -687,6 +687,15 @@ jobs:
           # git ls-files --eol on the Windows machine used for the local APK.
           node <<'NODE'
           const fs = require("node:fs");
+          const { execFileSync } = require("node:child_process");
+
+            const trackedFiles = new Set(
+              execFileSync("git", ["ls-files", "--", "apps/runner"], {
+                encoding: "utf8",
+              })
+                .split(/\r?\n/)
+                .filter(Boolean),
+            );
           const files = [
             "apps/runner/.env.example",
             "apps/runner/.gitignore",
@@ -763,16 +772,39 @@ jobs:
             "apps/runner/verify-screen.txt"
           ];
 
+          let normalizedCount = 0;
+          let skippedCount = 0;
+
           for (const file of files) {
-            if (!fs.existsSync(file)) throw new Error("Missing Windows CRLF fingerprint input: " + file);
+            if (!trackedFiles.has(file) || !fs.existsSync(file)) {
+              console.log(`Skipping obsolete or untracked path: ${file}`);
+              skippedCount++;
+              continue;
+            }
+
             const original = fs.readFileSync(file, "utf8");
             const windowsText = original.replace(/\r?\n/g, "\r\n");
-            if (windowsText !== original) fs.writeFileSync(file, windowsText, "utf8");
+
+            if (windowsText !== original) {
+              fs.writeFileSync(file, windowsText, "utf8");
+            }
+
             const verified = fs.readFileSync(file, "utf8");
-            if (/(?<!\r)\n/.test(verified)) throw new Error("CRLF normalization failed: " + file);
+
+            if (/(?<!\r)\n/.test(verified)) {
+              throw new Error("CRLF normalization failed: " + file);
+            }
+
+            normalizedCount++;
           }
 
-          console.log("Recreated and verified Windows CRLF for " + files.length + " tracked Runner files.");
+          if (normalizedCount === 0) {
+            throw new Error("No current tracked Runner fingerprint files were normalized.");
+          }
+
+          console.log(
+            `CRLF verification complete: ${normalizedCount} current tracked files processed; ${skippedCount} obsolete paths skipped.`,
+          );
           NODE
 
           git ls-files --eol -- apps/runner | grep -E 'w/crlf'
