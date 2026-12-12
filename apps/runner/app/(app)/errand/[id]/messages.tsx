@@ -1,0 +1,697 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  FlatList,
+  Image,
+  KeyboardAvoidingView,
+  Linking,
+  Modal,
+  Platform,
+  Pressable,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { useLocalSearchParams, router } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { apiRequest } from "@/api";
+import { useRunnerTheme } from "@/theme";
+
+type SenderType = "customer" | "runner";
+
+type ConversationProfile = {
+  id: string | null;
+  name: string;
+  phone?: string | null;
+  rating?: number | null;
+  avatarUrl: string | null;
+};
+
+type ConversationMessage = {
+  id: string;
+  senderType: SenderType;
+  senderRef: string;
+  senderName: string;
+  message: string;
+  createdAt: string;
+};
+
+type ConversationResponse = {
+  conversation: {
+    customer: ConversationProfile;
+    runner: ConversationProfile;
+  };
+  messages: ConversationMessage[];
+};
+
+function readableError(cause: unknown, fallback: string) {
+  return cause instanceof Error && cause.message.trim()
+    ? cause.message
+    : fallback;
+}
+
+function formatMessageTime(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+
+  return date.toLocaleTimeString("en-KE", {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+export default function RunnerErrandMessagesScreen() {
+  const params = useLocalSearchParams<{
+    id?: string | string[];
+  }>();
+
+  const jobId = Array.isArray(params.id) ? params.id[0] : params.id;
+  const insets = useSafeAreaInsets();
+  const { colors, mode, showOverlay } = useRunnerTheme();
+
+  const [conversation, setConversation] =
+    useState<ConversationResponse["conversation"] | null>(null);
+  const [messages, setMessages] = useState<ConversationMessage[]>([]);
+  const [draft, setDraft] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [callOptionsOpen, setCallOptionsOpen] = useState(false);
+
+  const listRef = useRef<FlatList<ConversationMessage>>(null);
+  const isDark = mode === "dark";
+
+  const endpoint = useMemo(
+    () => jobId
+      ? `/api/runner/jobs/${encodeURIComponent(jobId)}/messages`
+      : null,
+    [jobId],
+  );
+
+  const loadConversation = useCallback(
+    async (silent = false) => {
+      if (!endpoint) {
+        setLoading(false);
+        showOverlay({
+          type: "error",
+          title: "Conversation unavailable",
+          message: "This errand does not have a valid conversation reference.",
+          primaryAction: { label: "Go back", onClick: () => router.back() },
+        });
+        return;
+      }
+
+      if (!silent) setLoading(true);
+
+      try {
+        const result = await apiRequest<ConversationResponse>(endpoint);
+        setConversation(result.conversation);
+        setMessages(Array.isArray(result.messages) ? result.messages : []);
+      } catch (cause) {
+        const message = readableError(
+          cause,
+          "Messages could not be loaded. Check your connection and try again.",
+        );
+
+        if (!silent) {
+          showOverlay({
+            type: "error",
+            title: "Unable to load messages",
+            message,
+            primaryAction: {
+              label: "Try again",
+              onClick: () => void loadConversation(false),
+            },
+            secondaryAction: { label: "Close" },
+          });
+        }
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [endpoint, showOverlay],
+  );
+
+  useEffect(() => {
+    void loadConversation(false);
+
+    const poll = setInterval(() => {
+      void loadConversation(true);
+    }, 4000);
+
+    return () => clearInterval(poll);
+  }, [loadConversation]);
+
+  useEffect(() => {
+    if (messages.length > 0) {
+      requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
+    }
+  }, [messages.length]);
+
+  const sendMessage = useCallback(async () => {
+    const message = draft.trim();
+
+    if (!endpoint || !message || sending) return;
+
+    setSending(true);
+
+    try {
+      const result = await apiRequest<{ message: ConversationMessage }>(
+        endpoint,
+        {
+          method: "POST",
+          body: { message },
+        },
+      );
+
+      setMessages((current) => {
+        if (current.some((item) => item.id === result.message.id)) {
+          return current;
+        }
+        return [...current, result.message];
+      });
+      setDraft("");
+    } catch (cause) {
+      showOverlay({
+        type: "error",
+        title: "Message not sent",
+        message: readableError(
+          cause,
+          "Your message could not be sent. Check your connection and try again.",
+        ),
+        primaryAction: {
+          label: "Try again",
+          onClick: () => void sendMessage(),
+        },
+        secondaryAction: { label: "Close" },
+      });
+    } finally {
+      setSending(false);
+    }
+  }, [draft, endpoint, sending, showOverlay]);
+
+  const openCellularDialler = useCallback(async () => {
+    setCallOptionsOpen(false);
+
+    const phone = conversation?.customer.phone?.trim() ?? "";
+    const dialNumber = phone.replace(/[^\d+]/g, "");
+
+    if (!dialNumber || dialNumber.replace(/\D/g, "").length < 8) {
+      showOverlay({
+        type: "error",
+        title: "Customer number unavailable",
+        message: "A valid phone number has not been provided for this errand.",
+        primaryAction: { label: "Close" },
+      });
+      return;
+    }
+
+    try {
+      await Linking.openURL(`tel:${dialNumber}`);
+    } catch (cause) {
+      showOverlay({
+        type: "error",
+        title: "Unable to open phone",
+        message: readableError(
+          cause,
+          "Your device could not open the phone dialler. Try again or use an in-app call.",
+        ),
+        primaryAction: { label: "Close" },
+      });
+    }
+  }, [conversation?.customer.phone, showOverlay]);
+
+  const openInAppCall = useCallback(() => {
+    setCallOptionsOpen(false);
+
+    router.push({
+      pathname: "/(app)/errand/[id]/call",
+      params: {
+        id: jobId ?? "",
+        customerName: conversation?.customer.name ?? "Customer",
+        customerRating:
+          conversation?.customer.rating == null
+            ? ""
+            : String(conversation.customer.rating),
+        customerAvatarUrl: conversation?.customer.avatarUrl ?? "",
+      },
+    } as never);
+  }, [jobId, conversation]);
+
+  const customer = conversation?.customer;
+  const customerName = customer?.name?.trim() || "Customer";
+  const customerRating =
+    typeof customer?.rating === "number" &&
+    Number.isFinite(customer.rating)
+      ? customer.rating.toFixed(1)
+      : null;
+
+  const renderMessage = useCallback(
+    ({ item }: { item: ConversationMessage }) => {
+      const isRunner = item.senderType === "runner";
+
+      return (
+        <View
+          style={[
+            styles.messageLine,
+            isRunner ? styles.messageLineRight : styles.messageLineLeft,
+          ]}
+        >
+          {!isRunner && customer?.avatarUrl ? (
+            <Image
+              source={{ uri: customer.avatarUrl }}
+              style={styles.messageAvatar}
+            />
+          ) : !isRunner ? (
+            <View style={[styles.messageAvatar, styles.avatarFallback, { backgroundColor: colors.surfaceSunken }]}>
+              <Ionicons name="person" size={14} color={colors.textMuted} />
+            </View>
+          ) : null}
+
+          <View
+            style={[
+              styles.messageBubble,
+              {
+                backgroundColor: isRunner ? colors.blueAction : colors.surfaceRaised,
+                borderColor: isRunner ? colors.blueAction : colors.border,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.messageText,
+                { color: isRunner ? colors.onBlue : colors.text },
+              ]}
+            >
+              {item.message}
+            </Text>
+            <Text
+              style={[
+                styles.messageTime,
+                { color: isRunner ? "rgba(255,255,255,0.76)" : colors.textSubtle },
+              ]}
+            >
+              {formatMessageTime(item.createdAt)}
+            </Text>
+          </View>
+        </View>
+      );
+    },
+    [customer?.avatarUrl, colors],
+  );
+
+  return (
+    <SafeAreaView
+      edges={["top", "left", "right"]}
+      style={[styles.safeArea, { backgroundColor: colors.paper }]}
+    >
+      <StatusBar
+        barStyle={isDark ? "light-content" : "dark-content"}
+        backgroundColor={colors.paper}
+      />
+
+      <KeyboardAvoidingView
+        style={styles.screen}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        keyboardVerticalOffset={Platform.OS === "ios" ? insets.top + 8 : 0}
+      >
+        <View
+          style={[
+            styles.header,
+            {
+              backgroundColor: colors.surface,
+              borderBottomColor: colors.border,
+            },
+          ]}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+            onPress={() => router.back()}
+            style={({ pressed }) => [
+              styles.backButton,
+              { backgroundColor: colors.surfaceSunken, opacity: pressed ? 0.7 : 1 },
+            ]}
+          >
+            <Ionicons name="arrow-back" size={21} color={colors.icon} />
+          </Pressable>
+
+          {customer?.avatarUrl ? (
+            <Image source={{ uri: customer.avatarUrl }} style={styles.headerAvatar} />
+          ) : (
+            <View style={[styles.headerAvatar, styles.avatarFallback, { backgroundColor: colors.surfaceSunken }]}>
+              <Ionicons name="person" size={21} color={colors.textMuted} />
+            </View>
+          )}
+
+          <View style={styles.headerIdentity}>
+            <Text style={[styles.customerName, { color: colors.text }]} numberOfLines={1}>
+              {customerName}
+            </Text>
+            <View style={styles.ratingRow}>
+              {customerRating ? (
+                <>
+                  <Ionicons name="star" size={13} color={colors.amber} />
+                  <Text style={[styles.ratingText, { color: colors.textMuted }]}>
+                    {customerRating}
+                  </Text>
+                </>
+              ) : (
+                <Text style={[styles.ratingText, { color: colors.textSubtle }]}>
+                  Customer
+                </Text>
+              )}
+            </View>
+          </View>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Call customer"
+            onPress={() => setCallOptionsOpen(true)}
+            style={({ pressed }) => [
+              styles.callButton,
+              { backgroundColor: colors.blueAction, opacity: pressed ? 0.78 : 1 },
+            ]}
+          >
+            <Ionicons name="call" size={19} color={colors.onBlue} />
+            <Text style={[styles.callButtonText, { color: colors.onBlue }]}>Call</Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.conversationArea}>
+          {loading && messages.length === 0 ? (
+            <View style={styles.loadingState}>
+              <ActivityIndicator size="large" color={colors.blue} />
+              <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+                Loading conversation…
+              </Text>
+            </View>
+          ) : messages.length === 0 ? (
+            <View style={styles.emptyState}>
+              <View style={[styles.emptyIcon, { backgroundColor: colors.surfaceSelected }]}>
+                <Ionicons name="chatbubbles-outline" size={28} color={colors.blue} />
+              </View>
+              <Text style={[styles.emptyTitle, { color: colors.text }]}>
+                Start the conversation
+              </Text>
+              <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+                Send the customer a message about this errand.
+              </Text>
+            </View>
+          ) : (
+            <FlatList
+              ref={listRef}
+              data={messages}
+              keyExtractor={(item) => item.id}
+              renderItem={renderMessage}
+              contentContainerStyle={styles.messageList}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            />
+          )}
+        </View>
+
+        <View
+          style={[
+            styles.composerWrap,
+            {
+              paddingBottom: Math.max(insets.bottom, 10),
+              backgroundColor: colors.surface,
+              borderTopColor: colors.border,
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.composer,
+              {
+                backgroundColor: colors.surfaceSunken,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <TextInput
+              value={draft}
+              onChangeText={setDraft}
+              placeholder="Write a message…"
+              placeholderTextColor={colors.textSubtle}
+              multiline
+              maxLength={4000}
+              editable={!sending}
+              style={[styles.input, { color: colors.text }]}
+              returnKeyType="default"
+              textAlignVertical="center"
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Send message"
+              disabled={!draft.trim() || sending}
+              onPress={() => void sendMessage()}
+              style={({ pressed }) => [
+                styles.sendButton,
+                {
+                  backgroundColor: colors.blueAction,
+                  opacity: !draft.trim() || sending ? 0.45 : pressed ? 0.78 : 1,
+                },
+              ]}
+            >
+              {sending ? (
+                <ActivityIndicator size="small" color={colors.onBlue} />
+              ) : (
+                <Ionicons name="send" size={18} color={colors.onBlue} />
+              )}
+            </Pressable>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+
+      <Modal
+        transparent
+        visible={callOptionsOpen}
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setCallOptionsOpen(false)}
+      >
+        <View style={[styles.callModalRoot, { backgroundColor: colors.overlay }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close call options"
+            onPress={() => setCallOptionsOpen(false)}
+            style={StyleSheet.absoluteFill}
+          />
+
+          <View
+            accessibilityViewIsModal
+            style={[
+              styles.callModalCard,
+              {
+                backgroundColor: colors.surfaceRaised,
+                borderColor: colors.borderStrong,
+                shadowColor: colors.shadowStrong,
+              },
+            ]}
+          >
+            <View style={styles.callModalHeading}>
+              <View style={[styles.callModalIcon, { backgroundColor: colors.blueSoft }]}>
+                <Ionicons name="call" size={22} color={colors.blue} />
+              </View>
+              <Text style={[styles.callModalTitle, { color: colors.text }]}>
+                Call {customerName}
+              </Text>
+              <Text style={[styles.callModalSubtitle, { color: colors.textMuted }]}>
+                Choose how you want to call.
+              </Text>
+            </View>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={openInAppCall}
+              style={({ pressed }) => [
+                styles.callChoice,
+                {
+                  backgroundColor: colors.blueAction,
+                  opacity: pressed ? 0.82 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="videocam" size={22} color={colors.onBlue} />
+              <View style={styles.callChoiceCopy}>
+                <Text style={[styles.callChoiceTitle, { color: colors.onBlue }]}>
+                  In-app call
+                </Text>
+                <Text style={[styles.callChoiceDescription, { color: "rgba(255,255,255,0.8)" }]}>
+                  Call inside SaMi
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={19} color={colors.onBlue} />
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void openCellularDialler()}
+              style={({ pressed }) => [
+                styles.callChoice,
+                {
+                  backgroundColor: colors.surfaceSunken,
+                  borderColor: colors.border,
+                  opacity: pressed ? 0.78 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="phone-portrait-outline" size={22} color={colors.icon} />
+              <View style={styles.callChoiceCopy}>
+                <Text style={[styles.callChoiceTitle, { color: colors.text }]}>
+                  Cellular call
+                </Text>
+                <Text style={[styles.callChoiceDescription, { color: colors.textMuted }]}>
+                  Open your phone dialler
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={19} color={colors.iconMuted} />
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setCallOptionsOpen(false)}
+              style={({ pressed }) => [styles.cancelButton, { opacity: pressed ? 0.65 : 1 }]}
+            >
+              <Text style={[styles.cancelText, { color: colors.textMuted }]}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: { flex: 1 },
+  screen: { flex: 1 },
+  header: {
+    minHeight: 76,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  backButton: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  headerAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+  },
+  avatarFallback: {
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  headerIdentity: { flex: 1, minWidth: 0, gap: 3 },
+  customerName: { fontSize: 16, fontWeight: "800" },
+  ratingRow: { flexDirection: "row", alignItems: "center", gap: 4 },
+  ratingText: { fontSize: 12, fontWeight: "700" },
+  callButton: {
+    height: 42,
+    paddingHorizontal: 14,
+    borderRadius: 13,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+  },
+  callButtonText: { fontSize: 14, fontWeight: "800" },
+  conversationArea: { flex: 1 },
+  loadingState: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
+  emptyState: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 32, gap: 10 },
+  emptyIcon: {
+    width: 60,
+    height: 60,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 5,
+  },
+  emptyTitle: { fontSize: 18, fontWeight: "800", textAlign: "center" },
+  emptyText: { fontSize: 14, lineHeight: 21, textAlign: "center" },
+  messageList: { paddingHorizontal: 14, paddingTop: 16, paddingBottom: 20, gap: 12 },
+  messageLine: { width: "100%", flexDirection: "row", alignItems: "flex-end", gap: 7 },
+  messageLineLeft: { justifyContent: "flex-start" },
+  messageLineRight: { justifyContent: "flex-end" },
+  messageAvatar: { width: 28, height: 28, borderRadius: 14 },
+  messageBubble: {
+    maxWidth: "78%",
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 13,
+    paddingTop: 10,
+    paddingBottom: 7,
+    gap: 5,
+  },
+  messageText: { fontSize: 15, lineHeight: 21 },
+  messageTime: { fontSize: 10, fontWeight: "600", alignSelf: "flex-end" },
+  composerWrap: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+  },
+  composer: {
+    minHeight: 52,
+    maxHeight: 130,
+    borderRadius: 17,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "flex-end",
+    paddingLeft: 14,
+    paddingRight: 6,
+    paddingVertical: 5,
+    gap: 8,
+  },
+  input: { flex: 1, minHeight: 40, maxHeight: 118, fontSize: 15, paddingTop: 9, paddingBottom: 8 },
+  sendButton: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  callModalRoot: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24 },
+  callModalCard: {
+    width: "100%",
+    maxWidth: 380,
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 20,
+    gap: 12,
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.2,
+    shadowRadius: 24,
+    elevation: 18,
+  },
+  callModalHeading: { alignItems: "center", paddingTop: 4, paddingBottom: 8, gap: 6 },
+  callModalIcon: { width: 50, height: 50, borderRadius: 17, alignItems: "center", justifyContent: "center", marginBottom: 5 },
+  callModalTitle: { fontSize: 19, fontWeight: "800", textAlign: "center" },
+  callModalSubtitle: { fontSize: 13, textAlign: "center" },
+  callChoice: {
+    minHeight: 68,
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 15,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  callChoiceCopy: { flex: 1, gap: 3 },
+  callChoiceTitle: { fontSize: 15, fontWeight: "800" },
+  callChoiceDescription: { fontSize: 12, fontWeight: "500" },
+  cancelButton: { minHeight: 42, alignItems: "center", justifyContent: "center", marginTop: 2 },
+  cancelText: { fontSize: 14, fontWeight: "700" },
+});
