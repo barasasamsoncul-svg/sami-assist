@@ -304,7 +304,19 @@ async function findNearestEligibleRunner(
              'completion_submitted'
            )
        )
-
+              -- Do not give a Runner another errand while
+       -- an existing offer is still awaiting a response.
+       AND NOT EXISTS (
+         SELECT 1
+         FROM public.runner_job_offers AS pending
+         INNER JOIN public.runner_jobs AS pending_job
+           ON pending_job.id = pending.job_id
+         WHERE pending.runner_id = a.id
+           AND pending.offer_status = 'offered'
+           AND pending.expires_at > now()
+           AND pending_job.status = 'offered'
+           AND pending_job.accepted_runner_id IS NULL
+       )
        AND NOT EXISTS (
          SELECT 1
          FROM public.runner_job_offers AS previous
