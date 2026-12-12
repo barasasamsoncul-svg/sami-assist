@@ -44,8 +44,8 @@ type Props = {
   panelHeight: Animated.Value;
 };
 
-const HEADER_BUTTON_BACKGROUND = "#00061D";
-const COMPLETION_BUTTON_BACKGROUND = "#C62828";
+const NAVY = "#00061D";
+const COMPLETE_RED = "#C62828";
 
 function isErrandStage(value: unknown): value is ErrandStage {
   return (
@@ -69,8 +69,10 @@ function getInitialStage(job: RunnerErrandJob): ErrandStage {
     case "delivery_in_progress":
     case "delivery_arrived":
       return job.errandStage;
+
     case "accepted":
       return "accepted";
+
     default:
       return job.status === "in_progress"
         ? "delivery_in_progress"
@@ -79,10 +81,15 @@ function getInitialStage(job: RunnerErrandJob): ErrandStage {
 }
 
 function formatElapsedTime(elapsedMilliseconds: number): string {
-  const totalSeconds = Math.max(0, Math.floor(elapsedMilliseconds / 1000));
+  const totalSeconds = Math.max(
+    0,
+    Math.floor(elapsedMilliseconds / 1000),
+  );
+
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
+
   const two = (value: number) => String(value).padStart(2, "0");
 
   return `${two(hours)}:${two(minutes)}:${two(seconds)}`;
@@ -101,10 +108,14 @@ export function formatRouteDistance(
 
   if (distanceMeters < 1000) {
     const roundedMeters = Math.ceil(distanceMeters / 10) * 10;
-    return roundedMeters >= 1000 ? "1 km" : `${roundedMeters} m`;
+
+    return roundedMeters >= 1000
+      ? "1 km"
+      : `${roundedMeters} m`;
   }
 
   const kilometres = Math.round(distanceMeters / 100) / 10;
+
   return `${kilometres.toFixed(1).replace(/\.0$/, "")} km`;
 }
 
@@ -130,9 +141,14 @@ function formatArrivalTime(
     .toLowerCase();
 }
 
-function formatRunnerPayout(amount: number, currency: string): string {
+function formatRunnerPayout(
+  amount: number,
+  currency: string,
+): string {
   const currencyLabel =
-    currency.trim().toUpperCase() === "KES" ? "KSh" : currency.trim();
+    currency.trim().toUpperCase() === "KES"
+      ? "KSh"
+      : currency.trim();
 
   return `${currencyLabel} ${amount.toLocaleString("en-KE", {
     minimumFractionDigits: 0,
@@ -161,9 +177,15 @@ export function RunnerErrandExperience({
   const isDark = mode === "dark";
   const job = activeJob as RunnerErrandJob | null;
 
-  const [localStage, setLocalStage] = useState<ErrandStage | null>(null);
-  const [localPickupArrivedAt, setLocalPickupArrivedAt] = useState<string | null>(null);
-  const [localDeliveryArrivedAt, setLocalDeliveryArrivedAt] = useState<string | null>(null);
+  const [localStage, setLocalStage] =
+    useState<ErrandStage | null>(null);
+
+  const [localPickupArrivedAt, setLocalPickupArrivedAt] =
+    useState<string | null>(null);
+
+  const [localDeliveryArrivedAt, setLocalDeliveryArrivedAt] =
+    useState<string | null>(null);
+
   const [actionBusy, setActionBusy] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [panelExpanded, setPanelExpanded] = useState(false);
@@ -195,7 +217,8 @@ export function RunnerErrandExperience({
     stage === "completion_submitted";
 
   const arrivalSeconds =
-    routeState.durationRemainingSeconds ?? routeState.routeDurationSeconds;
+    routeState.durationRemainingSeconds ??
+    routeState.routeDurationSeconds;
 
   const hasActiveRouteEta =
     isNavigating &&
@@ -204,18 +227,17 @@ export function RunnerErrandExperience({
     Number.isFinite(arrivalSeconds) &&
     arrivalSeconds >= 0;
 
-  const routeDistanceCandidate =
-    hasActiveRouteEta
-      ? typeof routeRemainingDistance === "string" &&
-        routeRemainingDistance.trim() !== "" &&
-        routeRemainingDistance !== "—"
-        ? routeRemainingDistance
-        : formatRouteDistance(
-            routeState.routeProjectionRemainingMeters ??
-              routeState.distanceRemainingMeters ??
-              routeState.routeDistanceMeters,
-          )
-      : null;
+  const routeDistanceCandidate = hasActiveRouteEta
+    ? typeof routeRemainingDistance === "string" &&
+      routeRemainingDistance.trim() !== "" &&
+      routeRemainingDistance !== "—"
+      ? routeRemainingDistance
+      : formatRouteDistance(
+          routeState.routeProjectionRemainingMeters ??
+            routeState.distanceRemainingMeters ??
+            routeState.routeDistanceMeters,
+        )
+    : null;
 
   const navigationDistanceLabel =
     typeof routeDistanceCandidate === "string" &&
@@ -245,18 +267,21 @@ export function RunnerErrandExperience({
     ? Date.parse(waitingStartedAt)
     : Number.NaN;
 
-  const waitingElapsed = Number.isFinite(waitingStartedAtMilliseconds)
+  const waitingElapsed = Number.isFinite(
+    waitingStartedAtMilliseconds,
+  )
     ? Math.max(0, now - waitingStartedAtMilliseconds)
     : 0;
 
   const waitingLabel = formatElapsedTime(waitingElapsed);
 
-  // Keep the centre of the collapsed row blank unless navigating
-  // or waiting after a confirmed arrival.
+  // The centre is blank unless navigating or waiting.
   const collapsedStatus = isWaiting
     ? waitingLabel
     : hasActiveRouteEta
-      ? [navigationDistanceLabel, arrivalClock].filter(Boolean).join(" · ")
+      ? [navigationDistanceLabel, arrivalClock]
+          .filter(Boolean)
+          .join(" · ")
       : "";
 
   const customerName = job?.customerName?.trim() ?? "";
@@ -280,9 +305,8 @@ export function RunnerErrandExperience({
       ? job.runnerPayoutAmount
       : null;
 
-  const showRunnerEarning = !isShowingDropoff && payoutAmount !== null;
-
-  const distanceLabel = navigationDistanceLabel;
+  const showRunnerEarning =
+    !isShowingDropoff && payoutAmount !== null;
 
   const action = (() => {
     switch (stage) {
@@ -319,19 +343,15 @@ export function RunnerErrandExperience({
     }
   })();
 
-  const isBusy = actionBusy || Boolean(dashboard.jobBusyId);
+  const isBusy =
+    actionBusy || Boolean(dashboard.jobBusyId);
 
-  // The panel follows the selected Runner theme.
-  const panelBackground = colors.surface;
-  const panelBorder = colors.border;
-  const primaryText = colors.text;
-  const secondaryText = colors.textMuted;
-
-  // Light theme: navy Arrived/Start buttons.
-  // Dark theme: blue Arrived/Start buttons.
+  // Light theme: navy actions.
+  // Dark theme: blue actions.
+  // Completion stays red in both themes.
   const regularActionBackground = isDark
     ? colors.blueAction
-    : HEADER_BUTTON_BACKGROUND;
+    : NAVY;
 
   function applyCollapsedMeasurement(height: number) {
     const measured = Math.max(1, Math.ceil(height));
@@ -348,10 +368,16 @@ export function RunnerErrandExperience({
   }
 
   function applyExpandedMeasurement(height: number) {
-    const maxHeight = Math.max(1, screenHeight - insets.top - 12);
+    const maxHeight = Math.max(
+      1,
+      screenHeight - insets.top - 12,
+    );
 
     const measured = Math.min(
-      Math.max(collapsedPanelHeight.current, Math.ceil(height)),
+      Math.max(
+        collapsedPanelHeight.current,
+        Math.ceil(height),
+      ),
       maxHeight,
     );
 
@@ -392,7 +418,8 @@ export function RunnerErrandExperience({
 
         onMoveShouldSetPanResponder: (_event, gesture) =>
           Math.abs(gesture.dy) > 14 &&
-          Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.2,
+          Math.abs(gesture.dy) >
+            Math.abs(gesture.dx) * 1.2,
 
         onPanResponderGrant: () => {
           panelHeight.stopAnimation((value) => {
@@ -402,27 +429,39 @@ export function RunnerErrandExperience({
 
         onPanResponderMove: (_event, gesture) => {
           const collapsed = collapsedPanelHeight.current;
-          const expanded = Math.max(collapsed, expandedPanelHeight.current);
+          const expanded = Math.max(
+            collapsed,
+            expandedPanelHeight.current,
+          );
 
           if (collapsed <= 0) return;
 
           panelHeight.setValue(
             Math.max(
               collapsed,
-              Math.min(expanded, panelStartHeight.current - gesture.dy),
+              Math.min(
+                expanded,
+                panelStartHeight.current - gesture.dy,
+              ),
             ),
           );
         },
 
         onPanResponderRelease: (_event, gesture) => {
           const collapsed = collapsedPanelHeight.current;
-          const expanded = Math.max(collapsed, expandedPanelHeight.current);
+          const expanded = Math.max(
+            collapsed,
+            expandedPanelHeight.current,
+          );
 
           if (collapsed <= 0) return;
 
           const currentHeight = Math.max(
             collapsed,
-            Math.min(expanded, panelStartHeight.current - gesture.dy),
+            Math.min(
+              expanded,
+              panelStartHeight.current - gesture.dy,
+            ),
           );
 
           const shouldExpand =
@@ -430,7 +469,8 @@ export function RunnerErrandExperience({
               ? true
               : gesture.dy > 48 || gesture.vy > 0.45
                 ? false
-                : currentHeight >= (collapsed + expanded) / 2;
+                : currentHeight >=
+                  (collapsed + expanded) / 2;
 
           panelExpandedRef.current = shouldExpand;
           setPanelExpanded(shouldExpand);
@@ -481,8 +521,7 @@ export function RunnerErrandExperience({
     return () => subscription.remove();
   }, []);
 
-  // Preserve the existing behaviour: an accepted errand automatically
-  // starts its pickup journey and changes to pickup_en_route.
+  // An accepted errand automatically starts its pickup journey.
   useEffect(() => {
     if (
       !job ||
@@ -523,8 +562,6 @@ export function RunnerErrandExperience({
     setVoiceInstruction,
   ]);
 
-  // Waiting timers update every second.
-  // Navigation ETA refreshes every 30 seconds.
   useEffect(() => {
     const interval = isWaiting
       ? 1000
@@ -536,15 +573,26 @@ export function RunnerErrandExperience({
 
     setNow(Date.now());
 
-    const timer = setInterval(() => setNow(Date.now()), interval);
+    const timer = setInterval(
+      () => setNow(Date.now()),
+      interval,
+    );
 
     return () => clearInterval(timer);
-  }, [stage, isWaiting, hasActiveRouteEta, waitingStartedAt]);
+  }, [
+    stage,
+    isWaiting,
+    hasActiveRouteEta,
+    waitingStartedAt,
+  ]);
 
   if (!job) return null;
 
   async function runStageAction(
-    actionType: "arrived" | "start_delivery" | "submit_completion",
+    actionType:
+      | "arrived"
+      | "start_delivery"
+      | "submit_completion",
   ) {
     const currentJob = job;
 
@@ -608,14 +656,19 @@ export function RunnerErrandExperience({
             return;
           }
 
-          const dialNumber = customerPhone.replace(/[^\d+]/g, "");
+          const dialNumber = customerPhone.replace(
+            /[^\d+]/g,
+            "",
+          );
 
-          void Linking.openURL(`tel:${dialNumber}`).catch(() => {
-            Alert.alert(
-              "Unable to place call",
-              "Your device could not open the phone dialler.",
-            );
-          });
+          void Linking.openURL(`tel:${dialNumber}`).catch(
+            () => {
+              Alert.alert(
+                "Unable to place call",
+                "Your device could not open the phone dialler.",
+              );
+            },
+          );
         }}
         style={({ pressed }) => [
           styles.headerIconButton,
@@ -629,7 +682,10 @@ export function RunnerErrandExperience({
       <View style={styles.headerEta}>
         {collapsedStatus ? (
           <Text
-            style={[styles.headerEtaText, { color: primaryText }]}
+            style={[
+              styles.headerEtaText,
+              { color: colors.text },
+            ]}
             numberOfLines={1}
             adjustsFontSizeToFit
           >
@@ -646,8 +702,12 @@ export function RunnerErrandExperience({
             ? "Collapse errand details"
             : "Expand errand details"
         }
-        accessibilityState={{ expanded: panelExpanded }}
-        onPress={() => setExpanded(!panelExpandedRef.current)}
+        accessibilityState={{
+          expanded: panelExpanded,
+        }}
+        onPress={() =>
+          setExpanded(!panelExpandedRef.current)
+        }
         style={({ pressed }) => [
           styles.headerIconButton,
           { opacity: pressed ? 0.72 : 1 },
@@ -660,25 +720,40 @@ export function RunnerErrandExperience({
 
   const expandedDetails = (
     <View style={styles.sheetDetails}>
-      {/* PICKUP DISTANCE OR DROP-OFF DISTANCE */}
-      {hasActiveRouteEta && distanceLabel ? (
+      {/* CURRENT LEG DISTANCE */}
+      {hasActiveRouteEta && navigationDistanceLabel ? (
         <View style={styles.distanceRow}>
-          <Text style={[styles.detailLabel, { color: secondaryText }]}>
-            {isShowingDropoff ? "DROP-OFF DISTANCE" : "PICKUP DISTANCE"}
+          <Text
+            style={[
+              styles.detailLabel,
+              { color: colors.textMuted },
+            ]}
+          >
+            {isShowingDropoff
+              ? "DROP-OFF DISTANCE"
+              : "PICKUP DISTANCE"}
           </Text>
 
-          <Text style={[styles.distanceValue, { color: primaryText }]}>
-            {distanceLabel}
+          <Text
+            style={[
+              styles.distanceValue,
+              { color: colors.text },
+            ]}
+          >
+            {navigationDistanceLabel}
           </Text>
         </View>
       ) : null}
 
-      {/* CUSTOMER FIRST NAME AND RATING — REMOVED AFTER DELIVERY STARTS */}
+      {/* CUSTOMER — HIDDEN WHEN DELIVERY STARTS */}
       {showCustomerDetails ? (
         <View style={styles.customerRow}>
           {customerFirstName ? (
             <Text
-              style={[styles.customerNameText, { color: primaryText }]}
+              style={[
+                styles.customerNameText,
+                { color: colors.text },
+              ]}
               numberOfLines={1}
             >
               {customerFirstName}
@@ -687,10 +762,17 @@ export function RunnerErrandExperience({
 
           {customerRating !== null ? (
             <View style={styles.customerRating}>
-              <Ionicons name="star" size={14} color={colors.amber} />
+              <Ionicons
+                name="star"
+                size={14}
+                color={colors.amber}
+              />
 
               <Text
-                style={[styles.customerRatingText, { color: primaryText }]}
+                style={[
+                  styles.customerRatingText,
+                  { color: colors.text },
+                ]}
               >
                 {customerRating.toFixed(1)}
               </Text>
@@ -699,30 +781,35 @@ export function RunnerErrandExperience({
         </View>
       ) : null}
 
-      {/* RUNNER EARNING — SMALL TEXT, REMOVED AFTER DELIVERY STARTS */}
+      {/* RUNNER EARNING — SMALL TEXT; HIDDEN WHEN DELIVERY STARTS */}
       {showRunnerEarning ? (
         <Text
-          style={[styles.earningText, { color: secondaryText }]}
+          style={[
+            styles.earningText,
+            { color: colors.textMuted },
+          ]}
           numberOfLines={1}
         >
           Your earning ·{" "}
           {formatRunnerPayout(
             payoutAmount!,
-            job?.currency ?? "KES",
+            job.currency ?? "KES",
           )}
         </Text>
       ) : null}
 
-      {/* CURRENT ERRAND STAGE ACTION */}
+      {/* CURRENT STAGE ACTION */}
       {action ? (
         <Pressable
           disabled={isBusy}
-          onPress={() => void runStageAction(action.actionType)}
+          onPress={() =>
+            void runStageAction(action.actionType)
+          }
           style={({ pressed }) => [
             styles.stageButton,
             {
               backgroundColor: action.isCompletion
-                ? COMPLETION_BUTTON_BACKGROUND
+                ? COMPLETE_RED
                 : regularActionBackground,
               opacity: isBusy || pressed ? 0.78 : 1,
             },
@@ -740,10 +827,14 @@ export function RunnerErrandExperience({
         <View
           style={[
             styles.stageButton,
-            { backgroundColor: COMPLETION_BUTTON_BACKGROUND },
+            { backgroundColor: COMPLETE_RED },
           ]}
         >
-          <Ionicons name="checkmark-circle" size={19} color="#FFFFFF" />
+          <Ionicons
+            name="checkmark-circle"
+            size={19}
+            color="#FFFFFF"
+          />
 
           <Text style={styles.stageButtonText}>
             SUBMITTED
@@ -760,27 +851,29 @@ export function RunnerErrandExperience({
 
   return (
     <View pointerEvents="box-none" style={styles.root}>
-      {/* Measure the collapsed panel height without displaying this copy. */}
       <View
         pointerEvents="none"
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
         style={measurementStyle}
         onLayout={(event) =>
-          applyCollapsedMeasurement(event.nativeEvent.layout.height)
+          applyCollapsedMeasurement(
+            event.nativeEvent.layout.height,
+          )
         }
       >
         {collapsedContent}
       </View>
 
-      {/* Measure only the content that is currently available. */}
       <View
         pointerEvents="none"
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
         style={measurementStyle}
         onLayout={(event) =>
-          applyExpandedMeasurement(event.nativeEvent.layout.height)
+          applyExpandedMeasurement(
+            event.nativeEvent.layout.height,
+          )
         }
       >
         {collapsedContent}
@@ -792,8 +885,8 @@ export function RunnerErrandExperience({
           styles.panel,
           {
             height: panelHeight,
-            backgroundColor: panelBackground,
-            borderColor: panelBorder,
+            backgroundColor: colors.surface,
+            borderColor: colors.border,
             paddingBottom: Math.max(insets.bottom, 12),
           },
         ]}
@@ -859,7 +952,7 @@ const styles = StyleSheet.create({
     borderRadius: 13,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: HEADER_BUTTON_BACKGROUND,
+    backgroundColor: NAVY,
   },
 
   headerEta: {

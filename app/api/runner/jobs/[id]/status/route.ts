@@ -57,8 +57,6 @@ function resolveTransition(
     };
   }
 
-  // The same ARRIVED action is used at pickup and destination.
-  // The persisted errand stage determines which arrival is being confirmed.
   if (
     action === "arrived" &&
     currentStatus === "in_progress" &&
@@ -91,6 +89,7 @@ function resolveTransition(
     };
   }
 
+  // The same ARRIVED action now handles destination arrival.
   if (
     action === "arrived" &&
     currentStatus === "in_progress" &&
@@ -232,6 +231,18 @@ export async function POST(
              ELSE delivery_started_at
            END,
 
+           delivery_arrived_at = CASE
+             WHEN $3 = 'delivery_arrived'
+               THEN COALESCE(delivery_arrived_at, now())
+             ELSE delivery_arrived_at
+           END,
+
+           completion_submitted_at = CASE
+             WHEN $2 = 'completion_submitted'
+               THEN now()
+             ELSE completion_submitted_at
+           END,
+
            updated_at = now()
 
        WHERE id = $1
@@ -240,10 +251,7 @@ export async function POST(
          errand_stage,
          pickup_arrived_at,
          delivery_started_at,
-         CASE
-           WHEN errand_stage = 'delivery_arrived' THEN updated_at
-           ELSE NULL::timestamptz
-         END AS delivery_arrived_at`,
+         delivery_arrived_at`,
       [id, transition.toStatus, transition.toStage],
     );
 

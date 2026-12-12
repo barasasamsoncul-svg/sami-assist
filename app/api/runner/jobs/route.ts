@@ -37,12 +37,15 @@ type RunnerJobRow = {
   offer_expires_at: string | null;
 };
 
-function nullableNumber(value: number | null): number | null {
+function nullableNumber(
+  value: number | null,
+): number | null {
   if (value === null || value === undefined) {
     return null;
   }
 
   const number = Number(value);
+
   return Number.isFinite(number) ? number : null;
 }
 
@@ -170,11 +173,7 @@ export async function GET(request: Request) {
            j.pickup_arrived_at,
            j.accepted_at,
            j.delivery_started_at,
-
-           CASE
-             WHEN j.errand_stage = 'delivery_arrived' THEN j.updated_at
-             ELSE NULL::timestamptz
-           END AS delivery_arrived_at,
+           j.delivery_arrived_at,
 
            NULL::timestamptz AS offer_expires_at
 
