@@ -95,8 +95,7 @@ function shapeJob(
 
     distanceKm: nullableNumber(row.distance_km),
     runnerPayoutAmount: nullableNumber(row.runner_payout_amount),
-    currency: row.currency,
-
+    currency: customer?.currency?.trim() || row.currency,
     status: row.status,
     errandStage: row.errand_stage ?? "accepted",
 
