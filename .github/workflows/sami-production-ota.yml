@@ -802,6 +802,14 @@ jobs:
               reasons: source.reasons ?? [],
             }));
           }
+                    const mapboxSource = comparison.fingerprint2?.sources?.find(
+            source =>
+              source.type === "dir" &&
+              source.filePath === "modules/sami-mapbox/android"
+          );
+
+          console.log("GitHub Mapbox Android native file hashes:");
+          console.log(JSON.stringify(mapboxSource?.debugInfo ?? null, null, 2));
           const buildFingerprint = comparison.fingerprint1?.hash?.toLowerCase();
           const projectFingerprint = comparison.fingerprint2?.hash?.toLowerCase();
 
