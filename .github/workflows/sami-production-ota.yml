@@ -319,7 +319,7 @@ jobs:
 
           MAP_ENV_FILE="$RUNNER_TEMP/sami-eas-production.env"
 
-          npx eas-cli@latest env:pull \
+          npx eas-cli@27.11.0 env:pull \
             --environment production \
             --path "$MAP_ENV_FILE" \
             --non-interactive
@@ -361,7 +361,7 @@ jobs:
           BUILD_LIST="$RUNNER_TEMP/sami-customer-build-list.json"
           FINGERPRINT_COMPARE="$RUNNER_TEMP/sami-customer-fingerprint-compare.json"
 
-          npx eas-cli@latest build:list \
+          npx eas-cli@27.11.0 build:list \
             --platform android \
             --build-profile production \
             --channel production \
@@ -398,7 +398,7 @@ jobs:
             exit 1
           }
 
-          npx eas-cli@latest fingerprint:compare \
+          npx eas-cli@27.11.0 fingerprint:compare \
             --build-id "$BUILD_ID" \
             --environment production \
             --json \
@@ -434,7 +434,7 @@ jobs:
 
       - name: Publish Customer production Android update
         run: >
-          npx eas-cli@latest update
+          npx eas-cli@27.11.0 update
           --environment production
           --channel production
           --platform android
@@ -469,7 +469,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24.18.0"
           cache: npm
           cache-dependency-path: apps/runner/package-lock.json
 
@@ -675,6 +675,87 @@ jobs:
             console.log("EAS runtime does not match the standard checkout. Checking the registered local APK fallback next.");
           }
           NODE
+    
+      - name: Recreate Windows line endings for local APK fingerprint
+        if: steps.eas-runtime.outputs.matches != 'true'
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          node <<'NODE'
+          const fs = require("node:fs");
+          const { execFileSync } = require("node:child_process");
+
+          const trackedFiles = execFileSync(
+            "git",
+            [
+              "ls-files",
+              "-z",
+              "--",
+              "apps/runner/.gitignore",
+              "apps/runner/modules/sami-mapbox/android",
+            ],
+            { encoding: null },
+          )
+            .toString("utf8")
+            .split("\0")
+            .filter(Boolean);
+
+          const nativePrefix =
+            "apps/runner/modules/sami-mapbox/android/";
+
+          const files = trackedFiles.filter(
+            (file) =>
+              file === "apps/runner/.gitignore" ||
+              file.startsWith(nativePrefix),
+          );
+
+          if (!files.includes("apps/runner/.gitignore")) {
+            throw new Error("Runner .gitignore was not found in Git.");
+          }
+
+          if (!files.some((file) => file.startsWith(nativePrefix))) {
+            throw new Error("SaMi Mapbox Android native files were not found.");
+          }
+
+          let normalizedCount = 0;
+          let binarySkipped = 0;
+
+          for (const file of files) {
+            if (!fs.existsSync(file)) {
+              throw new Error("Tracked fingerprint input is missing: " + file);
+            }
+
+            const bytes = fs.readFileSync(file);
+
+            if (bytes.includes(0)) {
+              binarySkipped++;
+              continue;
+            }
+
+            const original = bytes.toString("utf8");
+            const windowsText = original.replace(/\r?\n/g, "\r\n");
+
+            if (windowsText !== original) {
+              fs.writeFileSync(file, windowsText, "utf8");
+            }
+
+            const verified = fs.readFileSync(file, "utf8");
+
+            if (/(?<!\r)\n/.test(verified)) {
+              throw new Error("CRLF normalization failed: " + file);
+            }
+
+            normalizedCount++;
+          }
+
+          console.log(
+            `Windows fingerprint inputs recreated: ${normalizedCount} text files; ${binarySkipped} binary files skipped.`,
+          );
+          NODE
+
+          git ls-files --eol -- apps/runner/.gitignore apps/runner/modules/sami-mapbox/android
 
       - name: Verify registered local APK fallback fingerprint
         if: steps.eas-runtime.outputs.matches != 'true'
