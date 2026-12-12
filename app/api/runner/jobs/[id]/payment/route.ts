@@ -2,11 +2,12 @@ import { NextResponse } from "next/server";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import {
-  databasePool as runnerDatabasePool,
   query as runnerQuery,
 } from "@/apps/runner/server/db";
+
 import {
   databasePool as customerDatabasePool,
+  query as customerQuery,
 } from "@/lib/db";
 import { errorResponse } from "@/apps/runner/server/http";
 
@@ -32,12 +33,152 @@ type CustomerErrandPaymentRow = {
   currency: string;
   payment_status: string;
   service_payment_method: string;
+  distance_fee_amount: number | string;
+  item_size_fee_amount: number | string;
+  value_surcharge_amount: number | string;
 };
 
 function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     value,
   );
+}
+
+export async function GET(
+  _request: Request,
+  context: RouteContext,
+) {
+  const auth = await authenticateRunner(_request);
+
+  if (auth.response) return auth.response;
+
+  const { id } = await context.params;
+
+  if (!isUuid(id)) {
+    return errorResponse("Invalid Runner job identifier.");
+  }
+
+  try {
+    const runnerJobResult =
+      await runnerQuery<RunnerJobPaymentRow>(
+        `SELECT
+           customer_errand_ref,
+           public_code,
+           status,
+           errand_stage
+         FROM public.runner_jobs
+         WHERE id = $1
+           AND accepted_runner_id = $2
+         LIMIT 1`,
+        [id, auth.runner.id],
+      );
+
+    const runnerJob = runnerJobResult.rows[0];
+
+    if (!runnerJob) {
+      return errorResponse("Errand not found.", 404);
+    }
+
+    if (
+      runnerJob.status !== "in_progress" ||
+      runnerJob.errand_stage !== "delivery_arrived"
+    ) {
+      return errorResponse(
+        "Payment details are only available after arriving at the destination.",
+        409,
+      );
+    }
+
+    const result =
+      await customerQuery<CustomerErrandPaymentRow>(
+        `SELECT
+           id,
+           public_code,
+           status,
+           service_fee_amount,
+           distance_fee_amount,
+           item_size_fee_amount,
+           value_surcharge_amount,
+           currency,
+           payment_status,
+           service_payment_method
+         FROM public.errands
+         WHERE id = $1
+         LIMIT 1`,
+        [runnerJob.customer_errand_ref],
+      );
+
+    const errand = result.rows[0];
+
+    if (!errand) {
+      return errorResponse(
+        "Customer errand payment details were not found.",
+        404,
+      );
+    }
+
+    const amount = Number(errand.service_fee_amount);
+
+    if (!Number.isFinite(amount) || amount < 0) {
+      return errorResponse(
+        "The saved customer service fee is invalid.",
+        409,
+      );
+    }
+
+    const extraCharges = [
+      {
+        key: "distance_fee",
+        label: "Distance fee",
+        amount: Number(errand.distance_fee_amount),
+      },
+      {
+        key: "item_size_fee",
+        label: "Item-size fee",
+        amount: Number(errand.item_size_fee_amount),
+      },
+      {
+        key: "value_surcharge",
+        label: "Value surcharge",
+        amount: Number(errand.value_surcharge_amount),
+      },
+    ].filter(
+      (item) =>
+        Number.isFinite(item.amount) &&
+        item.amount > 0,
+    );
+
+    return NextResponse.json(
+      {
+        payment: {
+          errandId: errand.id,
+          publicCode: errand.public_code,
+          amount,
+          currency: errand.currency?.trim() || "KES",
+          paymentStatus: errand.payment_status,
+          paymentMethod: errand.service_payment_method,
+          extraCharges,
+        },
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store, private",
+        },
+      },
+    );
+  } catch (cause) {
+    console.error(
+      "[SaMi Runner payment] Could not load payment details.",
+      cause instanceof Error
+        ? cause.message
+        : "Unknown error",
+    );
+
+    return errorResponse(
+      "Payment details could not be loaded.",
+      503,
+    );
+  }
 }
 
 export async function POST(

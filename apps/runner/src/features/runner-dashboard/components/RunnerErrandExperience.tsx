@@ -3,7 +3,6 @@ import {
   Alert,
   Animated,
   BackHandler,
-  Modal,
   PanResponder,
   Pressable,
   StyleSheet,
@@ -663,6 +662,61 @@ setVoiceInstruction(null);
       setActionBusy(false);
     }
   }
+ function handleStageButtonPress() {
+  const currentJob = job;
+
+  if (!currentJob || !action || isBusy) return;
+
+  if (action.actionType !== "submit_completion") {
+    void runStageAction(action.actionType);
+    return;
+  }
+
+  const paymentStatus = currentJob.servicePaymentStatus;
+  const paymentMethod = currentJob.servicePaymentMethod;
+
+  // Already paid: do not open the payment page.
+  // The separate customer-rating screen will be the next step.
+  if (paymentStatus === "paid") {
+    Alert.alert(
+      "Payment already received",
+      "The payment page is not needed. Customer rating must be completed before the errand can be submitted.",
+    );
+    return;
+  }
+
+  // Only unpaid cash payments can open cash collection.
+  if (
+    paymentStatus === "unpaid" &&
+    paymentMethod === "cash"
+  ) {
+    router.push({
+      pathname: "/(app)/payment-collection/[id]",
+      params: {
+        id: currentJob.id,
+      },
+    } as never);
+
+    return;
+  }
+
+  // Do not allow pending in-app payment to be recorded as cash.
+  if (
+    paymentStatus === "pending" ||
+    paymentMethod === "in_app"
+  ) {
+    Alert.alert(
+      "Payment not confirmed",
+      "The customer's M-Pesa payment has not been confirmed. Wait for payment confirmation before continuing.",
+    );
+    return;
+  }
+
+  Alert.alert(
+    "Payment details unavailable",
+    "The customer's payment status could not be verified. Refresh the errand and try again.",
+  );
+}
 
   const collapsedContent = (
     <View style={styles.headerRow}>
@@ -827,9 +881,7 @@ setVoiceInstruction(null);
       {action ? (
         <Pressable
           disabled={isBusy}
-          onPress={() =>
-            void runStageAction(action.actionType)
-          }
+          onPress={handleStageButtonPress}
           style={({ pressed }) => [
             styles.stageButton,
             {

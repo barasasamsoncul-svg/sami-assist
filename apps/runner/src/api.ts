@@ -1407,6 +1407,34 @@ export async function updateRunnerJobStatus(
   );
 }
 
+export type RunnerServicePayment = {
+  errandId: string;
+  publicCode: string;
+  amount: number;
+  currency: string;
+  paymentStatus: string;
+  paymentMethod: string;
+  extraCharges: {
+    key: string;
+    label: string;
+    amount: number;
+  }[];
+};
+
+export async function getRunnerServicePayment(
+  jobId: string,
+): Promise<{ payment: RunnerServicePayment }> {
+  const normalizedId = jobId.trim();
+
+  if (!normalizedId) {
+    throw new Error("A valid Runner errand is required.");
+  }
+
+  return apiRequest<{ payment: RunnerServicePayment }>(
+    `/api/runner/jobs/${encodeURIComponent(normalizedId)}/payment`,
+  );
+}
+
 export type RunnerCashServicePaymentResult = {
   ok: boolean;
   message: string;

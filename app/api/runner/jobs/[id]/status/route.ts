@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-
+import { query as customerQuery } from "@/lib/db";
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import { databasePool } from "@/apps/runner/server/db";
 import {
@@ -134,7 +134,7 @@ export async function POST(
   if (auth.response) {
     return auth.response;
   }
-
+ 
   const { id } = await context.params;
 
   if (!isUuid(id)) {
@@ -186,7 +186,26 @@ export async function POST(
       await client.query("ROLLBACK");
       return errorResponse("Errand not found.", 404);
     }
+     if (action === "submit_completion") {
+  const paymentResult = await customerQuery<{
+    payment_status: string;
+  }>(
+    `SELECT payment_status
+     FROM public.errands
+     WHERE id = $1
+     LIMIT 1`,
+    [job.customer_errand_ref],
+  );
 
+  if (paymentResult.rows[0]?.payment_status !== "paid") {
+    await client.query("ROLLBACK");
+
+    return errorResponse(
+      "The customer service fee must be confirmed as paid before completion can be submitted.",
+      409,
+    );
+  }
+}
     const transition = resolveTransition(
       action,
       job.status,
