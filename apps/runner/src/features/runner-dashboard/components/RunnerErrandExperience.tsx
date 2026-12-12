@@ -3,7 +3,6 @@ import {
   Alert,
   Animated,
   BackHandler,
-  Linking,
   PanResponder,
   Pressable,
   StyleSheet,
@@ -14,6 +13,7 @@ import {
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
+import { router } from "expo-router";
 
 import type { RunnerJob } from "@/api";
 import type { useRunnerDashboard } from "../useRunnerDashboard";
@@ -648,27 +648,10 @@ export function RunnerErrandExperience({
         accessibilityRole="button"
         accessibilityLabel="Call customer"
         onPress={() => {
-          if (!customerPhone) {
-            Alert.alert(
-              "Customer number unavailable",
-              "A call number has not been provided for this errand.",
-            );
-            return;
-          }
-
-          const dialNumber = customerPhone.replace(
-            /[^\d+]/g,
-            "",
-          );
-
-          void Linking.openURL(`tel:${dialNumber}`).catch(
-            () => {
-              Alert.alert(
-                "Unable to place call",
-                "Your device could not open the phone dialler.",
-              );
-            },
-          );
+          router.push({
+            pathname: "/(app)/errand/[id]/messages",
+            params: { id: job.id },
+          } as never);
         }}
         style={({ pressed }) => [
           styles.headerIconButton,
