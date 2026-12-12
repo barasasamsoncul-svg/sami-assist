@@ -93,6 +93,7 @@ export function useRunnerDashboard() {
   const [locationBusy, setLocationBusy] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [workspaceExpanded, setWorkspaceExpanded] = useState(false);
+  const [runnerMenuOpen, setRunnerMenuOpen] = useState(false);
 
   const [error, setError] = useState("");
   const [mapError, setMapError] = useState("");
@@ -1564,6 +1565,8 @@ const mapStylePreset: "day" | "night" =
     locationBusy,
     signingOut,
     workspaceExpanded,
+    runnerMenuOpen,
+    setRunnerMenuOpen,
     setWorkspaceExpanded,
     error,
     setError,

@@ -141,9 +141,11 @@ export function RunnerDashboardMapLayer({
     routeProfile,
     mapOverviewRequestId,
     setMapOverviewRequestId,
+    runnerMenuOpen,
+    setRunnerMenuOpen,
   } = dashboard;
 
-  const [navigationMenuOpen, setNavigationMenuOpen] = useState(false);
+ 
 
   const resumeNavigationFollowing = useCallback(() => {
     setCameraFollowing(true);
@@ -171,7 +173,7 @@ export function RunnerDashboardMapLayer({
     navigationCameraState === "TRANSITION_TO_OVERVIEW";
 
   useEffect(() => {
-    if (!mapNavigationActive) setNavigationMenuOpen(false);
+    if (!mapNavigationActive) setRunnerMenuOpen(false);
   }, [mapNavigationActive]);
 
   const panelBottom = (offset: number) =>
@@ -449,17 +451,17 @@ export function RunnerDashboardMapLayer({
       {mapNavigationActive ? (
         <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
           <Modal
-            visible={navigationMenuOpen}
+            visible={runnerMenuOpen}
             transparent
             animationType="fade"
             statusBarTranslucent
-            onRequestClose={() => setNavigationMenuOpen(false)}
+            onRequestClose={() => setRunnerMenuOpen(false)}
           >
             <View style={styles.menuBackdrop}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Close Runner menu"
-                onPress={() => setNavigationMenuOpen(false)}
+                onPress={() => setRunnerMenuOpen(false)}
                 style={StyleSheet.absoluteFill}
               />
               <View
@@ -492,7 +494,7 @@ export function RunnerDashboardMapLayer({
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Close Runner menu"
-                    onPress={() => setNavigationMenuOpen(false)}
+                    onPress={() => setRunnerMenuOpen(false)}
                     hitSlop={10}
                     style={[
                       styles.menuCloseButton,
@@ -539,7 +541,7 @@ export function RunnerDashboardMapLayer({
                     key={section}
                     accessibilityRole="button"
                     onPress={() => {
-                      setNavigationMenuOpen(false);
+                      setRunnerMenuOpen(false);
                       openDashboardSection(
                         section as RunnerDashboardSection,
                       );

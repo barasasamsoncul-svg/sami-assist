@@ -131,24 +131,21 @@ function formatArrivalTime(
     return null;
   }
 
-  return new Date(now + durationSeconds * 1000)
-    .toLocaleTimeString("en-KE", {
+  return new Date(now + durationSeconds * 1000).toLocaleTimeString(
+    "en-KE",
+    {
       hour: "numeric",
       minute: "2-digit",
       hour12: true,
-    })
-    .replace(/\s+/g, "")
-    .toLowerCase();
+    },
+  );
 }
 
 function formatRunnerPayout(
   amount: number,
   currency: string,
 ): string {
-  const currencyLabel =
-    currency.trim().toUpperCase() === "KES"
-      ? "KSh"
-      : currency.trim();
+  const currencyLabel = currency.trim().toUpperCase() || "KES";
 
   return `${currencyLabel} ${amount.toLocaleString("en-KE", {
     minimumFractionDigits: 0,
@@ -275,38 +272,53 @@ export function RunnerErrandExperience({
 
   const waitingLabel = formatElapsedTime(waitingElapsed);
 
-  // The centre is blank unless navigating or waiting.
-  const collapsedStatus = isWaiting
-    ? waitingLabel
-    : hasActiveRouteEta
-      ? [navigationDistanceLabel, arrivalClock]
-          .filter(Boolean)
-          .join(" · ")
-      : "";
+const etaMinutes =
+  typeof arrivalSeconds === "number"
+    ? Math.ceil(arrivalSeconds / 60)
+    : null;
 
-  const customerName = job?.customerName?.trim() ?? "";
-  const customerFirstName = customerName.split(/\s+/)[0] ?? "";
-  const customerPhone = job?.customerPhone?.trim() ?? "";
+const headerEtaPrimary = isWaiting
+  ? waitingLabel
+  : hasActiveRouteEta && etaMinutes !== null
+    ? etaMinutes < 1
+      ? "Less than 1 min"
+      : `${etaMinutes} ${etaMinutes === 1 ? "min" : "mins"}`
+    : "";
 
-  const customerRating =
-    typeof job?.customerRating === "number" &&
-    Number.isFinite(job.customerRating) &&
-    job.customerRating >= 0
-      ? job.customerRating
-      : null;
+const headerEtaSecondary = hasActiveRouteEta
+  ? [navigationDistanceLabel, arrivalClock]
+      .filter(Boolean)
+      .join(" · ")
+  : "";
 
-  const showCustomerDetails =
-    !isShowingDropoff &&
-    Boolean(customerFirstName || customerRating !== null);
+const activeLocationLabel = (
+  isShowingDropoff
+    ? job?.destinationLabel
+    : job?.pickupLabel
+)?.trim() ?? "";
 
-  const payoutAmount =
-    typeof job?.runnerPayoutAmount === "number" &&
-    Number.isFinite(job.runnerPayoutAmount)
-      ? job.runnerPayoutAmount
-      : null;
+const customerName = job?.customerName?.trim() ?? "";
+const customerFirstName = customerName.split(/\s+/)[0] ?? "";
+const customerPhone = job?.customerPhone?.trim() ?? "";
 
-  const showRunnerEarning =
-    !isShowingDropoff && payoutAmount !== null;
+const customerRating =
+  typeof job?.customerRating === "number" &&
+  Number.isFinite(job.customerRating) &&
+  job.customerRating >= 0
+    ? job.customerRating
+    : null;
+
+const showCustomerDetails = Boolean(
+  customerFirstName || customerRating !== null,
+);
+
+const payoutAmount =
+  typeof job?.runnerPayoutAmount === "number" &&
+  Number.isFinite(job.runnerPayoutAmount)
+    ? job.runnerPayoutAmount
+    : null;
+
+const showRunnerEarning = payoutAmount !== null;
 
   const action = (() => {
     switch (stage) {
@@ -660,71 +672,70 @@ export function RunnerErrandExperience({
       </Pressable>
 
       {/* ETA / WAITING TIME — CENTRE */}
-      <View style={styles.headerEta}>
-        {collapsedStatus ? (
-          <Text
-            style={[
-              styles.headerEtaText,
-              { color: colors.text },
-            ]}
-            numberOfLines={1}
-            adjustsFontSizeToFit
-          >
-            {collapsedStatus}
-          </Text>
-        ) : null}
-      </View>
+{/* ETA — CENTRE, TWO ROWS */}
+<View style={styles.headerEta}>
+  {headerEtaPrimary ? (
+    <Text
+      style={[
+        styles.headerEtaPrimary,
+        { color: colors.text },
+      ]}
+      numberOfLines={1}
+    >
+      {headerEtaPrimary}
+    </Text>
+  ) : null}
 
-      {/* HAMBURGER — RIGHT */}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={
-          panelExpanded
-            ? "Collapse errand details"
-            : "Expand errand details"
-        }
-        accessibilityState={{
-          expanded: panelExpanded,
-        }}
-        onPress={() =>
-          setExpanded(!panelExpandedRef.current)
-        }
-        style={({ pressed }) => [
-          styles.headerIconButton,
-          { opacity: pressed ? 0.72 : 1 },
-        ]}
-      >
-        <Ionicons name="menu" size={23} color="#FFFFFF" />
-      </Pressable>
+  {headerEtaSecondary ? (
+    <Text
+      style={[
+        styles.headerEtaSecondary,
+        { color: colors.textMuted },
+      ]}
+      numberOfLines={1}
+    >
+      {headerEtaSecondary}
+    </Text>
+  ) : null}
+</View>
+
+{/* HAMBURGER — OPENS THE RUNNER MENU */}
+<Pressable
+  accessibilityRole="button"
+  accessibilityLabel="Open Runner menu"
+  onPress={() => dashboard.setRunnerMenuOpen(true)}
+  style={({ pressed }) => [
+    styles.headerIconButton,
+    { opacity: pressed ? 0.72 : 1 },
+  ]}
+>
+  <Ionicons name="menu" size={23} color="#FFFFFF" />
+</Pressable>
     </View>
   );
 
   const expandedDetails = (
     <View style={styles.sheetDetails}>
-      {/* CURRENT LEG DISTANCE */}
-      {hasActiveRouteEta && navigationDistanceLabel ? (
-        <View style={styles.distanceRow}>
-          <Text
-            style={[
-              styles.detailLabel,
-              { color: colors.textMuted },
-            ]}
-          >
-            {isShowingDropoff
-              ? "DROP-OFF DISTANCE"
-              : "PICKUP DISTANCE"}
-          </Text>
+{/* ACTIVE LEG ADDRESS */}
+{activeLocationLabel ? (
+  <View style={styles.addressRow}>
+    <Ionicons
+      name="location-outline"
+      size={19}
+      color={colors.textMuted}
+    />
 
-          <Text
-            style={[
-              styles.distanceValue,
-              { color: colors.text },
-            ]}
-          >
-            {navigationDistanceLabel}
-          </Text>
-        </View>
-      ) : null}
+    <Text
+      style={[
+        styles.addressText,
+        { color: colors.text },
+      ]}
+      numberOfLines={2}
+    >
+      {activeLocationLabel}
+    </Text>
+  </View>
+) : null}
 
       {/* CUSTOMER — HIDDEN WHEN DELIVERY STARTS */}
       {showCustomerDetails ? (
@@ -762,22 +773,32 @@ export function RunnerErrandExperience({
         </View>
       ) : null}
 
-      {/* RUNNER EARNING — SMALL TEXT; HIDDEN WHEN DELIVERY STARTS */}
-      {showRunnerEarning ? (
-        <Text
-          style={[
-            styles.earningText,
-            { color: colors.textMuted },
-          ]}
-          numberOfLines={1}
-        >
-          Your earning ·{" "}
-          {formatRunnerPayout(
-            payoutAmount!,
-            job.currency ?? "KES",
-          )}
-        </Text>
-      ) : null}
+     {/* RUNNER NET PAYOUT */}
+{showRunnerEarning ? (
+  <View
+    style={[
+      styles.earningContainer,
+      {
+        backgroundColor: colors.blueSoft,
+        borderColor: colors.border,
+      },
+    ]}
+  >
+    <Text
+      style={[
+        styles.earningText,
+        { color: colors.text },
+      ]}
+      numberOfLines={1}
+    >
+      {formatRunnerPayout(
+        payoutAmount!,
+        job.currency ?? "KES",
+      )}
+      {" · Net payout"}
+    </Text>
+  </View>
+) : null}
 
       {/* CURRENT STAGE ACTION */}
       {action ? (
@@ -918,15 +939,69 @@ root: {
     shadowOpacity: 0.16,
     shadowRadius: 15,
   },
+headerRow: {
+  width: "100%",
+  minHeight: 64,
+  paddingVertical: 8,
+  flexDirection: "row",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: 12,
+},
 
-  headerRow: {
-    width: "100%",
-    minHeight: 48,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 12,
-  },
+headerEta: {
+  flex: 1,
+  minWidth: 0,
+  minHeight: 48,
+  alignItems: "center",
+  justifyContent: "center",
+  gap: 2,
+},
+
+headerEtaPrimary: {
+  fontSize: 18,
+  lineHeight: 22,
+  fontWeight: "900",
+  fontVariant: ["tabular-nums"],
+  textAlign: "center",
+},
+
+headerEtaSecondary: {
+  fontSize: 12,
+  lineHeight: 16,
+  fontWeight: "700",
+  fontVariant: ["tabular-nums"],
+  textAlign: "center",
+},
+
+addressRow: {
+  minHeight: 30,
+  flexDirection: "row",
+  alignItems: "flex-start",
+  gap: 9,
+},
+
+addressText: {
+  flex: 1,
+  fontSize: 14,
+  lineHeight: 20,
+  fontWeight: "700",
+},
+
+earningContainer: {
+  minHeight: 42,
+  paddingHorizontal: 12,
+  paddingVertical: 9,
+  borderWidth: 1,
+  borderRadius: 12,
+  justifyContent: "center",
+},
+
+earningText: {
+  fontSize: 13,
+  lineHeight: 18,
+  fontWeight: "800",
+},
 
   headerIconButton: {
     width: 44,
@@ -936,14 +1011,6 @@ root: {
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: NAVY,
-  },
-
-  headerEta: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 32,
-    alignItems: "center",
-    justifyContent: "center",
   },
 
   headerEtaText: {
@@ -1006,11 +1073,6 @@ root: {
     fontVariant: ["tabular-nums"],
   },
 
-  earningText: {
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: "600",
-  },
 
   stageButton: {
     minHeight: 52,
