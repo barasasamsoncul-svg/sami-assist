@@ -416,10 +416,10 @@ export function RunnerErrandExperience({
       PanResponder.create({
         onStartShouldSetPanResponder: () => false,
 
-        onMoveShouldSetPanResponder: (_event, gesture) =>
+         onMoveShouldSetPanResponderCapture: (_event, gesture) =>
           Math.abs(gesture.dy) > 14 &&
           Math.abs(gesture.dy) >
-            Math.abs(gesture.dx) * 1.2,
+          Math.abs(gesture.dx) * 1.2,
 
         onPanResponderGrant: () => {
           panelHeight.stopAnimation((value) => {
@@ -498,19 +498,17 @@ export function RunnerErrandExperience({
   );
 
   useEffect(() => {
-    setLocalStage(null);
-    setLocalPickupArrivedAt(null);
-    setLocalDeliveryArrivedAt(null);
+  setLocalStage(null);
+  setLocalPickupArrivedAt(null);
+  setLocalDeliveryArrivedAt(null);
 
-    panelExpandedRef.current = false;
-    setPanelExpanded(false);
+  panelExpandedRef.current = false;
+  setPanelExpanded(false);
 
-    autoStartAttemptedJob.current = null;
-    collapsedPanelHeight.current = 0;
-    expandedPanelHeight.current = 0;
-
-    panelHeight.setValue(0);
-  }, [job?.id, panelHeight]);
+  autoStartAttemptedJob.current = null;
+  collapsedPanelHeight.current = 0;
+  expandedPanelHeight.current = 0;
+}, [job?.id]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener(

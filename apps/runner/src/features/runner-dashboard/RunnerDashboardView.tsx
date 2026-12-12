@@ -35,11 +35,24 @@ export default function RunnerDashboardView() {
 
   // Keep the same Mapbox native view mounted while the incoming card changes
   // into the accepted errand sheet. Both share this sheet-height animation.
-  const errandPanelHeight = useRef(new Animated.Value(0)).current;
+const initialCollapsedPanelHeight =
+  58 + Math.max(insets.bottom, 12);
 
-  useEffect(() => {
-    errandPanelHeight.setValue(0);
-  }, [activeJob?.id, errandPanelHeight]);
+const errandPanelHeight = useRef(
+  new Animated.Value(
+    activeJob ? initialCollapsedPanelHeight : 0,
+  ),
+).current;
+
+useEffect(() => {
+  errandPanelHeight.setValue(
+    activeJob ? initialCollapsedPanelHeight : 0,
+  );
+}, [
+  activeJob?.id,
+  initialCollapsedPanelHeight,
+  errandPanelHeight,
+]);
 
   const hasIncomingErrand = Boolean(
     dashboard.showIncomingErrand && dashboard.incomingErrand,

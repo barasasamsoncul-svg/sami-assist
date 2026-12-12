@@ -448,43 +448,6 @@ export function RunnerDashboardMapLayer({
 
       {mapNavigationActive ? (
         <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-          {/* Customer contact and Runner menu flank the centred ETA row. */}
-          <Animated.View
-            style={[
-              styles.controlAnchor,
-              { left: 12, bottom: panelBottom(-75), zIndex: 32 },
-            ]}
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Call customer"
-              onPress={callCustomer}
-              style={({ pressed }) =>
-                navigationControlStyle(pressed, colors.navy)
-              }
-            >
-              <Ionicons name="call" size={21} color={WHITE} />
-            </Pressable>
-          </Animated.View>
-
-          <Animated.View
-            style={[
-              styles.controlAnchor,
-              { right: 12, bottom: panelBottom(-75), zIndex: 32 },
-            ]}
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Open Runner menu"
-              onPress={() => setNavigationMenuOpen(true)}
-              style={({ pressed }) =>
-                navigationControlStyle(pressed, colors.navy)
-              }
-            >
-              <Ionicons name="menu" size={25} color={WHITE} />
-            </Pressable>
-          </Animated.View>
-
           <Modal
             visible={navigationMenuOpen}
             transparent

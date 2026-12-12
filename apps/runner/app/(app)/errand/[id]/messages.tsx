@@ -310,7 +310,6 @@ export default function RunnerErrandMessagesScreen() {
     >
       <StatusBar
         barStyle={isDark ? "light-content" : "dark-content"}
-        backgroundColor={colors.paper}
       />
 
       <KeyboardAvoidingView
