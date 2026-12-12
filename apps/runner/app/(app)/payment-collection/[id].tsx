@@ -138,6 +138,66 @@ export default function RunnerPaymentCollectionScreen() {
   const isBlocked =
     Boolean(payment) && !isPaid && !canCollectCash && !isPending;
 
+  const findBreakdownItem = (keys: string[]) =>
+    payment?.extraCharges.find(
+      (item) => keys.includes(item.key) && item.amount > 0,
+    ) ?? null;
+
+  const errandFare = findBreakdownItem(["errand_fare", "base_fare"]);
+  const waitingTime = findBreakdownItem([
+    "waiting_time",
+    "waiting_time_fee",
+    "waiting_time_amount",
+  ]);
+  const samiPaysYou = findBreakdownItem([
+    "sami_pays_you",
+    "sami_contribution",
+    "platform_contribution",
+    "offer",
+    "offer_discount",
+    "discount",
+    "promotion",
+  ]);
+
+  // Ordinary errands have no breakdown card. Only waiting time or a
+  // SaMi-funded offer/discount makes the payment breakdown relevant.
+  const hasPaymentAdjustment =
+    Boolean(waitingTime) || Boolean(samiPaysYou);
+
+  const breakdownRows = hasPaymentAdjustment
+    ? [errandFare, waitingTime, samiPaysYou].filter(
+        (item) => item !== null,
+      )
+    : [];
+
+  const breakdownLabel = (key: string) => {
+    if (
+      [
+        "waiting_time",
+        "waiting_time_fee",
+        "waiting_time_amount",
+      ].includes(key)
+    ) {
+      return "Waiting time";
+    }
+
+    if (
+      [
+        "sami_pays_you",
+        "sami_contribution",
+        "platform_contribution",
+        "offer",
+        "offer_discount",
+        "discount",
+        "promotion",
+      ].includes(key)
+    ) {
+      return "SaMi pays you";
+    }
+
+    return "Errand fare";
+  };
+
   return (
     <SafeAreaView
       edges={["top", "left", "right", "bottom"]}
@@ -177,13 +237,7 @@ export default function RunnerPaymentCollectionScreen() {
 
         <View style={styles.headerCopy}>
           <Text style={[styles.headerTitle, { color: colors.text }]}>
-            Payment collection
-          </Text>
-
-          <Text style={[styles.headerSubtitle, { color: colors.textMuted }]}>
-            {payment?.publicCode
-              ? `ERRAND ${payment.publicCode}`
-              : "Complete the payment step"}
+            Confirm payment
           </Text>
         </View>
       </View>
@@ -254,38 +308,34 @@ export default function RunnerPaymentCollectionScreen() {
               style={[
                 styles.amountCard,
                 {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
+                  backgroundColor: colors.brand,
+                  borderColor: colors.brand,
                 },
               ]}
             >
               <View
                 style={[
                   styles.amountIcon,
-                  { backgroundColor: colors.blueSoft },
+                  { backgroundColor: "rgba(255,255,255,0.14)" },
                 ]}
               >
                 <Ionicons
                   name="wallet-outline"
                   size={29}
-                  color={colors.blue}
+                  color="#FFFFFF"
                 />
               </View>
 
-              <Text style={[styles.amountLabel, { color: colors.textMuted }]}>
+              <Text style={[styles.amountLabel, { color: "rgba(255,255,255,0.78)" }]}>
                 AMOUNT TO COLLECT
               </Text>
 
-              <Text style={[styles.amountValue, { color: colors.text }]}>
+              <Text style={[styles.amountValue, { color: "#FFFFFF" }]}>
                 {formatAmount(payment.amount, payment.currency)}
-              </Text>
-
-              <Text style={[styles.amountDescription, { color: colors.textMuted }]}>
-                SaMi service fee
               </Text>
             </View>
 
-            {payment.extraCharges.length > 0 ? (
+            {breakdownRows.length > 0 ? (
               <View
                 style={[
                   styles.breakdownCard,
@@ -296,50 +346,32 @@ export default function RunnerPaymentCollectionScreen() {
                 ]}
               >
                 <Text style={[styles.sectionTitle, { color: colors.text }]}>
-                  INCLUDED CHARGES
+                  PAYMENT BREAKDOWN
                 </Text>
 
-                {payment.extraCharges.map((item) => (
+                {breakdownRows.map((item) => (
                   <View key={item.key} style={styles.breakdownRow}>
                     <Text style={[styles.breakdownLabel, { color: colors.textMuted }]}>
-                      {item.label}
+                      {breakdownLabel(item.key)}
                     </Text>
 
-                    <Text style={[styles.breakdownAmount, { color: colors.text }]}>
+                    <Text
+                      style={[
+                        styles.breakdownAmount,
+                        {
+                          color:
+                            item === samiPaysYou
+                              ? colors.success
+                              : colors.text,
+                        },
+                      ]}
+                    >
                       {formatAmount(item.amount, payment.currency)}
                     </Text>
                   </View>
                 ))}
-
-                <View style={[styles.breakdownFootnote, { borderTopColor: colors.divider }]}>
-                  <Text style={[styles.footnoteText, { color: colors.textMuted }]}>
-                    These charges are already included in the amount above.
-                    Do not add them again.
-                  </Text>
-                </View>
               </View>
             ) : null}
-
-            <View
-              style={[
-                styles.infoCard,
-                {
-                  backgroundColor: colors.blueSoft,
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              <Ionicons
-                name="information-circle-outline"
-                size={21}
-                color={colors.blue}
-              />
-
-              <Text style={[styles.infoText, { color: colors.text }]}>
-                This is the service-fee amount shown to the customer.
-                Seller or goods payments are separate.
-              </Text>
-            </View>
 
             {isPending ? (
               <View
@@ -404,13 +436,8 @@ export default function RunnerPaymentCollectionScreen() {
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
                   <>
-                    <Ionicons
-                      name="checkmark-circle-outline"
-                      size={22}
-                      color="#FFFFFF"
-                    />
                     <Text style={styles.primaryButtonText}>
-                      CONFIRM PAYMENT RECEIVED
+                      CONFIRM
                     </Text>
                   </>
                 )}
@@ -444,7 +471,7 @@ export default function RunnerPaymentCollectionScreen() {
 
             {canCollectCash ? (
               <Text style={[styles.footerHint, { color: colors.textMuted }]}>
-                Confirm only after receiving the cash.
+                Only confirm after you have received the cash.
               </Text>
             ) : isPaid ? (
               <Text style={[styles.footerHint, { color: colors.textMuted }]}>
@@ -472,7 +499,8 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     flexDirection: "row",
     alignItems: "center",
-    gap: 13,
+    justifyContent: "center",
+    position: "relative",
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   backButton: {
@@ -483,16 +511,16 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   headerCopy: {
-    flex: 1,
-    gap: 3,
+    position: "absolute",
+    left: 70,
+    right: 16,
+    alignItems: "center",
+    justifyContent: "center",
   },
   headerTitle: {
     fontSize: 18,
     fontWeight: "900",
-  },
-  headerSubtitle: {
-    fontSize: 12,
-    fontWeight: "700",
+    textAlign: "center",
   },
   content: {
     flexGrow: 1,
@@ -501,11 +529,16 @@ const styles = StyleSheet.create({
   },
   amountCard: {
     alignItems: "center",
-    borderRadius: 22,
+    borderRadius: 25,
     borderWidth: 1,
     paddingHorizontal: 20,
-    paddingTop: 27,
-    paddingBottom: 30,
+    paddingTop: 29,
+    paddingBottom: 32,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.18,
+    shadowRadius: 18,
+    elevation: 8,
   },
   amountIcon: {
     width: 60,
@@ -527,11 +560,6 @@ const styles = StyleSheet.create({
     fontVariant: ["tabular-nums"],
     textAlign: "center",
     marginTop: 8,
-  },
-  amountDescription: {
-    fontSize: 13,
-    fontWeight: "600",
-    marginTop: 5,
   },
   breakdownCard: {
     borderRadius: 17,
@@ -558,28 +586,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "800",
     fontVariant: ["tabular-nums"],
-  },
-  breakdownFootnote: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: 12,
-  },
-  footnoteText: {
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  infoCard: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 11,
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 14,
-  },
-  infoText: {
-    flex: 1,
-    fontSize: 13,
-    lineHeight: 20,
-    fontWeight: "600",
   },
   statusBanner: {
     flexDirection: "row",
