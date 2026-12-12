@@ -235,7 +235,7 @@ export default function RunnerPaymentCollectionScreen() {
           />
         </Pressable>
 
-        <View style={styles.headerCopy}>
+        <View pointerEvents="none" style={styles.headerCopy}>
           <Text style={[styles.headerTitle, { color: colors.text }]}>
             Confirm payment
           </Text>
@@ -303,37 +303,51 @@ export default function RunnerPaymentCollectionScreen() {
                 </View>
               </View>
             ) : null}
+<View
+  style={[
+    styles.amountCard,
+    {
+      backgroundColor: "#07172F",
+      borderColor: "#C9A65F",
+    },
+  ]}
+>
+  <View style={styles.amountCardAccent} />
 
-            <View
-              style={[
-                styles.amountCard,
-                {
-                  backgroundColor: colors.brand,
-                  borderColor: colors.brand,
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.amountIcon,
-                  { backgroundColor: "rgba(255,255,255,0.14)" },
-                ]}
-              >
-                <Ionicons
-                  name="wallet-outline"
-                  size={29}
-                  color="#FFFFFF"
-                />
-              </View>
+  <View
+    style={[
+      styles.amountIcon,
+      {
+        backgroundColor: "#D8B66C",
+        borderColor: "#F0D99F",
+      },
+    ]}
+  >
+    <Ionicons
+      name="wallet-outline"
+      size={29}
+      color="#07172F"
+    />
+  </View>
 
-              <Text style={[styles.amountLabel, { color: "rgba(255,255,255,0.78)" }]}>
-                AMOUNT TO COLLECT
-              </Text>
+  <Text
+    style={[
+      styles.amountLabel,
+      { color: "#E5D1A0" },
+    ]}
+  >
+    AMOUNT TO COLLECT
+  </Text>
 
-              <Text style={[styles.amountValue, { color: "#FFFFFF" }]}>
-                {formatAmount(payment.amount, payment.currency)}
-              </Text>
-            </View>
+  <Text
+    style={[
+      styles.amountValue,
+      { color: "#FFFFFF" },
+    ]}
+  >
+    {formatAmount(payment.amount, payment.currency)}
+  </Text>
+</View>
 
             {breakdownRows.length > 0 ? (
               <View
@@ -493,74 +507,99 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
   },
-  header: {
-    minHeight: 76,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    position: "relative",
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  backButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 13,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  headerCopy: {
-    position: "absolute",
-    left: 70,
-    right: 16,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: "900",
-    textAlign: "center",
-  },
+ header: {
+  height: 76,
+  paddingHorizontal: 16,
+  flexDirection: "row",
+  alignItems: "center",
+  justifyContent: "center",
+  position: "relative",
+  borderBottomWidth: StyleSheet.hairlineWidth,
+},
+
+backButton: {
+  position: "absolute",
+  left: 16,
+  top: 16,
+  zIndex: 2,
+  width: 44,
+  height: 44,
+  borderRadius: 13,
+  alignItems: "center",
+  justifyContent: "center",
+},
+
+headerCopy: {
+  position: "absolute",
+  left: 0,
+  right: 0,
+  top: 0,
+  bottom: 0,
+  alignItems: "center",
+  justifyContent: "center",
+},
+
+headerTitle: {
+  fontSize: 18,
+  fontWeight: "900",
+  textAlign: "center",
+},
   content: {
     flexGrow: 1,
     padding: 20,
     gap: 18,
   },
   amountCard: {
-    alignItems: "center",
-    borderRadius: 25,
-    borderWidth: 1,
-    paddingHorizontal: 20,
-    paddingTop: 29,
-    paddingBottom: 32,
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.18,
-    shadowRadius: 18,
-    elevation: 8,
-  },
-  amountIcon: {
-    width: 60,
-    height: 60,
-    borderRadius: 19,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 22,
-  },
-  amountLabel: {
-    fontSize: 11,
-    fontWeight: "900",
-    letterSpacing: 1.1,
-  },
-  amountValue: {
-    fontSize: 36,
-    lineHeight: 46,
-    fontWeight: "900",
-    fontVariant: ["tabular-nums"],
-    textAlign: "center",
-    marginTop: 8,
-  },
+  position: "relative",
+  alignItems: "center",
+  justifyContent: "center",
+  minHeight: 235,
+  borderRadius: 26,
+  borderWidth: 1.2,
+  paddingHorizontal: 24,
+  paddingTop: 29,
+  paddingBottom: 32,
+
+  shadowColor: "#020817",
+  shadowOffset: { width: 0, height: 12 },
+  shadowOpacity: 0.28,
+  shadowRadius: 22,
+  elevation: 12,
+},
+
+amountCardAccent: {
+  width: 54,
+  height: 4,
+  borderRadius: 4,
+  backgroundColor: "#D8B66C",
+  marginBottom: 23,
+},
+
+amountIcon: {
+  width: 62,
+  height: 62,
+  borderRadius: 21,
+  borderWidth: 1,
+  alignItems: "center",
+  justifyContent: "center",
+  marginBottom: 21,
+},
+
+amountLabel: {
+  fontSize: 11,
+  fontWeight: "900",
+  letterSpacing: 1.5,
+},
+
+amountValue: {
+  fontSize: 38,
+  lineHeight: 49,
+  fontWeight: "900",
+  fontVariant: ["tabular-nums"],
+  textAlign: "center",
+  letterSpacing: -0.8,
+  marginTop: 10,
+},
   breakdownCard: {
     borderRadius: 17,
     borderWidth: 1,
