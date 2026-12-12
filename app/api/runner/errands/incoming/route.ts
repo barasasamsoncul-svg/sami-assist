@@ -116,7 +116,10 @@ export async function GET(request: Request) {
 
          AND j.status = 'offered'
          AND j.accepted_runner_id IS NULL
-         AND j.source_projection->>'source' = 'admin_assignment'
+        AND j.source_projection->>'source' IN (
+  'admin_assignment',
+  'automatic_dispatch'
+)
 
        ORDER BY o.created_at ASC
        LIMIT 1`,

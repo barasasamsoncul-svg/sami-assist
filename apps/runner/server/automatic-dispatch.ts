@@ -1,0 +1,640 @@
+import type { PoolClient } from "pg";
+
+const OFFER_TIMEOUT_SECONDS = 20;
+const LOCATION_FRESHNESS_SECONDS = 90;
+const RETRY_DELAY_SECONDS = 30;
+
+type DispatchJob = {
+  id: string;
+  category: string;
+  status: string;
+  accepted_runner_id: string | null;
+  pickup_latitude: number | string | null;
+  pickup_longitude: number | string | null;
+};
+
+type DispatchState = {
+  dispatch_status: string;
+  current_runner_id: string | null;
+  attempt_count: number;
+  next_attempt_at: string | null;
+};
+
+type CandidateRunner = {
+  runner_id: string;
+  distance_meters: number | string;
+  average_rating: number | string | null;
+  rating_count: number;
+  cancellation_rate: number | string;
+};
+
+export type AutomaticDispatchResult =
+  | {
+      status: "offered";
+      runnerId: string;
+      distanceMeters: number;
+      averageRating: number | null;
+      cancellationRate: number;
+      attempt: number;
+      expiresAt: string;
+    }
+  | {
+      status: "awaiting_runner_response";
+      runnerId: string;
+      expiresAt: string;
+    }
+  | {
+      status: "waiting_for_runner";
+      nextAttemptAt: string | null;
+    }
+  | {
+      status: "exhausted" | "accepted" | "cancelled" | "closed";
+    }
+  | {
+      status: "missing_pickup_location";
+    };
+
+async function lockDispatchJob(
+  client: PoolClient,
+  jobId: string,
+) {
+  const jobResult = await client.query<DispatchJob>(
+    `SELECT
+       id,
+       category,
+       status,
+       accepted_runner_id,
+       pickup_latitude,
+       pickup_longitude
+     FROM public.runner_jobs
+     WHERE id = $1
+     FOR UPDATE`,
+    [jobId],
+  );
+
+  return jobResult.rows[0] ?? null;
+}
+
+async function lockDispatchState(
+  client: PoolClient,
+  jobId: string,
+) {
+  await client.query(
+    `INSERT INTO public.runner_dispatch_state (job_id)
+     VALUES ($1)
+     ON CONFLICT (job_id) DO NOTHING`,
+    [jobId],
+  );
+
+  const result = await client.query<DispatchState>(
+    `SELECT
+       dispatch_status,
+       current_runner_id,
+       attempt_count,
+       next_attempt_at::text AS next_attempt_at
+     FROM public.runner_dispatch_state
+     WHERE job_id = $1
+     FOR UPDATE`,
+    [jobId],
+  );
+
+  return result.rows[0];
+}
+
+async function expirePreviousOffers(
+  client: PoolClient,
+  jobId: string,
+) {
+  const expired = await client.query<{ runner_id: string }>(
+    `UPDATE public.runner_job_offers
+     SET
+       offer_status = 'expired',
+       responded_at = COALESCE(responded_at, now())
+     WHERE job_id = $1
+       AND offer_status = 'offered'
+       AND expires_at <= now()
+     RETURNING runner_id`,
+    [jobId],
+  );
+
+  for (const offer of expired.rows) {
+    await client.query(
+      `INSERT INTO public.runner_job_events (
+         job_id,
+         runner_id,
+         event_type,
+         from_status,
+         to_status,
+         note
+       )
+       VALUES (
+         $1,
+         $2,
+         'runner_offer_expired',
+         'offered',
+         'offered',
+         'Runner did not respond before the offer expired.'
+       )`,
+      [jobId, offer.runner_id],
+    );
+  }
+}
+
+async function findNearestEligibleRunner(
+  client: PoolClient,
+  jobId: string,
+): Promise<CandidateRunner | null> {
+  const result = await client.query<CandidateRunner>(
+    `SELECT
+       a.id::text AS runner_id,
+
+       (
+         2 * 6371000 * asin(
+           sqrt(
+             LEAST(
+               1,
+               power(
+                 sin(
+                   radians(
+                     pl.latitude - j.pickup_latitude
+                   ) / 2
+                 ),
+                 2
+               )
+               +
+               cos(radians(j.pickup_latitude))
+               * cos(radians(pl.latitude))
+               * power(
+                 sin(
+                   radians(
+                     pl.longitude - j.pickup_longitude
+                   ) / 2
+                 ),
+                 2
+               )
+             )
+           )
+         )
+       )::numeric(12, 2) AS distance_meters,
+
+       ratings.average_rating,
+       ratings.rating_count,
+
+       LEAST(
+         1::numeric,
+         COALESCE(
+           cancellations.runner_cancellations::numeric
+           / NULLIF(history.accepted_jobs, 0),
+           0
+         )
+       )::numeric(6, 4) AS cancellation_rate
+
+     FROM public.runner_jobs AS j
+
+     JOIN public.runner_accounts AS a
+       ON a.account_status = 'active'
+      AND a.verification_status = 'approved'
+
+     JOIN public.runner_profiles AS p
+       ON p.runner_id = a.id
+      AND NULLIF(trim(a.full_name), '') IS NOT NULL
+      AND NULLIF(trim(p.service_area), '') IS NOT NULL
+      AND NULLIF(trim(p.vehicle_type), '') IS NOT NULL
+
+     JOIN public.runner_availability AS v
+       ON v.runner_id = a.id
+      AND v.is_online = true
+      AND v.last_heartbeat_at >=
+          now() - ($2::integer * interval '1 second')
+
+     JOIN public.runner_presence_locations AS pl
+       ON pl.runner_id = a.id
+      AND pl.captured_at >=
+          now() - ($2::integer * interval '1 second')
+
+     JOIN public.runner_account_service_categories AS sc
+       ON sc.runner_id = a.id
+      AND sc.category_key = j.category
+
+     LEFT JOIN LATERAL (
+       SELECT
+         AVG(r.score)::numeric(4, 2) AS average_rating,
+         COUNT(*)::integer AS rating_count
+       FROM public.runner_service_ratings AS r
+       WHERE r.runner_id = a.id
+     ) AS ratings ON true
+
+     LEFT JOIN LATERAL (
+       SELECT
+         COUNT(*)::integer AS runner_cancellations
+       FROM public.runner_job_cancellations AS c
+       WHERE c.runner_id = a.id
+         AND c.cancelled_by = 'runner'
+         AND c.cancellation_stage IN ('accepted', 'in_progress')
+     ) AS cancellations ON true
+
+     LEFT JOIN LATERAL (
+       SELECT
+         COUNT(*)::integer AS accepted_jobs
+       FROM public.runner_jobs AS history_jobs
+       WHERE history_jobs.accepted_runner_id = a.id
+         AND history_jobs.accepted_at IS NOT NULL
+     ) AS history ON true
+
+     WHERE j.id = $1
+       AND j.status = 'offered'
+       AND j.accepted_runner_id IS NULL
+
+       AND j.pickup_latitude IS NOT NULL
+       AND j.pickup_longitude IS NOT NULL
+
+       AND NOT EXISTS (
+         SELECT 1
+         FROM public.runner_jobs AS active
+         WHERE active.accepted_runner_id = a.id
+           AND active.status IN (
+             'accepted',
+             'in_progress',
+             'completion_submitted'
+           )
+       )
+
+       AND NOT EXISTS (
+         SELECT 1
+         FROM public.runner_job_offers AS previous
+         WHERE previous.job_id = j.id
+           AND previous.runner_id = a.id
+       )
+
+     ORDER BY
+       distance_meters ASC,
+       ratings.average_rating DESC NULLS LAST,
+       cancellation_rate ASC,
+       a.created_at ASC
+
+     LIMIT 1
+
+     FOR UPDATE OF a, v SKIP LOCKED`,
+    [
+      jobId,
+      LOCATION_FRESHNESS_SECONDS,
+    ],
+  );
+
+  return result.rows[0] ?? null;
+}
+
+/**
+ * Must be called inside an existing Runner database transaction.
+ * The caller is responsible for COMMIT or ROLLBACK.
+ */
+export async function offerNextRunner(
+  client: PoolClient,
+  jobId: string,
+): Promise<AutomaticDispatchResult> {
+  // Serialise dispatch attempts for this errand.
+  await client.query(
+    `SELECT pg_advisory_xact_lock(hashtext($1))`,
+    [`sami-automatic-dispatch:${jobId}`],
+  );
+
+  const initialJobResult = await client.query<DispatchJob>(
+    `SELECT
+       id,
+       category,
+       status,
+       accepted_runner_id,
+       pickup_latitude,
+       pickup_longitude
+     FROM public.runner_jobs
+     WHERE id = $1`,
+    [jobId],
+  );
+
+  const initialJob = initialJobResult.rows[0];
+
+  if (!initialJob) {
+    return { status: "closed" };
+  }
+
+  if (
+    initialJob.status === "cancelled"
+  ) {
+    return { status: "cancelled" };
+  }
+
+  if (
+    initialJob.status !== "offered" ||
+    initialJob.accepted_runner_id
+  ) {
+    return { status: "accepted" };
+  }
+
+  if (
+    initialJob.pickup_latitude === null ||
+    initialJob.pickup_longitude === null
+  ) {
+    return { status: "missing_pickup_location" };
+  }
+
+  await client.query(
+    `INSERT INTO public.runner_dispatch_state (job_id)
+     VALUES ($1)
+     ON CONFLICT (job_id) DO NOTHING`,
+    [jobId],
+  );
+
+  const initialStateResult = await client.query<DispatchState>(
+    `SELECT
+       dispatch_status,
+       current_runner_id,
+       attempt_count,
+       next_attempt_at::text AS next_attempt_at
+     FROM public.runner_dispatch_state
+     WHERE job_id = $1`,
+    [jobId],
+  );
+
+  const initialState = initialStateResult.rows[0];
+
+  if (!initialState) {
+    throw new Error("Dispatch state could not be initialized.");
+  }
+
+  if (initialState.dispatch_status === "accepted") {
+    return { status: "accepted" };
+  }
+
+  if (initialState.dispatch_status === "cancelled") {
+    return { status: "cancelled" };
+  }
+
+  if (initialState.dispatch_status === "exhausted") {
+    return { status: "exhausted" };
+  }
+
+  // Do not send another Runner an offer while the current offer
+  // is still valid.
+  if (
+    initialState.dispatch_status === "offering" &&
+    initialState.current_runner_id
+  ) {
+    const activeOffer = await client.query<{
+      expires_at: string;
+    }>(
+      `SELECT expires_at::text AS expires_at
+       FROM public.runner_job_offers
+       WHERE job_id = $1
+         AND runner_id = $2
+         AND offer_status = 'offered'
+         AND expires_at > now()
+       LIMIT 1`,
+      [
+        jobId,
+        initialState.current_runner_id,
+      ],
+    );
+
+    if (activeOffer.rows[0]) {
+      return {
+        status: "awaiting_runner_response",
+        runnerId: initialState.current_runner_id,
+        expiresAt: activeOffer.rows[0].expires_at,
+      };
+    }
+  }
+
+  // Lock the next candidate before locking the job. This follows
+  // the account-first ordering used by the acceptance endpoint.
+  const candidate = await findNearestEligibleRunner(
+    client,
+    jobId,
+  );
+
+  // Lock and recheck the job because it may have been accepted
+  // while the candidate lookup was running.
+  const job = await lockDispatchJob(client, jobId);
+
+  if (!job) {
+    return { status: "closed" };
+  }
+
+  const state = await lockDispatchState(client, jobId);
+
+  if (
+    job.status === "cancelled" ||
+    state.dispatch_status === "cancelled"
+  ) {
+    return { status: "cancelled" };
+  }
+
+  if (
+    job.status !== "offered" ||
+    job.accepted_runner_id ||
+    state.dispatch_status === "accepted"
+  ) {
+    await client.query(
+      `UPDATE public.runner_dispatch_state
+       SET
+         dispatch_status = 'accepted',
+         current_runner_id = NULL,
+         next_attempt_at = NULL,
+         accepted_at = COALESCE(accepted_at, now()),
+         updated_at = now()
+       WHERE job_id = $1`,
+      [jobId],
+    );
+
+    return { status: "accepted" };
+  }
+
+  if (state.dispatch_status === "exhausted") {
+    return { status: "exhausted" };
+  }
+
+  await expirePreviousOffers(client, jobId);
+
+  // No suitable Runner is online with fresh GPS and matching
+  // service eligibility.
+  if (!candidate) {
+    if (state.attempt_count === 0) {
+      const retry = await client.query<{ next_attempt_at: string }>(
+        `UPDATE public.runner_dispatch_state
+         SET
+           dispatch_status = 'searching',
+           current_runner_id = NULL,
+           next_attempt_at =
+             now() + ($2::integer * interval '1 second'),
+           exhausted_at = NULL,
+           updated_at = now()
+         WHERE job_id = $1
+         RETURNING next_attempt_at::text AS next_attempt_at`,
+        [
+          jobId,
+          RETRY_DELAY_SECONDS,
+        ],
+      );
+
+      return {
+        status: "waiting_for_runner",
+        nextAttemptAt:
+          retry.rows[0]?.next_attempt_at ?? null,
+      };
+    }
+
+    await client.query(
+      `UPDATE public.runner_dispatch_state
+       SET
+         dispatch_status = 'exhausted',
+         current_runner_id = NULL,
+         next_attempt_at = NULL,
+         exhausted_at = now(),
+         updated_at = now()
+       WHERE job_id = $1`,
+      [jobId],
+    );
+
+    await client.query(
+      `INSERT INTO public.runner_job_events (
+         job_id,
+         event_type,
+         from_status,
+         to_status,
+         note
+       )
+       VALUES (
+         $1,
+         'automatic_dispatch_exhausted',
+         'offered',
+         'offered',
+         'No additional eligible online Runners were available.'
+       )`,
+      [jobId],
+    );
+
+    return { status: "exhausted" };
+  }
+
+  const nextAttempt = state.attempt_count + 1;
+
+  const offerResult = await client.query<{
+    expires_at: string;
+  }>(
+    `INSERT INTO public.runner_job_offers (
+       job_id,
+       runner_id,
+       offer_status,
+       expires_at,
+       distance_to_pickup_meters,
+       runner_rating_snapshot,
+       runner_cancellation_rate_snapshot,
+       dispatch_rank
+     )
+     VALUES (
+       $1,
+       $2,
+       'offered',
+       now() + ($3::integer * interval '1 second'),
+       $4,
+       $5,
+       $6,
+       $7
+     )
+     RETURNING expires_at::text AS expires_at`,
+    [
+      jobId,
+      candidate.runner_id,
+      OFFER_TIMEOUT_SECONDS,
+      Number(candidate.distance_meters),
+      candidate.average_rating === null
+        ? null
+        : Number(candidate.average_rating),
+      Number(candidate.cancellation_rate),
+      nextAttempt,
+    ],
+  );
+
+  const expiresAt = offerResult.rows[0].expires_at;
+
+  await client.query(
+    `UPDATE public.runner_jobs
+     SET
+       source_projection =
+         COALESCE(source_projection, '{}'::jsonb)
+         || jsonb_build_object(
+              'source', 'automatic_dispatch',
+              'dispatchMode', 'nearest_first'
+            ),
+       updated_at = now()
+     WHERE id = $1`,
+    [jobId],
+  );
+
+  await client.query(
+    `UPDATE public.runner_dispatch_state
+     SET
+       dispatch_status = 'offering',
+       current_runner_id = $2,
+       attempt_count = $3,
+       last_offer_at = now(),
+       next_attempt_at = $4::timestamptz,
+       exhausted_at = NULL,
+       updated_at = now()
+     WHERE job_id = $1`,
+    [
+      jobId,
+      candidate.runner_id,
+      nextAttempt,
+      expiresAt,
+    ],
+  );
+
+  await client.query(
+    `INSERT INTO public.runner_job_events (
+       job_id,
+       runner_id,
+       event_type,
+       from_status,
+       to_status,
+       note,
+       metadata
+     )
+     VALUES (
+       $1,
+       $2,
+       'automatic_runner_offer_sent',
+       'offered',
+       'offered',
+       'Automatic nearest-Runner offer sent.',
+       $3::jsonb
+     )`,
+    [
+      jobId,
+      candidate.runner_id,
+      JSON.stringify({
+        attempt: nextAttempt,
+        distanceMeters: Number(candidate.distance_meters),
+        averageRating:
+          candidate.average_rating === null
+            ? null
+            : Number(candidate.average_rating),
+        ratingCount: candidate.rating_count,
+        cancellationRate: Number(candidate.cancellation_rate),
+        expiresAt,
+      }),
+    ],
+  );
+
+  return {
+    status: "offered",
+    runnerId: candidate.runner_id,
+    distanceMeters: Number(candidate.distance_meters),
+    averageRating:
+      candidate.average_rating === null
+        ? null
+        : Number(candidate.average_rating),
+    cancellationRate: Number(candidate.cancellation_rate),
+    attempt: nextAttempt,
+    expiresAt,
+  };
+}

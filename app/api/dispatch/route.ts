@@ -602,6 +602,37 @@ export async function POST(request: Request) {
         } finally {
           client.release();
         }
+        const dispatchHost = process.env.VERCEL_URL?.trim();
+const cronSecret = process.env.CRON_SECRET?.trim();
+
+if (dispatchHost && cronSecret) {
+  try {
+    const dispatchResponse = await fetch(
+      `https://${dispatchHost}/api/internal/runner-dispatch`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${cronSecret}`,
+        },
+        cache: "no-store",
+      },
+    );
+
+    if (!dispatchResponse.ok) {
+      console.error(
+        "[SaMi request] Immediate Runner dispatch returned:",
+        dispatchResponse.status,
+      );
+    }
+  } catch (cause) {
+    // The customer request is already safely saved.
+    // The scheduled processor can recover this outbox entry.
+    console.error(
+      "[SaMi request] Immediate dispatch could not start.",
+      cause instanceof Error ? cause.message : "Unknown error",
+    );
+  }
+}
         const sessionToken = await createSession(created.id);
         await recordAttempt(hash("register:" + challenge.email), "register", true).catch(() => undefined);
         return NextResponse.json({
@@ -1213,6 +1244,27 @@ export async function POST(request: Request) {
         await addEvent(client,row.id,user.id,"request_created",null,"requested","Customer submitted an errand request.",{
           category,priority,baseFee,distanceKm,distanceFee,itemSize,itemSizeFee,itemBudget,valueSurcharge,multiplier,serviceFee,commissionRate,commission,providerEarning,servicePaymentMethod,merchantCostIsSeparate:true
         });
+        await client.query(
+  `INSERT INTO public.customer_runner_dispatch_outbox (
+     errand_id,
+     event_type,
+     payload
+   )
+   VALUES (
+     $1,
+     'dispatch_requested',
+     $2::jsonb
+   )
+   ON CONFLICT (errand_id) DO NOTHING`,
+  [
+    row.id,
+    JSON.stringify({
+      customerErrandRef: row.id,
+      publicCode: row.public_code,
+      eventType: "dispatch_requested",
+    }),
+  ],
+);
         const admins = await client.query("SELECT id FROM users WHERE role='admin' AND is_active=true");
         for (const admin of admins.rows) await client.query(
           "INSERT INTO notifications(user_id,kind,title,body,href,entity_type,entity_id) VALUES($1,'new_errand','New errand request',$2,'/','errand',$3)",

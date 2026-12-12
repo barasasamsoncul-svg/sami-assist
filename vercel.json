@@ -1,0 +1,10 @@
+{
+  "schedules": {
+    "runner-dispatch-recovery": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/internal/runner-dispatch",
+      "requestMethod": "POST",
+      "timezone": "Africa/Nairobi"
+    }
+  }
+}

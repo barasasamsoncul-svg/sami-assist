@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import { databasePool } from "@/apps/runner/server/db";
 import { errorResponse } from "@/apps/runner/server/http";
+import { offerNextRunner } from "@/apps/runner/server/automatic-dispatch";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,6 +39,52 @@ function response(
   });
 }
 
+/**
+ * Advance automatic dispatch in a separate transaction.
+ *
+ * The original decline transaction must commit first. This avoids
+ * holding the declined job lock while the dispatcher locks the next
+ * Runner account and location.
+ */
+async function advanceAutomaticDispatch(
+  jobId: string,
+): Promise<string> {
+  try {
+    const dispatchClient = await databasePool().connect();
+
+    try {
+      await dispatchClient.query("BEGIN");
+
+      const result = await offerNextRunner(
+        dispatchClient,
+        jobId,
+      );
+
+      await dispatchClient.query("COMMIT");
+
+      return result.status;
+    } catch (cause) {
+      await dispatchClient.query("ROLLBACK").catch(
+        () => undefined,
+      );
+
+      throw cause;
+    } finally {
+      dispatchClient.release();
+    }
+  } catch (cause) {
+    console.error(
+      "[SaMi automatic dispatch] Could not advance after Runner response.",
+      cause instanceof Error
+        ? cause.message
+        : "Unknown dispatch error.",
+    );
+
+    // The dispatch recovery queue can retry this job.
+    return "recovery_pending";
+  }
+}
+
 export async function POST(
   request: Request,
   context: RouteContext,
@@ -62,8 +109,8 @@ export async function POST(
   try {
     await client.query("BEGIN");
 
-    // Lock the specific offer and job together so that a decline
-    // cannot race with acceptance or another offer response.
+    // Lock the offer and job together to prevent competing
+    // acceptance, decline and expiry operations.
     const offerResult = await client.query<OfferRow>(
       `SELECT
          j.id,
@@ -95,8 +142,10 @@ export async function POST(
       );
     }
 
-    // The current testing workflow uses Admin-assigned errands.
-    if (offer.offer_source !== "admin_assignment") {
+    if (
+      offer.offer_source !== "admin_assignment" &&
+      offer.offer_source !== "automatic_dispatch"
+    ) {
       await client.query("ROLLBACK");
 
       return errorResponse(
@@ -117,8 +166,7 @@ export async function POST(
       );
     }
 
-    // Record expiry explicitly rather than treating an expired
-    // offer as a Runner decline.
+    // Record expiry separately from an intentional decline.
     if (!offer.is_offer_active) {
       await client.query(
         `UPDATE public.runner_job_offers
@@ -136,15 +184,16 @@ export async function POST(
 
       await client.query("COMMIT");
 
+      if (offer.offer_source === "automatic_dispatch") {
+        await advanceAutomaticDispatch(id);
+      }
+
       return errorResponse(
         "This errand offer has expired and can no longer be accepted or declined.",
         409,
       );
     }
 
-    // Declining closes this Runner's offer only.
-    // The underlying errand remains offered and unaccepted so
-    // Admin can assign it to another eligible Runner.
     const updatedOffer = await client.query(
       `UPDATE public.runner_job_offers
        SET
@@ -170,8 +219,8 @@ export async function POST(
       );
     }
 
-    // Record the Runner's decision in the errand history.
-    // The job itself remains in the offered state.
+    const automatic = offer.offer_source === "automatic_dispatch";
+
     await client.query(
       `INSERT INTO public.runner_job_events (
          job_id,
@@ -179,7 +228,8 @@ export async function POST(
          event_type,
          from_status,
          to_status,
-         note
+         note,
+         metadata
        )
        VALUES (
          $1,
@@ -187,22 +237,36 @@ export async function POST(
          'runner_declined',
          'offered',
          'offered',
-         $3
+         $3,
+         $4::jsonb
        )`,
       [
         id,
         auth.runner.id,
-        "Runner declined the Admin-assigned errand offer.",
+        automatic
+          ? "Runner declined the automatically dispatched errand offer."
+          : "Runner declined the Admin-assigned errand offer.",
+        JSON.stringify({
+          offerSource: offer.offer_source,
+        }),
       ],
     );
 
+    // Commit the decision before attempting the next Runner.
     await client.query("COMMIT");
+
+    let nextDispatch: string | null = null;
+
+    if (automatic) {
+      nextDispatch = await advanceAutomaticDispatch(id);
+    }
 
     return response({
       ok: true,
       message: "You have declined this errand offer.",
       status: "declined",
       jobId: id,
+      nextDispatch,
     });
   } catch (cause) {
     await client.query("ROLLBACK").catch(
