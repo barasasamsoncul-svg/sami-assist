@@ -1,4 +1,3 @@
-
 import { NextResponse } from "next/server";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
@@ -34,18 +33,16 @@ type RunnerJobRow = {
   pickup_arrived_at: string | null;
   accepted_at: string | null;
   delivery_started_at: string | null;
+  delivery_arrived_at: string | null;
   offer_expires_at: string | null;
 };
 
-function nullableNumber(
-  value: number | null,
-): number | null {
+function nullableNumber(value: number | null): number | null {
   if (value === null || value === undefined) {
     return null;
   }
 
   const number = Number(value);
-
   return Number.isFinite(number) ? number : null;
 }
 
@@ -61,18 +58,21 @@ function shapeJob(row: RunnerJobRow) {
 
     pickupLabel: row.pickup_label,
     acceptedAt: row.accepted_at,
+
     pickupCoordinates: {
       latitude: nullableNumber(row.pickup_latitude),
       longitude: nullableNumber(row.pickup_longitude),
     },
 
     destinationLabel: row.destination_label,
+
     destinationCoordinates: {
       latitude: nullableNumber(row.destination_latitude),
       longitude: nullableNumber(row.destination_longitude),
     },
 
     distanceKm: nullableNumber(row.distance_km),
+
     runnerPayoutAmount: nullableNumber(
       row.runner_payout_amount,
     ),
@@ -83,6 +83,7 @@ function shapeJob(row: RunnerJobRow) {
 
     pickupArrivedAt: row.pickup_arrived_at,
     deliveryStartedAt: row.delivery_started_at,
+    deliveryArrivedAt: row.delivery_arrived_at,
 
     offerExpiresAt: row.offer_expires_at,
   };
@@ -106,6 +107,7 @@ export async function GET(request: Request) {
            j.description,
            j.source_projection->>'customerName' AS customer_name,
            NULL::text AS customer_phone,
+
            j.pickup_label,
            j.pickup_latitude,
            j.pickup_longitude,
@@ -120,8 +122,9 @@ export async function GET(request: Request) {
            j.status,
            j.errand_stage,
            j.pickup_arrived_at,
-           j.delivery_started_at,
            NULL::timestamptz AS accepted_at,
+           j.delivery_started_at,
+           NULL::timestamptz AS delivery_arrived_at,
            o.expires_at AS offer_expires_at
 
          FROM public.runner_job_offers AS o
@@ -167,6 +170,11 @@ export async function GET(request: Request) {
            j.pickup_arrived_at,
            j.accepted_at,
            j.delivery_started_at,
+
+           CASE
+             WHEN j.errand_stage = 'delivery_arrived' THEN j.updated_at
+             ELSE NULL::timestamptz
+           END AS delivery_arrived_at,
 
            NULL::timestamptz AS offer_expires_at
 

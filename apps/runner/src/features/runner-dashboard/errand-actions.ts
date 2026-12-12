@@ -1,4 +1,3 @@
-
 import { apiRequest } from "@/api";
 
 export type RunnerErrandAction =
@@ -14,6 +13,7 @@ export type RunnerErrandActionResult = {
   errandStage: string;
   pickupArrivedAt: string | null;
   deliveryStartedAt: string | null;
+  deliveryArrivedAt: string | null;
 };
 
 export async function updateRunnerErrandStage(

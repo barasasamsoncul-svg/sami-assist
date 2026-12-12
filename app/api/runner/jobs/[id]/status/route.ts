@@ -1,4 +1,3 @@
-
 import { NextResponse } from "next/server";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
@@ -58,6 +57,8 @@ function resolveTransition(
     };
   }
 
+  // The same ARRIVED action is used at pickup and destination.
+  // The persisted errand stage determines which arrival is being confirmed.
   if (
     action === "arrived" &&
     currentStatus === "in_progress" &&
@@ -70,7 +71,7 @@ function resolveTransition(
       toStage: "pickup_arrived",
       event: "runner_arrived_at_pickup",
       note: "Runner arrived at the pickup location. Waiting time started.",
-      message: "Arrival recorded. Waiting time has started.",
+      message: "Pickup arrival recorded. Waiting time has started.",
     };
   }
 
@@ -91,15 +92,31 @@ function resolveTransition(
   }
 
   if (
-    action === "submit_completion" &&
+    action === "arrived" &&
     currentStatus === "in_progress" &&
     currentStage === "delivery_in_progress"
   ) {
     return {
       fromStatus: "in_progress",
       fromStage: "delivery_in_progress",
+      toStatus: "in_progress",
+      toStage: "delivery_arrived",
+      event: "runner_arrived_at_destination",
+      note: "Runner arrived at the destination. Destination waiting time started.",
+      message: "Destination arrival recorded. Waiting time has started.",
+    };
+  }
+
+  if (
+    action === "submit_completion" &&
+    currentStatus === "in_progress" &&
+    currentStage === "delivery_arrived"
+  ) {
+    return {
+      fromStatus: "in_progress",
+      fromStage: "delivery_arrived",
       toStatus: "completion_submitted",
-      toStage: "delivery_in_progress",
+      toStage: "delivery_arrived",
       event: "runner_submitted_completion",
       note: "Runner submitted the errand for Admin/customer confirmation.",
       message: "Completion submitted for confirmation.",
@@ -191,6 +208,7 @@ export async function POST(
       errand_stage: string;
       pickup_arrived_at: string | null;
       delivery_started_at: string | null;
+      delivery_arrived_at: string | null;
     }>(
       `UPDATE public.runner_jobs
        SET status = $2,
@@ -214,12 +232,6 @@ export async function POST(
              ELSE delivery_started_at
            END,
 
-           completion_submitted_at = CASE
-             WHEN $2 = 'completion_submitted'
-               THEN now()
-             ELSE completion_submitted_at
-           END,
-
            updated_at = now()
 
        WHERE id = $1
@@ -227,12 +239,12 @@ export async function POST(
          status,
          errand_stage,
          pickup_arrived_at,
-         delivery_started_at`,
-      [
-        id,
-        transition.toStatus,
-        transition.toStage,
-      ],
+         delivery_started_at,
+         CASE
+           WHEN errand_stage = 'delivery_arrived' THEN updated_at
+           ELSE NULL::timestamptz
+         END AS delivery_arrived_at`,
+      [id, transition.toStatus, transition.toStage],
     );
 
     const updatedJob = updated.rows[0];
@@ -258,6 +270,7 @@ export async function POST(
         JSON.stringify({
           previousStage: transition.fromStage,
           errandStage: transition.toStage,
+          deliveryArrivedAt: updatedJob.delivery_arrived_at,
         }),
       ],
     );
@@ -281,6 +294,7 @@ export async function POST(
           errandStage: transition.toStage,
           pickupArrivedAt: updatedJob.pickup_arrived_at,
           deliveryStartedAt: updatedJob.delivery_started_at,
+          deliveryArrivedAt: updatedJob.delivery_arrived_at,
         }),
       ],
     );
@@ -304,6 +318,7 @@ export async function POST(
         errandStage: updatedJob.errand_stage,
         pickupArrivedAt: updatedJob.pickup_arrived_at,
         deliveryStartedAt: updatedJob.delivery_started_at,
+        deliveryArrivedAt: updatedJob.delivery_arrived_at,
       },
       {
         headers: {
