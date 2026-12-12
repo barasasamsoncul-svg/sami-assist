@@ -36,7 +36,7 @@ export default function RunnerDashboardView() {
   // Keep the same Mapbox native view mounted while the incoming card changes
   // into the accepted errand sheet. Both share this sheet-height animation.
 const initialCollapsedPanelHeight =
-  58 + Math.max(insets.bottom, 12);
+  74 + Math.max(insets.bottom, 12);
 
 const errandPanelHeight = useRef(
   new Animated.Value(

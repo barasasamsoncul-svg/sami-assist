@@ -427,93 +427,96 @@ const showRunnerEarning =
     }
   }
 
-  const panelPanResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => false,
+const panelPanResponder = useMemo(
+  () =>
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
 
-         onMoveShouldSetPanResponderCapture: (_event, gesture) =>
-          Math.abs(gesture.dy) > 14 &&
-          Math.abs(gesture.dy) >
-          Math.abs(gesture.dx) * 1.2,
+      // Capture deliberate vertical swipes.
+      onMoveShouldSetPanResponderCapture: (_event, gesture) =>
+        Math.abs(gesture.dy) > 8 &&
+        Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.15,
 
-        onPanResponderGrant: () => {
-          panelHeight.stopAnimation((value) => {
-            panelStartHeight.current = value;
-          });
-        },
+      // Additional responder fallback.
+      onMoveShouldSetPanResponder: (_event, gesture) =>
+        Math.abs(gesture.dy) > 8 &&
+        Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.15,
 
-        onPanResponderMove: (_event, gesture) => {
-          const collapsed = collapsedPanelHeight.current;
-          const expanded = Math.max(
-            collapsed,
-            expandedPanelHeight.current,
-          );
+      onPanResponderGrant: () => {
+        panelHeight.stopAnimation((value) => {
+          panelStartHeight.current = value;
+        });
+      },
 
-          if (collapsed <= 0) return;
+      onPanResponderMove: (_event, gesture) => {
+        const collapsed = collapsedPanelHeight.current;
+        const expanded = Math.max(
+          collapsed,
+          expandedPanelHeight.current,
+        );
 
-          panelHeight.setValue(
-            Math.max(
-              collapsed,
-              Math.min(
-                expanded,
-                panelStartHeight.current - gesture.dy,
-              ),
-            ),
-          );
-        },
+        if (collapsed <= 0 || expanded <= collapsed) return;
 
-        onPanResponderRelease: (_event, gesture) => {
-          const collapsed = collapsedPanelHeight.current;
-          const expanded = Math.max(
-            collapsed,
-            expandedPanelHeight.current,
-          );
-
-          if (collapsed <= 0) return;
-
-          const currentHeight = Math.max(
+        panelHeight.setValue(
+          Math.max(
             collapsed,
             Math.min(
               expanded,
               panelStartHeight.current - gesture.dy,
             ),
-          );
+          ),
+        );
+      },
 
-          const shouldExpand =
-            gesture.dy < -48 || gesture.vy < -0.45
-              ? true
-              : gesture.dy > 48 || gesture.vy > 0.45
-                ? false
-                : currentHeight >=
-                  (collapsed + expanded) / 2;
+      onPanResponderRelease: (_event, gesture) => {
+        const collapsed = collapsedPanelHeight.current;
+        const expanded = expandedPanelHeight.current;
 
-          panelExpandedRef.current = shouldExpand;
-          setPanelExpanded(shouldExpand);
+        if (collapsed <= 0 || expanded <= collapsed) return;
 
-          Animated.spring(panelHeight, {
-            toValue: shouldExpand ? expanded : collapsed,
-            speed: 20,
-            bounciness: 3,
-            useNativeDriver: false,
-          }).start();
-        },
+        const currentHeight = Math.max(
+          collapsed,
+          Math.min(
+            expanded,
+            panelStartHeight.current - gesture.dy,
+          ),
+        );
 
-        onPanResponderTerminate: () => {
-          Animated.spring(panelHeight, {
-            toValue: panelExpandedRef.current
-              ? expandedPanelHeight.current
-              : collapsedPanelHeight.current,
-            speed: 20,
-            bounciness: 3,
-            useNativeDriver: false,
-          }).start();
-        },
-      }),
-    [panelHeight],
-  );
+        const shouldExpand =
+          gesture.dy < -40 || gesture.vy < -0.35
+            ? true
+            : gesture.dy > 40 || gesture.vy > 0.35
+              ? false
+              : currentHeight >= (collapsed + expanded) / 2;
 
-  useEffect(() => {
+        panelExpandedRef.current = shouldExpand;
+        setPanelExpanded(shouldExpand);
+
+        Animated.spring(panelHeight, {
+          toValue: shouldExpand ? expanded : collapsed,
+          speed: 20,
+          bounciness: 3,
+          useNativeDriver: false,
+        }).start();
+      },
+
+      onPanResponderTerminationRequest: () => false,
+
+      onPanResponderTerminate: () => {
+        Animated.spring(panelHeight, {
+          toValue: panelExpandedRef.current
+            ? expandedPanelHeight.current
+            : collapsedPanelHeight.current,
+          speed: 20,
+          bounciness: 3,
+          useNativeDriver: false,
+        }).start();
+      },
+    }),
+  [panelHeight],
+);
+
+ useEffect(() => {
   setLocalStage(null);
   setLocalPickupArrivedAt(null);
   setLocalDeliveryArrivedAt(null);
@@ -522,8 +525,9 @@ const showRunnerEarning =
   setPanelExpanded(false);
 
   autoStartAttemptedJob.current = null;
-  collapsedPanelHeight.current = 0;
-  expandedPanelHeight.current = 0;
+
+  // Preserve measured panel heights between errands.
+  // The layout callbacks will update them if dimensions change.
 }, [job?.id]);
 
   useEffect(() => {
@@ -681,7 +685,17 @@ setVoiceInstruction(null);
 
       {/* ETA / WAITING TIME — CENTRE */}
 {/* ETA — CENTRE, TWO ROWS */}
-<View style={styles.headerEta}>
+<Pressable
+  accessibilityRole="button"
+  accessibilityLabel={
+    panelExpanded
+      ? "Collapse errand details"
+      : "Expand errand details"
+  }
+  accessibilityState={{ expanded: panelExpanded }}
+  onPress={() => setExpanded(!panelExpandedRef.current)}
+  style={styles.headerEta}
+>
   {headerEtaPrimary ? (
     <Text
       style={[
@@ -705,7 +719,7 @@ setVoiceInstruction(null);
       {headerEtaSecondary}
     </Text>
   ) : null}
-</View>
+</Pressable>
 
 {/* HAMBURGER — OPENS THE RUNNER MENU */}
 <Pressable
