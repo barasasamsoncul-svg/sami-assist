@@ -24,6 +24,7 @@ type CustomerErrand = {
   category: string;
   description: string;
   status: string;
+  created_at_epoch_ms: string;
   provider_id: string | null;
 
   pickup_location: string | null;
@@ -197,7 +198,12 @@ async function loadCustomerErrand(
        e.category,
        e.description,
        e.status,
-       e.provider_id::text AS provider_id,
+
+        floor(
+        extract(epoch FROM e.created_at) * 1000
+        )::bigint::text AS created_at_epoch_ms,
+
+        e.provider_id::text AS provider_id,
 
        e.pickup_location,
        e.pickup_latitude,
@@ -513,8 +519,28 @@ async function projectAndDispatch(
     }
 
     // The dispatch engine and job projection share this transaction.
-    const dispatch = await offerNextRunner(client, jobId);
+   const customerCreatedAtMs = Number(
+  errand.created_at_epoch_ms,
+);
 
+if (
+  !Number.isSafeInteger(customerCreatedAtMs) ||
+  customerCreatedAtMs <= 0
+) {
+  throw new Error(
+    "The customer errand creation timestamp is invalid.",
+  );
+}
+
+const searchDeadlineAt = new Date(
+  customerCreatedAtMs + 5 * 60 * 1000,
+);
+
+const dispatch = await offerNextRunner(
+  client,
+  jobId,
+  searchDeadlineAt,
+);
     await client.query("COMMIT");
 
     if (
