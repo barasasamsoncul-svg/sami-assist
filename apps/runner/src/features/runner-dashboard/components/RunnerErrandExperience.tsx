@@ -224,7 +224,8 @@ export function RunnerErrandExperience({
     Number.isFinite(arrivalSeconds) &&
     arrivalSeconds >= 0;
 
-  const routeDistanceCandidate = hasActiveRouteEta
+  const routeDistanceCandidate =
+  hasActiveRouteEta || isWaiting
     ? typeof routeRemainingDistance === "string" &&
       routeRemainingDistance.trim() !== "" &&
       routeRemainingDistance !== "—"
@@ -285,11 +286,13 @@ const headerEtaPrimary = isWaiting
       : `${etaMinutes} ${etaMinutes === 1 ? "min" : "mins"}`
     : "";
 
-const headerEtaSecondary = hasActiveRouteEta
-  ? [navigationDistanceLabel, arrivalClock]
-      .filter(Boolean)
-      .join(" · ")
-  : "";
+const headerEtaSecondary = isWaiting
+  ? navigationDistanceLabel ?? ""
+  : hasActiveRouteEta
+    ? [navigationDistanceLabel, arrivalClock]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
 
 const activeLocationLabel = (
   isShowingDropoff
@@ -308,9 +311,9 @@ const customerRating =
     ? job.customerRating
     : null;
 
-const showCustomerDetails = Boolean(
-  customerFirstName || customerRating !== null,
-);
+const showCustomerDetails =
+  !isShowingDropoff &&
+  Boolean(customerFirstName || customerRating !== null);
 
 const payoutAmount =
   typeof job?.runnerPayoutAmount === "number" &&
@@ -318,7 +321,8 @@ const payoutAmount =
     ? job.runnerPayoutAmount
     : null;
 
-const showRunnerEarning = payoutAmount !== null;
+const showRunnerEarning =
+  !isShowingDropoff && payoutAmount !== null;
 
   const action = (() => {
     switch (stage) {
@@ -634,9 +638,13 @@ const showRunnerEarning = payoutAmount !== null;
         setLocalDeliveryArrivedAt(result.deliveryArrivedAt);
         setNow(Date.now());
       }
+// Keep the existing route visible on arrival.
+// Reset guidance when the Runner starts delivery or submits completion.
+if (actionType !== "arrived") {
+  setRouteState({ status: "idle" });
+}
 
-      setRouteState({ status: "idle" });
-      setVoiceInstruction(null);
+setVoiceInstruction(null);
 
       await loadDashboard(true);
     } catch (cause) {
@@ -959,8 +967,8 @@ headerEta: {
 },
 
 headerEtaPrimary: {
-  fontSize: 18,
-  lineHeight: 22,
+  fontSize: 22,
+  lineHeight: 27,
   fontWeight: "900",
   fontVariant: ["tabular-nums"],
   textAlign: "center",
@@ -968,7 +976,7 @@ headerEtaPrimary: {
 
 headerEtaSecondary: {
   fontSize: 12,
-  lineHeight: 16,
+  lineHeight: 22,
   fontWeight: "700",
   fontVariant: ["tabular-nums"],
   textAlign: "center",
@@ -983,12 +991,13 @@ addressRow: {
 
 addressText: {
   flex: 1,
-  fontSize: 14,
-  lineHeight: 20,
-  fontWeight: "700",
+  fontSize: 15,
+  lineHeight: 21,
+  fontWeight: "600",
 },
 
 earningContainer: {
+  alignSelf: "flex-start",
   minHeight: 42,
   paddingHorizontal: 12,
   paddingVertical: 9,

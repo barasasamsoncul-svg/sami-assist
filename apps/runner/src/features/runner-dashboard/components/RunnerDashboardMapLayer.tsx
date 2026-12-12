@@ -172,10 +172,6 @@ export function RunnerDashboardMapLayer({
     navigationCameraState === "OVERVIEW" ||
     navigationCameraState === "TRANSITION_TO_OVERVIEW";
 
-  useEffect(() => {
-    if (!mapNavigationActive) setRunnerMenuOpen(false);
-  }, [mapNavigationActive]);
-
   const panelBottom = (offset: number) =>
     errandPanelHeight
       ? Animated.add(errandPanelHeight, offset)
@@ -448,7 +444,7 @@ export function RunnerDashboardMapLayer({
         />
       )}
 
-      {mapNavigationActive ? (
+      {mapNavigationActive || runnerMenuOpen ? (
         <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
           <Modal
             visible={runnerMenuOpen}

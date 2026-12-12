@@ -211,50 +211,57 @@ const mapStylePreset: "day" | "night" =
    * Once started, the route target changes to delivery.
    * Completion-submitted errands do not keep an active route.
    */
-  const activeRouteTarget = useMemo<ActiveRouteTarget | null>(() => {
-    if (!activeJob || activeJob.status === "completion_submitted") return null;
+const activeRouteTarget = useMemo<ActiveRouteTarget | null>(() => {
+  if (!activeJob || activeJob.status === "completion_submitted") {
+    return null;
+  }
 
-    const stage = activeJob.errandStage ?? null;
-    const isPickupStage =
-      stage === "accepted" ||
-      stage === "pickup_en_route" ||
-      (!stage && activeJob.status === "accepted");
-    const isDeliveryStage =
-      stage === "delivery_in_progress" ||
-      (!stage && activeJob.status === "in_progress");
+  const stage = activeJob.errandStage ?? null;
 
-    if (!isPickupStage && !isDeliveryStage) {
-      return null;
-    }
+  const isPickupStage =
+    stage === "accepted" ||
+    stage === "pickup_en_route" ||
+    stage === "pickup_arrived" ||
+    (!stage && activeJob.status === "accepted");
 
-    const coordinates = isPickupStage
-      ? activeJob.pickupCoordinates
-      : activeJob.destinationCoordinates;
-    const latitude = coordinates?.latitude;
-    const longitude = coordinates?.longitude;
+  const isDeliveryStage =
+    stage === "delivery_in_progress" ||
+    stage === "delivery_arrived" ||
+    (!stage && activeJob.status === "in_progress");
 
-    if (
-      typeof latitude !== "number" ||
-      typeof longitude !== "number" ||
-      !Number.isFinite(latitude) ||
-      !Number.isFinite(longitude) ||
-      latitude < -90 ||
-      latitude > 90 ||
-      longitude < -180 ||
-      longitude > 180
-    ) {
-      return null;
-    }
+  if (!isPickupStage && !isDeliveryStage) {
+    return null;
+  }
 
-    return {
-      latitude,
-      longitude,
-      label: isPickupStage
-        ? activeJob.pickupLabel
-        : activeJob.destinationLabel,
-      stage: isPickupStage ? "pickup" : "delivery",
-    };
-  }, [activeJob]);
+  const coordinates = isPickupStage
+    ? activeJob.pickupCoordinates
+    : activeJob.destinationCoordinates;
+
+  const latitude = coordinates?.latitude;
+  const longitude = coordinates?.longitude;
+
+  if (
+    typeof latitude !== "number" ||
+    typeof longitude !== "number" ||
+    !Number.isFinite(latitude) ||
+    !Number.isFinite(longitude) ||
+    latitude < -90 ||
+    latitude > 90 ||
+    longitude < -180 ||
+    longitude > 180
+  ) {
+    return null;
+  }
+
+  return {
+    latitude,
+    longitude,
+    label: isPickupStage
+      ? activeJob.pickupLabel
+      : activeJob.destinationLabel,
+    stage: isPickupStage ? "pickup" : "delivery",
+  };
+}, [activeJob]);
 
   // The incoming route is only a pickup preview. It is not an accepted trip.
   const incomingRouteTarget = useMemo<ActiveRouteTarget | null>(() => {
@@ -289,15 +296,18 @@ const mapStylePreset: "day" | "night" =
   );
 
   const activeJobNeedsRoute = Boolean(
-    activeJob &&
-      activeJob.status !== "completion_submitted" &&
-      (
-        activeJob.errandStage === "accepted" ||
-        activeJob.errandStage === "pickup_en_route" ||
-        activeJob.errandStage === "delivery_in_progress" ||
-        (!activeJob.errandStage && activeJob.status !== "completion_submitted")
-      ),
-  );
+  activeJob &&
+    activeJob.status !== "completion_submitted" &&
+    (
+      activeJob.errandStage === "accepted" ||
+      activeJob.errandStage === "pickup_en_route" ||
+      activeJob.errandStage === "pickup_arrived" ||
+      activeJob.errandStage === "delivery_in_progress" ||
+      activeJob.errandStage === "delivery_arrived" ||
+      (!activeJob.errandStage &&
+        activeJob.status !== "completion_submitted")
+    ),
+);
 
   const routeCoordinatesMissing =
     Boolean(activeJobNeedsRoute && !activeRouteTarget);
@@ -339,21 +349,21 @@ const mapStylePreset: "day" | "night" =
               ? "NAVIGATING TO PICKUP"
               : "NAVIGATING TO DELIVERY"
             : "Preparing navigation";
-
-  /*
-   * Clear old maneuver information when a new errand starts,
-   * when it advances from pickup to delivery, or when a new incoming
-   * assignment replaces the previous preview.
-   */
-  useEffect(() => {
-    setRouteState({ status: "idle" });
-    setVoiceInstruction(null);
-  }, [
-    activeJob?.id,
-    activeJob?.status,
-    activeJob?.errandStage,
-    incomingErrand?.id,
-  ]);
+/*
+ * Clear route guidance only when a new errand starts,
+ * the route changes from pickup to delivery, or the
+ * active route is removed.
+ *
+ * Arrival alone must not clear the displayed route.
+ */
+useEffect(() => {
+  setRouteState({ status: "idle" });
+  setVoiceInstruction(null);
+}, [
+  activeJob?.id,
+  activeRouteTarget?.stage,
+  incomingErrand?.id,
+]);
 
   /*
    * The Home route remains mounted underneath pushed Runner pages.
