@@ -706,7 +706,21 @@ jobs:
           const comparison = JSON.parse(
             raw.slice(start, end + 1)
           );
+                    console.log("GitHub Node version: " + process.version);
+          console.log("GitHub OS: " + process.platform);
+          console.log("GitHub project fingerprint sources:");
 
+          for (const source of comparison.fingerprint2?.sources ?? []) {
+            console.log(JSON.stringify({
+              type: source.type,
+              filePath: source.filePath ?? null,
+              id: source.id ?? null,
+              name: source.name ?? null,
+              version: source.version ?? null,
+              hash: source.hash ?? null,
+              reasons: source.reasons ?? [],
+            }));
+          }
           const buildFingerprint = comparison.fingerprint1?.hash?.toLowerCase();
           const projectFingerprint = comparison.fingerprint2?.hash?.toLowerCase();
 
