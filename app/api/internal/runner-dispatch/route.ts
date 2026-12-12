@@ -121,7 +121,9 @@ function isAuthorized(request: Request): boolean {
   return authorization === `Bearer ${secret}`;
 }
 
-async function claimDispatchBatch(): Promise<ClaimedDispatch[]> {
+async function claimDispatchBatch(
+  targetErrandId: string | null = null,
+): Promise<ClaimedDispatch[]> {
   const client = await customerDatabasePool().connect();
 
   try {
@@ -131,19 +133,23 @@ async function claimDispatchBatch(): Promise<ClaimedDispatch[]> {
       `WITH candidates AS (
          SELECT id
          FROM public.customer_runner_dispatch_outbox
-         WHERE (
-           status = 'pending'
-           AND available_at <= now()
-         )
-         OR (
-           status = 'processing'
-           AND COALESCE(
-             locked_until,
-             now() - interval '1 second'
-           ) <= now()
-         )
+         WHERE
+           ($1::uuid IS NULL OR errand_id = $1::uuid)
+           AND (
+             (
+               status = 'pending'
+               AND available_at <= now()
+             )
+             OR (
+               status = 'processing'
+               AND COALESCE(
+                 locked_until,
+                 now() - interval '1 second'
+               ) <= now()
+             )
+           )
          ORDER BY available_at ASC, created_at ASC
-         LIMIT $1
+         LIMIT $3
          FOR UPDATE SKIP LOCKED
        )
        UPDATE public.customer_runner_dispatch_outbox AS o
@@ -159,14 +165,21 @@ async function claimDispatchBatch(): Promise<ClaimedDispatch[]> {
          o.id,
          o.errand_id::text AS errand_id,
          o.attempt_count`,
-      [BATCH_SIZE, LEASE_SECONDS],
+      [
+        targetErrandId,
+        LEASE_SECONDS,
+        targetErrandId ? 1 : BATCH_SIZE,
+      ],
     );
 
     await client.query("COMMIT");
 
     return result.rows;
   } catch (cause) {
-    await client.query("ROLLBACK").catch(() => undefined);
+    await client.query("ROLLBACK").catch(
+      () => undefined,
+    );
+
     throw cause;
   } finally {
     client.release();
@@ -550,6 +563,44 @@ async function projectAndDispatch(
   }
 }
 
+function isUuid(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      value,
+    )
+  );
+}
+
+async function readTargetErrandId(
+  request: Request,
+): Promise<string | null> {
+  const raw = await request.text();
+
+  // Cron requests have no body, so process the normal batch.
+  if (!raw.trim()) {
+    return null;
+  }
+
+  const body: unknown = JSON.parse(raw);
+
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    Array.isArray(body)
+  ) {
+    throw new Error("Invalid dispatch request body.");
+  }
+
+  const errandId = (body as Record<string, unknown>).errandId;
+
+  if (!isUuid(errandId)) {
+    throw new Error("Invalid errand identifier.");
+  }
+
+  return errandId;
+}
+
 async function handleRequest(request: Request) {
   if (!process.env.CRON_SECRET?.trim()) {
     return NextResponse.json(
@@ -568,9 +619,22 @@ async function handleRequest(request: Request) {
     );
   }
 
-  try {
-    const batch = await claimDispatchBatch();
+    let targetErrandId: string | null;
 
+  try {
+    targetErrandId = await readTargetErrandId(request);
+  } catch {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "Invalid targeted dispatch request.",
+      },
+      { status: 400 },
+    );
+  }
+
+  try {
+    const batch = await claimDispatchBatch(targetErrandId);
     const totals = {
       claimed: batch.length,
       offered: 0,
@@ -607,6 +671,7 @@ async function handleRequest(request: Request) {
     return NextResponse.json(
       {
         ok: true,
+        targetErrandId,
         processed: totals,
       },
       {

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { databasePool, query } from "@/lib/db";
@@ -1276,6 +1276,62 @@ if (dispatchHost && cronSecret) {
         console.error("[SaMi request] Could not save errand:", e instanceof Error ? e.message : "unknown error");
         return error("The request could not be saved. The database schema may need its pricing migration applied.",503);
       } finally { client.release(); }
+            // Start dispatch immediately after the customer transaction commits.
+      // The outbox remains the durable recovery mechanism if this call fails.
+      after(async () => {
+        const cronSecret = process.env.CRON_SECRET?.trim();
+
+        if (!cronSecret) {
+          console.error(
+            "[SaMi immediate dispatch] CRON_SECRET is not configured.",
+          );
+          return;
+        }
+
+        const baseUrl =
+          process.env.APP_URL?.trim() ||
+          new URL(request.url).origin;
+
+        try {
+          const dispatchUrl = new URL(
+            "/api/internal/runner-dispatch",
+            baseUrl,
+          );
+
+          const dispatchResponse = await fetch(dispatchUrl, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${cronSecret}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              errandId: row.id,
+            }),
+            cache: "no-store",
+          });
+
+          if (!dispatchResponse.ok) {
+            console.error(
+              "[SaMi immediate dispatch] Dispatch request failed.",
+              {
+                errandId: row.id,
+                status: dispatchResponse.status,
+              },
+            );
+          }
+        } catch (cause) {
+          console.error(
+            "[SaMi immediate dispatch] Could not reach dispatch endpoint.",
+            {
+              errandId: row.id,
+              message:
+                cause instanceof Error
+                  ? cause.message
+                  : "Unknown error.",
+            },
+          );
+        }
+      });
       return NextResponse.json({
         errand:row,
         price:{...price,itemValue:itemBudget,itemSize,distanceKm,servicePaymentMethod},
