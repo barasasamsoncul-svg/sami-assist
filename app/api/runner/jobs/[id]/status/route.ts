@@ -157,33 +157,49 @@ export async function POST(
   }
 
   const action = body.action as ErrandAction;
+
   let ratingScore: number | null = null;
+  let ratingReasonId: string | null = null;
+  let ratingReasonLabel: string | null = null;
 
-const ratingReason =
-  typeof body.reason === "string"
-    ? body.reason.trim()
-    : "";
+  if (action === "submit_completion") {
+    if (!isRecord(body.rating)) {
+      return errorResponse("Customer rating details are required.");
+    }
 
-if (action === "submit_completion") {
-  if (
-    typeof body.rating !== "number" ||
-    !Number.isInteger(body.rating) ||
-    body.rating < 1 ||
-    body.rating > 5
-  ) {
-    return errorResponse("Choose a customer rating from 1 to 5.");
+    const score = body.rating.score;
+    const reasonId = body.rating.reasonId;
+
+    if (
+      typeof score !== "number" ||
+      !Number.isInteger(score) ||
+      score < 1 ||
+      score > 5
+    ) {
+      return errorResponse("Choose a customer rating from 1 to 5.");
+    }
+
+    ratingScore = score;
+
+    if (score <= 3) {
+      if (
+        typeof reasonId !== "string" ||
+        !isUuid(reasonId)
+      ) {
+        return errorResponse(
+          "Select a valid reason for ratings of 3 stars or below.",
+        );
+      }
+
+      ratingReasonId = reasonId;
+    } else if (reasonId !== null && reasonId !== undefined) {
+      return errorResponse(
+        "A reason is only required for ratings of 3 stars or below.",
+      );
+    }
+  } else if (body.rating !== undefined) {
+    return errorResponse("Rating can only be submitted with completion.");
   }
-
-  ratingScore = body.rating;
-
-  if (ratingScore <= 3 && !ratingReason) {
-    return errorResponse("A reason is required for ratings of 3 stars or below.");
-  }
-
-  if (ratingScore >= 4 && ratingReason) {
-    return errorResponse("A reason is only required for ratings of 3 stars or below.");
-  }
-}
   const client = await databasePool().connect();
 
   try {
@@ -214,25 +230,84 @@ if (action === "submit_completion") {
       return errorResponse("Errand not found.", 404);
     }
      if (action === "submit_completion") {
-  const paymentResult = await customerQuery<{
-    payment_status: string;
-  }>(
-    `SELECT payment_status
-     FROM public.errands
-     WHERE id = $1
-     LIMIT 1`,
-    [job.customer_errand_ref],
-  );
+      // A retry after a successful submission must not create
+      // another rating or fail because the stage has changed.
+      if (job.status === "completion_submitted") {
+        const existingRating = await client.query(
+          `SELECT id
+           FROM public.runner_customer_ratings
+           WHERE job_id = $1
+             AND runner_id = $2
+           LIMIT 1`,
+          [id, auth.runner.id],
+        );
 
-  if (paymentResult.rows[0]?.payment_status !== "paid") {
-    await client.query("ROLLBACK");
+        if (existingRating.rows.length > 0) {
+          await client.query("COMMIT");
 
-    return errorResponse(
-      "The customer service fee must be confirmed as paid before completion can be submitted.",
-      409,
-    );
-  }
-}
+          return NextResponse.json({
+            ok: true,
+            alreadySubmitted: true,
+            message: "Completion was already submitted.",
+            status: job.status,
+            errandStage: job.errand_stage,
+          });
+        }
+      }
+
+      // Resolve the selected reason from the live Admin catalogue.
+      // Never trust a reason label supplied by the mobile app.
+      if (
+        ratingScore !== null &&
+        ratingScore <= 3 &&
+        ratingReasonId
+      ) {
+        const reasonResult = await customerQuery<{
+          label: string;
+        }>(
+          `SELECT label
+           FROM public.runner_customer_rating_reasons
+           WHERE id = $1
+             AND is_active = true
+           LIMIT 1`,
+          [ratingReasonId],
+        );
+
+        const activeReason = reasonResult.rows[0];
+
+        if (!activeReason) {
+          await client.query("ROLLBACK");
+
+          return errorResponse(
+            "That rating reason is no longer available. Reload the reasons and select another one.",
+            409,
+          );
+        }
+
+        ratingReasonLabel = activeReason.label;
+      }
+
+      // Payment must be confirmed before rating and completion
+      // are committed.
+      const paymentResult = await customerQuery<{
+        payment_status: string;
+      }>(
+        `SELECT payment_status
+         FROM public.errands
+         WHERE id = $1
+         LIMIT 1`,
+        [job.customer_errand_ref],
+      );
+
+      if (paymentResult.rows[0]?.payment_status !== "paid") {
+        await client.query("ROLLBACK");
+
+        return errorResponse(
+          "The customer service fee must be confirmed as paid before completion can be submitted.",
+          409,
+        );
+      }
+    }
     const transition = resolveTransition(
       action,
       job.status,
@@ -247,26 +322,27 @@ if (action === "submit_completion") {
         409,
       );
     }
-
     if (action === "submit_completion") {
-  await client.query(
-    `INSERT INTO public.runner_customer_ratings (
-       job_id,
-       customer_errand_ref,
-       runner_id,
-       score,
-       reason
-     )
-     VALUES ($1, $2, $3, $4, $5)`,
-    [
-      id,
-      job.customer_errand_ref,
-      auth.runner.id,
-      ratingScore,
-      ratingScore! <= 3 ? ratingReason : null,
-    ],
-  );
-}
+      await client.query(
+        `INSERT INTO public.runner_customer_ratings (
+           job_id,
+           customer_errand_ref,
+           runner_id,
+           score,
+           reason
+         )
+         VALUES ($1, $2, $3, $4, $5)`,
+        [
+          id,
+          job.customer_errand_ref,
+          auth.runner.id,
+          ratingScore,
+          ratingScore !== null && ratingScore <= 3
+            ? ratingReasonLabel
+            : null,
+        ],
+      );
+    }
 
     const updated = await client.query<{
       status: string;

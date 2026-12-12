@@ -99,14 +99,15 @@ export default function RunnerPaymentCollectionScreen() {
     try {
       await confirmRunnerCashServicePayment(jobId);
 
-      setPayment((current) =>
-        current
-          ? {
-              ...current,
-              paymentStatus: "paid",
-            }
-          : current,
-      );
+router.replace({
+  pathname: "/(app)/customer-rating/[id]",
+  params: {
+    id: jobId,
+    source: "cash",
+  },
+} as never);
+
+return;
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -458,7 +459,17 @@ export default function RunnerPaymentCollectionScreen() {
               </Pressable>
             ) : isPaid ? (
               <Pressable
-                onPress={goBack}
+                onPress={() => {
+  if (!jobId) return;
+
+  router.replace({
+    pathname: "/(app)/customer-rating/[id]",
+    params: {
+      id: jobId,
+      source: "cash",
+    },
+  } as never);
+}}
                 style={[
                   styles.primaryButton,
                   { backgroundColor: colors.brand },

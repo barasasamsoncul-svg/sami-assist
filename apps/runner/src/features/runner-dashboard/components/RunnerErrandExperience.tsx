@@ -679,13 +679,17 @@ setVoiceInstruction(null);
 
   // Already paid: do not open the payment page.
   // The separate customer-rating screen will be the next step.
-  if (paymentStatus === "paid") {
-    Alert.alert(
-      "Payment already received",
-      "The payment page is not needed. Customer rating must be completed before the errand can be submitted.",
-    );
-    return;
-  }
+ if (paymentStatus === "paid") {
+  router.push({
+    pathname: "/(app)/customer-rating/[id]",
+    params: {
+      id: currentJob.id,
+      source: "already_paid",
+    },
+  } as never);
+
+  return;
+}
 
   // Only unpaid cash payments can open cash collection.
   if (
