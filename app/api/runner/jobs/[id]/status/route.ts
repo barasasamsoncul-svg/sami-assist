@@ -157,6 +157,33 @@ export async function POST(
   }
 
   const action = body.action as ErrandAction;
+  let ratingScore: number | null = null;
+
+const ratingReason =
+  typeof body.reason === "string"
+    ? body.reason.trim()
+    : "";
+
+if (action === "submit_completion") {
+  if (
+    typeof body.rating !== "number" ||
+    !Number.isInteger(body.rating) ||
+    body.rating < 1 ||
+    body.rating > 5
+  ) {
+    return errorResponse("Choose a customer rating from 1 to 5.");
+  }
+
+  ratingScore = body.rating;
+
+  if (ratingScore <= 3 && !ratingReason) {
+    return errorResponse("A reason is required for ratings of 3 stars or below.");
+  }
+
+  if (ratingScore >= 4 && ratingReason) {
+    return errorResponse("A reason is only required for ratings of 3 stars or below.");
+  }
+}
   const client = await databasePool().connect();
 
   try {
@@ -220,6 +247,26 @@ export async function POST(
         409,
       );
     }
+
+    if (action === "submit_completion") {
+  await client.query(
+    `INSERT INTO public.runner_customer_ratings (
+       job_id,
+       customer_errand_ref,
+       runner_id,
+       score,
+       reason
+     )
+     VALUES ($1, $2, $3, $4, $5)`,
+    [
+      id,
+      job.customer_errand_ref,
+      auth.runner.id,
+      ratingScore,
+      ratingScore! <= 3 ? ratingReason : null,
+    ],
+  );
+}
 
     const updated = await client.query<{
       status: string;

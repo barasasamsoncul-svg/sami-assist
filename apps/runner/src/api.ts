@@ -1461,6 +1461,26 @@ export async function confirmRunnerCashServicePayment(
     },
   );
 }
+export type RunnerCustomerRatingReason = {
+  id: string;
+  label: string;
+  sort_order: number;
+};
+
+export async function getRunnerCustomerRatingReasons(): Promise<
+  RunnerCustomerRatingReason[]
+> {
+  const result = await apiRequest<{
+    ok: boolean;
+    reasons: RunnerCustomerRatingReason[];
+  }>("/api/runner/customer-rating-reasons");
+
+  if (!result.ok || !Array.isArray(result.reasons)) {
+    throw new Error("Customer rating reasons could not be loaded.");
+  }
+
+  return result.reasons;
+}
 /* -------------------------------------------------------------------------- */
 /* RUNNER NAVIGATION REPORTS                                                  */
 /* -------------------------------------------------------------------------- */

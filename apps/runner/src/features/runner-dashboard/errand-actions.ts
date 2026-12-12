@@ -6,6 +6,11 @@ export type RunnerErrandAction =
   | "start_delivery"
   | "submit_completion";
 
+  export type RunnerCustomerRating = {
+  score: number;
+  reason: string | null;
+};
+
 export type RunnerErrandActionResult = {
   ok: boolean;
   message: string;
@@ -19,6 +24,7 @@ export type RunnerErrandActionResult = {
 export async function updateRunnerErrandStage(
   jobId: string,
   action: RunnerErrandAction,
+  rating?: RunnerCustomerRating,
 ): Promise<RunnerErrandActionResult> {
   const normalizedId = jobId.trim();
 
@@ -32,7 +38,15 @@ export async function updateRunnerErrandStage(
       "/status",
     {
       method: "POST",
-      body: { action },
+     body: {
+  action,
+  ...(rating
+    ? {
+        rating: rating.score,
+        reason: rating.reason,
+      }
+    : {}),
+},
     },
   );
 }

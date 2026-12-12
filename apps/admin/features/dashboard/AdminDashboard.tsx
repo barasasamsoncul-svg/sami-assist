@@ -62,7 +62,13 @@ export default function AdminDashboard({ user }: AdminDashboardProps) {
             <span className="nav-glyph" aria-hidden="true">◈</span>
             <span>Vehicle changes</span>
           </Link>
-
+         <Link
+          className="nav-item"
+          href="/admin/customer-rating-reasons"
+        >
+          <span className="nav-glyph" aria-hidden="true">★</span>
+          <span>Customer rating reasons</span>
+        </Link>
           <div className="workspace-label">ACCOUNT</div>
 
           <Link className="nav-item" href="/admin/security">
@@ -243,7 +249,7 @@ export default function AdminDashboard({ user }: AdminDashboardProps) {
                 </Link>
               </div>
             </section>
-
+               
             <section className="surface-card">
               <div className="surface-heading">
                 <div>
