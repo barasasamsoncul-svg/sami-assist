@@ -11,9 +11,9 @@ import {
   useWindowDimensions,
 } from "react-native";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 
 import type { RunnerJob } from "@/api";
 import type { useRunnerDashboard } from "../useRunnerDashboard";
@@ -530,14 +530,16 @@ const panelPanResponder = useMemo(
   // The layout callbacks will update them if dimensions change.
 }, [job?.id]);
 
-  useEffect(() => {
-    const subscription = BackHandler.addEventListener(
-      "hardwareBackPress",
-      () => true,
-    );
+  useFocusEffect(
+    useCallback(() => {
+      const subscription = BackHandler.addEventListener(
+        "hardwareBackPress",
+        () => true,
+      );
 
-    return () => subscription.remove();
-  }, []);
+      return () => subscription.remove();
+    }, []),
+  );
 
   // An accepted errand automatically starts its pickup journey.
   useEffect(() => {
