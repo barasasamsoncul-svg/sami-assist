@@ -705,10 +705,14 @@ jobs:
           const nativePrefix =
             "apps/runner/modules/sami-mapbox/android/";
 
+          const preserveLfFiles = new Set([
+            `${nativePrefix}src/main/java/com/sami/runner/mapbox/SaMiMapboxNavigationLocationProvider.kt`,
+          ]);
+
           const files = trackedFiles.filter(
-            (file) =>
-              file === "apps/runner/.gitignore" ||
-              file.startsWith(nativePrefix),
+            file =>
+              (file === "apps/runner/.gitignore" || file.startsWith(nativePrefix)) &&
+              !preserveLfFiles.has(file),
           );
 
           if (!files.includes("apps/runner/.gitignore")) {
