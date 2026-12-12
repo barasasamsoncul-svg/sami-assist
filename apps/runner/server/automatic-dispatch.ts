@@ -3,6 +3,7 @@ import type { PoolClient } from "pg";
 const OFFER_TIMEOUT_SECONDS = 20;
 const LOCATION_FRESHNESS_SECONDS = 90;
 const RETRY_DELAY_SECONDS = 30;
+const SEARCH_WINDOW_SECONDS = 300;
 
 type DispatchJob = {
   id: string;
@@ -18,6 +19,7 @@ type DispatchState = {
   current_runner_id: string | null;
   attempt_count: number;
   next_attempt_at: string | null;
+  search_deadline_at: string;
 };
 
 type CandidateRunner = {
@@ -75,15 +77,27 @@ async function lockDispatchJob(
   return jobResult.rows[0] ?? null;
 }
 
-async function lockDispatchState(
+async function ensureDispatchState(
   client: PoolClient,
   jobId: string,
-) {
+  requestedSearchDeadline?: Date,
+): Promise<DispatchState> {
+  const searchDeadline =
+    requestedSearchDeadline ??
+    new Date(Date.now() + SEARCH_WINDOW_SECONDS * 1000);
+
+  if (!Number.isFinite(searchDeadline.getTime())) {
+    throw new Error("Invalid automatic dispatch search deadline.");
+  }
+
   await client.query(
-    `INSERT INTO public.runner_dispatch_state (job_id)
-     VALUES ($1)
+    `INSERT INTO public.runner_dispatch_state (
+       job_id,
+       search_deadline_at
+     )
+     VALUES ($1, $2::timestamptz)
      ON CONFLICT (job_id) DO NOTHING`,
-    [jobId],
+    [jobId, searchDeadline.toISOString()],
   );
 
   const result = await client.query<DispatchState>(
@@ -91,14 +105,46 @@ async function lockDispatchState(
        dispatch_status,
        current_runner_id,
        attempt_count,
-       next_attempt_at::text AS next_attempt_at
+       next_attempt_at::text AS next_attempt_at,
+       search_deadline_at::text AS search_deadline_at
+     FROM public.runner_dispatch_state
+     WHERE job_id = $1`,
+    [jobId],
+  );
+
+  const state = result.rows[0];
+
+  if (!state) {
+    throw new Error("Dispatch state could not be initialized.");
+  }
+
+  return state;
+}
+
+async function lockDispatchState(
+  client: PoolClient,
+  jobId: string,
+): Promise<DispatchState> {
+  const result = await client.query<DispatchState>(
+    `SELECT
+       dispatch_status,
+       current_runner_id,
+       attempt_count,
+       next_attempt_at::text AS next_attempt_at,
+       search_deadline_at::text AS search_deadline_at
      FROM public.runner_dispatch_state
      WHERE job_id = $1
      FOR UPDATE`,
     [jobId],
   );
 
-  return result.rows[0];
+  const state = result.rows[0];
+
+  if (!state) {
+    throw new Error("Dispatch state could not be locked.");
+  }
+
+  return state;
 }
 
 async function expirePreviousOffers(
@@ -291,8 +337,9 @@ async function findNearestEligibleRunner(
 export async function offerNextRunner(
   client: PoolClient,
   jobId: string,
+  requestedSearchDeadline?: Date,
 ): Promise<AutomaticDispatchResult> {
-  // Serialise dispatch attempts for this errand.
+  // Prevent simultaneous dispatch attempts for the same errand.
   await client.query(
     `SELECT pg_advisory_xact_lock(hashtext($1))`,
     [`sami-automatic-dispatch:${jobId}`],
@@ -317,9 +364,7 @@ export async function offerNextRunner(
     return { status: "closed" };
   }
 
-  if (
-    initialJob.status === "cancelled"
-  ) {
+  if (initialJob.status === "cancelled") {
     return { status: "cancelled" };
   }
 
@@ -337,29 +382,13 @@ export async function offerNextRunner(
     return { status: "missing_pickup_location" };
   }
 
-  await client.query(
-    `INSERT INTO public.runner_dispatch_state (job_id)
-     VALUES ($1)
-     ON CONFLICT (job_id) DO NOTHING`,
-    [jobId],
+  // Initialize the five-minute deadline only once.
+  // Existing dispatches retain their original deadline.
+  const initialState = await ensureDispatchState(
+    client,
+    jobId,
+    requestedSearchDeadline,
   );
-
-  const initialStateResult = await client.query<DispatchState>(
-    `SELECT
-       dispatch_status,
-       current_runner_id,
-       attempt_count,
-       next_attempt_at::text AS next_attempt_at
-     FROM public.runner_dispatch_state
-     WHERE job_id = $1`,
-    [jobId],
-  );
-
-  const initialState = initialStateResult.rows[0];
-
-  if (!initialState) {
-    throw new Error("Dispatch state could not be initialized.");
-  }
 
   if (initialState.dispatch_status === "accepted") {
     return { status: "accepted" };
@@ -369,13 +398,18 @@ export async function offerNextRunner(
     return { status: "cancelled" };
   }
 
-  if (initialState.dispatch_status === "exhausted") {
-    return { status: "exhausted" };
-  }
+  const initialDeadlineMs = Date.parse(
+    initialState.search_deadline_at,
+  );
 
-  // Do not send another Runner an offer while the current offer
-  // is still valid.
+  const searchWindowStillOpen =
+    Number.isFinite(initialDeadlineMs) &&
+    initialDeadlineMs > Date.now();
+
+  // Keep the current Runner's offer active until it expires
+  // or the Runner responds.
   if (
+    searchWindowStillOpen &&
     initialState.dispatch_status === "offering" &&
     initialState.current_runner_id
   ) {
@@ -404,15 +438,13 @@ export async function offerNextRunner(
     }
   }
 
-  // Lock the next candidate before locking the job. This follows
-  // the account-first ordering used by the acceptance endpoint.
-  const candidate = await findNearestEligibleRunner(
-    client,
-    jobId,
-  );
+  // Find the next nearest eligible Runner only while
+  // the customer's discovery window remains open.
+  const candidate = searchWindowStillOpen
+    ? await findNearestEligibleRunner(client, jobId)
+    : null;
 
-  // Lock and recheck the job because it may have been accepted
-  // while the candidate lookup was running.
+  // Lock the job after candidate selection, then recheck it.
   const job = await lockDispatchJob(client, jobId);
 
   if (!job) {
@@ -440,6 +472,7 @@ export async function offerNextRunner(
          current_runner_id = NULL,
          next_attempt_at = NULL,
          accepted_at = COALESCE(accepted_at, now()),
+         exhausted_at = NULL,
          updated_at = now()
        WHERE job_id = $1`,
       [jobId],
@@ -448,38 +481,44 @@ export async function offerNextRunner(
     return { status: "accepted" };
   }
 
-  if (state.dispatch_status === "exhausted") {
-    return { status: "exhausted" };
-  }
+  // Recheck the deadline after acquiring the dispatch-state lock.
+  const lockedDeadlineMs = Date.parse(
+    state.search_deadline_at,
+  );
 
-  await expirePreviousOffers(client, jobId);
+  if (
+    !Number.isFinite(lockedDeadlineMs) ||
+    lockedDeadlineMs <= Date.now()
+  ) {
+    await client.query(
+      `UPDATE public.runner_job_offers
+       SET
+         offer_status = 'expired',
+         responded_at = COALESCE(responded_at, now())
+       WHERE job_id = $1
+         AND offer_status = 'offered'`,
+      [jobId],
+    );
 
-  // No suitable Runner is online with fresh GPS and matching
-  // service eligibility.
-  if (!candidate) {
-    if (state.attempt_count === 0) {
-      const retry = await client.query<{ next_attempt_at: string }>(
-        `UPDATE public.runner_dispatch_state
-         SET
-           dispatch_status = 'searching',
-           current_runner_id = NULL,
-           next_attempt_at =
-             now() + ($2::integer * interval '1 second'),
-           exhausted_at = NULL,
-           updated_at = now()
-         WHERE job_id = $1
-         RETURNING next_attempt_at::text AS next_attempt_at`,
-        [
-          jobId,
-          RETRY_DELAY_SECONDS,
-        ],
+    // Avoid recording the same exhausted event repeatedly.
+    if (state.dispatch_status !== "exhausted") {
+      await client.query(
+        `INSERT INTO public.runner_job_events (
+           job_id,
+           event_type,
+           from_status,
+           to_status,
+           note
+         )
+         VALUES (
+           $1,
+           'automatic_dispatch_exhausted',
+           'offered',
+           'offered',
+           'The five-minute Runner discovery window expired without acceptance.'
+         )`,
+        [jobId],
       );
-
-      return {
-        status: "waiting_for_runner",
-        nextAttemptAt:
-          retry.rows[0]?.next_attempt_at ?? null,
-      };
     }
 
     await client.query(
@@ -488,35 +527,69 @@ export async function offerNextRunner(
          dispatch_status = 'exhausted',
          current_runner_id = NULL,
          next_attempt_at = NULL,
-         exhausted_at = now(),
+         exhausted_at = COALESCE(exhausted_at, now()),
          updated_at = now()
        WHERE job_id = $1`,
-      [jobId],
-    );
-
-    await client.query(
-      `INSERT INTO public.runner_job_events (
-         job_id,
-         event_type,
-         from_status,
-         to_status,
-         note
-       )
-       VALUES (
-         $1,
-         'automatic_dispatch_exhausted',
-         'offered',
-         'offered',
-         'No additional eligible online Runners were available.'
-       )`,
       [jobId],
     );
 
     return { status: "exhausted" };
   }
 
+  // Recover an earlier premature exhausted state if the
+  // customer's original five-minute window is still open.
+  if (state.dispatch_status === "exhausted") {
+    await client.query(
+      `UPDATE public.runner_dispatch_state
+       SET
+         dispatch_status = 'searching',
+         current_runner_id = NULL,
+         next_attempt_at = NULL,
+         exhausted_at = NULL,
+         updated_at = now()
+       WHERE job_id = $1`,
+      [jobId],
+    );
+  }
+
+  // Mark previous unanswered offers expired before continuing.
+  await expirePreviousOffers(client, jobId);
+
+  // Nobody eligible is online right now.
+  // Keep searching until the original deadline.
+  if (!candidate) {
+    const retry = await client.query<{
+      next_attempt_at: string;
+    }>(
+      `UPDATE public.runner_dispatch_state
+       SET
+         dispatch_status = 'searching',
+         current_runner_id = NULL,
+         next_attempt_at = LEAST(
+           clock_timestamp() + ($2::integer * interval '1 second'),
+           search_deadline_at
+         ),
+         exhausted_at = NULL,
+         updated_at = now()
+       WHERE job_id = $1
+       RETURNING next_attempt_at::text AS next_attempt_at`,
+      [
+        jobId,
+        RETRY_DELAY_SECONDS,
+      ],
+    );
+
+    return {
+      status: "waiting_for_runner",
+      nextAttemptAt:
+        retry.rows[0]?.next_attempt_at ?? null,
+    };
+  }
+
   const nextAttempt = state.attempt_count + 1;
 
+  // The Runner gets 20 seconds, but never beyond the
+  // customer's five-minute discovery deadline.
   const offerResult = await client.query<{
     expires_at: string;
   }>(
@@ -534,7 +607,10 @@ export async function offerNextRunner(
        $1,
        $2,
        'offered',
-       now() + ($3::integer * interval '1 second'),
+       LEAST(
+         clock_timestamp() + ($3::integer * interval '1 second'),
+         $8::timestamptz
+       ),
        $4,
        $5,
        $6,
@@ -551,6 +627,7 @@ export async function offerNextRunner(
         : Number(candidate.average_rating),
       Number(candidate.cancellation_rate),
       nextAttempt,
+      state.search_deadline_at,
     ],
   );
 
