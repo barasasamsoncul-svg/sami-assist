@@ -417,14 +417,39 @@ const customerRunner = customerLifecycle.runner;
     user.id === errand?.provider_id;
 
   const isOperations = user?.role === "admin";
-  const customerRunnerProgressLabel =
-  customerLifecycle.stage === "runner_found"
-    ? "Runner accepted your errand"
-    : customerLifecycle.stage === "tracking"
-      ? "Your errand is in progress"
-      : customerLifecycle.stage === "completion"
-        ? "Waiting for completion confirmation"
-        : "Runner assignment";
+  const runnerStageItems = [
+  {
+    key: "accepted",
+    title: "Errand accepted",
+    description: "Your Runner has accepted the errand.",
+  },
+  {
+    key: "pickup_en_route",
+    title: "On the way to pickup",
+    description: "Your Runner is travelling to the pickup location.",
+  },
+  {
+    key: "pickup_arrived",
+    title: "Arrived at pickup",
+    description: "Your Runner has arrived at the pickup location.",
+  },
+  {
+    key: "delivery_in_progress",
+    title: "Delivery in progress",
+    description: "Your Runner is travelling to the destination.",
+  },
+  {
+    key: "delivery_arrived",
+    title: "Arrived at destination",
+    description: "Your Runner has reached the destination.",
+  },
+] as const;
+
+const activeRunnerStageIndex = customerRunner
+  ? runnerStageItems.findIndex(
+      (item) => item.key === customerRunner.errandStage,
+    )
+  : -1;
   useEffect(() => {
     if (
       !errand ||
@@ -1346,190 +1371,138 @@ const customerRunner = customerLifecycle.runner;
                   </View>
                 ) : null}
 
-                <View
-                  style={{
-                    backgroundColor: colors.blueSoft,
-                    borderRadius: 13,
-                    padding: 12,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 9,
-                  }}
-                >
-                  <Ionicons
-                    name="navigate-circle-outline"
-                    size={21}
-                    color={colors.blue}
-                  />
+ <View
+  style={{
+    backgroundColor: "#F7F9FC",
+    borderRadius: 15,
+    padding: 15,
+    gap: 15,
+  }}
+>
+  <View style={{ gap: 4 }}>
+    <Text
+      style={{
+        color: colors.navy,
+        fontSize: 13,
+        fontWeight: "900",
+      }}
+    >
+      ERRAND PROGRESS
+    </Text>
 
-                  <Text
-                    style={{
-                      flex: 1,
-                      color: colors.navy,
-                      fontSize: 13,
-                      fontWeight: "800",
-                    }}
-                  >
-                    {customerRunnerProgressLabel}
-                  </Text>
-                </View>
-              </View>
-            ) : null}
-            {isCustomer ? (
-              <View style={[common.card, { gap: 12 }]}>
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 9,
-                  }}
-                >
-                  <Ionicons
-                    name="navigate-circle-outline"
-                    size={23}
-                    color={colors.blue}
-                  />
-                  <Text
-                    style={{
-                      color: colors.navy,
-                      fontSize: 17,
-                      fontWeight: "900",
-                    }}
-                  >
-                    Request progress
-                  </Text>
-                </View>
+    <Text
+      style={{
+        color: colors.muted,
+        fontSize: 11,
+      }}
+    >
+      Live updates from your Runner
+    </Text>
+  </View>
 
-                {["cancelled", "disputed"].includes(errand.status) ? (
-                  <Text
-                    style={{
-                      color:
-                        errand.status === "disputed"
-                          ? colors.red
-                          : colors.muted,
-                      fontSize: 13,
-                      lineHeight: 19,
-                    }}
-                  >
-                    {errand.status === "disputed"
-                      ? "Your request is under review by SaMi support. Check the activity history for updates."
-                      : "This request has been cancelled."}
-                  </Text>
-                ) : (
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "flex-start",
-                      justifyContent: "space-between",
-                      gap: 4,
-                    }}
-                  >
-                    {(
-                      [
-                        ["requested", "Received"],
-                        ["assigned", "Assigned"],
-                        ["accepted", "Accepted"],
-                        ["in_progress", "In progress"],
-                        ["completion_submitted", "Review"],
-                        ["completed", "Complete"],
-                      ] as const
-                    ).map(([status, label], index) => {
-                      const order = [
-                        "requested",
-                        "assigned",
-                        "accepted",
-                        "in_progress",
-                        "completion_submitted",
-                        "completed",
-                      ];
+  {runnerStageItems.map((item, index) => {
+    const completed =
+      activeRunnerStageIndex >= 0 &&
+      index < activeRunnerStageIndex;
 
-                      const currentIndex = order.indexOf(errand.status);
+    const current =
+      index === activeRunnerStageIndex;
 
-                      const activeIndex =
-                        currentIndex < 0
-                          ? errand.provider_id
-                            ? 1
-                            : 0
-                          : currentIndex;
+    const reached = completed || current;
 
-                      const done =
-                        index < activeIndex ||
-                        errand.status === "completed";
+    return (
+      <View
+        key={item.key}
+        style={{
+          flexDirection: "row",
+          gap: 11,
+        }}
+      >
+        <View
+          style={{
+            width: 23,
+            alignItems: "center",
+          }}
+        >
+          <View
+            style={{
+              width: 23,
+              height: 23,
+              borderRadius: 12,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: completed
+                ? colors.green
+                : current
+                  ? colors.blue
+                  : "#E5E9F0",
+            }}
+          >
+            <Ionicons
+              name={
+                completed
+                  ? "checkmark"
+                  : current
+                    ? "navigate"
+                    : "ellipse-outline"
+              }
+              size={14}
+              color={reached ? "#FFFFFF" : colors.muted}
+            />
+          </View>
 
-                      const current =
-                        index === activeIndex &&
-                        errand.status !== "completed";
+          {index < runnerStageItems.length - 1 ? (
+            <View
+              style={{
+                height: 31,
+                width: 2,
+                backgroundColor: completed
+                  ? colors.green
+                  : colors.border,
+              }}
+            />
+          ) : null}
+        </View>
 
-                      return (
-                        <View
-                          key={status}
-                          style={{
-                            flex: 1,
-                            alignItems: "center",
-                            gap: 6,
-                          }}
-                        >
-                          <View
-                            style={{
-                              width: 25,
-                              height: 25,
-                              borderRadius: 13,
-                              borderWidth: 1.5,
-                              borderColor:
-                                done || current
-                                  ? colors.blue
-                                  : colors.border,
-                              backgroundColor: done
-                                ? colors.blue
-                                : current
-                                  ? colors.blueSoft
-                                  : colors.white,
-                              alignItems: "center",
-                              justifyContent: "center",
-                            }}
-                          >
-                            {done ? (
-                              <Ionicons
-                                name="checkmark"
-                                size={14}
-                                color={colors.white}
-                              />
-                            ) : (
-                              <Text
-                                style={{
-                                  color: current
-                                    ? colors.blue
-                                    : colors.muted,
-                                  fontSize: 10,
-                                  fontWeight: "800",
-                                }}
-                              >
-                                {index + 1}
-                              </Text>
-                            )}
-                          </View>
+        <View
+          style={{
+            flex: 1,
+            paddingBottom:
+              index < runnerStageItems.length - 1
+                ? 9
+                : 0,
+            gap: 4,
+          }}
+        >
+          <Text
+            style={{
+              color: reached
+                ? colors.navy
+                : colors.muted,
+              fontSize: 13,
+              fontWeight: current ? "900" : "700",
+            }}
+          >
+            {item.title}
+            {current ? "  ·  CURRENT" : ""}
+          </Text>
 
-                          <Text
-                            style={{
-                              color:
-                                current || done
-                                  ? colors.navy
-                                  : colors.muted,
-                              fontSize: 9,
-                              lineHeight: 12,
-                              textAlign: "center",
-                              fontWeight: current ? "900" : "600",
-                            }}
-                          >
-                            {label}
-                          </Text>
-                        </View>
-                      );
-                    })}
-                  </View>
-                )}
-              </View>
-            ) : null}
+          <Text
+            style={{
+              color: colors.muted,
+              fontSize: 11,
+              lineHeight: 17,
+            }}
+          >
+            {item.description}
+          </Text>
+        </View>
+      </View>
+    );
+  })}
+</View>
+</View>
+) : null}
 
             {isCustomer ? (
               <View style={[common.card, { gap: 12 }]}>

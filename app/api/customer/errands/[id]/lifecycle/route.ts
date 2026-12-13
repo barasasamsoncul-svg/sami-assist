@@ -28,6 +28,13 @@ type CustomerErrandStage =
   | "completion"
   | "closed";
 
+ type RunnerErrandStage =
+  | "accepted"
+  | "pickup_en_route"
+  | "pickup_arrived"
+  | "delivery_in_progress"
+  | "delivery_arrived";
+
 type CustomerErrandRow = {
   id: string;
   public_code: string;
@@ -46,6 +53,7 @@ type CustomerErrandRow = {
   runner_verified: boolean | null;
   runner_service_area: string | null;
   runner_job_status: string | null;
+  runner_errand_stage: string | null;
 };
 
 const STATUS_STAGES: Record<
@@ -180,10 +188,26 @@ function buildRunnerProfile(
     row.runner_full_name,
     160,
   );
+  
+  const validRunnerStages = new Set<RunnerErrandStage>([
+  "accepted",
+  "pickup_en_route",
+  "pickup_arrived",
+  "delivery_in_progress",
+  "delivery_arrived",
+]);
 
-  if (!runnerRef || !fullName) {
-    return null;
-  }
+const runnerStage =
+  row.runner_errand_stage as RunnerErrandStage | null;
+
+  if (
+  !runnerRef ||
+  !fullName ||
+  !runnerStage ||
+  !validRunnerStages.has(runnerStage)
+) {
+  return null;
+}
 
   const ratingAverage = nullableNumber(
     row.runner_rating_average,
@@ -192,6 +216,7 @@ function buildRunnerProfile(
   return {
     runnerRef,
     fullName,
+    errandStage: runnerStage,
     photoUrl: safePhotoUrl(
       row.runner_photo_url,
     ),
@@ -271,6 +296,10 @@ export async function GET(
          p.runner_verified,
          p.runner_service_area,
          p.runner_job_status
+         p.runner_verified,
+         p.runner_service_area,
+         p.runner_job_status,
+         p.runner_errand_stage
 
        FROM public.errands AS e
 

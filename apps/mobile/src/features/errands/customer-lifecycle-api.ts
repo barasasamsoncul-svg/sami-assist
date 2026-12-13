@@ -6,6 +6,7 @@ import type {
   CustomerErrandLifecycleResponse,
   CustomerErrandStatus,
   CustomerErrandStage,
+  CustomerRunnerErrandStage,
 } from "./customer-lifecycle";
 
 const CUSTOMER_ERRAND_API = "/api/customer/errands";
@@ -29,6 +30,15 @@ const VALID_STAGES = new Set<CustomerErrandStage>([
   "completion",
   "closed",
 ]);
+
+const VALID_RUNNER_STAGES =
+  new Set<CustomerRunnerErrandStage>([
+    "accepted",
+    "pickup_en_route",
+    "pickup_arrived",
+    "delivery_in_progress",
+    "delivery_arrived",
+  ]);
 
 export type CancelCustomerErrandInput = {
   reason?: string;
@@ -125,6 +135,17 @@ function parseRunner(
 
   const runner = value as Record<string, unknown>;
 
+  const errandStage = requireNonEmptyString(
+    runner.errandStage,
+    "runner errand stage",
+  ) as CustomerRunnerErrandStage;
+
+  if (!VALID_RUNNER_STAGES.has(errandStage)) {
+    throw new Error(
+      "The customer lifecycle response has an unsupported Runner stage.",
+    );
+  }
+
   const rawRatingCount = runner.ratingCount;
   const ratingCount =
     rawRatingCount === undefined || rawRatingCount === null
@@ -149,6 +170,7 @@ function parseRunner(
       runner.fullName,
       "runner name",
     ),
+    errandStage,
     photoUrl: nullableString(runner.photoUrl),
     ratingAverage: nullableNumber(runner.ratingAverage),
     ratingCount,

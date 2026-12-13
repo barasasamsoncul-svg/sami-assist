@@ -17,9 +17,17 @@ export type CustomerErrandStage =
   | "completion"
   | "closed";
 
+  export type CustomerRunnerErrandStage =
+  | "accepted"
+  | "pickup_en_route"
+  | "pickup_arrived"
+  | "delivery_in_progress"
+  | "delivery_arrived";
+
 export type CustomerRunnerProfile = {
   runnerRef: string;
   fullName: string;
+  errandStage: CustomerRunnerErrandStage;
   photoUrl: string | null;
   ratingAverage: number | null;
   ratingCount: number;

@@ -1,0 +1,348 @@
+import { NextResponse } from "next/server";
+
+import { getCurrentUser } from "@/lib/auth";
+
+import {
+  databasePool as customerDatabasePool,
+} from "@/lib/db";
+
+import {
+  databasePool as runnerDatabasePool,
+} from "@/apps/runner/server/db";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+type RouteContext = {
+  params: Promise<{ id: string }> | { id: string };
+};
+
+type CustomerErrandLocationAccess = {
+  id: string;
+  status: string;
+  provider_id: string | null;
+  runner_ref: string | null;
+  runner_job_status: string | null;
+};
+
+type RunnerLocationRow = {
+  latitude: number | string;
+  longitude: number | string;
+  accuracy_meters: number | string | null;
+  heading_degrees: number | string | null;
+  speed_meters_per_second: number | string | null;
+  captured_at: string;
+};
+
+const LOCATION_FRESHNESS_SECONDS = 90;
+
+function respond(
+  message: string,
+  status: number,
+) {
+  return NextResponse.json(
+    { error: message },
+    {
+      status,
+      headers: {
+        "Cache-Control": "no-store, private",
+      },
+    },
+  );
+}
+
+function isUuid(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      value,
+    )
+  );
+}
+
+function nullableNumber(
+  value: string | number | null,
+): number | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  const parsed = Number(value);
+
+  return Number.isFinite(parsed)
+    ? parsed
+    : null;
+}
+
+function validCoordinate(
+  value: string | number,
+  minimum: number,
+  maximum: number,
+): number | null {
+  const parsed = Number(value);
+
+  if (
+    !Number.isFinite(parsed) ||
+    parsed < minimum ||
+    parsed > maximum
+  ) {
+    return null;
+  }
+
+  return parsed;
+}
+
+export async function GET(
+  request: Request,
+  context: RouteContext,
+) {
+  try {
+    const user = await getCurrentUser(request);
+
+    if (!user) {
+      return respond(
+        "Authentication is required.",
+        401,
+      );
+    }
+
+    if (user.role !== "customer") {
+      return respond(
+        "Customer access is required.",
+        403,
+      );
+    }
+
+    const params = await context.params;
+    const errandId = params?.id;
+
+    if (!isUuid(errandId)) {
+      return respond(
+        "Invalid errand identifier.",
+        400,
+      );
+    }
+
+    // First verify ownership in the Customer database.
+    // Runner references remain separate from Customer provider IDs.
+    const customerResult =
+      await customerDatabasePool().query<CustomerErrandLocationAccess>(
+        `SELECT
+           e.id::text AS id,
+           e.status,
+           e.provider_id::text AS provider_id,
+
+           p.runner_ref,
+           p.runner_job_status
+
+         FROM public.errands AS e
+
+         LEFT JOIN public.customer_runner_assignment_projection AS p
+           ON p.errand_id = e.id
+
+         WHERE e.id = $1::uuid
+           AND e.customer_id = $2
+
+         LIMIT 1`,
+        [
+          errandId,
+          user.id,
+        ],
+      );
+
+    const errand = customerResult.rows[0];
+
+    if (!errand) {
+      return respond(
+        "Errand not found.",
+        404,
+      );
+    }
+
+    // Legacy provider assignments must continue using their
+    // existing Customer-provider location implementation.
+    if (errand.provider_id !== null) {
+      return NextResponse.json(
+        {
+          location: null,
+          source: "legacy_provider",
+          serverTime: new Date().toISOString(),
+        },
+        {
+          headers: {
+            "Cache-Control": "no-store, private",
+          },
+        },
+      );
+    }
+
+    // Live Runner location is available only for an accepted,
+    // active automatic Runner assignment.
+    if (
+      !isUuid(errand.runner_ref) ||
+      !["accepted", "in_progress"].includes(errand.status) ||
+      !["accepted", "in_progress"].includes(
+        errand.runner_job_status ?? "",
+      )
+    ) {
+      return NextResponse.json(
+        {
+          location: null,
+          source: "runner",
+          serverTime: new Date().toISOString(),
+        },
+        {
+          headers: {
+            "Cache-Control": "no-store, private",
+          },
+        },
+      );
+    }
+
+    // Retrieve the location from the Runner database.
+    // Require the job, Runner identity and Customer errand reference
+    // to match the trusted Customer assignment projection.
+    const runnerResult =
+      await runnerDatabasePool().query<RunnerLocationRow>(
+        `SELECT
+           l.latitude,
+           l.longitude,
+           l.accuracy_meters,
+           l.heading_degrees,
+           l.speed_meters_per_second,
+           l.captured_at::text AS captured_at
+
+         FROM public.runner_live_locations AS l
+
+         INNER JOIN public.runner_jobs AS j
+           ON j.id = l.job_id
+
+         WHERE j.customer_errand_ref = $1
+           AND j.accepted_runner_id = $2::uuid
+           AND l.runner_id = $2::uuid
+
+           AND j.source_projection->>'source'
+             = 'automatic_dispatch'
+
+           AND j.status IN (
+             'accepted',
+             'in_progress'
+           )
+
+           AND l.captured_at >=
+             now() - ($3::integer * interval '1 second')
+
+           AND l.captured_at <= now()
+
+         ORDER BY l.captured_at DESC
+
+         LIMIT 1`,
+        [
+          errand.id,
+          errand.runner_ref,
+          LOCATION_FRESHNESS_SECONDS,
+        ],
+      );
+
+    const row = runnerResult.rows[0];
+
+    if (!row) {
+      return NextResponse.json(
+        {
+          location: null,
+          source: "runner",
+          serverTime: new Date().toISOString(),
+        },
+        {
+          headers: {
+            "Cache-Control": "no-store, private",
+          },
+        },
+      );
+    }
+
+    const latitude = validCoordinate(
+      row.latitude,
+      -90,
+      90,
+    );
+
+    const longitude = validCoordinate(
+      row.longitude,
+      -180,
+      180,
+    );
+
+    if (
+      latitude === null ||
+      longitude === null
+    ) {
+      return respond(
+        "The Runner location data is invalid.",
+        502,
+      );
+    }
+
+    const accuracy = nullableNumber(
+      row.accuracy_meters,
+    );
+
+    const heading = nullableNumber(
+      row.heading_degrees,
+    );
+
+    const speed = nullableNumber(
+      row.speed_meters_per_second,
+    );
+
+    return NextResponse.json(
+      {
+        location: {
+          latitude,
+          longitude,
+
+          accuracyMeters:
+            accuracy !== null && accuracy >= 0
+              ? accuracy
+              : null,
+
+          headingDegrees:
+            heading !== null &&
+            heading >= 0 &&
+            heading < 360
+              ? heading
+              : null,
+
+          speedMetersPerSecond:
+            speed !== null && speed >= 0
+              ? speed
+              : null,
+
+          capturedAt: row.captured_at,
+        },
+
+        source: "runner",
+
+        serverTime: new Date().toISOString(),
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store, private",
+        },
+      },
+    );
+  } catch (cause) {
+    console.error(
+      "[Customer Runner live location]",
+      cause instanceof Error
+        ? cause.message
+        : "Unknown location error.",
+    );
+
+    return respond(
+      "Could not retrieve the Runner's live location.",
+      503,
+    );
+  }
+}
