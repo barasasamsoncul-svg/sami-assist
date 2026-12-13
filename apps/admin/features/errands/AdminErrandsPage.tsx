@@ -1,23 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import Brand from "@/components/Brand";
 
 type RunnerServiceType = "pickup_deliver" | "shop_deliver";
-
-type AdminRunner = {
-  id: string;
-  fullName: string | null;
-  email: string | null;
-  phone: string | null;
-  serviceArea: string | null;
-  vehicleType: string | null;
-  serviceTypes: string[];
-  isOnline: boolean;
-  hasActiveJob: boolean;
-};
 
 type ErrandAssignment = {
   jobStatus: string;
@@ -40,9 +28,15 @@ type AdminErrand = {
   hasLegacyProviderAssignment: boolean;
   serviceArea: string | null;
   pickupLocation: string | null;
-  pickupCoordinates: { latitude: number | null; longitude: number | null };
+  pickupCoordinates: {
+    latitude: number | null;
+    longitude: number | null;
+  };
   destinationLocation: string | null;
-  destinationCoordinates: { latitude: number | null; longitude: number | null };
+  destinationCoordinates: {
+    latitude: number | null;
+    longitude: number | null;
+  };
   distanceKm: number | null;
   serviceFeeAmount: number | null;
   runnerPayoutAmount: number | null;
@@ -61,28 +55,38 @@ type ErrandsResponse = {
   ok?: boolean;
   error?: string;
   errands?: AdminErrand[];
-  runners?: AdminRunner[];
-  runnerError?: string | null;
 };
 
 type Props = {
   adminName?: string;
 };
 
+type StatusPresentation = {
+  label: string;
+  className: string;
+};
+
 function readable(value: string | null | undefined) {
   if (!value) return "Not provided";
+
   return value
     .replaceAll("_", " ")
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 function serviceLabel(value: RunnerServiceType) {
-  return value === "shop_deliver" ? "Shop & Deliver" : "Pick Up & Deliver";
+  return value === "shop_deliver"
+    ? "Shop & Deliver"
+    : "Pick Up & Deliver";
 }
 
 function formatDate(value: string) {
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Not available";
+
+  if (Number.isNaN(date.getTime())) {
+    return "Not available";
+  }
+
   return new Intl.DateTimeFormat("en-KE", {
     dateStyle: "medium",
     timeStyle: "short",
@@ -90,121 +94,152 @@ function formatDate(value: string) {
 }
 
 function formatMoney(value: number | null, currency: string) {
-  if (value === null || !Number.isFinite(value)) return "Not set";
-  return new Intl.NumberFormat("en-KE", {
-    style: "currency",
-    currency: currency || "KES",
-    maximumFractionDigits: 0,
-  }).format(value);
+  if (value === null || !Number.isFinite(value)) {
+    return "Not set";
+  }
+
+  try {
+    return new Intl.NumberFormat("en-KE", {
+      style: "currency",
+      currency: currency || "KES",
+      maximumFractionDigits: 0,
+    }).format(value);
+  } catch {
+    return `${value.toLocaleString("en-KE")} ${currency || "KES"}`;
+  }
 }
 
-function runnerLabel(runner: AdminRunner) {
-  const name = runner.fullName || "Unnamed Runner";
-  const area = runner.serviceArea ? " · " + runner.serviceArea : "";
-  return name + area;
-}
-
-function canAdminCompleteErrand(errand: AdminErrand) {
-  return [
-    "requested",
-    "quoted",
-    "assigned",
-    "accepted",
-    "in_progress",
-    "completion_submitted",
-  ].includes(errand.status);
-}
-
-function getAssignmentLabel(errand: AdminErrand) {
+function getAssignmentLabel(errand: AdminErrand): StatusPresentation {
   const assignment = errand.assignment;
 
+  // Customer confirmation is the final authority for customer-side completion.
   if (errand.status === "completed") {
-    return { label: "Completed by Admin", className: "positive" };
-  }
-
-  if (errand.status === "cancelled") {
-    return { label: "Cancelled", className: "negative" };
-  }
-
-  if (errand.status === "disputed") {
-    return { label: "Disputed", className: "attention" };
-  }
-
-  if (assignment?.jobStatus === "accepted") {
     return {
-      label: "Accepted by " + (assignment.runnerName || "Runner"),
+      label: "Completed — Customer confirmed",
       className: "positive",
     };
   }
 
-  if (assignment?.jobStatus === "in_progress") {
-    return { label: "In progress", className: "positive" };
+  if (errand.status === "disputed") {
+    return {
+      label: "Disputed — Requires review",
+      className: "attention",
+    };
   }
 
-  if (assignment?.jobStatus === "completion_submitted") {
-    return { label: "Runner submitted completion", className: "attention" };
+  if (errand.status === "cancelled") {
+    return {
+      label: "Cancelled",
+      className: "negative",
+    };
   }
 
-  if (assignment?.jobStatus === "completed") {
-    return { label: "Completed by Admin", className: "positive" };
+  // The Runner has finished their part.
+  // The Customer must still confirm or raise a dispute.
+  if (errand.status === "completion_submitted") {
+    return {
+      label: "Awaiting customer confirmation",
+      className: "attention",
+    };
   }
 
-  if (assignment?.jobStatus === "cancelled") {
-    return { label: "Runner job cancelled", className: "negative" };
-  }
-
-  if (
-    assignment?.jobStatus === "offered" &&
-    assignment.offerStatus === "offered"
-  ) {
+  if (assignment?.jobStatus === "offered") {
     const expiresAt = assignment.offerExpiresAt
       ? new Date(assignment.offerExpiresAt).getTime()
       : 0;
 
     if (expiresAt > 0 && expiresAt <= Date.now()) {
-      return { label: "Offer expired", className: "attention" };
+      return {
+        label: "Offer expired — Dispatch retry pending",
+        className: "attention",
+      };
     }
 
     return {
-      label: "Offer sent to " + (assignment.runnerName || "Runner"),
+      label: `Offer sent to ${assignment.runnerName || "Runner"}`,
       className: "attention",
     };
   }
 
+  if (assignment?.jobStatus === "accepted") {
+    return {
+      label: `Accepted by ${assignment.runnerName || "Runner"}`,
+      className: "positive",
+    };
+  }
+
+  if (assignment?.jobStatus === "in_progress") {
+    return {
+      label: "Runner performing errand",
+      className: "positive",
+    };
+  }
+
+  if (assignment?.jobStatus === "completion_submitted") {
+    return {
+      label: "Awaiting customer confirmation",
+      className: "attention",
+    };
+  }
+
+  if (assignment?.jobStatus === "completed") {
+    return {
+      label: "Runner completion recorded",
+      className: "positive",
+    };
+  }
+
+  if (assignment?.jobStatus === "cancelled") {
+    return {
+      label: "Runner job cancelled",
+      className: "negative",
+    };
+  }
+
   if (assignment) {
-    return { label: readable(assignment.jobStatus), className: "" };
+    return {
+      label: readable(assignment.jobStatus),
+      className: "",
+    };
   }
 
   if (errand.hasLegacyProviderAssignment) {
-    return { label: "Legacy provider assignment", className: "attention" };
+    return {
+      label: "Legacy provider assignment",
+      className: "attention",
+    };
   }
 
   if (errand.status === "requested") {
-    return { label: "Needs Admin assignment", className: "attention" };
+    return {
+      label: "Awaiting automatic dispatch",
+      className: "attention",
+    };
   }
 
-  return { label: readable(errand.status), className: "" };
+  return {
+    label: readable(errand.status),
+    className: "",
+  };
 }
 
-export default function AdminErrandsPage({ adminName = "SaMi Administrator" }: Props) {
+export default function AdminErrandsPage({
+  adminName = "SaMi Administrator",
+}: Props) {
   const [errands, setErrands] = useState<AdminErrand[]>([]);
-  const [runners, setRunners] = useState<AdminRunner[]>([]);
-  const [filter, setFilter] = useState<"all" | "unassigned" | "admin_complete">("all");
-  const [selectedRunnerByErrand, setSelectedRunnerByErrand] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [assigningId, setAssigningId] = useState("");
   const [logoutBusy, setLogoutBusy] = useState(false);
   const [error, setError] = useState("");
-  const [runnerError, setRunnerError] = useState("");
-  const [successMessage, setSuccessMessage] = useState("");
 
   const loadErrands = useCallback(async (refresh = false) => {
-    if (refresh) setRefreshing(true);
-    else setLoading(true);
+    if (refresh) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
 
     setError("");
-    setRunnerError("");
 
     try {
       const response = await fetch("/api/admin/errands?status=all", {
@@ -221,28 +256,14 @@ export default function AdminErrandsPage({ adminName = "SaMi Administrator" }: P
       }
 
       if (!response.ok || !data.ok) {
-        throw new Error(data.error || "Customer errands could not be loaded.");
+        throw new Error(
+          data.error || "Customer errands could not be loaded.",
+        );
       }
 
-      const nextErrands = Array.isArray(data.errands) ? data.errands : [];
-      const nextRunners = Array.isArray(data.runners) ? data.runners : [];
-
-      setErrands(nextErrands);
-      setRunners(nextRunners);
-      setRunnerError(data.runnerError || "");
-      // Never preselect a Runner. Admin must make an explicit choice
-      // for every initial assignment or reassignment.
-      setSelectedRunnerByErrand((current) => {
-        const next: Record<string, string> = {};
-
-        for (const errand of nextErrands) {
-          if (current[errand.id]) {
-            next[errand.id] = current[errand.id];
-          }
-        }
-
-        return next;
-      });
+      setErrands(
+        Array.isArray(data.errands) ? data.errands : [],
+      );
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -259,136 +280,6 @@ export default function AdminErrandsPage({ adminName = "SaMi Administrator" }: P
     void loadErrands();
   }, [loadErrands]);
 
-  const visibleErrands = useMemo(() => {
-    if (filter === "admin_complete") {
-      return errands.filter(canAdminCompleteErrand);
-    }
-
-    if (filter === "unassigned") {
-      return errands.filter(
-        (errand) =>
-          errand.status === "requested" &&
-          !errand.assignment &&
-          !errand.hasLegacyProviderAssignment,
-      );
-    }
-
-    return errands;
-  }, [errands, filter]);
-
-  const availableRunnerCount = useMemo(
-    () =>
-      runners.filter(
-        (runner) => runner.isOnline && !runner.hasActiveJob,
-      ).length,
-    [runners],
-  );
-
-  async function assignErrand(errand: AdminErrand) {
-    const runnerId = selectedRunnerByErrand[errand.id] || "";
-
-    if (!runnerId || assigningId) return;
-
-    setAssigningId(errand.id);
-    setError("");
-    setSuccessMessage("");
-
-    try {
-      const response = await fetch("/api/admin/errands", {
-        method: "POST",
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          errandId: errand.id,
-          runnerId,
-        }),
-      });
-
-      const data = await response.json().catch(() => ({}));
-
-      if (response.status === 401) {
-        window.location.assign("/admin/login");
-        return;
-      }
-
-      if (!response.ok || !data.ok) {
-        throw new Error(data.error || "The errand could not be assigned.");
-      }
-
-      setSuccessMessage(
-        data.message || "The Runner offer was created successfully.",
-      );
-      await loadErrands(true);
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Unable to assign this errand.",
-      );
-    } finally {
-      setAssigningId("");
-    }
-  }
-
-
-  async function completeErrand(errand: AdminErrand) {
-    if (assigningId || !canAdminCompleteErrand(errand)) return;
-
-    const accepted = window.confirm(
-      "Mark " + errand.publicCode +
-      " as complete? Admin will act as the completer for this test. No Runner completion submission is required.",
-    );
-    if (!accepted) return;
-
-    setAssigningId(errand.id);
-    setError("");
-    setSuccessMessage("");
-
-    try {
-      const response = await fetch("/api/admin/errands", {
-        method: "POST",
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          action: "complete_as_admin",
-          errandId: errand.id,
-        }),
-      });
-
-      const data = await response.json().catch(() => ({}));
-
-      if (response.status === 401) {
-        window.location.assign("/admin/login");
-        return;
-      }
-
-      if (!response.ok || !data.ok) {
-        throw new Error(data.error || "Errand could not be marked complete.");
-      }
-
-      setSuccessMessage(
-        data.message || "The errand was marked complete by Admin.",
-      );
-      await loadErrands(true);
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Unable to complete this errand.",
-      );
-    } finally {
-      setAssigningId("");
-    }
-  }
-
   async function logout() {
     if (logoutBusy) return;
 
@@ -404,17 +295,33 @@ export default function AdminErrandsPage({ adminName = "SaMi Administrator" }: P
 
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
+
         throw new Error(data.error || "Admin sign-out failed.");
       }
 
       window.location.assign("/admin/login");
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : "Unable to sign out.",
+        cause instanceof Error
+          ? cause.message
+          : "Unable to sign out.",
       );
+
       setLogoutBusy(false);
     }
   }
+
+  const awaitingConfirmation = errands.filter(
+    (errand) => errand.status === "completion_submitted",
+  ).length;
+
+  const disputedErrands = errands.filter(
+    (errand) => errand.status === "disputed",
+  ).length;
+
+  const customerConfirmed = errands.filter(
+    (errand) => errand.status === "completed",
+  ).length;
 
   return (
     <div className="app-shell">
@@ -432,7 +339,9 @@ export default function AdminErrandsPage({ adminName = "SaMi Administrator" }: P
 
         <nav className="sidebar-nav" aria-label="Admin navigation">
           <Link className="nav-item" href="/admin">
-            <span className="nav-glyph" aria-hidden="true">⌂</span>
+            <span className="nav-glyph" aria-hidden="true">
+              ⌂
+            </span>
             <span>Overview</span>
           </Link>
 
@@ -443,26 +352,38 @@ export default function AdminErrandsPage({ adminName = "SaMi Administrator" }: P
             href="/admin/errands"
             aria-current="page"
           >
-            <span className="nav-glyph" aria-hidden="true">↗</span>
+            <span className="nav-glyph" aria-hidden="true">
+              ↗
+            </span>
             <span>Errands</span>
           </Link>
 
-          <Link className="nav-item" href="/admin/runner-applications">
-            <span className="nav-glyph" aria-hidden="true">♙</span>
+          <Link
+            className="nav-item"
+            href="/admin/runner-applications"
+          >
+            <span className="nav-glyph" aria-hidden="true">
+              ♙
+            </span>
             <span>Runner applications</span>
           </Link>
 
           <div className="workspace-label">ACCOUNT</div>
 
           <Link className="nav-item" href="/admin/security">
-            <span className="nav-glyph" aria-hidden="true">⚙</span>
+            <span className="nav-glyph" aria-hidden="true">
+              ⚙
+            </span>
             <span>Security settings</span>
           </Link>
         </nav>
 
         <div className="sidebar-bottom">
           <div className="sidebar-profile">
-            <div className="avatar" aria-hidden="true">SA</div>
+            <div className="avatar" aria-hidden="true">
+              SA
+            </div>
+
             <div className="sidebar-profile-copy">
               <b>{adminName}</b>
               <small>Administrator</small>
@@ -500,11 +421,16 @@ export default function AdminErrandsPage({ adminName = "SaMi Administrator" }: P
         <main id="main-content" className="page-content">
           <div className="page-heading">
             <div>
-              <div className="section-kicker">ERRAND OPERATIONS</div>
+              <div className="section-kicker">
+                ERRAND OPERATIONS
+              </div>
+
               <h1>Customer errands</h1>
+
               <p>
-                Assign errands and mark them complete directly from Admin
-                while testing the operational workflow.
+                Monitor automatic Runner dispatch, active errands,
+                customer confirmations and operational exceptions.
+                Admin intervention is reserved for issues requiring review.
               </p>
             </div>
 
@@ -513,7 +439,7 @@ export default function AdminErrandsPage({ adminName = "SaMi Administrator" }: P
                 type="button"
                 className="button ghost"
                 onClick={() => void loadErrands(true)}
-                disabled={loading || refreshing || !!assigningId}
+                disabled={loading || refreshing}
                 aria-busy={refreshing}
               >
                 {refreshing ? "Refreshing…" : "Refresh"}
@@ -526,103 +452,90 @@ export default function AdminErrandsPage({ adminName = "SaMi Administrator" }: P
               <span>Recent errands</span>
               <strong>{errands.length}</strong>
             </section>
+
             <section className="metric-card">
-              <span>Needs assignment</span>
-              <strong>
-                {
-                  errands.filter(
-                    (errand) =>
-                      errand.status === "requested" &&
-                      !errand.assignment &&
-                      !errand.hasLegacyProviderAssignment,
-                  ).length
-                }
-              </strong>
+              <span>Awaiting customer confirmation</span>
+              <strong>{awaitingConfirmation}</strong>
             </section>
+
             <section className="metric-card">
-              <span>Ready for Admin completion</span>
-              <strong>
-                {errands.filter(canAdminCompleteErrand).length}
-              </strong>
+              <span>Disputed errands</span>
+              <strong>{disputedErrands}</strong>
             </section>
+
             <section className="metric-card">
-              <span>Online, no active errand</span>
-              <strong>{availableRunnerCount}</strong>
+              <span>Customer-confirmed completions</span>
+              <strong>{customerConfirmed}</strong>
             </section>
           </div>
 
           {error ? (
-            <div className="alert error" role="alert" aria-live="assertive">
+            <div
+              className="alert error"
+              role="alert"
+              aria-live="assertive"
+            >
               {error}
             </div>
           ) : null}
 
-          {successMessage ? (
-            <div className="alert alert-neutral" role="status" aria-live="polite">
-              <span aria-hidden="true">✓</span>
-              <p>{successMessage}</p>
-            </div>
-          ) : null}
-
-          {runnerError ? (
-            <div className="alert alert-neutral" role="status">
-              <span aria-hidden="true">!</span>
-              <p>{runnerError}</p>
-            </div>
-          ) : null}
-
           <div className="view-stack">
-            <section className="surface-card" aria-labelledby="errands-heading">
+            <section
+              className="surface-card"
+              aria-labelledby="errands-heading"
+            >
               <div className="surface-heading">
                 <div>
                   <h2 id="errands-heading">Errand queue</h2>
+
                   <p>
-                    Assign each request to a Runner, or use Mark complete to
-                    mark any open errand complete directly as Admin for this test.
+                    Errands are dispatched automatically to eligible
+                    Runners. Runners submit completion after payment
+                    and customer rating. Customers then confirm completion
+                    or raise a dispute.
                   </p>
                 </div>
-                <span className="soft-count" aria-label={String(visibleErrands.length) + " errands"}>
-                  {visibleErrands.length}
+
+                <span
+                  className="soft-count"
+                  aria-label={`${errands.length} errands`}
+                >
+                  {errands.length}
                 </span>
               </div>
 
-              <div className="filter-bar">
-                <label htmlFor="admin-errand-filter" className="sr-only">
-                  Filter errands
-                </label>
-                <select
-                  id="admin-errand-filter"
-                  value={filter}
-                  onChange={(event) =>
-                    setFilter(event.target.value as "all" | "unassigned" | "admin_complete")
-                  }
-                >
-                  <option value="all">All recent errands</option>
-                  <option value="unassigned">Needs Admin assignment</option>
-                  <option value="admin_complete">Ready for Admin completion</option>
-                </select>
-              </div>
-
               {loading ? (
-                <div className="empty-state" role="status" aria-live="polite">
-                  <span className="mini-spinner" aria-hidden="true" />
+                <div
+                  className="empty-state"
+                  role="status"
+                  aria-live="polite"
+                >
+                  <span
+                    className="mini-spinner"
+                    aria-hidden="true"
+                  />
                   <p>Loading customer errands…</p>
                 </div>
-              ) : visibleErrands.length === 0 ? (
+              ) : errands.length === 0 ? (
                 <div className="empty-state">
-                  <div className="empty-icon" aria-hidden="true">↗</div>
+                  <div className="empty-icon" aria-hidden="true">
+                    ↗
+                  </div>
+
                   <h3>No errands in this view</h3>
+
                   <p>
-                    New customer requests will appear here after they are
-                    submitted.
+                    New customer requests will appear here after
+                    they are submitted.
                   </p>
                 </div>
               ) : (
                 <div className="table-scroller">
                   <table className="data-table">
                     <caption className="sr-only">
-                      Customer errands and their Admin Runner assignments
+                      Customer errands and automatic Runner dispatch status
                     </caption>
+
                     <thead>
                       <tr>
                         <th scope="col">Errand</th>
@@ -631,52 +544,44 @@ export default function AdminErrandsPage({ adminName = "SaMi Administrator" }: P
                         <th scope="col">Fees</th>
                         <th scope="col">Runner</th>
                         <th scope="col">Dispatch status</th>
-                        <th scope="col">
-                          <span className="sr-only">Errand actions</span>
-                        </th>
                       </tr>
                     </thead>
+
                     <tbody>
-                      {visibleErrands.map((errand) => {
-                        const serviceRunners = runners.filter((runner) =>
-                          runner.serviceTypes.includes(errand.runnerServiceType),
-                        );
-                        const availableRunners = serviceRunners.filter(
-                          (runner) => runner.isOnline && !runner.hasActiveJob,
-                        );
-                        const selectedRunnerId =
-                          selectedRunnerByErrand[errand.id] || "";
-                        const assignmentLabel = getAssignmentLabel(errand);
-                        const accepted =
-                          errand.assignment?.jobStatus === "accepted" ||
-                          errand.assignment?.jobStatus === "in_progress" ||
-                          errand.assignment?.jobStatus === "completion_submitted" ||
-                          errand.assignment?.jobStatus === "completed";
-                        const canAssign =
-                          errand.status === "requested" &&
-                          !errand.hasLegacyProviderAssignment &&
-                          !accepted;
-                        const isBusy = assigningId === errand.id;
-                        const canCompleteAsAdmin = canAdminCompleteErrand(errand);
+                      {errands.map((errand) => {
+                        const assignmentLabel =
+                          getAssignmentLabel(errand);
 
                         return (
                           <tr key={errand.id}>
                             <td>
                               <div className="table-title">
-                                <b>{errand.title || "Untitled errand"}</b>
+                                <b>
+                                  {errand.title || "Untitled errand"}
+                                </b>
+
                                 <small>{errand.publicCode}</small>
                               </div>
+
                               <span className="priority-label">
                                 {readable(errand.category)}
                               </span>
+
                               <small className="date-cell">
                                 {formatDate(errand.createdAt)}
                               </small>
                             </td>
 
                             <td>
-                              <div>{errand.customer.name || "Customer"}</div>
-                              <small>{errand.customer.phone || errand.customer.email || "No contact"}</small>
+                              <div>
+                                {errand.customer.name || "Customer"}
+                              </div>
+
+                              <small>
+                                {errand.customer.phone ||
+                                  errand.customer.email ||
+                                  "No contact"}
+                              </small>
                             </td>
 
                             <td>
@@ -684,10 +589,13 @@ export default function AdminErrandsPage({ adminName = "SaMi Administrator" }: P
                                 <b>From:</b>{" "}
                                 {errand.pickupLocation || "Not specified"}
                               </div>
+
                               <small>
                                 <b>To:</b>{" "}
-                                {errand.destinationLocation || "Not specified"}
+                                {errand.destinationLocation ||
+                                  "Not specified"}
                               </small>
+
                               <span className="timeline-state">
                                 {serviceLabel(errand.runnerServiceType)}
                               </span>
@@ -695,143 +603,96 @@ export default function AdminErrandsPage({ adminName = "SaMi Administrator" }: P
 
                             <td>
                               <div className="money-cell">
-                                {formatMoney(errand.serviceFeeAmount, errand.currency)}
+                                {formatMoney(
+                                  errand.serviceFeeAmount,
+                                  errand.currency,
+                                )}
                               </div>
+
                               <small>
-                                Runner: {formatMoney(errand.runnerPayoutAmount, errand.currency)}
+                                Runner:{" "}
+                                {formatMoney(
+                                  errand.runnerPayoutAmount,
+                                  errand.currency,
+                                )}
                               </small>
+
                               <small>
-                                Payment: {readable(errand.paymentStatus)}
+                                Payment:{" "}
+                                {readable(errand.paymentStatus)}
                               </small>
                             </td>
 
                             <td>
-                              {canAssign ? (
-                                <div className="admin-errand-runner-select">
-                                  <label
-                                    className="sr-only"
-                                    htmlFor={"runner-" + errand.id}
-                                  >
-                                    Select Runner for {errand.publicCode}
-                                  </label>
-                                  <select
-                                    id={"runner-" + errand.id}
-                                    value={selectedRunnerId}
-                                    onChange={(event) =>
-                                      setSelectedRunnerByErrand((current) => ({
-                                        ...current,
-                                        [errand.id]: event.target.value,
-                                      }))
-                                    }
-                                    disabled={isBusy || serviceRunners.length === 0}
-                                  >
-                                    <option value="">
-                                      {serviceRunners.length === 0
-                                        ? "No matching Runner"
-                                        : "Select Runner"}
-                                    </option>
-                                    {serviceRunners.map((runner) => (
-                                      <option
-                                        key={runner.id}
-                                        value={runner.id}
-                                        disabled={!runner.isOnline || runner.hasActiveJob}
-                                      >
-                                        {runnerLabel(runner)}
-                                        {runner.isOnline ? " · Online" : " · Offline"}
-                                        {runner.hasActiveJob ? " · Busy" : ""}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <small>
-                                    {availableRunners.length > 0
-                                      ? availableRunners.length + " eligible Runner(s) available"
-                                      : serviceRunners.length > 0
-                                        ? "No Runner for this service is currently online and free"
-                                        : "No approved Runner has selected " + serviceLabel(errand.runnerServiceType)}
-                                  </small>
-                                </div>
-                              ) : (
-                                <div>
-                                  <b>{errand.assignment?.runnerName || "—"}</b>
-                                  <small className="date-cell">
-                                    {errand.assignment?.jobStatus === "completed"
-                                      ? "Admin completed this errand"
-                                      : errand.assignment?.jobStatus === "completion_submitted"
-                                        ? "Runner submitted completion"
-                                        : errand.assignment?.runnerId
-                                          ? "Runner account linked"
-                                          : "No Runner offer"}
-                                  </small>
-                                </div>
-                              )}
+                              <div>
+                                <b>
+                                  {errand.assignment?.runnerName ||
+                                    "Not assigned"}
+                                </b>
+
+                                <small className="date-cell">
+                                  {errand.assignment?.jobStatus ===
+                                  "completed"
+                                    ? "Runner job completed"
+                                    : errand.assignment?.jobStatus ===
+                                      "completion_submitted"
+                                      ? "Runner submitted completion"
+                                      : errand.assignment?.jobStatus ===
+                                        "in_progress"
+                                        ? "Runner is performing errand"
+                                        : errand.assignment?.jobStatus ===
+                                          "accepted"
+                                          ? "Runner accepted errand"
+                                          : errand.assignment?.runnerId
+                                            ? "Runner account linked"
+                                            : errand.assignment?.jobStatus ===
+                                              "offered"
+                                              ? "Offer awaiting response"
+                                              : errand.hasLegacyProviderAssignment
+                                                ? "Legacy provider assignment"
+                                                : "Awaiting Runner offer"}
+                                </small>
+                              </div>
                             </td>
 
                             <td>
-                              <span className={"status-badge " + assignmentLabel.className}>
+                              <span
+                                className={
+                                  "status-badge " +
+                                  assignmentLabel.className
+                                }
+                              >
                                 {assignmentLabel.label}
                               </span>
+
                               {errand.assignment?.offerExpiresAt &&
                               errand.assignment.jobStatus === "offered" ? (
                                 <small className="date-cell">
-                                  Expires {formatDate(errand.assignment.offerExpiresAt)}
+                                  Expires{" "}
+                                  {formatDate(
+                                    errand.assignment.offerExpiresAt,
+                                  )}
                                 </small>
                               ) : null}
+
                               {errand.assignment?.completionSubmittedAt ? (
                                 <small className="date-cell">
-                                  Runner submitted {formatDate(errand.assignment.completionSubmittedAt)}
+                                  Runner submitted{" "}
+                                  {formatDate(
+                                    errand.assignment.completionSubmittedAt,
+                                  )}
                                 </small>
                               ) : null}
-                              {errand.assignment?.jobStatus === "completed" && errand.assignment.completedAt ? (
+
+                              {errand.assignment?.jobStatus === "completed" &&
+                              errand.assignment.completedAt ? (
                                 <small className="date-cell">
-                                  Completed {formatDate(errand.assignment.completedAt)}
+                                  Runner completed{" "}
+                                  {formatDate(
+                                    errand.assignment.completedAt,
+                                  )}
                                 </small>
                               ) : null}
-                            </td>
-
-                            <td>
-                              <div className="admin-errand-actions">
-                                {canAssign ? (
-                                  <button
-                                    type="button"
-                                    className="button small"
-                                    onClick={() => void assignErrand(errand)}
-                                    disabled={!selectedRunnerId || isBusy || !!assigningId || availableRunners.length === 0}
-                                    aria-busy={isBusy}
-                                  >
-                                    {isBusy
-                                      ? "Assigning…"
-                                      : errand.assignment
-                                        ? "Reassign"
-                                        : "Assign"}
-                                  </button>
-                                ) : null}
-
-                                {canCompleteAsAdmin ? (
-                                  <button
-                                    type="button"
-                                    className="button small"
-                                    onClick={() => void completeErrand(errand)}
-                                    disabled={isBusy || !!assigningId}
-                                    aria-busy={isBusy}
-                                  >
-                                    {isBusy ? "Completing…" : "Mark complete"}
-                                  </button>
-                                ) : accepted ? (
-                                  <span className="timeline-state">
-                                    {errand.status === "cancelled"
-                                      ? "Cancelled by customer"
-                                      : errand.status === "disputed"
-                                        ? "Under dispute"
-                                        : errand.assignment?.jobStatus === "completed" || errand.status === "completed"
-                                          ? "Admin completed"
-                                          : errand.assignment?.jobStatus === "completion_submitted"
-                                            ? "Runner submitted completion"
-                                            : "Runner accepted"}
-                                  </span>
-                                ) : !canAssign ? (
-                                  <span className="timeline-state">View only</span>
-                                ) : null}
-                              </div>
                             </td>
                           </tr>
                         );

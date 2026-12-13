@@ -57,7 +57,7 @@ import type {
 } from "../../../modules/sami-mapbox/src";
 import type { RunnerDashboardSection } from "@/components/RunnerDashboardChrome";
 
-const ACTIVE_STATUSES = ["accepted", "in_progress", "completion_submitted"];
+const ACTIVE_STATUSES = ["accepted", "in_progress"];
 const TRACKING_STATUSES = ["accepted", "in_progress"];
 const MAPBOX_STANDARD_STYLE = "mapbox://styles/mapbox/standard";
 
@@ -197,11 +197,11 @@ export function useRunnerDashboard() {
       ? "ONLINE"
       : "OFFLINE";
 
-  const canChangeAvailability =
-    Boolean(authorized) &&
-    !availabilityBusy &&
-    !signingOut &&
-    (!activeJob || (activeJob.status === "completion_submitted" && isOnline));
+ const canChangeAvailability =
+  Boolean(authorized) &&
+  !availabilityBusy &&
+  !signingOut &&
+  !activeJob;
 
   const mapStyleURL = MAPBOX_STANDARD_STYLE;
 const mapStylePreset: "day" | "night" =
@@ -212,7 +212,7 @@ const mapStylePreset: "day" | "night" =
    * Completion-submitted errands do not keep an active route.
    */
 const activeRouteTarget = useMemo<ActiveRouteTarget | null>(() => {
-  if (!activeJob || activeJob.status === "completion_submitted") {
+  if (!activeJob) {
     return null;
   }
 
@@ -297,7 +297,6 @@ const activeRouteTarget = useMemo<ActiveRouteTarget | null>(() => {
 
   const activeJobNeedsRoute = Boolean(
   activeJob &&
-    activeJob.status !== "completion_submitted" &&
     (
       activeJob.errandStage === "accepted" ||
       activeJob.errandStage === "pickup_en_route" ||
@@ -305,7 +304,10 @@ const activeRouteTarget = useMemo<ActiveRouteTarget | null>(() => {
       activeJob.errandStage === "delivery_in_progress" ||
       activeJob.errandStage === "delivery_arrived" ||
       (!activeJob.errandStage &&
-        activeJob.status !== "completion_submitted")
+        (
+          activeJob.status === "accepted" ||
+          activeJob.status === "in_progress"
+        ))
     ),
 );
 
@@ -1113,15 +1115,12 @@ useEffect(() => {
       return;
     }
 
-    if (
-      activeJob &&
-      activeJob.status !== "completion_submitted"
-    ) {
-      setError(
-        "Complete your active errand before changing availability.",
-      );
-      return;
-    }
+   if (activeJob) {
+  setError(
+    "Complete your active errand before changing availability.",
+  );
+  return;
+}
 
     setAvailabilityBusy(true);
     setError("");
@@ -1501,23 +1500,21 @@ useEffect(() => {
   /* DERIVED DASHBOARD STATE                                             */
   /* ------------------------------------------------------------------ */
 
-  const dashboardState = !runner
-    ? loading
-      ? "loading"
-      : "error"
-    : restricted
-      ? "restricted"
-      : !authorized
-        ? "unverified"
-        : activeJob?.status === "completion_submitted"
-          ? "completion"
-          : activeJob
-            ? "active"
-            : jobs.offers.length > 0
-              ? "offers"
-              : isOnline
-                ? "searching"
-                : "offline";
+ const dashboardState = !runner
+  ? loading
+    ? "loading"
+    : "error"
+  : restricted
+    ? "restricted"
+    : !authorized
+      ? "unverified"
+      : activeJob
+        ? "active"
+        : jobs.offers.length > 0
+          ? "offers"
+          : isOnline
+            ? "searching"
+            : "offline";
 
   const greetingName =
     runner?.fullName?.trim().split(/\s+/)[0] || "Runner";

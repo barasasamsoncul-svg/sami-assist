@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { PoolClient } from "pg";
+
 import {
   databasePool as customerDatabasePool,
 } from "@/lib/db";
@@ -44,6 +45,7 @@ const CUSTOMER_STATUSES_THAT_CAN_RECEIVE_RUNNER = new Set([
   "accepted",
   "in_progress",
   "completion_submitted",
+  "completed",
 ]);
 
 type RunnerOutboxEvent = {
@@ -120,9 +122,7 @@ function nullableNumber(
 
   const number = Number(value);
 
-  return Number.isFinite(number)
-    ? number
-    : null;
+  return Number.isFinite(number) ? number : null;
 }
 
 function cleanOptionalText(
@@ -150,6 +150,56 @@ function isAuthorized(request: Request): boolean {
     `Bearer ${secret}`
   );
 }
+
+/**
+ * Determine the Customer-facing status from the Runner job status.
+ *
+ * Runner completion directly completes the Customer errand.
+ * Customer confirmation is not part of this current workflow.
+ *
+ * completion_submitted is treated as completed for compatibility
+ * with Runner jobs created by the previous implementation.
+ */
+function getNextCustomerErrandStatus(
+  currentStatus: string,
+  runnerStatus: string,
+): string | null {
+  const runnerHasCompleted =
+    runnerStatus === "completed" ||
+    runnerStatus === "completion_submitted";
+
+  if (runnerHasCompleted) {
+    if (
+      [
+        "requested",
+        "accepted",
+        "in_progress",
+        "completion_submitted",
+      ].includes(currentStatus)
+    ) {
+      return "completed";
+    }
+
+    return null;
+  }
+
+  if (
+    currentStatus === "requested" &&
+    runnerStatus === "accepted"
+  ) {
+    return "accepted";
+  }
+
+  if (
+    ["requested", "accepted"].includes(currentStatus) &&
+    runnerStatus === "in_progress"
+  ) {
+    return "in_progress";
+  }
+
+  return null;
+}
+
 async function readTargetCustomerErrandRef(
   request: Request,
 ): Promise<string | null> {
@@ -251,9 +301,7 @@ async function loadRunnerSnapshot(
        SELECT
          AVG(r.score)::numeric(4, 2)::text
            AS rating_average,
-
          COUNT(*)::integer AS rating_count
-
        FROM public.runner_service_ratings AS r
        WHERE r.runner_id = a.id
      ) AS ratings ON true
@@ -261,7 +309,6 @@ async function loadRunnerSnapshot(
      LEFT JOIN LATERAL (
        SELECT
          COUNT(*)::integer AS completed_jobs
-
        FROM public.runner_jobs AS completed_jobs
        WHERE completed_jobs.accepted_runner_id = a.id
          AND completed_jobs.status = 'completed'
@@ -284,8 +331,7 @@ async function loadRunnerSnapshot(
     );
   }
 
-  // Do not project jobs created by the older Admin workflow
-  // or by an unrelated integration.
+  // Only automatic-dispatch jobs belong to this integration.
   if (snapshot.source !== "automatic_dispatch") {
     return null;
   }
@@ -324,13 +370,15 @@ async function applyCustomerProjection(
   event: RunnerOutboxEvent,
   snapshot: RunnerSnapshot,
 ): Promise<"applied" | "duplicate" | "ignored"> {
-      const runnerFullName = snapshot.runner_full_name?.trim();
+  const runnerFullName =
+    snapshot.runner_full_name?.trim();
 
   if (!runnerFullName) {
     throw new Error(
       "The accepted Runner profile has no valid full name.",
     );
   }
+
   const client = await customerDatabasePool().connect();
 
   try {
@@ -341,25 +389,24 @@ async function applyCustomerProjection(
         `SELECT
            status,
            provider_id::text AS provider_id
-
          FROM public.errands
-
          WHERE id = $1::uuid
-
          FOR UPDATE`,
         [event.customer_errand_ref],
       );
 
     const errand = errandResult.rows[0];
 
-    // The original Customer errand no longer exists.
     if (!errand) {
       await client.query("COMMIT");
       return "ignored";
     }
 
-    // Record the source event once. The inbox insert and
-    // projection update share this Customer transaction.
+    /*
+     * Record each source event once.
+     * The inbox record and Customer projection share
+     * the same Customer database transaction.
+     */
     const inboxResult = await client.query(
       `INSERT INTO public.customer_runner_integration_inbox (
          source_event_id,
@@ -387,15 +434,15 @@ async function applyCustomerProjection(
       ],
     );
 
-    // A previous processing attempt already committed both
-    // the inbox event and its corresponding projection.
     if (!inboxResult.rowCount) {
       await client.query("COMMIT");
       return "duplicate";
     }
 
-    // Preserve the existing Customer provider workflow.
-    // Runner IDs must never be written into provider_id.
+    /*
+     * Runner IDs must never be written into provider_id.
+     * Do not override cancelled or disputed Customer errands.
+     */
     if (
       errand.provider_id !== null ||
       !CUSTOMER_STATUSES_THAT_CAN_RECEIVE_RUNNER.has(
@@ -406,6 +453,10 @@ async function applyCustomerProjection(
       return "ignored";
     }
 
+    /*
+     * Preserve the Runner assignment projection for the
+     * Customer application and other read-only views.
+     */
     await client.query(
       `INSERT INTO public.customer_runner_assignment_projection (
          errand_id,
@@ -542,39 +593,97 @@ async function applyCustomerProjection(
       ],
     );
 
-    // Advance the Customer-facing status without moving it
-    // backwards or changing a final Customer status.
-    await client.query(
-      `UPDATE public.errands
-
-       SET status = CASE
-         WHEN status = 'requested'
-           THEN $2
-
-         WHEN status = 'accepted'
-           AND $2 IN ('in_progress', 'completion_submitted')
-           THEN $2
-
-         WHEN status = 'in_progress'
-           AND $2 = 'completion_submitted'
-           THEN $2
-
-         ELSE status
-       END
-
-       WHERE id = $1::uuid
-         AND provider_id IS NULL
-         AND status IN (
-           'requested',
-           'accepted',
-           'in_progress',
-           'completion_submitted'
-         )`,
-      [
-        event.customer_errand_ref,
+    /*
+     * Automatically project Runner progress to the Customer errand.
+     *
+     * Runner completed or legacy completion_submitted:
+     *   Customer errand -> completed
+     *
+     * There is no intermediate Customer confirmation state
+     * in this current workflow.
+     */
+    const nextCustomerStatus =
+      getNextCustomerErrandStatus(
+        errand.status,
         snapshot.job_status,
-      ],
-    );
+      );
+
+    if (
+      nextCustomerStatus &&
+      nextCustomerStatus !== errand.status
+    ) {
+      const updatedErrand = await client.query(
+        `UPDATE public.errands
+         SET
+           status = $2,
+
+           completed_at = CASE
+             WHEN $2 = 'completed'
+               THEN COALESCE(completed_at, now())
+             ELSE completed_at
+           END,
+
+           version = version + 1,
+           updated_at = now()
+
+         WHERE id = $1::uuid
+           AND provider_id IS NULL
+           AND status = $3
+         RETURNING id`,
+        [
+          event.customer_errand_ref,
+          nextCustomerStatus,
+          errand.status,
+        ],
+      );
+
+      if (updatedErrand.rowCount) {
+        const isCompletion =
+          nextCustomerStatus === "completed";
+
+        await client.query(
+          `INSERT INTO public.errand_events (
+             errand_id,
+             actor_id,
+             event_type,
+             from_status,
+             to_status,
+             note,
+             metadata
+           )
+           VALUES (
+             $1::uuid,
+             NULL,
+             $2,
+             $3,
+             $4,
+             $5,
+             $6::jsonb
+           )`,
+          [
+            event.customer_errand_ref,
+            isCompletion
+              ? "runner_completed_errand"
+              : "runner_status_projected",
+            errand.status,
+            nextCustomerStatus,
+            isCompletion
+              ? "Runner completed the errand after payment verification and Customer rating."
+              : "Runner progress was synchronized with the Customer errand.",
+            JSON.stringify({
+              runnerRef: snapshot.runner_ref,
+              runnerJobStatus: snapshot.job_status,
+              runnerErrandStage: snapshot.errand_stage,
+              sourceEventId: event.id,
+              sourceEventType: event.event_type,
+              completionSource: isCompletion
+                ? "runner_completion"
+                : null,
+            }),
+          ],
+        );
+      }
+    }
 
     await client.query("COMMIT");
 
@@ -609,15 +718,11 @@ async function scheduleRetry(
 
   await runnerDatabasePool().query(
     `UPDATE public.runner_integration_outbox
-
      SET
        attempt_count = attempt_count + 1,
-
        available_at =
          now() + ($2::integer * interval '1 second'),
-
        last_error = $3
-
      WHERE id = $1::uuid
        AND delivered_at IS NULL`,
     [
@@ -653,16 +758,16 @@ async function processNextEvent(
          FROM public.runner_integration_outbox
 
          WHERE delivered_at IS NULL
-            AND available_at <= now()
-            AND (
-                $1::text IS NULL
-                OR customer_errand_ref = $1
-            )
+           AND available_at <= now()
+           AND (
+             $1::text IS NULL
+             OR customer_errand_ref = $1
+           )
 
          ORDER BY available_at ASC, created_at ASC
 
          LIMIT 1
-FOR UPDATE SKIP LOCKED`,
+         FOR UPDATE SKIP LOCKED`,
         [customerErrandRef],
       );
 
@@ -675,15 +780,13 @@ FOR UPDATE SKIP LOCKED`,
       return "idle";
     }
 
-    // Unknown integration events must not block the queue.
+    // Unknown events must not block the integration queue.
     if (!SUPPORTED_EVENTS.has(event.event_type)) {
       await client.query(
         `UPDATE public.runner_integration_outbox
-
          SET
            delivered_at = COALESCE(delivered_at, now()),
            last_error = NULL
-
          WHERE id = $1::uuid`,
         [event.id],
       );
@@ -705,16 +808,13 @@ FOR UPDATE SKIP LOCKED`,
       event,
     );
 
-    // The Runner job belongs to a different assignment
-    // workflow. Do not project it into automatic dispatch.
+    // Ignore jobs created by another assignment workflow.
     if (!snapshot) {
       await client.query(
         `UPDATE public.runner_integration_outbox
-
          SET
            delivered_at = COALESCE(delivered_at, now()),
            last_error = NULL
-
          WHERE id = $1::uuid`,
         [event.id],
       );
@@ -728,16 +828,16 @@ FOR UPDATE SKIP LOCKED`,
     const projectionResult =
       await applyCustomerProjection(event, snapshot);
 
-    // The Customer transaction has committed before this
-    // source event is marked delivered. If this update fails,
-    // the retry is safe because the Customer inbox is idempotent.
+    /*
+     * Mark the source event delivered only after the Customer
+     * transaction commits. Customer inbox processing is idempotent,
+     * so retries remain safe.
+     */
     await client.query(
       `UPDATE public.runner_integration_outbox
-
        SET
          delivered_at = COALESCE(delivered_at, now()),
          last_error = NULL
-
        WHERE id = $1::uuid`,
       [event.id],
     );
@@ -808,7 +908,8 @@ async function handleRequest(request: Request) {
       { status: 401 },
     );
   }
-     let targetCustomerErrandRef: string | null;
+
+  let targetCustomerErrandRef: string | null;
 
   try {
     targetCustomerErrandRef =
@@ -822,6 +923,7 @@ async function handleRequest(request: Request) {
       { status: 400 },
     );
   }
+
   const totals = {
     processed: 0,
     skipped: 0,
@@ -829,8 +931,14 @@ async function handleRequest(request: Request) {
   };
 
   try {
-    for (let index = 0; index < BATCH_SIZE; index += 1) {
-      const result = await processNextEvent(targetCustomerErrandRef);
+    for (
+      let index = 0;
+      index < BATCH_SIZE;
+      index += 1
+    ) {
+      const result = await processNextEvent(
+        targetCustomerErrandRef,
+      );
 
       if (result === "idle") {
         break;
@@ -861,7 +969,8 @@ async function handleRequest(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        error: "The Runner integration queue could not be processed.",
+        error:
+          "The Runner integration queue could not be processed.",
         processed: totals,
       },
       { status: 503 },

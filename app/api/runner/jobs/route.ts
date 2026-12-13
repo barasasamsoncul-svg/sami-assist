@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+
 import { query as customerQuery } from "@/lib/db";
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import { query } from "@/apps/runner/server/db";
@@ -39,20 +40,24 @@ type CustomerProfileRow = {
   full_name: string | null;
   phone: string | null;
   rating: number | string | null;
-
   service_fee_amount: number | string | null;
   distance_fee_amount: number | string | null;
   item_size_fee_amount: number | string | null;
   value_surcharge_amount: number | string | null;
-
   currency: string | null;
   payment_status: string | null;
   service_payment_method: string | null;
 };
 
-function nullableNumber(value: number | string | null): number | null {
-  if (value === null || value === undefined) return null;
+function nullableNumber(
+  value: number | string | null,
+): number | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
   const number = Number(value);
+
   return Number.isFinite(number) ? number : null;
 }
 
@@ -96,6 +101,7 @@ function shapeJob(
     distanceKm: nullableNumber(row.distance_km),
     runnerPayoutAmount: nullableNumber(row.runner_payout_amount),
     currency: customer?.currency?.trim() || row.currency,
+
     status: row.status,
     errandStage: row.errand_stage ?? "accepted",
 
@@ -105,7 +111,8 @@ function shapeJob(
     deliveryArrivedAt: row.delivery_arrived_at,
 
     offerExpiresAt: row.offer_expires_at,
-        serviceFeeAmount: nullableNumber(
+
+    serviceFeeAmount: nullableNumber(
       customer?.service_fee_amount ?? null,
     ),
 
@@ -133,9 +140,18 @@ export async function GET(request: Request) {
   try {
     const auth = await authenticateRunner(request);
 
-    if (auth.response) return auth.response;
+    if (auth.response) {
+      return auth.response;
+    }
 
     const [offers, active] = await Promise.all([
+      /*
+       * Incoming offers:
+       * Automatic dispatch is the only supported assignment source.
+       *
+       * The expiry check is server-side. Expired offers are never
+       * returned to the Runner app.
+       */
       query<RunnerJobRow>(
         `SELECT
            j.id,
@@ -144,7 +160,10 @@ export async function GET(request: Request) {
            j.title,
            j.category,
            j.description,
-           j.source_projection->>'customerName' AS customer_name,
+
+           j.source_projection->>'customerName'
+             AS customer_name,
+
            NULL::text AS customer_phone,
 
            j.pickup_label,
@@ -164,9 +183,11 @@ export async function GET(request: Request) {
            NULL::timestamptz AS accepted_at,
            j.delivery_started_at,
            j.delivery_arrived_at,
+
            o.expires_at AS offer_expires_at
 
          FROM public.runner_job_offers AS o
+
          JOIN public.runner_jobs AS j
            ON j.id = o.job_id
 
@@ -175,16 +196,20 @@ export async function GET(request: Request) {
            AND o.expires_at > now()
            AND j.status = 'offered'
            AND j.accepted_runner_id IS NULL
-           AND j.source_projection->>'source' IN (
-  'admin_assignment',
-  'automatic_dispatch'
-)
+           AND j.source_projection->>'source' = 'automatic_dispatch'
 
          ORDER BY o.created_at DESC
          LIMIT 50`,
         [auth.runner.id],
       ),
 
+      /*
+       * Active jobs:
+       * Only accepted and in-progress jobs belong here.
+       *
+       * completed and legacy completion_submitted jobs are excluded.
+       * This releases the Runner dashboard immediately after completion.
+       */
       query<RunnerJobRow>(
         `SELECT
            j.id,
@@ -193,8 +218,12 @@ export async function GET(request: Request) {
            j.title,
            j.category,
            j.description,
-           j.source_projection->>'customerName' AS customer_name,
-           j.source_projection->>'customerPhone' AS customer_phone,
+
+           j.source_projection->>'customerName'
+             AS customer_name,
+
+           j.source_projection->>'customerPhone'
+             AS customer_phone,
 
            j.pickup_label,
            j.pickup_latitude,
@@ -221,8 +250,7 @@ export async function GET(request: Request) {
          WHERE j.accepted_runner_id = $1
            AND j.status IN (
              'accepted',
-             'in_progress',
-             'completion_submitted'
+             'in_progress'
            )
 
          ORDER BY j.accepted_at DESC
@@ -231,7 +259,14 @@ export async function GET(request: Request) {
       ),
     ]);
 
-    const profilesByErrand = new Map<string, CustomerProfileRow>();
+    /*
+     * Customer profile and payment details are only loaded for
+     * active jobs, not for incoming offers or completed jobs.
+     */
+    const profilesByErrand = new Map<
+      string,
+      CustomerProfileRow
+    >();
 
     const errandRefs = [
       ...new Set(
@@ -243,39 +278,43 @@ export async function GET(request: Request) {
 
     if (errandRefs.length > 0) {
       try {
-        const profiles = await customerQuery<CustomerProfileRow>(
-          `SELECT
-            e.service_fee_amount,
-            e.distance_fee_amount,
-            e.item_size_fee_amount,
-            e.value_surcharge_amount,
-            e.currency,
-            e.payment_status,
-            e.service_payment_method,
-             e.id::text AS customer_errand_ref,
-             u.full_name,
-             u.phone,
-             AVG(r.score)::numeric(4, 2) AS rating
+        const profiles =
+          await customerQuery<CustomerProfileRow>(
+            `SELECT
+               e.id::text AS customer_errand_ref,
 
-           FROM public.errands AS e
+               e.service_fee_amount,
+               e.distance_fee_amount,
+               e.item_size_fee_amount,
+               e.value_surcharge_amount,
 
-           JOIN public.users AS u
-             ON u.id = e.customer_id
-            AND u.role = 'customer'
+               e.currency,
+               e.payment_status,
+               e.service_payment_method,
 
-           LEFT JOIN public.errand_ratings AS r
-             ON r.reviewee_id = u.id
+               u.full_name,
+               u.phone,
 
-           WHERE e.id::text = ANY($1::text[])
+               AVG(r.score)::numeric(4, 2) AS rating
 
-           GROUP BY
-             e.id,
-             u.id,
-             u.full_name,
-             u.phone`,
-          [errandRefs],
-          
-        );
+             FROM public.errands AS e
+
+             JOIN public.users AS u
+               ON u.id = e.customer_id
+              AND u.role = 'customer'
+
+             LEFT JOIN public.errand_ratings AS r
+               ON r.reviewee_id = u.id
+
+             WHERE e.id::text = ANY($1::text[])
+
+             GROUP BY
+               e.id,
+               u.id,
+               u.full_name,
+               u.phone`,
+            [errandRefs],
+          );
 
         for (const profile of profiles.rows) {
           profilesByErrand.set(
@@ -286,8 +325,15 @@ export async function GET(request: Request) {
       } catch (cause) {
         console.error(
           "[SaMi Runner jobs] Customer profile lookup failed.",
-          cause instanceof Error ? cause.message : "Unknown error",
+          cause instanceof Error
+            ? cause.message
+            : "Unknown error",
         );
+
+        /*
+         * Keep the active job available even when the separate
+         * Customer profile database is temporarily unavailable.
+         */
       }
     }
 
@@ -311,7 +357,9 @@ export async function GET(request: Request) {
   } catch (cause) {
     console.error(
       "[SaMi Runner jobs] Job lookup failed.",
-      cause instanceof Error ? cause.message : "Unknown error",
+      cause instanceof Error
+        ? cause.message
+        : "Unknown error",
     );
 
     return errorResponse(

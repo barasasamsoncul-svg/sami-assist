@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+
 import { query as customerQuery } from "@/lib/db";
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import { databasePool } from "@/apps/runner/server/db";
@@ -90,7 +91,7 @@ function resolveTransition(
     };
   }
 
-  // The same ARRIVED action now handles destination arrival.
+  // The same ARRIVED action handles arrival at the destination.
   if (
     action === "arrived" &&
     currentStatus === "in_progress" &&
@@ -107,6 +108,8 @@ function resolveTransition(
     };
   }
 
+  // Runner completion is final for the Runner side.
+  // Customer confirmation or dispute remains a separate Customer action.
   if (
     action === "submit_completion" &&
     currentStatus === "in_progress" &&
@@ -115,11 +118,13 @@ function resolveTransition(
     return {
       fromStatus: "in_progress",
       fromStage: "delivery_arrived",
-      toStatus: "completion_submitted",
+      toStatus: "completed",
       toStage: "delivery_arrived",
       event: "runner_submitted_completion",
-      note: "Runner submitted the errand for Admin/customer confirmation.",
-      message: "Completion submitted for confirmation.",
+      note:
+        "Runner completed the errand after payment verification and Customer rating. Awaiting Customer confirmation.",
+      message:
+       "Errand completed successfully. You are back online and ready for another errand.",
     };
   }
 
@@ -135,7 +140,7 @@ export async function POST(
   if (auth.response) {
     return auth.response;
   }
- 
+
   const { id } = await context.params;
 
   if (!isUuid(id)) {
@@ -163,6 +168,10 @@ export async function POST(
   let ratingReasonId: string | null = null;
   let ratingReasonLabel: string | null = null;
 
+  /*
+   * Completion always requires a valid Customer rating.
+   * Reasons are required for ratings of three stars or below.
+   */
   if (action === "submit_completion") {
     if (!isRecord(body.rating)) {
       return errorResponse("Customer rating details are required.");
@@ -193,15 +202,23 @@ export async function POST(
       }
 
       ratingReasonId = reasonId;
-    } else if (reasonId !== null && reasonId !== undefined) {
+    } else if (
+      reasonId !== null &&
+      reasonId !== undefined
+    ) {
       return errorResponse(
         "A reason is only required for ratings of 3 stars or below.",
       );
     }
   } else if (body.rating !== undefined) {
-    return errorResponse("Rating can only be submitted with completion.");
+    return errorResponse(
+      "Rating can only be submitted with completion.",
+    );
   }
+
   const client = await databasePool().connect();
+
+  let customerErrandRef = "";
 
   try {
     await client.query("BEGIN");
@@ -228,68 +245,95 @@ export async function POST(
 
     if (!job) {
       await client.query("ROLLBACK");
+
       return errorResponse("Errand not found.", 404);
     }
-     if (action === "submit_completion") {
-      // A retry after a successful submission must not create
-      // another rating or fail because the stage has changed.
-      if (job.status === "completion_submitted") {
-        const existingRating = await client.query(
-          `SELECT id
-           FROM public.runner_customer_ratings
-           WHERE job_id = $1
-             AND runner_id = $2
-           LIMIT 1`,
-          [id, auth.runner.id],
-        );
 
-        if (existingRating.rows.length > 0) {
-          await client.query("COMMIT");
+    customerErrandRef = job.customer_errand_ref;
 
-          return NextResponse.json({
+    /*
+     * Idempotency:
+     * If the rating and completion were already committed, a retry
+     * must not create a duplicate rating or attempt another transition.
+     *
+     * completion_submitted is also recognised for older records.
+     */
+    if (
+      action === "submit_completion" &&
+      ["completion_submitted", "completed"].includes(job.status)
+    ) {
+      const existingRating = await client.query(
+        `SELECT id
+         FROM public.runner_customer_ratings
+         WHERE job_id = $1
+           AND runner_id = $2
+         LIMIT 1`,
+        [id, auth.runner.id],
+      );
+
+      if (existingRating.rows.length > 0) {
+        await client.query("COMMIT");
+
+        return NextResponse.json(
+          {
             ok: true,
             alreadySubmitted: true,
             message: "Completion was already submitted.",
             status: job.status,
             errandStage: job.errand_stage,
-          });
-        }
-      }
-
-      // Resolve the selected reason from the live Admin catalogue.
-      // Never trust a reason label supplied by the mobile app.
-      if (
-        ratingScore !== null &&
-        ratingScore <= 3 &&
-        ratingReasonId
-      ) {
-        const reasonResult = await customerQuery<{
-          label: string;
-        }>(
-          `SELECT label
-           FROM public.runner_customer_rating_reasons
-           WHERE id = $1
-             AND is_active = true
-           LIMIT 1`,
-          [ratingReasonId],
+          },
+          {
+            headers: {
+              "Cache-Control": "no-store, private",
+            },
+          },
         );
+      }
+    }
 
-        const activeReason = reasonResult.rows[0];
+    /*
+     * Resolve rating reason from the live Admin catalogue.
+     * Never trust a reason label supplied by the mobile app.
+     */
+    if (
+      action === "submit_completion" &&
+      ratingScore !== null &&
+      ratingScore <= 3 &&
+      ratingReasonId
+    ) {
+      const reasonResult = await customerQuery<{
+        label: string;
+      }>(
+        `SELECT label
+         FROM public.runner_customer_rating_reasons
+         WHERE id = $1
+           AND is_active = true
+         LIMIT 1`,
+        [ratingReasonId],
+      );
 
-        if (!activeReason) {
-          await client.query("ROLLBACK");
+      const activeReason = reasonResult.rows[0];
 
-          return errorResponse(
-            "That rating reason is no longer available. Reload the reasons and select another one.",
-            409,
-          );
-        }
+      if (!activeReason) {
+        await client.query("ROLLBACK");
 
-        ratingReasonLabel = activeReason.label;
+        return errorResponse(
+          "That rating reason is no longer available. Reload the reasons and select another one.",
+          409,
+        );
       }
 
-      // Payment must be confirmed before rating and completion
-      // are committed.
+      ratingReasonLabel = activeReason.label;
+    }
+
+    /*
+     * Verify Customer payment before committing the rating or
+     * completing the Runner job.
+     *
+     * Cash collection and verified M-Pesa payments must both
+     * result in payment_status = 'paid'.
+     */
+    if (action === "submit_completion") {
       const paymentResult = await customerQuery<{
         payment_status: string;
       }>(
@@ -309,6 +353,7 @@ export async function POST(
         );
       }
     }
+
     const transition = resolveTransition(
       action,
       job.status,
@@ -323,6 +368,11 @@ export async function POST(
         409,
       );
     }
+
+    /*
+     * Save the Customer rating inside the same Runner transaction
+     * as the completion update.
+     */
     if (action === "submit_completion") {
       await client.query(
         `INSERT INTO public.runner_customer_ratings (
@@ -351,55 +401,78 @@ export async function POST(
       pickup_arrived_at: string | null;
       delivery_started_at: string | null;
       delivery_arrived_at: string | null;
+      completion_submitted_at: string | null;
+      completed_at: string | null;
     }>(
       `UPDATE public.runner_jobs
-       SET status = $2,
-           errand_stage = $3,
+       SET
+         status = $2,
+         errand_stage = $3,
 
-           started_at = CASE
-             WHEN $3 = 'pickup_en_route'
-               THEN COALESCE(started_at, now())
-             ELSE started_at
-           END,
+         started_at = CASE
+           WHEN $3 = 'pickup_en_route'
+             THEN COALESCE(started_at, now())
+           ELSE started_at
+         END,
 
-           pickup_arrived_at = CASE
-             WHEN $3 = 'pickup_arrived'
-               THEN COALESCE(pickup_arrived_at, now())
-             ELSE pickup_arrived_at
-           END,
+         pickup_arrived_at = CASE
+           WHEN $3 = 'pickup_arrived'
+             THEN COALESCE(pickup_arrived_at, now())
+           ELSE pickup_arrived_at
+         END,
 
-           delivery_started_at = CASE
-             WHEN $3 = 'delivery_in_progress'
-               THEN COALESCE(delivery_started_at, now())
-             ELSE delivery_started_at
-           END,
+         delivery_started_at = CASE
+           WHEN $3 = 'delivery_in_progress'
+             THEN COALESCE(delivery_started_at, now())
+           ELSE delivery_started_at
+         END,
 
-           delivery_arrived_at = CASE
-             WHEN $3 = 'delivery_arrived'
-               THEN COALESCE(delivery_arrived_at, now())
-             ELSE delivery_arrived_at
-           END,
+         delivery_arrived_at = CASE
+           WHEN $3 = 'delivery_arrived'
+             THEN COALESCE(delivery_arrived_at, now())
+           ELSE delivery_arrived_at
+         END,
 
-           completion_submitted_at = CASE
-             WHEN $2 = 'completion_submitted'
-               THEN now()
-             ELSE completion_submitted_at
-           END,
+         completion_submitted_at = CASE
+           WHEN $2 = 'completed'
+             THEN COALESCE(completion_submitted_at, now())
+           ELSE completion_submitted_at
+         END,
 
-           updated_at = now()
+         completed_at = CASE
+           WHEN $2 = 'completed'
+             THEN COALESCE(completed_at, now())
+           ELSE completed_at
+         END,
+
+         updated_at = now()
 
        WHERE id = $1
+
        RETURNING
          status,
          errand_stage,
          pickup_arrived_at,
          delivery_started_at,
-         delivery_arrived_at`,
-      [id, transition.toStatus, transition.toStage],
+         delivery_arrived_at,
+         completion_submitted_at,
+         completed_at`,
+      [
+        id,
+        transition.toStatus,
+        transition.toStage,
+      ],
     );
 
     const updatedJob = updated.rows[0];
 
+    if (!updatedJob) {
+      throw new Error("The Runner job could not be updated.");
+    }
+
+    /*
+     * Record the transition in the Runner event history.
+     */
     await client.query(
       `INSERT INTO public.runner_job_events (
          job_id,
@@ -422,10 +495,22 @@ export async function POST(
           previousStage: transition.fromStage,
           errandStage: transition.toStage,
           deliveryArrivedAt: updatedJob.delivery_arrived_at,
+          completionSubmittedAt:
+            updatedJob.completion_submitted_at,
+          completedAt: updatedJob.completed_at,
+          customerRating: ratingScore,
         }),
       ],
     );
 
+    /*
+     * Queue the Customer-side projection.
+     *
+     * The integration worker will translate Runner status 'completed'
+     * into Customer status 'completion_submitted'.
+     *
+     * The Customer is still required to confirm or dispute.
+     */
     await client.query(
       `INSERT INTO public.runner_integration_outbox (
          event_type,
@@ -446,25 +531,89 @@ export async function POST(
           pickupArrivedAt: updatedJob.pickup_arrived_at,
           deliveryStartedAt: updatedJob.delivery_started_at,
           deliveryArrivedAt: updatedJob.delivery_arrived_at,
+          completionSubmittedAt:
+            updatedJob.completion_submitted_at,
+          completedAt: updatedJob.completed_at,
         }),
       ],
     );
 
-    if (transition.toStatus === "completion_submitted") {
-      await client.query(
-        `DELETE FROM public.runner_live_locations
-         WHERE runner_id = $1
-           AND job_id = $2`,
-        [auth.runner.id, id],
-      );
-    }
+    /*
+     * Release the Runner's active GPS record.
+     * The Runner job is now completed and no longer an active trip.
+     */
+   if (transition.toStatus === "completed") {
+  // 1. Restore the latest fresh trip location as idle online presence.
+  await client.query(
+    `INSERT INTO public.runner_presence_locations (
+       runner_id,
+       latitude,
+       longitude,
+       accuracy_meters,
+       heading_degrees,
+       speed_meters_per_second,
+       captured_at
+     )
+     SELECT
+       runner_id,
+       latitude,
+       longitude,
+       accuracy_meters,
+       heading_degrees,
+       speed_meters_per_second,
+       captured_at
+     FROM public.runner_live_locations
+     WHERE runner_id = $1
+       AND job_id = $2
+       AND captured_at >= now() - interval '90 seconds'
+     ON CONFLICT (runner_id)
+     DO UPDATE SET
+       latitude = EXCLUDED.latitude,
+       longitude = EXCLUDED.longitude,
+       accuracy_meters = EXCLUDED.accuracy_meters,
+       heading_degrees = EXCLUDED.heading_degrees,
+       speed_meters_per_second = EXCLUDED.speed_meters_per_second,
+       captured_at = EXCLUDED.captured_at`,
+    [auth.runner.id, id],
+  );
+
+  // 2. Automatically restore online availability.
+  // Only active, approved accounts can return online.
+  await client.query(
+    `UPDATE public.runner_availability AS v
+     SET
+       is_online = true,
+       last_heartbeat_at = now(),
+       updated_at = now()
+     FROM public.runner_accounts AS a
+     WHERE v.runner_id = $1
+       AND a.id = v.runner_id
+       AND a.account_status = 'active'
+       AND a.verification_status = 'approved'`,
+    [auth.runner.id],
+  );
+
+  // 3. Remove the completed trip's live GPS record.
+  await client.query(
+    `DELETE FROM public.runner_live_locations
+     WHERE runner_id = $1
+       AND job_id = $2`,
+    [auth.runner.id, id],
+  );
+}
 
     await client.query("COMMIT");
-         scheduleRunnerIntegrationWake(
-      job.customer_errand_ref,
+
+    /*
+     * Wake the Customer projection worker only after the Runner
+     * transaction has successfully committed.
+     */
+    scheduleRunnerIntegrationWake(
+      customerErrandRef,
       process.env.APP_URL?.trim() ||
         new URL(request.url).origin,
     );
+
     return NextResponse.json(
       {
         ok: true,
@@ -474,6 +623,9 @@ export async function POST(
         pickupArrivedAt: updatedJob.pickup_arrived_at,
         deliveryStartedAt: updatedJob.delivery_started_at,
         deliveryArrivedAt: updatedJob.delivery_arrived_at,
+        completionSubmittedAt:
+          updatedJob.completion_submitted_at,
+        completedAt: updatedJob.completed_at,
       },
       {
         headers: {
@@ -481,8 +633,15 @@ export async function POST(
         },
       },
     );
-  } catch {
+  } catch (cause) {
     await client.query("ROLLBACK").catch(() => undefined);
+
+    console.error(
+      "[SaMi Runner errand status] Transition failed.",
+      cause instanceof Error
+        ? cause.message
+        : "Unknown error",
+    );
 
     return errorResponse(
       "The errand stage could not be updated.",
