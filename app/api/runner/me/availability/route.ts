@@ -105,7 +105,7 @@ export async function POST(request: Request) {
         `SELECT id, status
          FROM public.runner_jobs
          WHERE accepted_runner_id = $1
-           AND status IN ('accepted', 'in_progress', 'completion_submitted')
+           AND status IN ('accepted', 'in_progress')
          ORDER BY accepted_at DESC
          LIMIT 1
          FOR UPDATE`,
@@ -137,7 +137,7 @@ export async function POST(request: Request) {
           await client.query("ROLLBACK");
           transactionOpen = false;
           return errorResponse(
-            "Finish your current errand and wait for customer confirmation before going online for another errand.",
+            "Finish your current errand before going online for another errand.",
             409,
           );
         }
