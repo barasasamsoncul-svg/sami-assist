@@ -1,1248 +1,1175 @@
-import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  AppState,
+  Alert,
+  Animated,
   BackHandler,
+  PanResponder,
   Pressable,
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from "react-native";
 
-import {
-  runnerRadii,
-  runnerSpacing,
-  runnerTouchTargets,
-  runnerTypography,
-} from "@/theme";
-
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
+import { router, useFocusEffect } from "expo-router";
 
 import type { RunnerJob } from "@/api";
 import type { useRunnerDashboard } from "../useRunnerDashboard";
+import { updateRunnerErrandStage } from "../errand-actions";
 
 type Dashboard = ReturnType<typeof useRunnerDashboard>;
 
-type Props = {
-  dashboard: Dashboard;
+type ErrandStage =
+  | "accepted"
+  | "pickup_en_route"
+  | "pickup_arrived"
+  | "delivery_in_progress"
+  | "delivery_arrived"
+  | "completion_submitted";
+
+type RunnerErrandJob = RunnerJob & {
+  errandStage?: string | null;
+  pickupArrivedAt?: string | null;
+  deliveryStartedAt?: string | null;
+  deliveryArrivedAt?: string | null;
+  customerName?: string | null;
+  customerPhone?: string | null;
+  customerRating?: number | null;
 };
 
-type IoniconName = keyof typeof Ionicons.glyphMap;
+type Props = {
+  dashboard: Dashboard;
+  panelHeight: Animated.Value;
+};
 
-const INITIAL_COUNTDOWN_SECONDS = 20;
-const URGENT_THRESHOLD_SECONDS = 5;
-const COUNTDOWN_REFRESH_INTERVAL_MS = 250;
+const NAVY = "#00061D";
+const COMPLETE_RED = "#C62828";
 
-// ── Helpers ────────────────────────────────────────────────────────
-
-function validCoordinates(
-  latitude: number | null | undefined,
-  longitude: number | null | undefined,
-): latitude is number {
+function isErrandStage(value: unknown): value is ErrandStage {
   return (
-    typeof latitude === "number" &&
-    Number.isFinite(latitude) &&
-    latitude >= -90 &&
-    latitude <= 90 &&
-    typeof longitude === "number" &&
-    Number.isFinite(longitude) &&
-    longitude >= -180 &&
-    longitude <= 180
+    value === "accepted" ||
+    value === "pickup_en_route" ||
+    value === "pickup_arrived" ||
+    value === "delivery_in_progress" ||
+    value === "delivery_arrived" ||
+    value === "completion_submitted"
   );
 }
 
-function haversineMeters(
-  lat1: number,
-  lon1: number,
-  lat2: number,
-  lon2: number,
-): number {
-  const R = 6371000;
-  const toRad = (d: number) => (d * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) *
-      Math.cos(toRad(lat2)) *
-      Math.sin(dLon / 2) ** 2;
-
-  return 2 * R * Math.asin(Math.sqrt(a));
-}
-
-/** Pickup → dropoff distance. Prefers server value; falls back to haversine. */
-function getTotalTripDistanceMeters(job: RunnerJob): {
-  meters: number;
-  estimated: boolean;
-} | null {
-  const record = job as unknown as Record<string, unknown>;
-
-  const fromServer =
-    record.tripDistanceMeters ??
-    record.totalDistanceMeters ??
-    record.trip_distance_meters ??
-    record.total_distance_meters;
-
-  if (
-    typeof fromServer === "number" &&
-    Number.isFinite(fromServer)
-  ) {
-    return {
-      meters: fromServer,
-      estimated: false,
-    };
+function getInitialStage(job: RunnerErrandJob): ErrandStage {
+  if (job.status === "completion_submitted") {
+    return "completion_submitted";
   }
 
-  const pickup = job.pickupCoordinates;
-  const dropoff = job.destinationCoordinates;
+  switch (job.errandStage) {
+    case "pickup_en_route":
+    case "pickup_arrived":
+    case "delivery_in_progress":
+    case "delivery_arrived":
+      return job.errandStage;
 
-  const pickupOk = validCoordinates(
-    pickup?.latitude,
-    pickup?.longitude,
+    case "accepted":
+      return "accepted";
+
+    default:
+      return job.status === "in_progress"
+        ? "delivery_in_progress"
+        : "accepted";
+  }
+}
+
+function formatElapsedTime(elapsedMilliseconds: number): string {
+  const totalSeconds = Math.max(
+    0,
+    Math.floor(elapsedMilliseconds / 1000),
   );
 
-  const dropoffOk = validCoordinates(
-    dropoff?.latitude,
-    dropoff?.longitude,
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+
+  const two = (value: number) => String(value).padStart(2, "0");
+
+  return `${two(hours)}:${two(minutes)}:${two(seconds)}`;
+}
+
+export function formatRouteDistance(
+  distanceMeters?: number | null,
+): string | null {
+  if (
+    distanceMeters == null ||
+    !Number.isFinite(distanceMeters) ||
+    distanceMeters < 0
+  ) {
+    return null;
+  }
+
+  if (distanceMeters < 1000) {
+    const roundedMeters = Math.ceil(distanceMeters / 10) * 10;
+
+    return roundedMeters >= 1000
+      ? "1 km"
+      : `${roundedMeters} m`;
+  }
+
+  const kilometres = Math.round(distanceMeters / 100) / 10;
+
+  return `${kilometres.toFixed(1).replace(/\.0$/, "")} km`;
+}
+
+function formatArrivalTime(
+  now: number,
+  durationSeconds: number | null | undefined,
+): string | null {
+  if (
+    typeof durationSeconds !== "number" ||
+    !Number.isFinite(durationSeconds) ||
+    durationSeconds < 0
+  ) {
+    return null;
+  }
+
+  return new Date(now + durationSeconds * 1000).toLocaleTimeString(
+    "en-KE",
+    {
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    },
   );
-
-  if (pickupOk && dropoffOk) {
-    return {
-      meters: haversineMeters(
-        pickup!.latitude!,
-        pickup!.longitude!,
-        dropoff!.latitude!,
-        dropoff!.longitude!,
-      ),
-      estimated: true,
-    };
-  }
-
-  return null;
 }
 
-function getTaskLabel(job: RunnerJob): string {
-  const category = (job.category || "").toLowerCase();
-
-  return category.includes("shop")
-    ? "SHOP & DELIVER"
-    : "PICK UP & DELIVER";
-}
-
-function getCategoryIcon(job: RunnerJob): IoniconName {
-  const category = (job.category || "").toLowerCase();
-
-  return category.includes("shop")
-    ? "cart-outline"
-    : "cube-outline";
-}
-
-function getVehicleLabel(value?: string | null): string {
-  const vehicle = value?.trim().toLowerCase();
-
-  if (!vehicle) return "Motorbike";
-
-  if (
-    vehicle === "motor cycle" ||
-    vehicle === "motorcycle"
-  ) {
-    return "Motorbike";
-  }
-
-  if (vehicle === "bicycle") return "Bike";
-
-  if (vehicle === "car" || vehicle === "van") {
-    return "Vehicle";
-  }
-
-  return vehicle.charAt(0).toUpperCase() + vehicle.slice(1);
-}
-
-function getPaymentInfo(job: RunnerJob): {
-  label: string;
-  icon: IoniconName;
-} {
-  const record = job as unknown as Record<string, unknown>;
-
-  const raw =
-    record.paymentMethod ??
-    record.payment_method ??
-    record.paymentType ??
-    record.payment_type ??
-    record.paymentStatus ??
-    record.payment_status;
-
-  const normalized = String(raw ?? "").toLowerCase().trim();
-
-  if (normalized.includes("cash")) {
-    return {
-      label: "Cash",
-      icon: "cash-outline",
-    };
-  }
-
-  if (
-    normalized.includes("prepaid") ||
-    normalized.includes("in_app") ||
-    normalized.includes("paid") ||
-    normalized === "card"
-  ) {
-    return {
-      label: "Paid in app",
-      icon: "card-outline",
-    };
-  }
-
-  if (
-    normalized.includes("mpesa") ||
-    normalized.includes("m-pesa")
-  ) {
-    return {
-      label: "M-Pesa",
-      icon: "phone-portrait-outline",
-    };
-  }
-
-  return {
-    label: "Cash",
-    icon: "cash-outline",
-  };
-}
-
-function formatPayout(
-  amount: number | null,
+function formatRunnerPayout(
+  amount: number,
   currency: string,
 ): string {
-  if (amount === null || !Number.isFinite(amount)) {
-    return "—";
-  }
+  const currencyLabel = currency.trim().toUpperCase() || "KES";
 
-  const label =
-    currency.trim().toUpperCase() === "KES"
-      ? "KSh"
-      : currency.trim();
-
-  return `${label} ${amount.toLocaleString("en-KE", {
+  return `${currencyLabel} ${amount.toLocaleString("en-KE", {
     minimumFractionDigits: 0,
     maximumFractionDigits: 2,
   })}`;
 }
 
-function formatDuration(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) {
-    return "—";
-  }
-
-  const minutes = Math.ceil(seconds / 60);
-
-  if (minutes < 1) return "<1 min";
-  if (minutes < 60) return `${minutes} min`;
-
-  const hours = Math.floor(minutes / 60);
-  const remaining = minutes % 60;
-
-  if (remaining === 0) return `${hours} hr`;
-
-  return `${hours} hr ${remaining} min`;
-}
-
-function formatDistance(meters: number): string {
-  if (!Number.isFinite(meters) || meters < 0) {
-    return "—";
-  }
-
-  if (meters < 1000) {
-    return `${Math.round(meters)} m`;
-  }
-
-  const km = Math.round((meters / 1000) * 10) / 10;
-
-  return `${Number.isInteger(km) ? km : km.toFixed(1)} km`;
-}
-
-// ── Component ──────────────────────────────────────────────────────
-
-export function IncomingErrandScreen({
+export function RunnerErrandExperience({
   dashboard,
+  panelHeight,
 }: Props) {
+  const { height: screenHeight } = useWindowDimensions();
+
   const {
     colors,
+    mode,
     insets,
-    incomingErrand,
-    incomingErrandBusy,
-    incomingErrandError,
-    acceptIncomingErrand,
-    declineIncomingErrand,
-    location,
-    runner,
+    activeJob,
     routeState,
-    mapError,
+    routeRemainingDistance,
+    setRouteState,
+    setVoiceInstruction,
+    loadDashboard,
   } = dashboard;
 
-  const job = incomingErrand;
+  const isDark = mode === "dark";
+  const job = activeJob as RunnerErrandJob | null;
 
-  /*
-   * The countdown is derived from the backend offer expiry.
-   * It never starts from an independent 20-second counter.
-   */
-  const [countdownNow, setCountdownNow] = useState(
-    () => Date.now(),
+  const [localStage, setLocalStage] =
+    useState<ErrandStage | null>(null);
+
+  const [localPickupArrivedAt, setLocalPickupArrivedAt] =
+    useState<string | null>(null);
+
+  const [localDeliveryArrivedAt, setLocalDeliveryArrivedAt] =
+    useState<string | null>(null);
+
+  const [actionBusy, setActionBusy] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  const [panelExpanded, setPanelExpanded] = useState(false);
+
+  const panelExpandedRef = useRef(false);
+  const panelStartHeight = useRef(0);
+  const collapsedPanelHeight = useRef(0);
+  const expandedPanelHeight = useRef(0);
+  const autoStartAttemptedJob = useRef<string | null>(null);
+
+  const serverStage = useMemo<ErrandStage>(
+    () => (job ? getInitialStage(job) : "accepted"),
+    [job],
   );
 
-  const hasAutoDeclinedRef = useRef(false);
+  const stage = localStage ?? serverStage;
 
-  const offerExpiresAtMs = job?.offerExpiresAt
-    ? Date.parse(job.offerExpiresAt)
+  const isWaitingAtPickup = stage === "pickup_arrived";
+  const isWaitingAtDropoff = stage === "delivery_arrived";
+  const isWaiting = isWaitingAtPickup || isWaitingAtDropoff;
+
+  const isPickupNavigation = stage === "pickup_en_route";
+  const isDeliveryNavigation = stage === "delivery_in_progress";
+  const isNavigating = isPickupNavigation || isDeliveryNavigation;
+
+  const isShowingDropoff =
+    isDeliveryNavigation ||
+    isWaitingAtDropoff ||
+    stage === "completion_submitted";
+
+  const arrivalSeconds =
+    routeState.durationRemainingSeconds ??
+    routeState.routeDurationSeconds;
+
+  const hasActiveRouteEta =
+    isNavigating &&
+    routeState.status === "active" &&
+    typeof arrivalSeconds === "number" &&
+    Number.isFinite(arrivalSeconds) &&
+    arrivalSeconds >= 0;
+
+  const routeDistanceCandidate =
+  hasActiveRouteEta || isWaiting
+    ? typeof routeRemainingDistance === "string" &&
+      routeRemainingDistance.trim() !== "" &&
+      routeRemainingDistance !== "—"
+      ? routeRemainingDistance
+      : formatRouteDistance(
+          routeState.routeProjectionRemainingMeters ??
+            routeState.distanceRemainingMeters ??
+            routeState.routeDistanceMeters,
+        )
+    : null;
+
+  const navigationDistanceLabel =
+    typeof routeDistanceCandidate === "string" &&
+    routeDistanceCandidate.trim() !== "" &&
+    routeDistanceCandidate.trim().toLowerCase() !== "null" &&
+    routeDistanceCandidate.trim().toLowerCase() !== "undefined"
+      ? routeDistanceCandidate.trim()
+      : null;
+
+  const arrivalClock = hasActiveRouteEta
+    ? formatArrivalTime(now, arrivalSeconds)
+    : null;
+
+  const pickupArrivedAt =
+    localPickupArrivedAt ?? job?.pickupArrivedAt ?? null;
+
+  const deliveryArrivedAt =
+    localDeliveryArrivedAt ?? job?.deliveryArrivedAt ?? null;
+
+  const waitingStartedAt = isWaitingAtPickup
+    ? pickupArrivedAt
+    : isWaitingAtDropoff
+      ? deliveryArrivedAt
+      : null;
+
+  const waitingStartedAtMilliseconds = waitingStartedAt
+    ? Date.parse(waitingStartedAt)
     : Number.NaN;
 
-  const hasValidOfferExpiry = Number.isFinite(
-    offerExpiresAtMs,
-  );
-
-  const secondsRemaining = hasValidOfferExpiry
-    ? Math.max(
-        0,
-        Math.ceil(
-          (offerExpiresAtMs - countdownNow) / 1000,
-        ),
-      )
+  const waitingElapsed = Number.isFinite(
+    waitingStartedAtMilliseconds,
+  )
+    ? Math.max(0, now - waitingStartedAtMilliseconds)
     : 0;
 
-  /*
-   * A new offer gets a new expiry timestamp.
-   * Reset the one-time auto-decline guard only for a genuinely
-   * different offer or expiry.
-   */
-  useEffect(() => {
-    if (!job?.id) return;
+  const waitingLabel = formatElapsedTime(waitingElapsed);
 
-    hasAutoDeclinedRef.current = false;
-    setCountdownNow(Date.now());
-  }, [job?.id, job?.offerExpiresAt]);
+const etaMinutes =
+  typeof arrivalSeconds === "number"
+    ? Math.ceil(arrivalSeconds / 60)
+    : null;
 
-  /*
-   * Refresh from the absolute expiry instead of subtracting one
-   * second repeatedly.
-   *
-   * AppState refresh ensures that returning from the background
-   * immediately recalculates the remaining time.
-   */
-  useEffect(() => {
-    if (!job?.id) return;
+const headerEtaPrimary = isWaiting
+  ? waitingLabel
+  : hasActiveRouteEta && etaMinutes !== null
+    ? etaMinutes < 1
+      ? "Less than 1 min"
+      : `${etaMinutes} ${etaMinutes === 1 ? "min" : "mins"}`
+    : "";
 
-    const refreshCountdown = () => {
-      setCountdownNow(Date.now());
-    };
+const headerEtaSecondary = isWaiting
+  ? navigationDistanceLabel ?? ""
+  : hasActiveRouteEta
+    ? [navigationDistanceLabel, arrivalClock]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
 
-    refreshCountdown();
+const activeLocationLabel = (
+  isShowingDropoff
+    ? job?.destinationLabel
+    : job?.pickupLabel
+)?.trim() ?? "";
 
-    const timer = setInterval(
-      refreshCountdown,
-      COUNTDOWN_REFRESH_INTERVAL_MS,
+const customerName = job?.customerName?.trim() ?? "";
+const customerFirstName = customerName.split(/\s+/)[0] ?? "";
+const customerPhone = job?.customerPhone?.trim() ?? "";
+
+const customerRating =
+  typeof job?.customerRating === "number" &&
+  Number.isFinite(job.customerRating) &&
+  job.customerRating >= 0
+    ? job.customerRating
+    : null;
+
+const showCustomerDetails =
+  !isShowingDropoff &&
+  Boolean(customerFirstName || customerRating !== null);
+
+const payoutAmount =
+  typeof job?.runnerPayoutAmount === "number" &&
+  Number.isFinite(job.runnerPayoutAmount)
+    ? job.runnerPayoutAmount
+    : null;
+
+const showRunnerEarning =
+  !isShowingDropoff && payoutAmount !== null;
+
+  const action = (() => {
+    switch (stage) {
+      case "pickup_en_route":
+        return {
+          label: "ARRIVED",
+          actionType: "arrived" as const,
+          isCompletion: false,
+        };
+
+      case "pickup_arrived":
+        return {
+          label: "START DELIVERY",
+          actionType: "start_delivery" as const,
+          isCompletion: false,
+        };
+
+      case "delivery_in_progress":
+        return {
+          label: "ARRIVED",
+          actionType: "arrived" as const,
+          isCompletion: false,
+        };
+
+      case "delivery_arrived":
+        return {
+          label: "COMPLETE",
+          actionType: "submit_completion" as const,
+          isCompletion: true,
+        };
+
+      default:
+        return null;
+    }
+  })();
+
+  const isBusy =
+    actionBusy || Boolean(dashboard.jobBusyId);
+
+  // Light theme: navy actions.
+  // Dark theme: blue actions.
+  // Completion stays red in both themes.
+  const regularActionBackground = isDark
+    ? colors.blueAction
+    : NAVY;
+
+  function applyCollapsedMeasurement(height: number) {
+    const measured = Math.max(1, Math.ceil(height));
+
+    collapsedPanelHeight.current = measured;
+
+    if (!panelExpandedRef.current) {
+      panelHeight.setValue(measured);
+    }
+
+    if (expandedPanelHeight.current < measured) {
+      expandedPanelHeight.current = measured;
+    }
+  }
+
+  function applyExpandedMeasurement(height: number) {
+    const maxHeight = Math.max(
+      1,
+      screenHeight - insets.top - 12,
     );
 
-    const subscription = AppState.addEventListener(
-      "change",
-      (state) => {
-        if (state === "active") {
-          refreshCountdown();
-        }
+    const measured = Math.min(
+      Math.max(
+        collapsedPanelHeight.current,
+        Math.ceil(height),
+      ),
+      maxHeight,
+    );
+
+    expandedPanelHeight.current = measured;
+
+    if (panelExpandedRef.current) {
+      Animated.spring(panelHeight, {
+        toValue: measured,
+        speed: 20,
+        bounciness: 3,
+        useNativeDriver: false,
+      }).start();
+    }
+  }
+
+  function setExpanded(nextExpanded: boolean) {
+    panelExpandedRef.current = nextExpanded;
+    setPanelExpanded(nextExpanded);
+
+    const targetHeight = nextExpanded
+      ? expandedPanelHeight.current
+      : collapsedPanelHeight.current;
+
+    if (targetHeight > 0) {
+      Animated.spring(panelHeight, {
+        toValue: targetHeight,
+        speed: 20,
+        bounciness: 3,
+        useNativeDriver: false,
+      }).start();
+    }
+  }
+
+const panelPanResponder = useMemo(
+  () =>
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+
+      // Capture deliberate vertical swipes.
+      onMoveShouldSetPanResponderCapture: (_event, gesture) =>
+        Math.abs(gesture.dy) > 8 &&
+        Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.15,
+
+      // Additional responder fallback.
+      onMoveShouldSetPanResponder: (_event, gesture) =>
+        Math.abs(gesture.dy) > 8 &&
+        Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.15,
+
+      onPanResponderGrant: () => {
+        panelHeight.stopAnimation((value) => {
+          panelStartHeight.current = value;
+        });
       },
-    );
 
-    return () => {
-      clearInterval(timer);
-      subscription.remove();
-    };
-  }, [job?.id, job?.offerExpiresAt]);
+      onPanResponderMove: (_event, gesture) => {
+        const collapsed = collapsedPanelHeight.current;
+        const expanded = Math.max(
+          collapsed,
+          expandedPanelHeight.current,
+        );
 
-  /*
-   * Expire the offer once the server-supplied deadline is reached.
-   *
-   * An invalid expiry is treated as expired: the app must never
-   * give the Runner an invented acceptance window.
-   *
-   * The decline endpoint performs its own authoritative database
-   * expiry check and advances automatic dispatch where appropriate.
-   */
+        if (collapsed <= 0 || expanded <= collapsed) return;
+
+        panelHeight.setValue(
+          Math.max(
+            collapsed,
+            Math.min(
+              expanded,
+              panelStartHeight.current - gesture.dy,
+            ),
+          ),
+        );
+      },
+
+      onPanResponderRelease: (_event, gesture) => {
+        const collapsed = collapsedPanelHeight.current;
+        const expanded = expandedPanelHeight.current;
+
+        if (collapsed <= 0 || expanded <= collapsed) return;
+
+        const currentHeight = Math.max(
+          collapsed,
+          Math.min(
+            expanded,
+            panelStartHeight.current - gesture.dy,
+          ),
+        );
+
+        const shouldExpand =
+          gesture.dy < -40 || gesture.vy < -0.35
+            ? true
+            : gesture.dy > 40 || gesture.vy > 0.35
+              ? false
+              : currentHeight >= (collapsed + expanded) / 2;
+
+        panelExpandedRef.current = shouldExpand;
+        setPanelExpanded(shouldExpand);
+
+        Animated.spring(panelHeight, {
+          toValue: shouldExpand ? expanded : collapsed,
+          speed: 20,
+          bounciness: 3,
+          useNativeDriver: false,
+        }).start();
+      },
+
+      onPanResponderTerminationRequest: () => false,
+
+      onPanResponderTerminate: () => {
+        Animated.spring(panelHeight, {
+          toValue: panelExpandedRef.current
+            ? expandedPanelHeight.current
+            : collapsedPanelHeight.current,
+          speed: 20,
+          bounciness: 3,
+          useNativeDriver: false,
+        }).start();
+      },
+    }),
+  [panelHeight],
+);
+
+ useEffect(() => {
+  setLocalStage(null);
+  setLocalPickupArrivedAt(null);
+  setLocalDeliveryArrivedAt(null);
+
+  panelExpandedRef.current = false;
+  setPanelExpanded(false);
+
+  autoStartAttemptedJob.current = null;
+
+  // Preserve measured panel heights between errands.
+  // The layout callbacks will update them if dimensions change.
+}, [job?.id]);
+
+  useFocusEffect(
+    useCallback(() => {
+      const subscription = BackHandler.addEventListener(
+        "hardwareBackPress",
+        () => true,
+      );
+
+      return () => subscription.remove();
+    }, []),
+  );
+
+  // An accepted errand automatically starts its pickup journey.
   useEffect(() => {
-    if (!job) return;
-
     if (
-      hasValidOfferExpiry &&
-      secondsRemaining > 0
+      !job ||
+      serverStage !== "accepted" ||
+      autoStartAttemptedJob.current === job.id
     ) {
       return;
     }
 
-    if (
-      hasAutoDeclinedRef.current ||
-      incomingErrandBusy
-    ) {
-      return;
-    }
+    autoStartAttemptedJob.current = job.id;
+    setActionBusy(true);
 
-    hasAutoDeclinedRef.current = true;
+    void updateRunnerErrandStage(job.id, "start")
+      .then(async (result) => {
+        if (isErrandStage(result.errandStage)) {
+          setLocalStage(result.errandStage);
+        }
 
-    void declineIncomingErrand();
+        setRouteState({ status: "idle" });
+        setVoiceInstruction(null);
+
+        await loadDashboard(true);
+      })
+      .catch((cause) => {
+        Alert.alert(
+          "Could not start pickup journey",
+          cause instanceof Error
+            ? cause.message
+            : "The pickup journey could not be started.",
+        );
+      })
+      .finally(() => setActionBusy(false));
   }, [
     job?.id,
-    hasValidOfferExpiry,
-    secondsRemaining,
-    incomingErrandBusy,
-    declineIncomingErrand,
+    serverStage,
+    loadDashboard,
+    setRouteState,
+    setVoiceInstruction,
   ]);
 
   useEffect(() => {
-    const subscription = BackHandler.addEventListener(
-      "hardwareBackPress",
-      () => true,
-    );
-
-    return () => subscription.remove();
-  }, []);
-
-  if (!job) {
-    return (
-      <View
-        style={[
-          styles.root,
-          {
-            backgroundColor: colors.paper,
-            alignItems: "center",
-            justifyContent: "center",
-          },
-        ]}
-      >
-        <ActivityIndicator
-          size="large"
-          color={colors.blue}
-        />
-      </View>
-    );
-  }
-
-  const hasRouteSummary =
-    routeState.status === "active" &&
-    typeof routeState.routeDurationSeconds === "number" &&
-    Number.isFinite(routeState.routeDurationSeconds) &&
-    typeof routeState.routeDistanceMeters === "number" &&
-    Number.isFinite(routeState.routeDistanceMeters);
-
-  const etaLabel = hasRouteSummary
-    ? formatDuration(routeState.routeDurationSeconds!)
-    : null;
-
-  const distanceToPickupLabel = hasRouteSummary
-    ? formatDistance(routeState.routeDistanceMeters!)
-    : null;
-
-  const etaPillText = etaLabel
-    ? distanceToPickupLabel
-      ? `${etaLabel} · ${distanceToPickupLabel}`
-      : etaLabel
-    : routeState.status === "error"
-      ? "Route unavailable"
-      : "Calculating route…";
-
-  const pickupDistanceText =
-    etaLabel && distanceToPickupLabel
-      ? `${etaLabel} (${distanceToPickupLabel})`
-      : routeState.status === "error"
-        ? "Route unavailable"
+    const interval = isWaiting
+      ? 1000
+      : hasActiveRouteEta
+        ? 30000
         : null;
 
-  const payment = getPaymentInfo(job);
-  const categoryIcon = getCategoryIcon(job);
-  const vehicleLabel = getVehicleLabel(runner?.vehicleType);
+    if (interval === null) return;
 
-  const tripDistance = getTotalTripDistanceMeters(job);
+    setNow(Date.now());
 
-  const tripDistanceLabel = tripDistance
-    ? `${tripDistance.estimated ? "~" : ""}${formatDistance(
-        tripDistance.meters,
-      )}`
-    : null;
+    const timer = setInterval(
+      () => setNow(Date.now()),
+      interval,
+    );
 
-  const expired =
-    !hasValidOfferExpiry ||
-    secondsRemaining <= 0;
+    return () => clearInterval(timer);
+  }, [
+    stage,
+    isWaiting,
+    hasActiveRouteEta,
+    waitingStartedAt,
+  ]);
 
-  const isUrgent =
-    !expired &&
-    secondsRemaining <= URGENT_THRESHOLD_SECONDS;
+  if (!job) return null;
 
-  /*
-   * Progress uses the actual offer lifetime.
-   * An offer with less than 20 seconds remaining at retrieval
-   * starts with a correspondingly shorter progress bar.
-   */
-  const countdownProgress = hasValidOfferExpiry
-    ? Math.min(
-        1,
-        Math.max(
-          0,
-          (offerExpiresAtMs - countdownNow) /
-            (INITIAL_COUNTDOWN_SECONDS * 1000),
-        ),
-      )
-    : 0;
+  async function runStageAction(
+    actionType:
+      | "arrived"
+      | "start_delivery"
+      | "submit_completion",
+  ) {
+    const currentJob = job;
 
-  const busy = incomingErrandBusy !== null;
+    if (!currentJob || isBusy) return;
 
-  const visibleError =
-    incomingErrandError ||
-    mapError ||
-    (routeState.status === "error"
-      ? routeState.message ||
-        "The pickup route could not be calculated."
-      : "");
+    setActionBusy(true);
 
-  const countdownBg = expired
-    ? colors.textMuted
-    : isUrgent
-      ? colors.danger
-      : colors.brand;
+    try {
+      const result = await updateRunnerErrandStage(
+        currentJob.id,
+        actionType,
+      );
 
-  return (
-    <View
-      pointerEvents="box-none"
-      style={[
-        styles.root,
-        { backgroundColor: "transparent" },
-      ]}
-    >
-      {/* Floating ETA pill */}
-      <View
-        style={[
-          styles.etaPillWrap,
-          { top: insets.top + 14 },
+      const nextStage =
+        result.status === "completion_submitted"
+          ? "completion_submitted"
+          : result.errandStage;
+
+      if (isErrandStage(nextStage)) {
+        setLocalStage(nextStage);
+      }
+
+      if (result.pickupArrivedAt) {
+        setLocalPickupArrivedAt(result.pickupArrivedAt);
+        setNow(Date.now());
+      }
+
+      if (result.deliveryArrivedAt) {
+        setLocalDeliveryArrivedAt(result.deliveryArrivedAt);
+        setNow(Date.now());
+      }
+// Keep the existing route visible on arrival.
+// Reset guidance when the Runner starts delivery or submits completion.
+if (actionType !== "arrived") {
+  setRouteState({ status: "idle" });
+}
+
+setVoiceInstruction(null);
+
+      await loadDashboard(true);
+    } catch (cause) {
+      Alert.alert(
+        "Could not update errand",
+        cause instanceof Error
+          ? cause.message
+          : "The errand stage could not be updated.",
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  }
+ function handleStageButtonPress() {
+  const currentJob = job;
+
+  if (!currentJob || !action || isBusy) return;
+
+  if (action.actionType !== "submit_completion") {
+    void runStageAction(action.actionType);
+    return;
+  }
+
+  const paymentStatus = currentJob.servicePaymentStatus;
+  const paymentMethod = currentJob.servicePaymentMethod;
+
+  // Already paid: do not open the payment page.
+  // The separate customer-rating screen will be the next step.
+ if (paymentStatus === "paid") {
+  router.push({
+    pathname: "/(app)/customer-rating/[id]",
+    params: {
+      id: currentJob.id,
+      source: "already_paid",
+    },
+  } as never);
+
+  return;
+}
+
+  // Only unpaid cash payments can open cash collection.
+  if (
+    paymentStatus === "unpaid" &&
+    paymentMethod === "cash"
+  ) {
+    router.push({
+      pathname: "/(app)/payment-collection/[id]",
+      params: {
+        id: currentJob.id,
+      },
+    } as never);
+
+    return;
+  }
+
+  // Do not allow pending in-app payment to be recorded as cash.
+  if (
+    paymentStatus === "pending" ||
+    paymentMethod === "in_app"
+  ) {
+    Alert.alert(
+      "Payment not confirmed",
+      "The customer's M-Pesa payment has not been confirmed. Wait for payment confirmation before continuing.",
+    );
+    return;
+  }
+
+  Alert.alert(
+    "Payment details unavailable",
+    "The customer's payment status could not be verified. Refresh the errand and try again.",
+  );
+}
+
+  const collapsedContent = (
+    <View style={styles.headerRow}>
+      {/* CALL — LEFT */}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Call customer"
+        onPress={() => {
+          router.push({
+            pathname: "/(app)/errand/[id]/messages",
+            params: { id: job.id },
+          } as never);
+        }}
+        style={({ pressed }) => [
+          styles.headerIconButton,
+          { opacity: pressed ? 0.72 : 1 },
         ]}
-        pointerEvents="none"
       >
-        <View
-          style={[
-            styles.etaPill,
+        <Ionicons name="call" size={19} color="#FFFFFF" />
+      </Pressable>
+
+      {/* ETA / WAITING TIME — CENTRE */}
+{/* ETA — CENTRE, TWO ROWS */}
+<Pressable
+  accessibilityRole="button"
+  accessibilityLabel={
+    panelExpanded
+      ? "Collapse errand details"
+      : "Expand errand details"
+  }
+  accessibilityState={{ expanded: panelExpanded }}
+  onPress={() => setExpanded(!panelExpandedRef.current)}
+  style={styles.headerEta}
+>
+  {headerEtaPrimary ? (
+    <Text
+      style={[
+        styles.headerEtaPrimary,
+        { color: colors.text },
+      ]}
+      numberOfLines={1}
+    >
+      {headerEtaPrimary}
+    </Text>
+  ) : null}
+
+  {headerEtaSecondary ? (
+    <Text
+      style={[
+        styles.headerEtaSecondary,
+        { color: colors.textMuted },
+      ]}
+      numberOfLines={1}
+    >
+      {headerEtaSecondary}
+    </Text>
+  ) : null}
+</Pressable>
+
+{/* HAMBURGER — OPENS THE RUNNER MENU */}
+<Pressable
+  accessibilityRole="button"
+  accessibilityLabel="Open Runner menu"
+  onPress={() => dashboard.setRunnerMenuOpen(true)}
+  style={({ pressed }) => [
+    styles.headerIconButton,
+    { opacity: pressed ? 0.72 : 1 },
+  ]}
+>
+  <Ionicons name="menu" size={23} color="#FFFFFF" />
+</Pressable>
+    </View>
+  );
+
+  const expandedDetails = (
+    <View style={styles.sheetDetails}>
+{/* ACTIVE LEG ADDRESS */}
+{activeLocationLabel ? (
+  <View style={styles.addressRow}>
+    <Ionicons
+      name="location-outline"
+      size={19}
+      color={colors.textMuted}
+    />
+
+    <Text
+      style={[
+        styles.addressText,
+        { color: colors.text },
+      ]}
+      numberOfLines={2}
+    >
+      {activeLocationLabel}
+    </Text>
+  </View>
+) : null}
+
+      {/* CUSTOMER — HIDDEN WHEN DELIVERY STARTS */}
+      {showCustomerDetails ? (
+        <View style={styles.customerRow}>
+          {customerFirstName ? (
+            <Text
+              style={[
+                styles.customerNameText,
+                { color: colors.text },
+              ]}
+              numberOfLines={1}
+            >
+              {customerFirstName}
+            </Text>
+          ) : null}
+
+          {customerRating !== null ? (
+            <View style={styles.customerRating}>
+              <Ionicons
+                name="star"
+                size={14}
+                color={colors.amber}
+              />
+
+              <Text
+                style={[
+                  styles.customerRatingText,
+                  { color: colors.text },
+                ]}
+              >
+                {customerRating.toFixed(1)}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
+     {/* RUNNER NET PAYOUT */}
+{showRunnerEarning ? (
+  <View
+    style={[
+      styles.earningContainer,
+      {
+        backgroundColor: colors.blueSoft,
+        borderColor: colors.border,
+      },
+    ]}
+  >
+    <Text
+      style={[
+        styles.earningText,
+        { color: colors.text },
+      ]}
+      numberOfLines={1}
+    >
+      {formatRunnerPayout(
+        payoutAmount!,
+        job.currency ?? "KES",
+      )}
+      {" · Net payout"}
+    </Text>
+  </View>
+) : null}
+
+      {/* CURRENT STAGE ACTION */}
+      {action ? (
+        <Pressable
+          disabled={isBusy}
+          onPress={handleStageButtonPress}
+          style={({ pressed }) => [
+            styles.stageButton,
             {
-              backgroundColor: colors.surfaceRaised,
-              borderColor: colors.divider,
+              backgroundColor: action.isCompletion
+                ? COMPLETE_RED
+                : regularActionBackground,
+              opacity: isBusy || pressed ? 0.78 : 1,
             },
           ]}
         >
+          {isBusy ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Text style={styles.stageButtonText}>
+              {action.label}
+            </Text>
+          )}
+        </Pressable>
+      ) : stage === "completion_submitted" ? (
+        <View
+          style={[
+            styles.stageButton,
+            { backgroundColor: COMPLETE_RED },
+          ]}
+        >
           <Ionicons
-            name="navigate"
-            size={14}
-            color={colors.blue}
+            name="checkmark-circle"
+            size={19}
+            color="#FFFFFF"
           />
 
-          <Text
-            accessibilityLabel={
-              routeState.status === "error"
-                ? "Route unavailable"
-                : etaLabel
-                  ? `Pickup ETA ${formatDuration(
-                      routeState.routeDurationSeconds!,
-                    )}, ${formatDistance(
-                      routeState.routeDistanceMeters!,
-                    )} away`
-                  : "Calculating pickup route"
-            }
-            style={[
-              styles.etaPillText,
-              {
-                color:
-                  routeState.status === "error"
-                    ? colors.danger
-                    : colors.text,
-              },
-            ]}
-          >
-            {etaPillText}
+          <Text style={styles.stageButtonText}>
+            SUBMITTED
           </Text>
         </View>
+      ) : null}
+    </View>
+  );
+
+  const measurementStyle = [
+    styles.panelMeasure,
+    { paddingBottom: Math.max(insets.bottom, 12) },
+  ];
+
+  return (
+    <View pointerEvents="box-none" style={styles.root}>
+      <View
+        pointerEvents="none"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={measurementStyle}
+        onLayout={(event) =>
+          applyCollapsedMeasurement(
+            event.nativeEvent.layout.height,
+          )
+        }
+      >
+        {collapsedContent}
       </View>
 
       <View
+        pointerEvents="none"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={measurementStyle}
+        onLayout={(event) =>
+          applyExpandedMeasurement(
+            event.nativeEvent.layout.height,
+          )
+        }
+      >
+        {collapsedContent}
+        {expandedDetails}
+      </View>
+
+      <Animated.View
         style={[
-          styles.card,
+          styles.panel,
           {
-            backgroundColor: colors.surfaceRaised,
-            borderColor: colors.divider,
-            paddingBottom: Math.max(insets.bottom, 16),
+            height: panelHeight,
+            backgroundColor: colors.surface,
+            borderColor: colors.border,
+            paddingBottom: Math.max(insets.bottom, 12),
           },
         ]}
+        {...panelPanResponder.panHandlers}
       >
-        <View
-          style={[
-            styles.countdownTrack,
-            { backgroundColor: colors.border },
-          ]}
-        >
-          <View
-            style={[
-              styles.countdownFill,
-              {
-                width: `${countdownProgress * 100}%`,
-                backgroundColor: countdownBg,
-              },
-            ]}
-          />
-        </View>
-
-        <View style={styles.cardInner}>
-          {/* Row 1 · Category + vehicle · timer */}
-          <View style={styles.headerRow}>
-            <View style={styles.headerLeft}>
-              <View
-                style={[
-                  styles.categoryPill,
-                  { backgroundColor: colors.blueSoft },
-                ]}
-              >
-                <Ionicons
-                  name={categoryIcon}
-                  size={11}
-                  color={colors.blue}
-                />
-
-                <Text
-                  style={[
-                    styles.categoryPillText,
-                    { color: colors.blue },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {getTaskLabel(job)}
-                </Text>
-              </View>
-
-              <Text
-                style={[
-                  styles.vehicleText,
-                  { color: colors.textMuted },
-                ]}
-                numberOfLines={1}
-              >
-                {vehicleLabel}
-              </Text>
-            </View>
-
-            <View
-              style={[
-                styles.countdownBadge,
-                { backgroundColor: countdownBg },
-              ]}
-            >
-              <Ionicons
-                name={expired ? "close" : "time-outline"}
-                size={11}
-                color="#FFFFFF"
-              />
-
-              <Text
-                style={styles.countdownBadgeText}
-                accessibilityLiveRegion="polite"
-                accessibilityLabel={
-                  expired
-                    ? "Offer expired"
-                    : `${secondsRemaining} seconds remaining`
-                }
-              >
-                {expired
-                  ? "Expired"
-                  : `${secondsRemaining}s`}
-              </Text>
-            </View>
-          </View>
-
-          {/* Row 2 · Amount · payment */}
-          <View style={styles.amountRow}>
-            <Text
-              style={[
-                styles.amount,
-                { color: colors.text },
-              ]}
-              numberOfLines={1}
-            >
-              {formatPayout(
-                job.runnerPayoutAmount,
-                job.currency,
-              )}
-            </Text>
-
-            <View
-              style={[
-                styles.paymentBadge,
-                {
-                  backgroundColor: colors.surfaceSunken,
-                  borderColor: colors.divider,
-                },
-              ]}
-            >
-              <Ionicons
-                name={payment.icon}
-                size={11}
-                color={colors.iconMuted}
-              />
-
-              <Text
-                style={[
-                  styles.paymentText,
-                  { color: colors.text },
-                ]}
-                numberOfLines={1}
-              >
-                {payment.label}
-              </Text>
-            </View>
-          </View>
-
-          {/* Row 3 · Pickup distance */}
-          {pickupDistanceText ? (
-            <Text
-              style={[
-                styles.pickupDistance,
-                { color: colors.text },
-              ]}
-              numberOfLines={1}
-            >
-              {pickupDistanceText}
-            </Text>
-          ) : routeState.status !== "error" ? (
-            <View style={styles.pickupSkeletonRow}>
-              <ActivityIndicator
-                size="small"
-                color={colors.textMuted}
-              />
-
-              <Text
-                style={[
-                  styles.pickupSkeletonText,
-                  { color: colors.textMuted },
-                ]}
-              >
-                Calculating pickup route…
-              </Text>
-            </View>
-          ) : null}
-
-          {pickupDistanceText ? (
-            <View
-              style={[
-                styles.sectionDivider,
-                { backgroundColor: colors.divider },
-              ]}
-            />
-          ) : null}
-
-          {/* Route block · pickup → trip distance → dropoff */}
-          <View style={styles.routeBlock}>
-            <View style={styles.dotColumn}>
-              <View
-                style={[
-                  styles.routeDot,
-                  { backgroundColor: colors.success },
-                ]}
-              />
-
-              <View
-                style={[
-                  styles.routeLine,
-                  { backgroundColor: colors.border },
-                ]}
-              />
-
-              <View
-                style={[
-                  styles.routeDot,
-                  { backgroundColor: colors.danger },
-                ]}
-              />
-            </View>
-
-            <View style={styles.routeContent}>
-              <View style={styles.stopBlock}>
-                <Text
-                  style={[
-                    styles.stopLabel,
-                    { color: colors.textMuted },
-                  ]}
-                >
-                  PICKUP
-                </Text>
-
-                <Text
-                  style={[
-                    styles.stopAddress,
-                    { color: colors.text },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {job.pickupLabel}
-                </Text>
-              </View>
-
-              {tripDistanceLabel ? (
-                <View style={styles.tripDistanceRow}>
-                  <Text
-                    style={[
-                      styles.tripDistanceText,
-                      { color: colors.textMuted },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {tripDistanceLabel}
-                    {tripDistance?.estimated
-                      ? " estimated"
-                      : ""}
-                  </Text>
-                </View>
-              ) : null}
-
-              <View style={styles.stopBlock}>
-                <Text
-                  style={[
-                    styles.stopLabel,
-                    { color: colors.textMuted },
-                  ]}
-                >
-                  DROPOFF
-                </Text>
-
-                <Text
-                  style={[
-                    styles.stopAddress,
-                    { color: colors.text },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {job.destinationLabel}
-                </Text>
-              </View>
-            </View>
-          </View>
-
-          {/* Error */}
-          {visibleError ? (
-            <View
-              style={[
-                styles.errorRow,
-                {
-                  backgroundColor: colors.paper,
-                  borderColor: colors.danger,
-                },
-              ]}
-              accessibilityRole="alert"
-              accessibilityLiveRegion="polite"
-            >
-              <Ionicons
-                name="alert-circle-outline"
-                size={12}
-                color={colors.danger}
-              />
-
-              <Text
-                style={[
-                  styles.errorText,
-                  { color: colors.danger },
-                ]}
-                numberOfLines={1}
-              >
-                {visibleError}
-              </Text>
-            </View>
-          ) : null}
-
-          <View
-            style={[
-              styles.sectionDivider,
-              { backgroundColor: colors.divider },
-            ]}
-          />
-
-          {/* Actions */}
-          <View style={styles.actions}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                busy
-                  ? "Processing"
-                  : expired
-                    ? "Offer expired"
-                    : "Accept incoming errand"
-              }
-              accessibilityState={{
-                disabled: busy || expired,
-              }}
-              disabled={busy || expired}
-              onPress={() => void acceptIncomingErrand()}
-              style={({ pressed }) => [
-                styles.acceptButton,
-                {
-                  backgroundColor: expired
-                    ? colors.disabled
-                    : colors.blueAction,
-                  opacity: busy || pressed ? 0.85 : 1,
-                },
-              ]}
-            >
-              {incomingErrandBusy === "accept" ? (
-                <ActivityIndicator
-                  color="#FFFFFF"
-                  size="small"
-                />
-              ) : (
-                <Text
-                  style={[
-                    styles.acceptText,
-                    {
-                      color: expired
-                        ? colors.disabledText
-                        : colors.onBlue,
-                    },
-                  ]}
-                >
-                  {expired ? "EXPIRED" : "ACCEPT"}
-                </Text>
-              )}
-            </Pressable>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Decline incoming errand"
-              accessibilityState={{
-                disabled: busy,
-              }}
-              disabled={busy}
-              onPress={() => void declineIncomingErrand()}
-              style={({ pressed }) => [
-                styles.declineButton,
-                {
-                  backgroundColor: "transparent",
-                  borderColor: colors.borderStrong,
-                  opacity: busy || pressed ? 0.72 : 1,
-                },
-              ]}
-            >
-              {incomingErrandBusy === "decline" ? (
-                <ActivityIndicator
-                  color={colors.text}
-                  size="small"
-                />
-              ) : (
-                <Text
-                  style={[
-                    styles.declineText,
-                    { color: colors.text },
-                  ]}
-                >
-                  DECLINE
-                </Text>
-              )}
-            </Pressable>
-          </View>
-        </View>
-      </View>
+        {collapsedContent}
+        {panelExpanded ? expandedDetails : null}
+      </Animated.View>
     </View>
   );
 }
 
-// ── Styles ─────────────────────────────────────────────────────────
-
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    overflow: "hidden",
-  },
+root: {
+  ...StyleSheet.absoluteFill,
+  overflow: "visible",
+  zIndex: 40,
+  elevation: 40,
+},
 
-  etaPillWrap: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    alignItems: "center",
-    zIndex: 15,
-  },
-
-  etaPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 999,
-    borderWidth: 1,
-    maxWidth: "85%",
-    shadowColor: "#000000",
-    shadowOpacity: 0.12,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 4,
-  },
-
-  etaPillText: {
-    fontSize: 13,
-    fontWeight: "800",
-  },
-
-  card: {
+  panelMeasure: {
     position: "absolute",
     left: 0,
     right: 0,
     bottom: 0,
-    zIndex: 20,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    paddingTop: 16,
-    elevation: 20,
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: -6 },
-    shadowOpacity: 0.16,
-    shadowRadius: 18,
-    overflow: "hidden",
+    opacity: 0,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    backgroundColor: "transparent",
   },
 
-  countdownTrack: {
+  panel: {
     position: "absolute",
-    top: 0,
+    bottom: 0,
     left: 0,
     right: 0,
-    height: 3,
-  },
-
-  countdownFill: {
-    height: "100%",
-  },
-
-  cardInner: {
-    paddingHorizontal: 20,
-    gap: 8,
-  },
-
-  headerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-  },
-
-  headerLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    flexShrink: 1,
-    minWidth: 0,
-  },
-
-  categoryPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 7,
-    flexShrink: 0,
-  },
-
-  categoryPillText: {
-    fontSize: 12,
-    fontWeight: "900",
-    letterSpacing: 0.5,
-  },
-
-  vehicleText: {
-    fontSize: 14,
-    fontWeight: "600",
-    flexShrink: 1,
-  },
-
-  countdownBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 999,
-    flexShrink: 0,
-  },
-
-  countdownBadgeText: {
-    color: "#FFFFFF",
-    fontSize: 11,
-    fontWeight: "900",
-  },
-
-  amountRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-  },
-
-  amount: {
-    fontSize: 34,
-    lineHeight: 40,
-    fontWeight: "900",
-    letterSpacing: -0.7,
-    flexShrink: 1,
-  },
-
-  paymentBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 7,
+    zIndex: 20,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
     borderWidth: 1,
+    borderBottomWidth: 0,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    overflow: "hidden",
+    elevation: 18,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: -5 },
+    shadowOpacity: 0.16,
+    shadowRadius: 15,
+  },
+headerRow: {
+  width: "100%",
+  minHeight: 64,
+  paddingVertical: 8,
+  flexDirection: "row",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: 12,
+},
+
+headerEta: {
+  flex: 1,
+  minWidth: 0,
+  minHeight: 48,
+  alignItems: "center",
+  justifyContent: "center",
+  gap: 2,
+},
+
+headerEtaPrimary: {
+  fontSize: 22,
+  lineHeight: 27,
+  fontWeight: "900",
+  fontVariant: ["tabular-nums"],
+  textAlign: "center",
+},
+
+headerEtaSecondary: {
+  fontSize: 12,
+  lineHeight: 22,
+  fontWeight: "700",
+  fontVariant: ["tabular-nums"],
+  textAlign: "center",
+},
+
+addressRow: {
+  minHeight: 30,
+  flexDirection: "row",
+  alignItems: "flex-start",
+  gap: 9,
+},
+
+addressText: {
+  flex: 1,
+  fontSize: 15,
+  lineHeight: 21,
+  fontWeight: "600",
+},
+
+earningContainer: {
+  alignSelf: "flex-start",
+  minHeight: 42,
+  paddingHorizontal: 12,
+  paddingVertical: 9,
+  borderWidth: 1,
+  borderRadius: 12,
+  justifyContent: "center",
+},
+
+earningText: {
+  fontSize: 13,
+  lineHeight: 18,
+  fontWeight: "800",
+},
+
+  headerIconButton: {
+    width: 44,
+    height: 44,
     flexShrink: 0,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: NAVY,
   },
 
-  paymentText: {
-    fontSize: 13,
-    fontWeight: "700",
+  headerEtaText: {
+    fontSize: 16,
+    lineHeight: 21,
+    fontWeight: "900",
+    fontVariant: ["tabular-nums"],
+    textAlign: "center",
   },
 
-  pickupDistance: {
+  sheetDetails: {
+    gap: 12,
+    paddingTop: 14,
+    paddingBottom: 3,
+    paddingHorizontal: 1,
+  },
+
+  distanceRow: {
+    minHeight: 27,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+
+  detailLabel: {
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 0.45,
+  },
+
+  distanceValue: {
+    fontSize: 16,
+    fontWeight: "900",
+    fontVariant: ["tabular-nums"],
+  },
+
+  customerRow: {
+    minHeight: 25,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+
+  customerNameText: {
+    flexShrink: 1,
     fontSize: 15,
     fontWeight: "800",
-    marginTop: 0,
   },
 
-  sectionDivider: {
-    width: 64,
-    height: StyleSheet.hairlineWidth,
-    alignSelf: "center",
-    borderRadius: 1,
-  },
-
-  routeBlock: {
+  customerRating: {
     flexDirection: "row",
-    alignItems: "stretch",
-    gap: 12,
-    marginTop: 4,
-  },
-
-  dotColumn: {
-    width: 10,
     alignItems: "center",
-    justifyContent: "space-between",
-    paddingVertical: 4,
-  },
-
-  routeDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-
-  routeLine: {
-    width: 2,
-    flex: 1,
-    minHeight: 6,
-    marginVertical: 3,
-    borderRadius: 1,
-  },
-
-  routeContent: {
-    flex: 1,
-    minWidth: 0,
-    justifyContent: "space-between",
-    gap: 10,
-  },
-
-  stopBlock: {
     gap: 3,
   },
 
-  stopLabel: {
-    fontSize: 11,
-    fontWeight: "800",
-    letterSpacing: 0.8,
-  },
-
-  stopAddress: {
-    fontSize: 16,
-    lineHeight: 22,
-    fontWeight: "600",
-  },
-
-  tripDistanceRow: {
-    paddingVertical: 4,
-  },
-
-  tripDistanceText: {
+  customerRatingText: {
     fontSize: 13,
-    fontWeight: "700",
-    letterSpacing: 0.2,
-  },
-
-  errorRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    borderRadius: 8,
-    borderWidth: 1,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-  },
-
-  errorText: {
-    flex: 1,
-    fontSize: 11,
-    fontWeight: "700",
-  },
-
-  actions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    marginTop: 8,
-  },
-
-  acceptButton: {
-    flex: 1.4,
-    minHeight: 56,
-    borderRadius: 13,
-    justifyContent: "center",
-    alignItems: "center",
-    paddingHorizontal: 16,
-  },
-
-  acceptText: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "900",
-    letterSpacing: 0.6,
-  },
-
-  declineButton: {
-    flex: 1,
-    minHeight: 56,
-    borderRadius: 13,
-    borderWidth: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    paddingHorizontal: 16,
-  },
-
-  declineText: {
-    fontSize: 15,
     fontWeight: "800",
-    letterSpacing: 0.4,
+    fontVariant: ["tabular-nums"],
   },
 
-  pickupSkeletonRow: {
+
+  stageButton: {
+    minHeight: 52,
+    borderRadius: 13,
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
     gap: 8,
-    minHeight: 22,
+    paddingHorizontal: 16,
   },
 
-  pickupSkeletonText: {
-    fontSize: 13,
-    fontWeight: "600",
+  stageButtonText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "900",
+    letterSpacing: 0.45,
   },
 });
