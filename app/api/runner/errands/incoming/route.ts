@@ -108,7 +108,7 @@ export async function GET(request: Request) {
          j.currency,
          j.status,
 
-         o.expires_at
+         o.expires_at,
          clock_timestamp() AS server_now
 
        FROM public.runner_job_offers AS o

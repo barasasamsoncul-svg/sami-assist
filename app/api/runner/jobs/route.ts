@@ -144,120 +144,53 @@ export async function GET(request: Request) {
       return auth.response;
     }
 
-    const [offers, active] = await Promise.all([
-      /*
-       * Incoming offers:
-       * Automatic dispatch is the only supported assignment source.
-       *
-       * The expiry check is server-side. Expired offers are never
-       * returned to the Runner app.
-       */
-      query<RunnerJobRow>(
-        `SELECT
-           j.id,
-           j.customer_errand_ref,
-           j.public_code,
-           j.title,
-           j.category,
-           j.description,
+const active = await query<RunnerJobRow>(
+  `SELECT
+     j.id,
+     j.customer_errand_ref,
+     j.public_code,
+     j.title,
+     j.category,
+     j.description,
 
-           j.source_projection->>'customerName'
-             AS customer_name,
+     j.source_projection->>'customerName'
+       AS customer_name,
 
-           NULL::text AS customer_phone,
+     j.source_projection->>'customerPhone'
+       AS customer_phone,
 
-           j.pickup_label,
-           j.pickup_latitude,
-           j.pickup_longitude,
+     j.pickup_label,
+     j.pickup_latitude,
+     j.pickup_longitude,
 
-           j.destination_label,
-           j.destination_latitude,
-           j.destination_longitude,
+     j.destination_label,
+     j.destination_latitude,
+     j.destination_longitude,
 
-           j.distance_km,
-           j.runner_payout_amount,
-           j.currency,
-           j.status,
-           j.errand_stage,
-           j.pickup_arrived_at,
-           NULL::timestamptz AS accepted_at,
-           j.delivery_started_at,
-           j.delivery_arrived_at,
+     j.distance_km,
+     j.runner_payout_amount,
+     j.currency,
+     j.status,
+     j.errand_stage,
+     j.pickup_arrived_at,
+     j.accepted_at,
+     j.delivery_started_at,
+     j.delivery_arrived_at,
 
-           o.expires_at AS offer_expires_at
+     NULL::timestamptz AS offer_expires_at
 
-         FROM public.runner_job_offers AS o
+   FROM public.runner_jobs AS j
 
-         JOIN public.runner_jobs AS j
-           ON j.id = o.job_id
+   WHERE j.accepted_runner_id = $1
+     AND j.status IN (
+       'accepted',
+       'in_progress'
+     )
 
-         WHERE o.runner_id = $1
-           AND o.offer_status = 'offered'
-           AND o.expires_at > now()
-           AND j.status = 'offered'
-           AND j.accepted_runner_id IS NULL
-           AND j.source_projection->>'source' = 'automatic_dispatch'
-
-         ORDER BY o.created_at DESC
-         LIMIT 50`,
-        [auth.runner.id],
-      ),
-
-      /*
-       * Active jobs:
-       * Only accepted and in-progress jobs belong here.
-       *
-       * completed and legacy completion_submitted jobs are excluded.
-       * This releases the Runner dashboard immediately after completion.
-       */
-      query<RunnerJobRow>(
-        `SELECT
-           j.id,
-           j.customer_errand_ref,
-           j.public_code,
-           j.title,
-           j.category,
-           j.description,
-
-           j.source_projection->>'customerName'
-             AS customer_name,
-
-           j.source_projection->>'customerPhone'
-             AS customer_phone,
-
-           j.pickup_label,
-           j.pickup_latitude,
-           j.pickup_longitude,
-
-           j.destination_label,
-           j.destination_latitude,
-           j.destination_longitude,
-
-           j.distance_km,
-           j.runner_payout_amount,
-           j.currency,
-           j.status,
-           j.errand_stage,
-           j.pickup_arrived_at,
-           j.accepted_at,
-           j.delivery_started_at,
-           j.delivery_arrived_at,
-
-           NULL::timestamptz AS offer_expires_at
-
-         FROM public.runner_jobs AS j
-
-         WHERE j.accepted_runner_id = $1
-           AND j.status IN (
-             'accepted',
-             'in_progress'
-           )
-
-         ORDER BY j.accepted_at DESC
-         LIMIT 20`,
-        [auth.runner.id],
-      ),
-    ]);
+   ORDER BY j.accepted_at DESC
+   LIMIT 20`,
+  [auth.runner.id],
+);
 
     /*
      * Customer profile and payment details are only loaded for
@@ -339,7 +272,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json(
       {
-        offers: offers.rows.map((job) => shapeJob(job)),
+        offers: [],
 
         active: active.rows.map((job) =>
           shapeJob(

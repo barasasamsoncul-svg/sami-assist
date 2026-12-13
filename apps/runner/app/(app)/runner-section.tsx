@@ -420,13 +420,15 @@ export default function RunnerDashboardSectionScreen() {
                 ]}
               >
                 <Ionicons
-                  name="briefcase-outline"
+                  name="gift-outline"
                   size={30}
                   color={colors.iconMuted}
                 />
 
                 <Text style={[styles.cardTitle, { color: colors.text }]}>
-                  No available errands
+                  SaMi promotions, incentives and Runner rewards will
+                  appear here when available. Incoming customer errands
+                  will arrive separately through the Incoming Errand screen.
                 </Text>
 
                 <Text

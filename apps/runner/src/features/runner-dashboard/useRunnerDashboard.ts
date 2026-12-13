@@ -136,7 +136,32 @@ export function useRunnerDashboard() {
   const dashboardFocusedRef = useRef(isDashboardFocused);
 
   dashboardFocusedRef.current = isDashboardFocused;
+   const lastRoutedIncomingErrandIdRef =
+  useRef<string | null>(null);
 
+const syncIncomingErrand = useCallback(
+  (nextErrand: RunnerJob | null) => {
+    const nextId = nextErrand?.id ?? null;
+
+    const isNewIncomingErrand =
+      nextId !== null &&
+      nextId !== lastRoutedIncomingErrandIdRef.current;
+
+    lastRoutedIncomingErrandIdRef.current = nextId;
+
+    // Bring the Runner back to the dashboard when a new
+    // automatic-dispatch offer arrives on another page.
+    if (
+      isNewIncomingErrand &&
+      !dashboardFocusedRef.current
+    ) {
+      router.dismissAll();
+    }
+
+    setIncomingErrand(nextErrand);
+  },
+  [],
+);
   const [navigationMode, setNavigationMode] =
     useState<NavigationMode>("idle");
     const [navigationCameraState, setNavigationCameraState] =
@@ -629,9 +654,9 @@ useEffect(() => {
         );
 
         if (hasActiveJob) {
-          setIncomingErrand(null);
+          syncIncomingErrand(null);
         } else if (incomingResult.ok) {
-          setIncomingErrand(incomingResult.value);
+          syncIncomingErrand(incomingResult.value);
           setIncomingErrandError("");
         }
 
@@ -679,7 +704,7 @@ useEffect(() => {
         }
       }
     },
-    [goToSignedOut],
+    [goToSignedOut, syncIncomingErrand],
   );
 
   useFocusEffect(
@@ -688,6 +713,7 @@ useEffect(() => {
       // Home route as unmounted when another page is pushed above it.
       void loadDashboard();
     }, [loadDashboard]),
+    
   );
 
   useEffect(() => {
@@ -777,15 +803,15 @@ useEffect(() => {
     };
   }, [shouldPollRunnerJobs, goToSignedOut]);
 
-  // Foreground polling for Admin-assigned incoming errands. Native
-  // push/full-screen delivery is intentionally a separate later phase.
-  const shouldPollIncomingErrand = Boolean(
-    isDashboardFocused &&
-      authorized &&
-      !activeJob &&
-      (isOnline || incomingErrand) &&
-      !signingOut,
-  );
+// Keep automatic-dispatch incoming errands monitored while
+// the Runner browses other pages in the foreground.
+const shouldPollIncomingErrand = Boolean(
+  appIsActive &&
+    authorized &&
+    !activeJob &&
+    (isOnline || incomingErrand) &&
+    !signingOut,
+);
 
   useEffect(() => {
     if (!shouldPollIncomingErrand) return;
@@ -810,7 +836,7 @@ useEffect(() => {
 
         if (disposed || !mountedRef.current) return;
 
-        setIncomingErrand(result);
+        syncIncomingErrand(result);
         setIncomingErrandError("");
       } catch (cause) {
         if (disposed || !mountedRef.current) return;
@@ -850,7 +876,7 @@ useEffect(() => {
       clearInterval(timer);
       appStateSubscription.remove();
     };
-  }, [shouldPollIncomingErrand, goToSignedOut]);
+  }, [shouldPollIncomingErrand,syncIncomingErrand, goToSignedOut]);
 
   /* ------------------------------------------------------------------ */
   /* LOCATION                                                            */
@@ -1376,7 +1402,7 @@ useEffect(() => {
 
       if (!mountedRef.current) return;
 
-      setIncomingErrand(null);
+      syncIncomingErrand(null);
     } catch (cause) {
       if (!mountedRef.current) return;
 
