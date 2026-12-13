@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
-  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -21,11 +20,7 @@ import {
 } from "@/theme";
 
 import {
-  acceptRunnerJob,
   clearRunnerSession,
-  getRunnerJobs,
-  getRunnerMe,
-  type RunnerJob,
 } from "@/api";
 
 type Section =
@@ -39,15 +34,6 @@ type Section =
   | "settings"
   | "privacy";
 
-function isRunnerSessionError(message: string): boolean {
-  return /\b401\b|session has expired|sign in to continue/i.test(message);
-}
-
-function returnToRunnerSignIn(): void {
-  router.dismissAll();
-  router.replace({ pathname: "/", params: { signedOut: "1" } });
-}
-
 const TITLES: Record<Section, string> = {
   offers: "Offers & Rewards",
   rating: "Your rating",
@@ -59,17 +45,6 @@ const TITLES: Record<Section, string> = {
   menu: "Runner menu",
   help: "Help & support",
 };
-
-function formatMoney(amount: number | null, currency: string): string {
-  if (amount === null || !Number.isFinite(amount)) {
-    return "Payout unavailable";
-  }
-
-  return `${currency} ${amount.toLocaleString("en-KE", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })}`;
-}
 
 export default function RunnerDashboardSectionScreen() {
   const params = useLocalSearchParams<{ section?: string }>();
@@ -100,130 +75,9 @@ export default function RunnerDashboardSectionScreen() {
     ? (rawSection as Section)
     : "offers";
 
-  const [offers, setOffers] = useState<RunnerJob[]>([]);
-  const [isOnline, setIsOnline] = useState(false);
-  const [loading, setLoading] = useState(section === "offers");
-  const [refreshing, setRefreshing] = useState(false);
-  const [busyJobId, setBusyJobId] = useState("");
   const [signingOut, setSigningOut] = useState(false);
 
   const pageTitle = TITLES[section];
-
-  const loadOffers = useCallback(
-    async (refresh = false) => {
-      if (refresh) {
-        setRefreshing(true);
-      } else {
-        setLoading(true);
-      }
-
-      try {
-        const [me, jobs] = await Promise.all([
-          getRunnerMe(),
-          getRunnerJobs(),
-        ]);
-
-        setIsOnline(me.runner.availability.isOnline);
-        setOffers(Array.isArray(jobs.offers) ? jobs.offers : []);
-      } catch (cause) {
-        const message =
-          cause instanceof Error
-            ? cause.message
-            : "Offers could not be loaded.";
-
-        if (isRunnerSessionError(message)) {
-          returnToRunnerSignIn();
-          return;
-        }
-
-        showOverlay({
-          type: "error",
-          title: "Offers unavailable",
-          message,
-          primaryAction: {
-            label: "Try again",
-            onClick: () => {
-              void loadOffers(true);
-            },
-          },
-          secondaryAction: {
-            label: "Close",
-          },
-        });
-      } finally {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    },
-    [showOverlay],
-  );
-
-  useEffect(() => {
-    if (section === "offers") {
-      void loadOffers();
-    }
-  }, [section, loadOffers]);
-
-  const handleAccept = useCallback(
-    async (job: RunnerJob) => {
-      if (!isOnline) {
-        showOverlay({
-          type: "warning",
-          title: "You're offline",
-          message:
-            "Go online from your dashboard before accepting an errand.",
-          primaryAction: {
-            label: "Understood",
-          },
-        });
-        return;
-      }
-
-      if (busyJobId) {
-        return;
-      }
-
-      setBusyJobId(job.id);
-
-      try {
-        await acceptRunnerJob(job.id);
-
-        showOverlay({
-          type: "success",
-          title: "Errand accepted",
-          message: `${job.publicCode} has been added to your active errands.`,
-          primaryAction: {
-            label: "Continue",
-            onClick: () => router.back(),
-          },
-        });
-
-        void loadOffers(true);
-      } catch (cause) {
-        const message =
-          cause instanceof Error
-            ? cause.message
-            : "This errand could not be accepted.";
-
-        if (isRunnerSessionError(message)) {
-          returnToRunnerSignIn();
-          return;
-        }
-
-        showOverlay({
-          type: "error",
-          title: "Could not accept errand",
-          message,
-          primaryAction: {
-            label: "Close",
-          },
-        });
-      } finally {
-        setBusyJobId("");
-      }
-    },
-    [busyJobId, isOnline, loadOffers, showOverlay],
-  );
 
   const handleSignOut = useCallback(() => {
     if (signingOut) {
@@ -305,30 +159,7 @@ export default function RunnerDashboardSectionScreen() {
           {pageTitle}
         </Text>
 
-        {section === "offers" ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Refresh offers"
-            disabled={refreshing}
-            onPress={() => void loadOffers(true)}
-            style={[
-              styles.headerButton,
-              {
-                backgroundColor: colors.surfaceRaised,
-                borderColor: colors.border,
-                opacity: refreshing ? 0.6 : 1,
-              },
-            ]}
-          >
-            {refreshing ? (
-              <ActivityIndicator color={colors.icon} size="small" />
-            ) : (
-              <Ionicons name="refresh" size={19} color={colors.icon} />
-            )}
-          </Pressable>
-        ) : (
-          <View style={styles.headerSpacer} />
-        )}
+        <View style={styles.headerSpacer} />
       </View>
 
       <ScrollView
@@ -363,8 +194,13 @@ export default function RunnerDashboardSectionScreen() {
               </View>
 
               <View style={styles.flexOne}>
-                <Text style={[styles.introTitle, { color: colors.text }]}>
-                  SaMi offers and opportunities
+                <Text
+                  style={[
+                    styles.introTitle,
+                    { color: colors.text },
+                  ]}
+                >
+                  Offers & Rewards
                 </Text>
 
                 <Text
@@ -373,239 +209,50 @@ export default function RunnerDashboardSectionScreen() {
                     { color: colors.textMuted },
                   ]}
                 >
-                  View eligible errand offers. New promotions and rewards
-                  will appear here when available.
+                  Discover SaMi promotions, incentives and
+                  rewards designed for Runner partners.
                 </Text>
               </View>
             </View>
 
-            <View style={styles.sectionHeaderRow}>
-              <Text style={[styles.sectionHeading, { color: colors.text }]}>
-                Available errands
+            <View
+              style={[
+                styles.emptyCard,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <Ionicons
+                name="gift-outline"
+                size={34}
+                color={colors.iconMuted}
+              />
+
+              <Text
+                style={[
+                  styles.cardTitle,
+                  { color: colors.text },
+                ]}
+              >
+                Nothing available yet
               </Text>
 
               <Text
                 style={[
-                  styles.sectionCount,
-                  { color: colors.textMuted },
+                  styles.bodyText,
+                  {
+                    color: colors.textMuted,
+                    textAlign: "center",
+                  },
                 ]}
               >
-                {offers.length}
+                Promotions and rewards will appear here when
+                they become available. Customer errands arrive
+                separately through Incoming Errand.
               </Text>
             </View>
-
-            {loading ? (
-              <View
-                style={[
-                  styles.loadingCard,
-                  {
-                    backgroundColor: colors.surface,
-                    borderColor: colors.border,
-                  },
-                ]}
-              >
-                <ActivityIndicator color={colors.blue} size="large" />
-                <Text style={[styles.bodyText, { color: colors.textMuted }]}>
-                  Loading eligible errands…
-                </Text>
-              </View>
-            ) : offers.length === 0 ? (
-              <View
-                style={[
-                  styles.emptyCard,
-                  {
-                    backgroundColor: colors.surface,
-                    borderColor: colors.border,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name="gift-outline"
-                  size={30}
-                  color={colors.iconMuted}
-                />
-
-                <Text style={[styles.cardTitle, { color: colors.text }]}>
-                  SaMi promotions, incentives and Runner rewards will
-                  appear here when available. Incoming customer errands
-                  will arrive separately through the Incoming Errand screen.
-                </Text>
-
-                <Text
-                  style={[
-                    styles.bodyText,
-                    { color: colors.textMuted, textAlign: "center" },
-                  ]}
-                >
-                  {isOnline
-                    ? "There are no eligible errand offers for your account right now."
-                    : "Go online from your dashboard to become available for eligible errands."}
-                </Text>
-              </View>
-            ) : (
-              offers.map((job) => (
-                <View
-                  key={job.id}
-                  style={[
-                    styles.jobCard,
-                    {
-                      backgroundColor: colors.surface,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                >
-                  <View style={styles.jobHeader}>
-                    <View style={styles.flexOne}>
-                      <Text
-                        style={[
-                          styles.jobCode,
-                          { color: colors.textSubtle },
-                        ]}
-                      >
-                        {job.publicCode}
-                      </Text>
-
-                      <Text
-                        style={[styles.jobTitle, { color: colors.text }]}
-                      >
-                        {job.title}
-                      </Text>
-                    </View>
-
-                    <Text
-                      style={[styles.payout, { color: colors.success }]}
-                    >
-                      {formatMoney(
-                        job.runnerPayoutAmount,
-                        job.currency,
-                      )}
-                    </Text>
-                  </View>
-
-                  <Text
-                    style={[
-                      styles.jobDescription,
-                      { color: colors.textMuted },
-                    ]}
-                    numberOfLines={3}
-                  >
-                    {job.description}
-                  </Text>
-
-                  <View
-                    style={[
-                      styles.routeBlock,
-                      {
-                        backgroundColor: colors.surfaceSunken,
-                        borderColor: colors.divider,
-                      },
-                    ]}
-                  >
-                    <View style={styles.routeLine}>
-                      <Ionicons
-                        name="radio-button-on"
-                        size={17}
-                        color={colors.blue}
-                      />
-
-                      <View style={styles.flexOne}>
-                        <Text
-                          style={[
-                            styles.routeLabel,
-                            { color: colors.textSubtle },
-                          ]}
-                        >
-                          PICKUP
-                        </Text>
-
-                        <Text
-                          style={[
-                            styles.routeValue,
-                            { color: colors.text },
-                          ]}
-                        >
-                          {job.pickupLabel}
-                        </Text>
-                      </View>
-                    </View>
-
-                    <View
-                      style={[
-                        styles.routeSeparator,
-                        { backgroundColor: colors.divider },
-                      ]}
-                    />
-
-                    <View style={styles.routeLine}>
-                      <Ionicons
-                        name="location"
-                        size={17}
-                        color={colors.blue}
-                      />
-
-                      <View style={styles.flexOne}>
-                        <Text
-                          style={[
-                            styles.routeLabel,
-                            { color: colors.textSubtle },
-                          ]}
-                        >
-                          DELIVERY
-                        </Text>
-
-                        <Text
-                          style={[
-                            styles.routeValue,
-                            { color: colors.text },
-                          ]}
-                        >
-                          {job.destinationLabel}
-                        </Text>
-                      </View>
-                    </View>
-                  </View>
-
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={Boolean(busyJobId)}
-                    onPress={() => void handleAccept(job)}
-                    style={({ pressed }) => [
-                      styles.primaryButton,
-                      {
-                        backgroundColor: colors.blueAction,
-                        opacity: busyJobId
-                          ? 0.55
-                          : pressed
-                            ? 0.82
-                            : 1,
-                      },
-                    ]}
-                  >
-                    {busyJobId === job.id ? (
-                      <ActivityIndicator
-                        color={colors.onBlue}
-                        size="small"
-                      />
-                    ) : (
-                      <Ionicons
-                        name="checkmark-circle-outline"
-                        size={20}
-                        color={colors.onBlue}
-                      />
-                    )}
-
-                    <Text
-                      style={[
-                        styles.primaryButtonText,
-                        { color: colors.onBlue },
-                      ]}
-                    >
-                      Accept errand
-                    </Text>
-                  </Pressable>
-                </View>
-              ))
-            )}
           </>
         ) : section === "performance" ? (
           <PerformanceOverview colors={colors} />
@@ -1355,33 +1002,6 @@ const styles = StyleSheet.create({
     marginTop: runnerSpacing.xxs,
   },
 
-  sectionHeaderRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginTop: runnerSpacing.xs,
-  },
-
-  sectionHeading: {
-    fontSize: runnerTypography.subtitle,
-    fontWeight: "800",
-  },
-
-  sectionCount: {
-    fontSize: runnerTypography.body,
-    fontWeight: "700",
-  },
-
-  loadingCard: {
-    minHeight: 160,
-    borderWidth: 1,
-    borderRadius: runnerRadii.lg,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: runnerSpacing.md,
-    padding: runnerSpacing.lg,
-  },
-
   emptyCard: {
     minHeight: 210,
     borderWidth: 1,
@@ -1401,89 +1021,6 @@ const styles = StyleSheet.create({
   bodyText: {
     fontSize: runnerTypography.bodySmall,
     lineHeight: 23,
-  },
-
-  jobCard: {
-    borderWidth: 1,
-    borderRadius: runnerRadii.lg,
-    padding: runnerSpacing.md,
-    gap: runnerSpacing.md,
-  },
-
-  jobHeader: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: runnerSpacing.md,
-  },
-
-  jobCode: {
-    fontSize: runnerTypography.caption,
-    fontWeight: "700",
-    letterSpacing: 0.4,
-  },
-
-  jobTitle: {
-    fontSize: runnerTypography.body,
-    fontWeight: "800",
-    lineHeight: 23,
-    marginTop: runnerSpacing.xxs,
-  },
-
-  payout: {
-    fontSize: runnerTypography.bodySmall,
-    fontWeight: "800",
-    textAlign: "right",
-  },
-
-  jobDescription: {
-    fontSize: runnerTypography.bodySmall,
-    lineHeight: 22,
-  },
-
-  routeBlock: {
-    borderWidth: 1,
-    borderRadius: runnerRadii.md,
-    padding: runnerSpacing.md,
-    gap: runnerSpacing.sm,
-  },
-
-  routeLine: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: runnerSpacing.sm,
-  },
-
-  routeSeparator: {
-    height: StyleSheet.hairlineWidth,
-    marginLeft: runnerSpacing.xl,
-  },
-
-  routeLabel: {
-    fontSize: runnerTypography.caption,
-    fontWeight: "800",
-    letterSpacing: 0.5,
-  },
-
-  routeValue: {
-    fontSize: runnerTypography.bodySmall,
-    fontWeight: "600",
-    lineHeight: 22,
-    marginTop: runnerSpacing.xxs,
-  },
-
-  primaryButton: {
-    minHeight: runnerTouchTargets.primary,
-    borderRadius: runnerRadii.md,
-    alignItems: "center",
-    justifyContent: "center",
-    flexDirection: "row",
-    gap: runnerSpacing.sm,
-    paddingHorizontal: runnerSpacing.lg,
-  },
-
-  primaryButtonText: {
-    fontSize: runnerTypography.body,
-    fontWeight: "800",
   },
 
   menuRow: {

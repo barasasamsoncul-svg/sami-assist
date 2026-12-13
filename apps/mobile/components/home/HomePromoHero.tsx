@@ -29,7 +29,7 @@ export default function HomePromoHero({
 }: Props) {
   const palette = isDark
     ? {
-        background: "#0F2236",
+        background: "#000535",
         tint: "#173352",
         ring: "rgba(121,174,255,0.16)",
         heading: "#F4F7FF",

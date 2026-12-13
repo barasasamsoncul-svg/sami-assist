@@ -4,52 +4,48 @@ import { Ionicons } from "@expo/vector-icons";
 type Props = {
   firstName: string;
   avatarUri?: string | null;
-  locationLabel: string;
   unreadNotifications: number;
   isDark: boolean;
   onNotificationsPress: () => void;
   onProfilePress: () => void;
-  onLocationPress?: () => void;
 };
 
 const AVATAR_SIZE = 54;
 const BELL_SIZE = 46;
+const NAVY = "#000535";
 
 export default function HomeHeader({
   firstName,
   avatarUri,
-  locationLabel,
   unreadNotifications,
   isDark,
   onNotificationsPress,
   onProfilePress,
-  onLocationPress,
 }: Props) {
-  const palette = isDark
-    ? {
-        heading: "#F4F7FF",
-        muted: "#AAB8CC",
-        border: "#293951",
-        avatar: "#223D5E",
-        blue: "#79AEFF",
-        background: "#080F1D",
-      }
-    : {
-        heading: "#000535",
-        muted: "#78869A",
-        border: "#E5EAF1",
-        avatar: "#EAF1FC",
-        blue: "#2463B8",
-        background: "#F7F8FA",
-      };
+  const palette = {
+    heading: "#F4F7FF",
+    border: isDark ? "#293951" : "#D5DFF0",
+    avatar: isDark ? "#223D5E" : "#EAF1FC",
+    blue: "#79AEFF",
+    background: NAVY,
+  };
 
-  const initial = firstName?.trim()?.charAt(0)?.toUpperCase() || "S";
+  const initial =
+    firstName?.trim()?.charAt(0)?.toUpperCase() || "S";
+
   const badgeLabel =
-    unreadNotifications > 9 ? "9+" : String(unreadNotifications);
+    unreadNotifications > 9
+      ? "9+"
+      : String(unreadNotifications);
 
   return (
-    <View style={{ width: "100%", gap: 12 }}>
-      {/* Top row — wordmark, notifications, avatar */}
+    <View
+      style={{
+        width: "100%",
+        backgroundColor: NAVY,
+      }}
+    >
+      {/* Top row — SaMi wordmark, notifications and profile */}
       <View
         style={{
           minHeight: AVATAR_SIZE + 2,
@@ -58,11 +54,15 @@ export default function HomeHeader({
           justifyContent: "space-between",
         }}
       >
+        {/* SaMi logo */}
         <Image
           source={require("../../assets/sami-welcome-wordmark-transparent.png")}
           resizeMode="contain"
           accessibilityLabel="SaMi - Consider it done"
-          style={{ width: 118, height: 48 }}
+          style={{
+            width: 118,
+            height: 48,
+          }}
         />
 
         <View
@@ -170,74 +170,6 @@ export default function HomeHeader({
           </Pressable>
         </View>
       </View>
-
-      {/* Location row */}
-      {onLocationPress ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Current location: ${locationLabel}`}
-          onPress={onLocationPress}
-          hitSlop={6}
-          style={({ pressed }) => ({
-            minHeight: 28,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 6,
-            alignSelf: "flex-start",
-            opacity: pressed ? 0.6 : 1,
-          })}
-        >
-          <Ionicons
-            name="location-sharp"
-            size={15}
-            color={palette.blue}
-          />
-
-          <Text
-            numberOfLines={1}
-            style={{
-              color: palette.heading,
-              fontSize: 13,
-              fontWeight: "700",
-            }}
-          >
-            {locationLabel}
-          </Text>
-
-          <Ionicons
-            name="chevron-down"
-            size={13}
-            color={palette.muted}
-          />
-        </Pressable>
-      ) : (
-        <View
-          style={{
-            minHeight: 28,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 6,
-            alignSelf: "flex-start",
-          }}
-        >
-          <Ionicons
-            name="location-sharp"
-            size={15}
-            color={palette.blue}
-          />
-
-          <Text
-            numberOfLines={1}
-            style={{
-              color: palette.heading,
-              fontSize: 13,
-              fontWeight: "700",
-            }}
-          >
-            {locationLabel}
-          </Text>
-        </View>
-      )}
     </View>
   );
 }

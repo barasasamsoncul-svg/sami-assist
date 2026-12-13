@@ -1,6 +1,5 @@
 import { ComponentProps } from "react";
 import {
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -37,13 +36,6 @@ const tabs: TabItem[] = [
     activeIcon: "receipt",
   },
   {
-    path: "/messages",
-    href: "/(app)/messages",
-    label: "Messages",
-    icon: "chatbubble-ellipses-outline",
-    activeIcon: "chatbubble-ellipses",
-  },
-  {
     path: "/account",
     href: "/(app)/account",
     label: "Profile",
@@ -52,7 +44,7 @@ const tabs: TabItem[] = [
   },
 ];
 
-const VISIBLE_PATHS = new Set(["/", "/errands", "/messages", "/account"]);
+const VISIBLE_PATHS = new Set(["/", "/errands", "/account"]);
 
 export default function CustomerFooter() {
   const pathname = usePathname();
@@ -66,8 +58,6 @@ export default function CustomerFooter() {
         muted: "#9AABC1",
         blue: "#83B4FF",
         selected: "#193552",
-        create: "#2D73CC",
-        createShadow: "#000000",
       }
     : {
         background: "#FFFFFF",
@@ -75,13 +65,13 @@ export default function CustomerFooter() {
         muted: "#78869A",
         blue: "#2463B8",
         selected: "#EAF1FC",
-        create: "#2463B8",
-        createShadow: "#102A4A",
       };
 
   // expo-router exposes the index as "/", but guard against "/index" and "/(app)".
   const currentPath =
-    pathname === "/index" || pathname === "/(app)" || pathname === ""
+    pathname === "/index" ||
+    pathname === "/(app)" ||
+    pathname === ""
       ? "/"
       : pathname;
 
@@ -112,7 +102,9 @@ export default function CustomerFooter() {
         <View
           style={[
             styles.iconWrap,
-            selected && { backgroundColor: palette.selected },
+            selected && {
+              backgroundColor: palette.selected,
+            },
           ]}
         >
           <Ionicons
@@ -150,43 +142,7 @@ export default function CustomerFooter() {
         },
       ]}
     >
-      {renderTab(tabs[0])}
-      {renderTab(tabs[1])}
-
-      {/* Central create button */}
-      <View style={styles.centerSlot}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Create an errand"
-          accessibilityHint="Opens the new errand form"
-          onPress={() => router.push("/(app)/request")}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          style={({ pressed }) => [
-            styles.createButton,
-            {
-              backgroundColor: palette.create,
-              borderColor: palette.background,
-              opacity: pressed ? 0.86 : 1,
-              transform: [{ scale: pressed ? 0.94 : 1 }],
-              shadowColor: palette.createShadow,
-              ...Platform.select({
-                ios: {
-                  shadowOpacity: isDark ? 0.5 : 0.18,
-                  shadowRadius: 8,
-                  shadowOffset: { width: 0, height: 5 },
-                },
-                android: { elevation: 6 },
-                default: {},
-              }),
-            },
-          ]}
-        >
-          <Ionicons name="add" size={28} color="#FFFFFF" />
-        </Pressable>
-      </View>
-
-      {renderTab(tabs[2])}
-      {renderTab(tabs[3])}
+      {tabs.map(renderTab)}
     </View>
   );
 }
@@ -196,7 +152,8 @@ const styles = StyleSheet.create({
     minHeight: 64,
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 4,
+    justifyContent: "space-around",
+    paddingHorizontal: 18,
     paddingTop: 6,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
@@ -221,22 +178,5 @@ const styles = StyleSheet.create({
   tabLabel: {
     fontSize: 10.5,
     letterSpacing: 0.05,
-  },
-
-  centerSlot: {
-    flex: 1,
-    minWidth: 0,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  createButton: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 3,
-    marginTop: -16,
   },
 });
