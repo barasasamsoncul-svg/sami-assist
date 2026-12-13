@@ -329,7 +329,7 @@ export default function HomeScreen() {
         {/* Rounded content area starts after the hero. */}
         <View
           style={{
-            flexGrow: 1,
+            flex: 1,
             backgroundColor: colors.surface,
             borderTopLeftRadius: 30,
             borderTopRightRadius: 30,
