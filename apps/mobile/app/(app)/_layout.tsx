@@ -8,8 +8,8 @@ export default function CustomerAppLayout() {
   const isDark = useColorScheme() === "dark";
 
   const backgroundColor = isDark
-    ? "#080F1D"
-    : "#F7F8FA";
+  ? "#111A2C"
+  : "#FFFFFF";
 
   return (
     <View

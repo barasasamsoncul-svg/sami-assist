@@ -51,21 +51,21 @@ export default function CustomerFooter() {
   const insets = useSafeAreaInsets();
   const isDark = useColorScheme() === "dark";
 
-  const palette = isDark
-    ? {
-        background: "#0E1B2D",
-        border: "#20364F",
-        muted: "#9AABC1",
-        blue: "#83B4FF",
-        selected: "#193552",
-      }
-    : {
-        background: "#FFFFFF",
-        border: "#E5EAF1",
-        muted: "#78869A",
-        blue: "#2463B8",
-        selected: "#EAF1FC",
-      };
+const palette = isDark
+  ? {
+      background: "#111A2C",
+      border: "#111A2C",
+      muted: "#9AABC1",
+      blue: "#83B4FF",
+      selected: "#193552",
+    }
+  : {
+      background: "#FFFFFF",
+      border: "#FFFFFF",
+      muted: "#78869A",
+      blue: "#2463B8",
+      selected: "#EAF1FC",
+    };
 
   // expo-router exposes the index as "/", but guard against "/index" and "/(app)".
   const currentPath =
@@ -155,7 +155,6 @@ const styles = StyleSheet.create({
     justifyContent: "space-around",
     paddingHorizontal: 18,
     paddingTop: 6,
-    borderTopWidth: StyleSheet.hairlineWidth,
   },
 
   tabButton: {

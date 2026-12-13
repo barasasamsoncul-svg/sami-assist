@@ -21,7 +21,6 @@ import { Ionicons } from "@expo/vector-icons";
 
 import {
   SafeAreaView,
-  useSafeAreaInsets,
 } from "react-native-safe-area-context";
 
 import { router, useFocusEffect } from "expo-router";
@@ -61,8 +60,14 @@ const BLUE = "#2463B8";
 const SPACE = {
   screenX: 20,
   header: 12,
-  bottom: 24,
 };
+const ACTIVE_ERRAND_STATUSES = new Set([
+  "requested",
+  "assigned",
+  "accepted",
+  "in_progress",
+  "completion_submitted",
+]);
 
 const SERVICE_ROUTES: Record<HomeServiceId, string> = {
   shop_deliver: "/(app)/services/shopping",
@@ -160,8 +165,6 @@ function readableStatus(status: string) {
 
 export default function HomeScreen() {
   const palette = usePalette();
-  const insets = useSafeAreaInsets();
-
   const [user, setUser] = useState<User | null>(null);
 
   const [busy, setBusy] = useState(true);
@@ -241,16 +244,15 @@ export default function HomeScreen() {
   }, [user?.full_name]);
 
   // Only show errands that have not been completed or cancelled.
-  const activeErrands = useMemo(
-    () =>
-      errands
-        .filter(
-          (item) =>
-            !["completed", "cancelled"].includes(item.status),
-        )
-        .slice(0, 2),
-    [errands],
-  );
+ const activeErrands = useMemo(
+  () =>
+    errands
+      .filter((item) =>
+        ACTIVE_ERRAND_STATUSES.has(item.status),
+      )
+      .slice(0, 2),
+  [errands],
+);
 
   // Navigate to one of the two supported services.
   const openService = useCallback((service: HomeServiceId) => {
@@ -302,8 +304,7 @@ export default function HomeScreen() {
           backgroundColor: NAVY,
         }}
         contentContainerStyle={{
-          flexGrow: 1,
-          paddingBottom: insets.bottom + SPACE.bottom,
+        flexGrow: 1,
         }}
         refreshControl={
           <RefreshControl
@@ -345,7 +346,8 @@ export default function HomeScreen() {
             paddingTop: 24,
             paddingBottom: 28,
             gap: 22,
-          }}
+         }}
+
         >
           {/* Service heading. */}
           <View style={{ gap: 5 }}>
@@ -358,16 +360,6 @@ export default function HomeScreen() {
               }}
             >
               What do you need today?
-            </Text>
-
-            <Text
-              style={{
-                color: palette.muted,
-                fontSize: 14,
-                lineHeight: 20,
-              }}
-            >
-              Tap a service to start your errand
             </Text>
           </View>
 
@@ -585,7 +577,7 @@ export default function HomeScreen() {
                       lineHeight: 20,
                     }}
                   >
-                    Your current and recent errands will appear here.
+                    Your active errands will appear here when you place a request.
                   </Text>
                 </View>
               </View>

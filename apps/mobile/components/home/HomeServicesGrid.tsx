@@ -46,7 +46,7 @@ export default function HomeServicesGrid({
           onPress={() => onSelect(service.id)}
           style={({ pressed }) => ({
             width: "100%",
-            minHeight: 144,
+            minHeight: 158,
             borderRadius: 22,
             paddingHorizontal: 14,
             paddingVertical: 12,
@@ -66,8 +66,8 @@ export default function HomeServicesGrid({
             source={service.image}
             resizeMode="contain"
             style={{
-              width: 112,
-              height: 112,
+              width: 124,
+              height: 124,
             }}
           />
 
