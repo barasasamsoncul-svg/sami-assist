@@ -152,10 +152,11 @@ export async function reverseGeocodeCoordinates(
     throw new Error("Invalid coordinates for reverse geocoding.");
   }
 
-  const googleKey =
-    process.env.GOOGLE_GEOCODING_API_KEY?.trim() ||
-    process.env.GOOGLE_MAPS_API_KEY?.trim() ||
-    "";
+ const googleKey =
+  process.env.GOOGLE_GEOCODING_API_KEY?.trim() ||
+  process.env.GOOGLE_MAPS_API_KEY?.trim() ||
+  process.env.GOOGLE_PLACES_API_KEY?.trim() ||
+  "";
 
   if (!googleKey) {
     throw new Error(

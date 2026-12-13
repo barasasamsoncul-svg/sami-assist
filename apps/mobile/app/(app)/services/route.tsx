@@ -1,4 +1,8 @@
-import { useLocalSearchParams } from "expo-router";
+import {
+  Stack,
+  useLocalSearchParams,
+} from "expo-router";
+
 import RouteSelectionScreen from "@/components/RouteSelectionScreen";
 
 export default function PickupDeliveryRoute() {
@@ -7,8 +11,16 @@ export default function PickupDeliveryRoute() {
   }>();
 
   return (
-    <RouteSelectionScreen
-      mode={mode === "receive" ? "receive" : "send"}
-    />
+    <>
+      <Stack.Screen
+        options={{
+          statusBarHidden: true,
+        }}
+      />
+
+      <RouteSelectionScreen
+        mode={mode === "receive" ? "receive" : "send"}
+      />
+    </>
   );
 }
