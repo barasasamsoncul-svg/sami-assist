@@ -131,6 +131,10 @@ export type RunnerJob = {
   deliveryStartedAt?: string | null;
   customerRating?: number | null;
   offerExpiresAt?: string | null;
+  offerServerNow?: string | null;
+
+  /** Client-calculated difference between server time and device time. */
+  offerServerClockOffsetMs?: number | null;
   serviceFeeAmount?: number | null;
   distanceFeeAmount?: number | null;
   itemSizeFeeAmount?: number | null;
@@ -1319,11 +1323,36 @@ export async function getRunnerJobs(): Promise<{
 }
 
 export async function getIncomingErrand(): Promise<RunnerJob | null> {
+  const requestStartedAt = Date.now();
+
   const result = await apiRequest<{
     incomingErrand: RunnerJob | null;
   }>("/api/runner/errands/incoming");
 
-  return result.incomingErrand ?? null;
+  const responseReceivedAt = Date.now();
+  const incomingErrand = result.incomingErrand ?? null;
+
+  if (!incomingErrand) {
+    return null;
+  }
+
+  const serverNowMs = Date.parse(
+    incomingErrand.offerServerNow ?? "",
+  );
+
+  const requestMidpoint =
+    requestStartedAt +
+    (responseReceivedAt - requestStartedAt) / 2;
+
+  const offerServerClockOffsetMs =
+    Number.isFinite(serverNowMs)
+      ? serverNowMs - requestMidpoint
+      : null;
+
+  return {
+    ...incomingErrand,
+    offerServerClockOffsetMs,
+  };
 }
 
 export async function getRunnerIncomingPreviewRoute(

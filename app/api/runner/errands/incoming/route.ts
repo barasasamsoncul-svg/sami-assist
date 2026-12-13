@@ -14,7 +14,7 @@ type IncomingErrandRow = {
   category: string;
   description: string;
   customer_name: string | null;
-
+  server_now: string | Date;
   pickup_label: string;
   pickup_latitude: number | null;
   pickup_longitude: number | null;
@@ -70,6 +70,10 @@ function shapeIncomingErrand(row: IncomingErrandRow) {
     currency: row.currency,
     status: row.status,
     offerExpiresAt: row.expires_at,
+    offerServerNow:
+  row.server_now instanceof Date
+    ? row.server_now.toISOString()
+    : row.server_now,
   };
 }
 
@@ -89,6 +93,7 @@ export async function GET(request: Request) {
          j.category,
          j.description,
          j.source_projection->>'customerName' AS customer_name,
+        
 
          j.pickup_label,
          j.pickup_latitude,
@@ -104,6 +109,7 @@ export async function GET(request: Request) {
          j.status,
 
          o.expires_at
+         clock_timestamp() AS server_now
 
        FROM public.runner_job_offers AS o
 

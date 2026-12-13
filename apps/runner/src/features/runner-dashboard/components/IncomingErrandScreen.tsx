@@ -295,7 +295,14 @@ export function IncomingErrandScreen({
   const offerExpiresAtMs = job?.offerExpiresAt
     ? Date.parse(job.offerExpiresAt)
     : Number.NaN;
+  const offerClockOffsetMs =
+  typeof job?.offerServerClockOffsetMs === "number" &&
+  Number.isFinite(job.offerServerClockOffsetMs)
+    ? job.offerServerClockOffsetMs
+    : 0;
 
+const serverAdjustedNow =
+  countdownNow + offerClockOffsetMs;
   const hasValidOfferExpiry = Number.isFinite(
     offerExpiresAtMs,
   );
@@ -304,7 +311,7 @@ export function IncomingErrandScreen({
     ? Math.max(
         0,
         Math.ceil(
-          (offerExpiresAtMs - countdownNow) / 1000,
+          (offerExpiresAtMs - serverAdjustedNow) / 1000,
         ),
       )
     : 0;
@@ -483,7 +490,7 @@ export function IncomingErrandScreen({
         1,
         Math.max(
           0,
-          (offerExpiresAtMs - countdownNow) /
+          (offerExpiresAtMs - serverAdjustedNow) /
             (INITIAL_COUNTDOWN_SECONDS * 1000),
         ),
       )
