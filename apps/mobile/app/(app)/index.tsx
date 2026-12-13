@@ -288,15 +288,15 @@ export default function HomeScreen() {
         />
       </View>
 
-      <ScrollView
-        style={{
-          flex: 1,
-          backgroundColor: NAVY,
-        }}
-        contentContainerStyle={{
-          flexGrow: 1,
-          backgroundColor: NAVY,
-        }}
+        <ScrollView
+          style={{
+            flex: 1,
+            backgroundColor: colors.surface,
+          }}
+          contentContainerStyle={{
+            flexGrow: 1,
+            backgroundColor: NAVY,
+          }}
         refreshControl={
           <RefreshControl
             refreshing={busy && hasLoadedOnce.current}
