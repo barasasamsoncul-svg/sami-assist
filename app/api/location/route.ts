@@ -5,6 +5,7 @@ import {
   getRoadRoute,
   searchLocationSuggestions,
   resolveGooglePlace,
+  reverseGeocodeCoordinates,
 } from "@/lib/location";
 
 export const runtime = "nodejs";
@@ -100,7 +101,36 @@ export async function GET(request: Request) {
         },
       });
     }
+    if (action === "reverse") {
+  const lat = finiteCoordinate(
+    params.get("lat"), -90, 90,
+  );
 
+  const lng = finiteCoordinate(
+    params.get("lng"), -180, 180,
+  );
+
+  if (lat === null || lng === null) {
+    return NextResponse.json(
+      { error: "Provide valid coordinates for the location." },
+      { status: 400 },
+    );
+  }
+
+  const result = await reverseGeocodeCoordinates({
+    lat,
+    lng,
+  });
+
+  return NextResponse.json(
+    result,
+    {
+      headers: {
+        "Cache-Control": "no-store",
+      },
+    },
+  );
+}
     if (action === "route") {
       const fromLat = finiteCoordinate(
         params.get("fromLat"), -90, 90,

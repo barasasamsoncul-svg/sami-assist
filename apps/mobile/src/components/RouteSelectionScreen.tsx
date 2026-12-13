@@ -95,7 +95,25 @@ function toRegion(point: GeoPoint): Region {
     longitudeDelta: 0.012,
   };
 }
+function routePlaceFromAddress(
+  address: string,
+  point: GeoPoint,
+  fallbackLabel: string,
+): RoutePlace {
+  const fullAddress = address.trim();
 
+  const parts = fullAddress
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  return {
+    label: parts[0] || fallbackLabel,
+    subtitle: parts.slice(1, 4).join(", "),
+    fullAddress: fullAddress || fallbackLabel,
+    point,
+  };
+}
 export default function RouteSelectionScreen({
   mode,
 }: {
@@ -127,6 +145,7 @@ export default function RouteSelectionScreen({
 
   const [mapPickerOpen, setMapPickerOpen] = useState(false);
   const [mapLoading, setMapLoading] = useState(false);
+  const [reverseLoading, setReverseLoading] = useState(false);
   const [mapRegion, setMapRegion] =
     useState<Region>(NAIROBI_REGION);
   const [mapSelectedPlace, setMapSelectedPlace] =
@@ -136,6 +155,7 @@ export default function RouteSelectionScreen({
   const mapRef = useRef<MapView | null>(null);
 
   const searchSequence = useRef(0);
+  const searchBiasPoint = useRef<GeoPoint | null>(null);
 
   const sessionTokens = useRef({
     pickup: createPlacesSessionToken(),
@@ -149,13 +169,6 @@ export default function RouteSelectionScreen({
   const editingLabel =
     editing === "pickup" ? "Pickup" : "Drop-off";
 
-  const sessionPoint =
-    mapPickerOpen
-      ? mapSelectedPlace?.point || {
-          lat: mapRegion.latitude,
-          lng: mapRegion.longitude,
-        }
-      : devicePoint;
 
   function resetSearchSession(slot: LocationSlot) {
     sessionTokens.current[slot] = createPlacesSessionToken();
@@ -163,7 +176,16 @@ export default function RouteSelectionScreen({
     setSuggestions([]);
     setLocationError("");
   }
+  function handleSearchTextChange(value: string) {
+  searchBiasPoint.current = mapPickerOpen
+    ? {
+        lat: mapRegion.latitude,
+        lng: mapRegion.longitude,
+      }
+    : devicePoint;
 
+  setSearchText(value);
+}
   function commitLocation(
     slot: LocationSlot,
     place: RoutePlace,
@@ -183,69 +205,118 @@ export default function RouteSelectionScreen({
   /* -------------------------------------------------------
      CURRENT DEVICE LOCATION
   ------------------------------------------------------- */
+useEffect(() => {
+  let active = true;
 
-  useEffect(() => {
-    let active = true;
+  async function loadCurrentLocation() {
+    setLocationLoading(true);
 
-    async function loadCurrentLocation() {
-      setLocationLoading(true);
+    try {
+      const permission =
+        await Location.requestForegroundPermissionsAsync();
 
+      if (!permission.granted) {
+        throw new Error(
+          "Allow location access to use your current location.",
+        );
+      }
+
+      const position =
+        await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        });
+
+      if (!active) return;
+
+      const point: GeoPoint = {
+        lat: position.coords.latitude,
+        lng: position.coords.longitude,
+      };
+
+      const currentPlace: RoutePlace = {
+        label: "Current location",
+        subtitle: "Resolving address...",
+        fullAddress: "Current location",
+        point,
+      };
+
+      setDevicePoint(point);
+
+      if (mode === "send") {
+        setPickup((current) => current ?? currentPlace);
+      } else {
+        setDelivery((current) => current ?? currentPlace);
+      }
+
+      // Resolve the GPS coordinates into a readable address.
       try {
-        const permission =
-          await Location.requestForegroundPermissionsAsync();
-
-        if (!permission.granted) {
-          throw new Error(
-            "Allow location access to use your current location.",
-          );
-        }
-
-        const position =
-          await Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.Balanced,
-          });
+        const result = await locationGet<{
+          point: GeoPoint;
+          label: string;
+        }>({
+          action: "reverse",
+          lat: String(point.lat),
+          lng: String(point.lng),
+        });
 
         if (!active) return;
 
-        const point: GeoPoint = {
-          lat: position.coords.latitude,
-          lng: position.coords.longitude,
-        };
-
-        const currentPlace: RoutePlace = {
-          label: "Current location",
-          subtitle: "Device location",
-          fullAddress: "Current location",
+        const resolvedPlace = routePlaceFromAddress(
+          result.label,
           point,
-        };
+          "Current location",
+        );
 
-        setDevicePoint(point);
+        const replaceGpsPrefill = (
+          current: RoutePlace | null,
+        ) => {
+          if (!current) return resolvedPlace;
+
+          if (
+            current.fullAddress === "Current location" &&
+            samePoint(current.point, point)
+          ) {
+            return resolvedPlace;
+          }
+
+          return current;
+        };
 
         if (mode === "send") {
-          setPickup((current) => current ?? currentPlace);
+          setPickup(replaceGpsPrefill);
         } else {
-          setDelivery((current) => current ?? currentPlace);
+          setDelivery(replaceGpsPrefill);
         }
-      } catch (error) {
+      } catch (reverseError) {
         if (active) {
           setLocationError(
-            error instanceof Error
-              ? error.message
-              : "Could not get your current location.",
+            reverseError instanceof Error
+              ? reverseError.message
+              : "Could not resolve your current address.",
           );
         }
-      } finally {
-        if (active) setLocationLoading(false);
+      }
+    } catch (error) {
+      if (active) {
+        setLocationError(
+          error instanceof Error
+            ? error.message
+            : "Could not get your current location.",
+        );
+      }
+    } finally {
+      if (active) {
+        setLocationLoading(false);
       }
     }
+  }
 
-    void loadCurrentLocation();
+  void loadCurrentLocation();
 
-    return () => {
-      active = false;
-    };
-  }, [mode]);
-
+  return () => {
+    active = false;
+  };
+}, [mode]);
   /* -------------------------------------------------------
      CUSTOMER ERRAND HISTORY
   ------------------------------------------------------- */
@@ -339,7 +410,7 @@ export default function RouteSelectionScreen({
       try {
         const token = sessionTokens.current[editing];
 
-        const biasPoint = sessionPoint || devicePoint;
+        const biasPoint = searchBiasPoint.current;
 
         const result = await locationGet<{
           suggestions: PlaceSuggestion[];
@@ -387,14 +458,7 @@ export default function RouteSelectionScreen({
       active = false;
       clearTimeout(timeout);
     };
-  }, [
-    searchText,
-    editing,
-    devicePoint,
-    mapPickerOpen,
-    mapRegion.latitude,
-    mapRegion.longitude,
-  ]);
+}, [searchText, editing]);
 
   /* -------------------------------------------------------
      RESOLVE A GOOGLE PLACE
@@ -500,38 +564,69 @@ export default function RouteSelectionScreen({
       createPlacesSessionToken();
   }
 
-  function confirmMapLocation() {
-    const point: GeoPoint = {
-      lat: mapRegion.latitude,
-      lng: mapRegion.longitude,
-    };
+async function confirmMapLocation() {
+  const point: GeoPoint = {
+    lat: mapRegion.latitude,
+    lng: mapRegion.longitude,
+  };
 
-    if (!isValidPoint(point)) {
-      setLocationError("Choose a valid point on the map.");
-      return;
-    }
-
-    const place =
-      mapSelectedPlace &&
-      samePoint(mapSelectedPlace.point, point)
-        ? mapSelectedPlace
-        : {
-            label:
-              editing === "pickup"
-                ? "Pinned pickup location"
-                : "Pinned drop-off location",
-            subtitle: "Selected on map",
-            fullAddress:
-              editing === "pickup"
-                ? "Pinned pickup location"
-                : "Pinned drop-off location",
-            point,
-          };
-
-    setMapPickerOpen(false);
-    setMapSelectedPlace(null);
-    commitLocation(editing, place);
+  if (!isValidPoint(point)) {
+    setLocationError("Choose a valid point on the map.");
+    return;
   }
+
+  setLocationError("");
+
+  let place: RoutePlace;
+
+  if (
+    mapSelectedPlace &&
+    samePoint(mapSelectedPlace.point, point)
+  ) {
+    place = mapSelectedPlace;
+  } else {
+    setReverseLoading(true);
+
+    try {
+      const result = await locationGet<{
+        point: GeoPoint;
+        label: string;
+      }>({
+        action: "reverse",
+        lat: String(point.lat),
+        lng: String(point.lng),
+      });
+
+      if (!result.label?.trim()) {
+        throw new Error(
+          "Google could not identify an address at this point.",
+        );
+      }
+
+      place = routePlaceFromAddress(
+        result.label,
+        point,
+        editing === "pickup"
+          ? "Pickup location"
+          : "Drop-off location",
+      );
+    } catch (error) {
+      setLocationError(
+        error instanceof Error
+          ? error.message
+          : "Could not identify the selected address.",
+      );
+      return;
+    } finally {
+      setReverseLoading(false);
+    }
+  }
+
+  setMapPickerOpen(false);
+  setMapSelectedPlace(null);
+
+  commitLocation(editing, place);
+}
 
   /* -------------------------------------------------------
      MAP RECENTER
@@ -996,7 +1091,6 @@ export default function RouteSelectionScreen({
 
             <TextInput
               value={searchText}
-              onChangeText={setSearchText}
               placeholder={`Search ${editingLabel.toLowerCase()} location`}
               placeholderTextColor={colors.textMuted}
               autoCorrect={false}
@@ -1293,7 +1387,6 @@ export default function RouteSelectionScreen({
 
                   <TextInput
                     value={searchText}
-                    onChangeText={setSearchText}
                     placeholder="Search a building, road or place"
                     placeholderTextColor={colors.textMuted}
                     autoCorrect={false}
@@ -1422,24 +1515,35 @@ export default function RouteSelectionScreen({
                 </Text>
               ) : null}
 
-              <Pressable
-                accessibilityRole="button"
-                onPress={confirmMapLocation}
-                style={[
-                  styles.confirmMapButton,
-                  { backgroundColor: colors.blue },
-                ]}
-              >
-                <Text style={styles.confirmMapButtonText}>
-                  Confirm {editing === "pickup" ? "pickup" : "drop-off"} spot
-                </Text>
+<Pressable
+  accessibilityRole="button"
+  disabled={reverseLoading}
+  onPress={() => void confirmMapLocation()}
+  style={[
+    styles.confirmMapButton,
+    { backgroundColor: colors.blue },
+    reverseLoading && { opacity: 0.7 },
+  ]}
+>
+  {reverseLoading ? (
+    <ActivityIndicator
+      size="small"
+      color="#FFFFFF"
+    />
+  ) : (
+    <>
+      <Text style={styles.confirmMapButtonText}>
+        Confirm {editing === "pickup" ? "pickup" : "drop-off"} spot
+      </Text>
 
-                <Ionicons
-                  name="checkmark"
-                  size={20}
-                  color="#FFFFFF"
-                />
-              </Pressable>
+      <Ionicons
+        name="checkmark"
+        size={20}
+        color="#FFFFFF"
+      />
+    </>
+  )}
+</Pressable>
             </View>
           </SafeAreaView>
         </View>

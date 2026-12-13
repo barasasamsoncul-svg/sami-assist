@@ -141,6 +141,70 @@ export async function geocodeAddress(address: string): Promise<{ point: Coordina
   if (!validPoint(point)) throw new Error("The geocoding service returned an invalid location.");
   return { point, label: String(result.display_name || query).slice(0, 300), provider: "nominatim" };
 }
+export async function reverseGeocodeCoordinates(
+  point: Coordinates,
+): Promise<{
+  point: Coordinates;
+  label: string;
+  provider: "google-geocoding";
+}> {
+  if (!validPoint(point)) {
+    throw new Error("Invalid coordinates for reverse geocoding.");
+  }
+
+  const googleKey =
+    process.env.GOOGLE_GEOCODING_API_KEY?.trim() ||
+    process.env.GOOGLE_MAPS_API_KEY?.trim() ||
+    "";
+
+  if (!googleKey) {
+    throw new Error(
+      "GOOGLE_GEOCODING_API_KEY is not configured.",
+    );
+  }
+
+  const url = new URL(
+    "https://maps.googleapis.com/maps/api/geocode/json",
+  );
+
+  url.searchParams.set(
+    "latlng",
+    `${point.lat},${point.lng}`,
+  );
+  url.searchParams.set("key", googleKey);
+  url.searchParams.set("language", "en");
+  url.searchParams.set("region", "ke");
+
+  const response = await fetch(url, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(10000),
+  });
+
+  const body = await response.json().catch(() => ({}));
+  const result = Array.isArray(body?.results)
+    ? body.results[0]
+    : null;
+
+  if (
+    !response.ok ||
+    body?.status !== "OK" ||
+    !result?.formatted_address
+  ) {
+    const message =
+      body?.error_message ||
+      (body?.status === "ZERO_RESULTS"
+        ? "Google could not find a readable address at this point."
+        : "Google reverse geocoding is unavailable.");
+
+    throw new Error(message);
+  }
+
+  return {
+    point,
+    label: String(result.formatted_address).slice(0, 300),
+    provider: "google-geocoding",
+  };
+}
 export type LocationSuggestion = {
   id: string;
   provider: "google";
