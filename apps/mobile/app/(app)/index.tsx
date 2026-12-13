@@ -295,7 +295,7 @@ export default function HomeScreen() {
           }}
           contentContainerStyle={{
             flexGrow: 1,
-            backgroundColor: NAVY,
+            backgroundColor: colors.surface,
           }}
         refreshControl={
           <RefreshControl
@@ -316,7 +316,7 @@ export default function HomeScreen() {
           style={{
             backgroundColor: NAVY,
             paddingHorizontal: SPACE.screenX,
-            paddingBottom: 24,
+            paddingBottom: 54,
           }}
         >
           <HomePromoHero
@@ -329,7 +329,8 @@ export default function HomeScreen() {
         {/* Rounded content area starts after the hero. */}
         <View
           style={{
-            flex: 1,
+            flexGrow: 1,
+            marginTop: -30,
             backgroundColor: colors.surface,
             borderTopLeftRadius: 30,
             borderTopRightRadius: 30,
