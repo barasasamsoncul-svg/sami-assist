@@ -126,10 +126,11 @@ function readableStatus(status: string) {
 }
 
 export default function HomeScreen() {
-  const {
+const {
   colors,
   isDark,
   showOverlay,
+  hideOverlay,
 } = useSaMiTheme();
 
   const [user, setUser] = useState<User | null>(null);
@@ -247,25 +248,93 @@ const openService = useCallback(
       showOverlay({
         type: "info",
         title: "Pick Up & Deliver",
-        message: "What would you like SaMi to do?",
+        message: "",
+        showState: false,
 
-        primaryAction: {
-          label: "Send",
-          onClick: () => {
-            router.push(
-              "/(app)/services/pickup-send" as never,
-            );
-          },
-        },
+        children: (
+          <View
+            style={{
+              flexDirection: "row",
+              gap: 12,
+            }}
+          >
+            {/* RECEIVE — LEFT */}
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                hideOverlay();
+                router.push(
+                  "/(app)/services/pickup-receive" as never,
+                );
+              }}
+              style={({ pressed }) => ({
+                flex: 1,
+                minHeight: 112,
+                borderRadius: 18,
+                backgroundColor: colors.surfaceElevated,
+                borderWidth: 1,
+                borderColor: colors.border,
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 10,
+                opacity: pressed ? 0.75 : 1,
+              })}
+            >
+              <Ionicons
+                name="cube-outline"
+                size={27}
+                color={colors.text}
+              />
 
-        secondaryAction: {
-          label: "Receive",
-          onClick: () => {
-            router.push(
-              "/(app)/services/pickup-receive" as never,
-            );
-          },
-        },
+              <Text
+                style={{
+                  color: colors.text,
+                  fontSize: 16,
+                  fontWeight: "800",
+                }}
+              >
+                Receive
+              </Text>
+            </Pressable>
+
+            {/* SEND — RIGHT */}
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                hideOverlay();
+                router.push(
+                  "/(app)/services/pickup-send" as never,
+                );
+              }}
+              style={({ pressed }) => ({
+                flex: 1,
+                minHeight: 112,
+                borderRadius: 18,
+                backgroundColor: colors.blue,
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 10,
+                opacity: pressed ? 0.75 : 1,
+              })}
+            >
+              <Ionicons
+                name="send-outline"
+                size={27}
+                color="#FFFFFF"
+              />
+
+              <Text
+                style={{
+                  color: "#FFFFFF",
+                  fontSize: 16,
+                  fontWeight: "800",
+                }}
+              >
+                Send
+              </Text>
+            </Pressable>
+          </View>
+        ),
       });
 
       return;
@@ -273,7 +342,7 @@ const openService = useCallback(
 
     router.push(SERVICE_ROUTES[service] as never);
   },
-  [showOverlay],
+  [showOverlay, hideOverlay, colors],
 );
 
   const showSkeleton =

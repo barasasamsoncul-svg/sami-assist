@@ -53,6 +53,7 @@ export type SaMiOverlayTheme = {
 
 type SaMiOverlayProps = {
   open: boolean;
+  showState?: boolean;
   type: SaMiOverlayType;
   title: string;
   message: string;
@@ -67,6 +68,7 @@ type SaMiOverlayProps = {
 
 export function SaMiOverlay({
   open,
+  showState = true,
   type,
   title,
   message,
@@ -260,7 +262,13 @@ export function SaMiOverlay({
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.content}
           >
-            <View style={styles.header}>
+            <View
+            style={[
+                styles.header,
+                !showState && { justifyContent: "flex-end" },
+            ]}
+>
+            {showState ? (
               <View
                 style={[
                   styles.stateBadge,
@@ -285,6 +293,7 @@ export function SaMiOverlay({
                   {state.label}
                 </Text>
               </View>
+              ) : null}
 
               <Pressable
                 accessibilityRole="button"
@@ -299,7 +308,9 @@ export function SaMiOverlay({
 
             <Text style={styles.title}>{title}</Text>
 
-            <Text style={styles.message}>{message}</Text>
+            {message ? (
+  <Text style={styles.message}>{message}</Text>
+) : null}
 
             {children ? (
               <View style={styles.children}>

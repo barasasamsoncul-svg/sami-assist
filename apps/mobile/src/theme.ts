@@ -84,6 +84,7 @@ export type SaMiOverlayOptions = {
   onClose?: () => void;
   onDismiss?: () => void;
   dismissOnBackdrop?: boolean;
+  showState?: boolean;
 };
 
 export type SaMiTheme = {
@@ -464,6 +465,7 @@ export function SaMiThemeProvider({
       message: overlay?.message ?? "",
       theme: overlayTheme,
       children: overlay?.children,
+      showState: overlay?.showState ?? true,
       primaryAction: overlay?.primaryAction,
       secondaryAction: overlay?.secondaryAction,
       onClose: handleOverlayDismiss,
