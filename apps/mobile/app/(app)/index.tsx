@@ -263,9 +263,10 @@ const openService = useCallback(
               accessibilityRole="button"
               onPress={() => {
                 hideOverlay();
-                router.push(
-                  "/(app)/services/pickup-receive" as never,
-                );
+                router.push({
+                  pathname: "/(app)/services/route",
+                  params: { mode: "receive" },
+                } as never);
               }}
               style={({ pressed }) => ({
                 flex: 1,
@@ -302,9 +303,10 @@ const openService = useCallback(
               accessibilityRole="button"
               onPress={() => {
                 hideOverlay();
-                router.push(
-                  "/(app)/services/pickup-send" as never,
-                );
+                router.push({
+                  pathname: "/(app)/services/route",
+                  params: { mode: "send" },
+                } as never);
               }}
               style={({ pressed }) => ({
                 flex: 1,
