@@ -109,19 +109,6 @@ export async function POST(request: Request, context: RouteContext) {
       await client.query("ROLLBACK");
       return errorResponse("Another runner has already accepted this errand.", 409);
     }
-        // Stop automatic dispatch immediately after a Runner accepts.
-    await client.query(
-      `UPDATE public.runner_dispatch_state
-       SET
-         dispatch_status = 'accepted',
-         current_runner_id = NULL,
-         next_attempt_at = NULL,
-         accepted_at = COALESCE(accepted_at, now()),
-         exhausted_at = NULL,
-         updated_at = now()
-       WHERE job_id = $1`,
-      [id],
-    );
      
         // Stop automatic dispatch immediately after a Runner accepts.
     // This is part of the same transaction as accepting the job.

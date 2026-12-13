@@ -4,9 +4,10 @@ import { NextResponse } from "next/server";
 import { databasePool as customerDatabasePool } from "@/lib/db";
 import { databasePool as runnerDatabasePool } from "@/apps/runner/server/db";
 import { offerNextRunner } from "@/apps/runner/server/automatic-dispatch";
-
+import { scheduleAutomaticDispatchWake } from "@/apps/runner/server/dispatch-wake";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const BATCH_SIZE = 5;
 const LEASE_SECONDS = 90;
@@ -137,10 +138,13 @@ async function claimDispatchBatch(
          WHERE
            ($1::uuid IS NULL OR errand_id = $1::uuid)
            AND (
-             (
-               status = 'pending'
-               AND available_at <= now()
-             )
+                        (
+            status = 'pending'
+            AND (
+                $1::uuid IS NOT NULL
+                OR available_at <= now()
+            )
+            )
              OR (
                status = 'processing'
                AND COALESCE(
@@ -324,6 +328,7 @@ async function scheduleErrorRetry(
 
 async function projectAndDispatch(
   item: ClaimedDispatch,
+  dispatchBaseUrl: string,
 ): Promise<"offered" | "waiting" | "delivered" | "failed"> {
   const errand = await loadCustomerErrand(item.errand_id);
 
@@ -555,14 +560,23 @@ const dispatch = await offerNextRunner(
         item.id,
         expiresAt,
       );
-
+             scheduleAutomaticDispatchWake(
+        item.errand_id,
+        expiresAt,
+        dispatchBaseUrl,
+      );
       return "offered";
     }
-
     if (dispatch.status === "waiting_for_runner") {
       await scheduleOutboxRetry(
         item.id,
         dispatch.nextAttemptAt,
+      );
+
+      scheduleAutomaticDispatchWake(
+        item.errand_id,
+        dispatch.nextAttemptAt,
+        dispatchBaseUrl,
       );
 
       return "waiting";
@@ -661,6 +675,9 @@ async function handleRequest(request: Request) {
 
   try {
     const batch = await claimDispatchBatch(targetErrandId);
+        const dispatchBaseUrl =
+      process.env.APP_URL?.trim() ||
+      new URL(request.url).origin;
     const totals = {
       claimed: batch.length,
       offered: 0,
@@ -672,7 +689,10 @@ async function handleRequest(request: Request) {
 
     for (const item of batch) {
       try {
-        const result = await projectAndDispatch(item);
+        const result = await projectAndDispatch(
+  item,
+  dispatchBaseUrl,
+);
 
         totals[result] += 1;
       } catch (cause) {

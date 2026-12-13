@@ -4,10 +4,16 @@ import { NextResponse } from "next/server";
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import { databasePool } from "@/apps/runner/server/db";
 import { errorResponse } from "@/apps/runner/server/http";
-import { offerNextRunner } from "@/apps/runner/server/automatic-dispatch";
+import {
+  offerNextRunner,
+  type AutomaticDispatchResult,
+} from "@/apps/runner/server/automatic-dispatch";
+
+import { scheduleAutomaticDispatchWake } from "@/apps/runner/server/dispatch-wake";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 type RouteContext = {
   params: Promise<{ id: string }> | { id: string };
@@ -48,7 +54,7 @@ function response(
  */
 async function advanceAutomaticDispatch(
   jobId: string,
-): Promise<string> {
+): Promise<AutomaticDispatchResult | null> {
   try {
     const dispatchClient = await databasePool().connect();
 
@@ -62,7 +68,7 @@ async function advanceAutomaticDispatch(
 
       await dispatchClient.query("COMMIT");
 
-      return result.status;
+      return result;
     } catch (cause) {
       await dispatchClient.query("ROLLBACK").catch(
         () => undefined,
@@ -81,10 +87,43 @@ async function advanceAutomaticDispatch(
     );
 
     // The dispatch recovery queue can retry this job.
-    return "recovery_pending";
+    return null;
   }
 }
+function scheduleNextDispatchWake(
+  request: Request,
+  jobId: string,
+  result: AutomaticDispatchResult | null,
+): void {
+  if (!result) {
+    return;
+  }
 
+  let wakeAt: string | null = null;
+
+  if (
+    result.status === "offered" ||
+    result.status === "awaiting_runner_response"
+  ) {
+    wakeAt = result.expiresAt;
+  } else if (result.status === "waiting_for_runner") {
+    wakeAt = result.nextAttemptAt;
+  }
+
+  if (!wakeAt) {
+    return;
+  }
+
+  const baseUrl =
+    process.env.APP_URL?.trim() ||
+    new URL(request.url).origin;
+
+  scheduleAutomaticDispatchWake(
+    jobId,
+    wakeAt,
+    baseUrl,
+  );
+}
 export async function POST(
   request: Request,
   context: RouteContext,
@@ -185,7 +224,13 @@ export async function POST(
       await client.query("COMMIT");
 
       if (offer.offer_source === "automatic_dispatch") {
-        await advanceAutomaticDispatch(id);
+        const next = await advanceAutomaticDispatch(id);
+
+        scheduleNextDispatchWake(
+          request,
+          id,
+          next,
+        );
       }
 
       return errorResponse(
@@ -255,10 +300,18 @@ export async function POST(
     // Commit the decision before attempting the next Runner.
     await client.query("COMMIT");
 
-    let nextDispatch: string | null = null;
+      let nextDispatch: string | null = null;
 
     if (automatic) {
-      nextDispatch = await advanceAutomaticDispatch(id);
+      const next = await advanceAutomaticDispatch(id);
+
+      nextDispatch = next?.status ?? "recovery_pending";
+
+      scheduleNextDispatchWake(
+        request,
+        id,
+        next,
+      );
     }
 
     return response({
