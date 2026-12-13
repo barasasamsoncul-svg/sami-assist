@@ -127,9 +127,10 @@ function readableStatus(status: string) {
 
 export default function HomeScreen() {
   const {
-    colors,
-    isDark,
-  } = useSaMiTheme();
+  colors,
+  isDark,
+  showOverlay,
+} = useSaMiTheme();
 
   const [user, setUser] = useState<User | null>(null);
 
@@ -240,12 +241,40 @@ export default function HomeScreen() {
      SERVICE NAVIGATION
   ======================================================= */
 
-  const openService = useCallback(
-    (service: HomeServiceId) => {
-      router.push(SERVICE_ROUTES[service] as never);
-    },
-    [],
-  );
+const openService = useCallback(
+  (service: HomeServiceId) => {
+    if (service === "pickup_deliver") {
+      showOverlay({
+        type: "info",
+        title: "Pick Up & Deliver",
+        message: "What would you like SaMi to do?",
+
+        primaryAction: {
+          label: "Send",
+          onClick: () => {
+            router.push(
+              "/(app)/services/pickup-send" as never,
+            );
+          },
+        },
+
+        secondaryAction: {
+          label: "Receive",
+          onClick: () => {
+            router.push(
+              "/(app)/services/pickup-receive" as never,
+            );
+          },
+        },
+      });
+
+      return;
+    }
+
+    router.push(SERVICE_ROUTES[service] as never);
+  },
+  [showOverlay],
+);
 
   const showSkeleton =
     !hasLoadedOnce.current && !user && busy;

@@ -417,6 +417,7 @@ export function SaMiThemeProvider({
       red: colors.red,
       dangerSoft: colors.dangerSoft,
       surfaceRaised: colors.surfaceElevated,
+      surfaceText: colors.text,
     }),
     [colors, mode],
   );

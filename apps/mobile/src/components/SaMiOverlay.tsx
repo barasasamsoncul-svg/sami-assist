@@ -48,6 +48,7 @@ export type SaMiOverlayTheme = {
   red: string;
   dangerSoft: string;
   surfaceRaised: string;
+  surfaceText?: string;
 };
 
 type SaMiOverlayProps = {
@@ -178,7 +179,9 @@ export function SaMiOverlay({
         : theme.surfaceRaised;
 
     const textColor =
-      primary && !danger ? theme.onBlue : "#FFFFFF";
+  primary || danger
+    ? theme.onBlue
+    : theme.surfaceText ?? theme.brandNavy;
 
     return (
       <Pressable
