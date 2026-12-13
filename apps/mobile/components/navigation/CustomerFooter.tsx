@@ -137,7 +137,6 @@ const palette = isDark
         styles.footer,
         {
           backgroundColor: palette.background,
-          borderTopColor: palette.border,
           paddingBottom: Math.max(insets.bottom, 8),
         },
       ]}
@@ -148,14 +147,17 @@ const palette = isDark
 }
 
 const styles = StyleSheet.create({
-  footer: {
-    minHeight: 64,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-around",
-    paddingHorizontal: 18,
-    paddingTop: 6,
-  },
+footer: {
+  minHeight: 64,
+  flexDirection: "row",
+  alignItems: "center",
+  justifyContent: "space-around",
+  paddingHorizontal: 18,
+  paddingTop: 6,
+  borderTopWidth: 0,
+  elevation: 0,
+  shadowOpacity: 0,
+},
 
   tabButton: {
     flex: 1,
