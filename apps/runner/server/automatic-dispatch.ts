@@ -299,10 +299,9 @@ async function findNearestEligibleRunner(
          FROM public.runner_jobs AS active
          WHERE active.accepted_runner_id = a.id
            AND active.status IN (
-             'accepted',
-             'in_progress',
-             'completion_submitted'
-           )
+            'accepted',
+            'in_progress'
+            )
        )
               -- Do not give a Runner another errand while
        -- an existing offer is still awaiting a response.

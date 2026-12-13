@@ -285,21 +285,17 @@ export async function GET(
          e.description,
          e.status,
          e.provider_id::text AS provider_id,
-
-         p.runner_ref,
-         p.runner_full_name,
-         p.runner_photo_url,
-         p.runner_rating_average::text
-           AS runner_rating_average,
-         p.runner_rating_count,
-         p.runner_completed_jobs,
-         p.runner_verified,
-         p.runner_service_area,
-         p.runner_job_status
-         p.runner_verified,
-         p.runner_service_area,
-         p.runner_job_status,
-         p.runner_errand_stage
+          p.runner_ref,
+          p.runner_full_name,
+          p.runner_photo_url,
+          p.runner_rating_average::text
+            AS runner_rating_average,
+          p.runner_rating_count,
+          p.runner_completed_jobs,
+          p.runner_verified,
+          p.runner_service_area,
+          p.runner_job_status,
+          p.runner_errand_stage
 
        FROM public.errands AS e
 
