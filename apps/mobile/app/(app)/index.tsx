@@ -298,13 +298,14 @@ export default function HomeScreen() {
         />
       </View>
 
-      <ScrollView
-        style={{
-          flex: 1,
-          backgroundColor: NAVY,
-        }}
+        <ScrollView
+          style={{
+            flex: 1,
+            backgroundColor: palette.surface,
+          }}
         contentContainerStyle={{
-        flexGrow: 1,
+          flexGrow: 1,
+          backgroundColor: palette.surface,
         }}
         refreshControl={
           <RefreshControl
