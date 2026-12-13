@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
   BackHandler,
   Pressable,
   StyleSheet,
@@ -30,6 +31,7 @@ type IoniconName = keyof typeof Ionicons.glyphMap;
 
 const INITIAL_COUNTDOWN_SECONDS = 20;
 const URGENT_THRESHOLD_SECONDS = 5;
+const COUNTDOWN_REFRESH_INTERVAL_MS = 250;
 
 // ── Helpers ────────────────────────────────────────────────────────
 
@@ -59,11 +61,13 @@ function haversineMeters(
   const toRad = (d: number) => (d * Math.PI) / 180;
   const dLat = toRad(lat2 - lat1);
   const dLon = toRad(lon2 - lon1);
+
   const a =
     Math.sin(dLat / 2) ** 2 +
     Math.cos(toRad(lat1)) *
       Math.cos(toRad(lat2)) *
       Math.sin(dLon / 2) ** 2;
+
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
@@ -80,14 +84,24 @@ function getTotalTripDistanceMeters(job: RunnerJob): {
     record.trip_distance_meters ??
     record.total_distance_meters;
 
-  if (typeof fromServer === "number" && Number.isFinite(fromServer)) {
-    return { meters: fromServer, estimated: false };
+  if (
+    typeof fromServer === "number" &&
+    Number.isFinite(fromServer)
+  ) {
+    return {
+      meters: fromServer,
+      estimated: false,
+    };
   }
 
   const pickup = job.pickupCoordinates;
   const dropoff = job.destinationCoordinates;
 
-  const pickupOk = validCoordinates(pickup?.latitude, pickup?.longitude);
+  const pickupOk = validCoordinates(
+    pickup?.latitude,
+    pickup?.longitude,
+  );
+
   const dropoffOk = validCoordinates(
     dropoff?.latitude,
     dropoff?.longitude,
@@ -110,6 +124,7 @@ function getTotalTripDistanceMeters(job: RunnerJob): {
 
 function getTaskLabel(job: RunnerJob): string {
   const category = (job.category || "").toLowerCase();
+
   return category.includes("shop")
     ? "SHOP & DELIVER"
     : "PICK UP & DELIVER";
@@ -117,16 +132,30 @@ function getTaskLabel(job: RunnerJob): string {
 
 function getCategoryIcon(job: RunnerJob): IoniconName {
   const category = (job.category || "").toLowerCase();
-  return category.includes("shop") ? "cart-outline" : "cube-outline";
+
+  return category.includes("shop")
+    ? "cart-outline"
+    : "cube-outline";
 }
 
 function getVehicleLabel(value?: string | null): string {
   const vehicle = value?.trim().toLowerCase();
+
   if (!vehicle) return "Motorbike";
-  if (vehicle === "motor cycle" || vehicle === "motorcycle")
+
+  if (
+    vehicle === "motor cycle" ||
+    vehicle === "motorcycle"
+  ) {
     return "Motorbike";
+  }
+
   if (vehicle === "bicycle") return "Bike";
-  if (vehicle === "car" || vehicle === "van") return "Vehicle";
+
+  if (vehicle === "car" || vehicle === "van") {
+    return "Vehicle";
+  }
+
   return vehicle.charAt(0).toUpperCase() + vehicle.slice(1);
 }
 
@@ -135,6 +164,7 @@ function getPaymentInfo(job: RunnerJob): {
   icon: IoniconName;
 } {
   const record = job as unknown as Record<string, unknown>;
+
   const raw =
     record.paymentMethod ??
     record.payment_method ??
@@ -145,25 +175,54 @@ function getPaymentInfo(job: RunnerJob): {
 
   const normalized = String(raw ?? "").toLowerCase().trim();
 
-  if (normalized.includes("cash"))
-    return { label: "Cash", icon: "cash-outline" };
+  if (normalized.includes("cash")) {
+    return {
+      label: "Cash",
+      icon: "cash-outline",
+    };
+  }
+
   if (
     normalized.includes("prepaid") ||
     normalized.includes("in_app") ||
     normalized.includes("paid") ||
     normalized === "card"
-  )
-    return { label: "Paid in app", icon: "card-outline" };
-  if (normalized.includes("mpesa") || normalized.includes("m-pesa"))
-    return { label: "M-Pesa", icon: "phone-portrait-outline" };
+  ) {
+    return {
+      label: "Paid in app",
+      icon: "card-outline",
+    };
+  }
 
-  return { label: "Cash", icon: "cash-outline" };
+  if (
+    normalized.includes("mpesa") ||
+    normalized.includes("m-pesa")
+  ) {
+    return {
+      label: "M-Pesa",
+      icon: "phone-portrait-outline",
+    };
+  }
+
+  return {
+    label: "Cash",
+    icon: "cash-outline",
+  };
 }
 
-function formatPayout(amount: number | null, currency: string): string {
-  if (amount === null || !Number.isFinite(amount)) return "—";
+function formatPayout(
+  amount: number | null,
+  currency: string,
+): string {
+  if (amount === null || !Number.isFinite(amount)) {
+    return "—";
+  }
+
   const label =
-    currency.trim().toUpperCase() === "KES" ? "KSh" : currency.trim();
+    currency.trim().toUpperCase() === "KES"
+      ? "KSh"
+      : currency.trim();
+
   return `${label} ${amount.toLocaleString("en-KE", {
     minimumFractionDigits: 0,
     maximumFractionDigits: 2,
@@ -171,26 +230,42 @@ function formatPayout(amount: number | null, currency: string): string {
 }
 
 function formatDuration(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return "—";
+  if (!Number.isFinite(seconds) || seconds < 0) {
+    return "—";
+  }
+
   const minutes = Math.ceil(seconds / 60);
+
   if (minutes < 1) return "<1 min";
   if (minutes < 60) return `${minutes} min`;
+
   const hours = Math.floor(minutes / 60);
   const remaining = minutes % 60;
+
   if (remaining === 0) return `${hours} hr`;
+
   return `${hours} hr ${remaining} min`;
 }
 
 function formatDistance(meters: number): string {
-  if (!Number.isFinite(meters) || meters < 0) return "—";
-  if (meters < 1000) return `${Math.round(meters)} m`;
+  if (!Number.isFinite(meters) || meters < 0) {
+    return "—";
+  }
+
+  if (meters < 1000) {
+    return `${Math.round(meters)} m`;
+  }
+
   const km = Math.round((meters / 1000) * 10) / 10;
+
   return `${Number.isInteger(km) ? km : km.toFixed(1)} km`;
 }
 
 // ── Component ──────────────────────────────────────────────────────
 
-export function IncomingErrandScreen({ dashboard }: Props) {
+export function IncomingErrandScreen({
+  dashboard,
+}: Props) {
   const {
     colors,
     insets,
@@ -207,11 +282,146 @@ export function IncomingErrandScreen({ dashboard }: Props) {
 
   const job = incomingErrand;
 
-  const [secondsRemaining, setSecondsRemaining] = useState(
-    INITIAL_COUNTDOWN_SECONDS,
+  /*
+   * The countdown is derived from the backend offer expiry.
+   * It never starts from an independent 20-second counter.
+   */
+  const [countdownNow, setCountdownNow] = useState(
+    () => Date.now(),
   );
 
   const hasAutoDeclinedRef = useRef(false);
+
+  const offerExpiresAtMs = job?.offerExpiresAt
+    ? Date.parse(job.offerExpiresAt)
+    : Number.NaN;
+
+  const hasValidOfferExpiry = Number.isFinite(
+    offerExpiresAtMs,
+  );
+
+  const secondsRemaining = hasValidOfferExpiry
+    ? Math.max(
+        0,
+        Math.ceil(
+          (offerExpiresAtMs - countdownNow) / 1000,
+        ),
+      )
+    : 0;
+
+  /*
+   * A new offer gets a new expiry timestamp.
+   * Reset the one-time auto-decline guard only for a genuinely
+   * different offer or expiry.
+   */
+  useEffect(() => {
+    if (!job?.id) return;
+
+    hasAutoDeclinedRef.current = false;
+    setCountdownNow(Date.now());
+  }, [job?.id, job?.offerExpiresAt]);
+
+  /*
+   * Refresh from the absolute expiry instead of subtracting one
+   * second repeatedly.
+   *
+   * AppState refresh ensures that returning from the background
+   * immediately recalculates the remaining time.
+   */
+  useEffect(() => {
+    if (!job?.id) return;
+
+    const refreshCountdown = () => {
+      setCountdownNow(Date.now());
+    };
+
+    refreshCountdown();
+
+    const timer = setInterval(
+      refreshCountdown,
+      COUNTDOWN_REFRESH_INTERVAL_MS,
+    );
+
+    const subscription = AppState.addEventListener(
+      "change",
+      (state) => {
+        if (state === "active") {
+          refreshCountdown();
+        }
+      },
+    );
+
+    return () => {
+      clearInterval(timer);
+      subscription.remove();
+    };
+  }, [job?.id, job?.offerExpiresAt]);
+
+  /*
+   * Expire the offer once the server-supplied deadline is reached.
+   *
+   * An invalid expiry is treated as expired: the app must never
+   * give the Runner an invented acceptance window.
+   *
+   * The decline endpoint performs its own authoritative database
+   * expiry check and advances automatic dispatch where appropriate.
+   */
+  useEffect(() => {
+    if (!job) return;
+
+    if (
+      hasValidOfferExpiry &&
+      secondsRemaining > 0
+    ) {
+      return;
+    }
+
+    if (
+      hasAutoDeclinedRef.current ||
+      incomingErrandBusy
+    ) {
+      return;
+    }
+
+    hasAutoDeclinedRef.current = true;
+
+    void declineIncomingErrand();
+  }, [
+    job?.id,
+    hasValidOfferExpiry,
+    secondsRemaining,
+    incomingErrandBusy,
+    declineIncomingErrand,
+  ]);
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => true,
+    );
+
+    return () => subscription.remove();
+  }, []);
+
+  if (!job) {
+    return (
+      <View
+        style={[
+          styles.root,
+          {
+            backgroundColor: colors.paper,
+            alignItems: "center",
+            justifyContent: "center",
+          },
+        ]}
+      >
+        <ActivityIndicator
+          size="large"
+          color={colors.blue}
+        />
+      </View>
+    );
+  }
 
   const hasRouteSummary =
     routeState.status === "active" &&
@@ -236,7 +446,6 @@ export function IncomingErrandScreen({ dashboard }: Props) {
       ? "Route unavailable"
       : "Calculating route…";
 
-  // "5 min (1 km)" — pickup distance only, no label
   const pickupDistanceText =
     etaLabel && distanceToPickupLabel
       ? `${etaLabel} (${distanceToPickupLabel})`
@@ -244,75 +453,43 @@ export function IncomingErrandScreen({ dashboard }: Props) {
         ? "Route unavailable"
         : null;
 
-  const payment = getPaymentInfo(job!);
-  const categoryIcon = getCategoryIcon(job!);
+  const payment = getPaymentInfo(job);
+  const categoryIcon = getCategoryIcon(job);
   const vehicleLabel = getVehicleLabel(runner?.vehicleType);
 
-  const tripDistance = job ? getTotalTripDistanceMeters(job) : null;
+  const tripDistance = getTotalTripDistanceMeters(job);
+
   const tripDistanceLabel = tripDistance
-    ? `${tripDistance.estimated ? "~" : ""}${formatDistance(tripDistance.meters)}`
+    ? `${tripDistance.estimated ? "~" : ""}${formatDistance(
+        tripDistance.meters,
+      )}`
     : null;
 
+  const expired =
+    !hasValidOfferExpiry ||
+    secondsRemaining <= 0;
+
   const isUrgent =
-    secondsRemaining > 0 &&
+    !expired &&
     secondsRemaining <= URGENT_THRESHOLD_SECONDS;
 
-  const countdownProgress = Math.max(
-    0,
-    secondsRemaining / INITIAL_COUNTDOWN_SECONDS,
-  );
-
-  useEffect(() => {
-    if (!job?.id) return;
-    setSecondsRemaining(INITIAL_COUNTDOWN_SECONDS);
-    hasAutoDeclinedRef.current = false;
-  }, [job?.id]);
-
-  useEffect(() => {
-    if (!job) return;
-
-    if (secondsRemaining <= 0) {
-      if (!hasAutoDeclinedRef.current && !incomingErrandBusy) {
-        hasAutoDeclinedRef.current = true;
-        void declineIncomingErrand();
-      }
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      setSecondsRemaining((value) => value - 1);
-    }, 1000);
-
-    return () => clearTimeout(timer);
-  }, [secondsRemaining, job, incomingErrandBusy, declineIncomingErrand]);
-
-  useEffect(() => {
-    const subscription = BackHandler.addEventListener(
-      "hardwareBackPress",
-      () => true,
-    );
-    return () => subscription.remove();
-  }, []);
-
-  if (!job) {
-    return (
-      <View
-        style={[
-          styles.root,
-          {
-            backgroundColor: colors.paper,
-            alignItems: "center",
-            justifyContent: "center",
-          },
-        ]}
-      >
-        <ActivityIndicator size="large" color={colors.blue} />
-      </View>
-    );
-  }
+  /*
+   * Progress uses the actual offer lifetime.
+   * An offer with less than 20 seconds remaining at retrieval
+   * starts with a correspondingly shorter progress bar.
+   */
+  const countdownProgress = hasValidOfferExpiry
+    ? Math.min(
+        1,
+        Math.max(
+          0,
+          (offerExpiresAtMs - countdownNow) /
+            (INITIAL_COUNTDOWN_SECONDS * 1000),
+        ),
+      )
+    : 0;
 
   const busy = incomingErrandBusy !== null;
-  const expired = secondsRemaining <= 0;
 
   const visibleError =
     incomingErrandError ||
@@ -331,56 +508,71 @@ export function IncomingErrandScreen({ dashboard }: Props) {
   return (
     <View
       pointerEvents="box-none"
-      style={[styles.root, { backgroundColor: "transparent" }]}
+      style={[
+        styles.root,
+        { backgroundColor: "transparent" },
+      ]}
     >
       {/* Floating ETA pill */}
       <View
-        style={[styles.etaPillWrap, { top: insets.top + 14 }]}
+        style={[
+          styles.etaPillWrap,
+          { top: insets.top + 14 },
+        ]}
         pointerEvents="none"
       >
         <View
           style={[
             styles.etaPill,
             {
-             backgroundColor: colors.surfaceRaised,
-             borderColor: colors.divider,
+              backgroundColor: colors.surfaceRaised,
+              borderColor: colors.divider,
             },
           ]}
         >
-          <Ionicons name="navigate" size={14} color={colors.blue} />
-        <Text
-          accessibilityLabel={
-            routeState.status === "error"
-              ? "Route unavailable"
-              : etaLabel
-                ? `Pickup ETA ${formatDuration(routeState.routeDurationSeconds!)}, ${formatDistance(routeState.routeDistanceMeters!)} away`
-                : "Calculating pickup route"
-          }
-          style={[
-            styles.etaPillText,
-            {
-              color:
-                routeState.status === "error"
-                  ? colors.danger
-                  : colors.text,
-            },
-          ]}
-        >
-          {etaPillText}
-        </Text>
+          <Ionicons
+            name="navigate"
+            size={14}
+            color={colors.blue}
+          />
+
+          <Text
+            accessibilityLabel={
+              routeState.status === "error"
+                ? "Route unavailable"
+                : etaLabel
+                  ? `Pickup ETA ${formatDuration(
+                      routeState.routeDurationSeconds!,
+                    )}, ${formatDistance(
+                      routeState.routeDistanceMeters!,
+                    )} away`
+                  : "Calculating pickup route"
+            }
+            style={[
+              styles.etaPillText,
+              {
+                color:
+                  routeState.status === "error"
+                    ? colors.danger
+                    : colors.text,
+              },
+            ]}
+          >
+            {etaPillText}
+          </Text>
         </View>
       </View>
 
-     <View
-  style={[
-    styles.card,
-    {
-      backgroundColor: colors.surfaceRaised,
-      borderColor: colors.divider,
-      paddingBottom: Math.max(insets.bottom, 16),
-    },
-  ]}
->
+      <View
+        style={[
+          styles.card,
+          {
+            backgroundColor: colors.surfaceRaised,
+            borderColor: colors.divider,
+            paddingBottom: Math.max(insets.bottom, 16),
+          },
+        ]}
+      >
         <View
           style={[
             styles.countdownTrack,
@@ -405,7 +597,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
               <View
                 style={[
                   styles.categoryPill,
-                  {backgroundColor: colors.blueSoft },
+                  { backgroundColor: colors.blueSoft },
                 ]}
               >
                 <Ionicons
@@ -413,6 +605,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
                   size={11}
                   color={colors.blue}
                 />
+
                 <Text
                   style={[
                     styles.categoryPillText,
@@ -446,6 +639,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
                 size={11}
                 color="#FFFFFF"
               />
+
               <Text
                 style={styles.countdownBadgeText}
                 accessibilityLiveRegion="polite"
@@ -455,7 +649,9 @@ export function IncomingErrandScreen({ dashboard }: Props) {
                     : `${secondsRemaining} seconds remaining`
                 }
               >
-                {expired ? "Expired" : `${secondsRemaining}s`}
+                {expired
+                  ? "Expired"
+                  : `${secondsRemaining}s`}
               </Text>
             </View>
           </View>
@@ -463,19 +659,25 @@ export function IncomingErrandScreen({ dashboard }: Props) {
           {/* Row 2 · Amount · payment */}
           <View style={styles.amountRow}>
             <Text
-              style={[styles.amount, { color: colors.text }]}
+              style={[
+                styles.amount,
+                { color: colors.text },
+              ]}
               numberOfLines={1}
             >
-              {formatPayout(job.runnerPayoutAmount, job.currency)}
+              {formatPayout(
+                job.runnerPayoutAmount,
+                job.currency,
+              )}
             </Text>
 
             <View
               style={[
                 styles.paymentBadge,
-               {
-  backgroundColor: colors.surfaceSunken,
-  borderColor: colors.divider,
-}
+                {
+                  backgroundColor: colors.surfaceSunken,
+                  borderColor: colors.divider,
+                },
               ]}
             >
               <Ionicons
@@ -483,8 +685,12 @@ export function IncomingErrandScreen({ dashboard }: Props) {
                 size={11}
                 color={colors.iconMuted}
               />
+
               <Text
-                style={[styles.paymentText, { color: colors.text }]}
+                style={[
+                  styles.paymentText,
+                  { color: colors.text },
+                ]}
                 numberOfLines={1}
               >
                 {payment.label}
@@ -492,10 +698,13 @@ export function IncomingErrandScreen({ dashboard }: Props) {
             </View>
           </View>
 
-          {/* Row 3 · Pickup distance — no label */}
+          {/* Row 3 · Pickup distance */}
           {pickupDistanceText ? (
             <Text
-              style={[styles.pickupDistance, { color: colors.text }]}
+              style={[
+                styles.pickupDistance,
+                { color: colors.text },
+              ]}
               numberOfLines={1}
             >
               {pickupDistanceText}
@@ -506,6 +715,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
                 size="small"
                 color={colors.textMuted}
               />
+
               <Text
                 style={[
                   styles.pickupSkeletonText,
@@ -535,12 +745,14 @@ export function IncomingErrandScreen({ dashboard }: Props) {
                   { backgroundColor: colors.success },
                 ]}
               />
+
               <View
                 style={[
                   styles.routeLine,
                   { backgroundColor: colors.border },
                 ]}
               />
+
               <View
                 style={[
                   styles.routeDot,
@@ -559,6 +771,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
                 >
                   PICKUP
                 </Text>
+
                 <Text
                   style={[
                     styles.stopAddress,
@@ -580,7 +793,9 @@ export function IncomingErrandScreen({ dashboard }: Props) {
                     numberOfLines={1}
                   >
                     {tripDistanceLabel}
-                    {tripDistance?.estimated ? " estimated" : ""}
+                    {tripDistance?.estimated
+                      ? " estimated"
+                      : ""}
                   </Text>
                 </View>
               ) : null}
@@ -594,6 +809,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
                 >
                   DROPOFF
                 </Text>
+
                 <Text
                   style={[
                     styles.stopAddress,
@@ -625,8 +841,12 @@ export function IncomingErrandScreen({ dashboard }: Props) {
                 size={12}
                 color={colors.danger}
               />
+
               <Text
-                style={[styles.errorText, { color: colors.danger }]}
+                style={[
+                  styles.errorText,
+                  { color: colors.danger },
+                ]}
                 numberOfLines={1}
               >
                 {visibleError}
@@ -641,7 +861,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
             ]}
           />
 
-          {/* Actions — flush at bottom, no spacer */}
+          {/* Actions */}
           <View style={styles.actions}>
             <Pressable
               accessibilityRole="button"
@@ -652,30 +872,37 @@ export function IncomingErrandScreen({ dashboard }: Props) {
                     ? "Offer expired"
                     : "Accept incoming errand"
               }
-              accessibilityState={{ disabled: busy || expired }}
+              accessibilityState={{
+                disabled: busy || expired,
+              }}
               disabled={busy || expired}
               onPress={() => void acceptIncomingErrand()}
               style={({ pressed }) => [
                 styles.acceptButton,
                 {
-                 backgroundColor: expired
-                   ? colors.disabled
-                   : colors.blueAction,
+                  backgroundColor: expired
+                    ? colors.disabled
+                    : colors.blueAction,
                   opacity: busy || pressed ? 0.85 : 1,
                 },
               ]}
             >
               {incomingErrandBusy === "accept" ? (
-                <ActivityIndicator color="#FFFFFF" size="small" />
+                <ActivityIndicator
+                  color="#FFFFFF"
+                  size="small"
+                />
               ) : (
-               <Text
-  style={[
-    styles.acceptText,
-    {
-      color: expired ? colors.disabledText : colors.onBlue,
-    },
-  ]}
->
+                <Text
+                  style={[
+                    styles.acceptText,
+                    {
+                      color: expired
+                        ? colors.disabledText
+                        : colors.onBlue,
+                    },
+                  ]}
+                >
                   {expired ? "EXPIRED" : "ACCEPT"}
                 </Text>
               )}
@@ -684,7 +911,9 @@ export function IncomingErrandScreen({ dashboard }: Props) {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Decline incoming errand"
-              accessibilityState={{ disabled: busy }}
+              accessibilityState={{
+                disabled: busy,
+              }}
               disabled={busy}
               onPress={() => void declineIncomingErrand()}
               style={({ pressed }) => [
@@ -697,10 +926,16 @@ export function IncomingErrandScreen({ dashboard }: Props) {
               ]}
             >
               {incomingErrandBusy === "decline" ? (
-                <ActivityIndicator color={colors.text} size="small" />
+                <ActivityIndicator
+                  color={colors.text}
+                  size="small"
+                />
               ) : (
                 <Text
-                  style={[styles.declineText, { color: colors.text }]}
+                  style={[
+                    styles.declineText,
+                    { color: colors.text },
+                  ]}
                 >
                   DECLINE
                 </Text>
@@ -713,7 +948,7 @@ export function IncomingErrandScreen({ dashboard }: Props) {
   );
 }
 
-// ── Styles — BYTE-IDENTICAL ────────────────────────────────────────
+// ── Styles ─────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
   root: {
@@ -876,7 +1111,7 @@ const styles = StyleSheet.create({
     marginTop: 0,
   },
 
-    sectionDivider: {
+  sectionDivider: {
     width: 64,
     height: StyleSheet.hairlineWidth,
     alignSelf: "center",
@@ -999,7 +1234,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
   },
 
-    pickupSkeletonRow: {
+  pickupSkeletonRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
