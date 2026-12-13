@@ -1,4 +1,3 @@
-
 import { NextResponse } from "next/server";
 
 import { getCurrentUser } from "@/lib/auth";
@@ -36,6 +35,17 @@ type CustomerErrandRow = {
   category: string;
   description: string;
   status: string;
+  provider_id: string | null;
+
+  runner_ref: string | null;
+  runner_full_name: string | null;
+  runner_photo_url: string | null;
+  runner_rating_average: string | null;
+  runner_rating_count: number | string | null;
+  runner_completed_jobs: number | string | null;
+  runner_verified: boolean | null;
+  runner_service_area: string | null;
+  runner_job_status: string | null;
 };
 
 const STATUS_STAGES: Record<
@@ -62,6 +72,12 @@ const VALID_STATUSES = new Set<string>(
   Object.keys(STATUS_STAGES),
 );
 
+const RUNNER_VISIBLE_STATUSES = new Set<string>([
+  "accepted",
+  "in_progress",
+  "completion_submitted",
+]);
+
 function respond(
   message: string,
   status: number,
@@ -85,6 +101,125 @@ function validErrandId(value: unknown): value is string {
   );
 }
 
+function cleanOptionalText(
+  value: string | null,
+  maximum = 300,
+): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+
+  const cleaned = value.trim().slice(0, maximum);
+
+  return cleaned || null;
+}
+
+function safePhotoUrl(
+  value: string | null,
+): string | null {
+  const cleaned = cleanOptionalText(value, 2048);
+
+  if (!cleaned) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(cleaned);
+
+    if (
+      parsed.protocol !== "https:" &&
+      parsed.protocol !== "http:"
+    ) {
+      return null;
+    }
+
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function nullableNumber(
+  value: string | number | null,
+): number | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  const parsed = Number(value);
+
+  return Number.isFinite(parsed)
+    ? parsed
+    : null;
+}
+
+function nonNegativeInteger(
+  value: string | number | null,
+): number {
+  const parsed = Number(value ?? 0);
+
+  if (
+    !Number.isSafeInteger(parsed) ||
+    parsed < 0
+  ) {
+    return 0;
+  }
+
+  return parsed;
+}
+
+function buildRunnerProfile(
+  row: CustomerErrandRow,
+) {
+  const runnerRef = cleanOptionalText(
+    row.runner_ref,
+    128,
+  );
+
+  const fullName = cleanOptionalText(
+    row.runner_full_name,
+    160,
+  );
+
+  if (!runnerRef || !fullName) {
+    return null;
+  }
+
+  const ratingAverage = nullableNumber(
+    row.runner_rating_average,
+  );
+
+  return {
+    runnerRef,
+    fullName,
+    photoUrl: safePhotoUrl(
+      row.runner_photo_url,
+    ),
+    ratingAverage:
+      ratingAverage !== null &&
+      ratingAverage >= 0 &&
+      ratingAverage <= 5
+        ? ratingAverage
+        : null,
+    ratingCount: nonNegativeInteger(
+      row.runner_rating_count,
+    ),
+    completedJobs: nonNegativeInteger(
+      row.runner_completed_jobs,
+    ),
+    verified: row.runner_verified === true,
+
+    // The Runner database does not currently expose a
+    // trusted background-check field to this projection.
+    // Never infer background-check completion from approval.
+    backgroundChecked: false,
+
+    serviceArea: cleanOptionalText(
+      row.runner_service_area,
+    ),
+  };
+}
+
 export async function GET(
   request: Request,
   context: RouteContext,
@@ -93,31 +228,58 @@ export async function GET(
     const user = await getCurrentUser(request);
 
     if (!user) {
-      return respond("Authentication is required.", 401);
+      return respond(
+        "Authentication is required.",
+        401,
+      );
     }
 
     if (user.role !== "customer") {
-      return respond("Customer access is required.", 403);
+      return respond(
+        "Customer access is required.",
+        403,
+      );
     }
 
     const params = await context.params;
     const id = params?.id;
 
     if (!validErrandId(id)) {
-      return respond("Invalid errand identifier.", 400);
+      return respond(
+        "Invalid errand identifier.",
+        400,
+      );
     }
 
     const result = await query<CustomerErrandRow>(
       `SELECT
-         id::text AS id,
-         public_code,
-         title,
-         category,
-         description,
-         status
-       FROM public.errands
-       WHERE id::text = $1
-         AND customer_id = $2
+         e.id::text AS id,
+         e.public_code,
+         e.title,
+         e.category,
+         e.description,
+         e.status,
+         e.provider_id::text AS provider_id,
+
+         p.runner_ref,
+         p.runner_full_name,
+         p.runner_photo_url,
+         p.runner_rating_average::text
+           AS runner_rating_average,
+         p.runner_rating_count,
+         p.runner_completed_jobs,
+         p.runner_verified,
+         p.runner_service_area,
+         p.runner_job_status
+
+       FROM public.errands AS e
+
+       LEFT JOIN public.customer_runner_assignment_projection AS p
+         ON p.errand_id = e.id
+
+       WHERE e.id::text = $1
+         AND e.customer_id = $2
+
        LIMIT 1`,
       [id.trim(), user.id],
     );
@@ -125,7 +287,10 @@ export async function GET(
     const errand = result.rows[0];
 
     if (!errand) {
-      return respond("Errand not found.", 404);
+      return respond(
+        "Errand not found.",
+        404,
+      );
     }
 
     const status = String(errand.status);
@@ -137,17 +302,42 @@ export async function GET(
       );
     }
 
-    const typedStatus = status as CustomerErrandStatus;
+    const typedStatus =
+      status as CustomerErrandStatus;
+
     const stage = STATUS_STAGES[typedStatus];
 
-    /*
-     * Runner assignment data is deliberately not queried from
-     * the Runner database.
-     *
-     * Until a trusted integration event is received and saved
-     * in the Customer-side projection, these permissions remain
-     * denied and runner remains null.
-     */
+    const projectedRunner =
+      buildRunnerProfile(errand);
+
+    // Never expose an automatic Runner assignment through
+    // the legacy Customer provider identity relationship.
+    const isAutomaticRunnerAssignment =
+      errand.provider_id === null &&
+      projectedRunner !== null;
+
+    // Runner profile access is currently available only
+    // during an active accepted errand.
+    //
+    // Completed errands require a separate explicit
+    // visibility-expiry policy before profile access
+    // can be enabled again.
+    const canViewRunnerProfile =
+      isAutomaticRunnerAssignment &&
+      RUNNER_VISIBLE_STATUSES.has(typedStatus) &&
+      RUNNER_VISIBLE_STATUSES.has(
+        errand.runner_job_status ?? "",
+      );
+
+    const runner =
+      canViewRunnerProfile
+        ? projectedRunner
+        : null;
+
+    const canCancel =
+      CANCELLABLE_STATUSES.has(typedStatus) &&
+      !isAutomaticRunnerAssignment;
+
     const lifecycle = {
       errand: {
         id: errand.id,
@@ -159,13 +349,18 @@ export async function GET(
         stage,
       },
 
-      runner: null,
+      runner,
 
       access: {
-        canViewRunnerProfile: false,
+        canViewRunnerProfile,
+
+        // Secure cross-app messaging and calling have
+        // not yet been integrated. Keep both disabled.
         canMessage: false,
         canCall: false,
-        canCancel: CANCELLABLE_STATUSES.has(typedStatus),
+
+        canCancel,
+
         runnerProfileVisibleUntil: null,
       },
 

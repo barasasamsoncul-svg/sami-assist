@@ -17,6 +17,7 @@ import * as Location from "expo-location";
 import MapPicker, { type MapPoint } from "@/components/MapPicker";
 import { apiRequest, dispatchGet, dispatchPost, locationGet } from "@/api";
 import { colors, common } from "@/theme";
+import { useCustomerErrandLifecycle } from "@/features/errands/useCustomerErrandLifecycle";
 
 type User = {
   id: string;
@@ -207,6 +208,12 @@ export default function ErrandDetailScreen() {
   const [decliningCall, setDecliningCall] = useState(false);
   const [ratingScore, setRatingScore] = useState(5);
   const [ratingComment, setRatingComment] = useState("");
+  const customerLifecycle = useCustomerErrandLifecycle({
+  errandId: user?.role === "customer" ? id : "",
+  pollingInterval: 5000,
+});
+
+const customerRunner = customerLifecycle.runner;
 
   const load = useCallback(
     async (showSpinner = false) => {
@@ -410,7 +417,14 @@ export default function ErrandDetailScreen() {
     user.id === errand?.provider_id;
 
   const isOperations = user?.role === "admin";
-
+  const customerRunnerProgressLabel =
+  customerLifecycle.stage === "runner_found"
+    ? "Runner accepted your errand"
+    : customerLifecycle.stage === "tracking"
+      ? "Your errand is in progress"
+      : customerLifecycle.stage === "completion"
+        ? "Waiting for completion confirmation"
+        : "Runner assignment";
   useEffect(() => {
     if (
       !errand ||
@@ -1099,8 +1113,12 @@ export default function ErrandDetailScreen() {
               >
                 Customer: {errand.customer_name || "Customer"}
                 {"\n"}
-                Provider: {errand.provider_name || "Waiting for provider"}
-                {"\n"}
+                                  Assigned to: {
+                    errand.provider_name ||
+                    customerRunner?.fullName ||
+                    "Waiting for assignment"
+                  }
+                  {"\n"}
                 Pickup: {errand.pickup_location || "Not specified"}
                 {"\n"}
                 Destination: {errand.destination_location || "Not specified"}
@@ -1140,7 +1158,223 @@ export default function ErrandDetailScreen() {
                 </Text>
               ) : null}
             </View>
+                        {isCustomer && customerRunner ? (
+              <View style={[common.card, { gap: 14 }]}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 12,
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 52,
+                      height: 52,
+                      borderRadius: 17,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: colors.blueSoft,
+                    }}
+                  >
+                    <Ionicons
+                      name="person-outline"
+                      size={27}
+                      color={colors.blue}
+                    />
+                  </View>
 
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <Text
+                      style={{
+                        color: colors.muted,
+                        fontSize: 11,
+                        fontWeight: "800",
+                        letterSpacing: 0.8,
+                      }}
+                    >
+                      YOUR RUNNER
+                    </Text>
+
+                    <Text
+                      style={{
+                        color: colors.navy,
+                        fontSize: 18,
+                        fontWeight: "900",
+                      }}
+                    >
+                      {customerRunner.fullName}
+                    </Text>
+                  </View>
+
+                  {customerRunner.verified ? (
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                        backgroundColor: "#E5F6EE",
+                        paddingHorizontal: 9,
+                        paddingVertical: 6,
+                        borderRadius: 20,
+                      }}
+                    >
+                      <Ionicons
+                        name="checkmark-circle"
+                        size={14}
+                        color={colors.green}
+                      />
+                      <Text
+                        style={{
+                          color: colors.green,
+                          fontSize: 11,
+                          fontWeight: "800",
+                        }}
+                      >
+                        Verified
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                <View
+                  style={{
+                    height: 1,
+                    backgroundColor: colors.border,
+                  }}
+                />
+
+                <View
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "space-between",
+                    gap: 10,
+                  }}
+                >
+                  <View style={{ flex: 1, gap: 5 }}>
+                    <Text
+                      style={{
+                        color: colors.muted,
+                        fontSize: 11,
+                        fontWeight: "700",
+                      }}
+                    >
+                      RUNNER RATING
+                    </Text>
+
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 5,
+                      }}
+                    >
+                      <Ionicons
+                        name="star"
+                        size={16}
+                        color={colors.amber}
+                      />
+
+                      <Text
+                        style={{
+                          color: colors.navy,
+                          fontSize: 15,
+                          fontWeight: "900",
+                        }}
+                      >
+                        {customerRunner.ratingAverage !== null
+                          ? customerRunner.ratingAverage.toFixed(1)
+                          : "New"}
+                      </Text>
+
+                      <Text
+                        style={{
+                          color: colors.muted,
+                          fontSize: 11,
+                        }}
+                      >
+                        ({customerRunner.ratingCount})
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={{ flex: 1, gap: 5 }}>
+                    <Text
+                      style={{
+                        color: colors.muted,
+                        fontSize: 11,
+                        fontWeight: "700",
+                      }}
+                    >
+                      COMPLETED ERRANDS
+                    </Text>
+
+                    <Text
+                      style={{
+                        color: colors.navy,
+                        fontSize: 15,
+                        fontWeight: "900",
+                      }}
+                    >
+                      {customerRunner.completedJobs ?? 0}
+                    </Text>
+                  </View>
+                </View>
+
+                {customerRunner.serviceArea ? (
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 7,
+                    }}
+                  >
+                    <Ionicons
+                      name="location-outline"
+                      size={16}
+                      color={colors.muted}
+                    />
+
+                    <Text
+                      style={{
+                        color: colors.muted,
+                        fontSize: 12,
+                      }}
+                    >
+                      {customerRunner.serviceArea}
+                    </Text>
+                  </View>
+                ) : null}
+
+                <View
+                  style={{
+                    backgroundColor: colors.blueSoft,
+                    borderRadius: 13,
+                    padding: 12,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 9,
+                  }}
+                >
+                  <Ionicons
+                    name="navigate-circle-outline"
+                    size={21}
+                    color={colors.blue}
+                  />
+
+                  <Text
+                    style={{
+                      flex: 1,
+                      color: colors.navy,
+                      fontSize: 13,
+                      fontWeight: "800",
+                    }}
+                  >
+                    {customerRunnerProgressLabel}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
             {isCustomer ? (
               <View style={[common.card, { gap: 12 }]}>
                 <View
@@ -2316,13 +2550,14 @@ export default function ErrandDetailScreen() {
                     fontWeight: "900",
                   }}
                 >
-                  Your conversation will appear here
+                  {customerRunner
+                  ? "Your Runner is assigned"
+                  : "Runner assignment"}
                 </Text>
 
-                <Text style={common.subtitle}>
-                  Once a provider is assigned, you can exchange instructions,
-                  send updates and make an in-app voice call from this errand.
-                </Text>
+                {customerRunner
+                ? "Your Runner is handling this errand. Runner messaging and calling are not available yet."
+                : "A Runner's profile and assignment details will appear here once a Runner accepts your errand."}
               </View>
             ) : null}
 
