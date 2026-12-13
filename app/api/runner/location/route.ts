@@ -77,22 +77,13 @@ export async function POST(request: Request) {
         `SELECT id, status
          FROM public.runner_jobs
          WHERE accepted_runner_id = $1
-           AND status IN ('accepted', 'in_progress', 'completion_submitted')
+         AND status IN ('accepted', 'in_progress')
          ORDER BY accepted_at DESC
          LIMIT 1
          FOR UPDATE`,
         [auth.runner.id],
       );
       const activeJob = activeResult.rows[0] ?? null;
-
-      if (activeJob?.status === "completion_submitted") {
-        await client.query("ROLLBACK");
-        transactionOpen = false;
-        return errorResponse(
-          "Live location sharing pauses while the customer confirms your completed errand.",
-          409,
-        );
-      }
 
       if (activeJob && (activeJob.status === "accepted" || activeJob.status === "in_progress")) {
         if (account.account_status !== "active" || account.verification_status !== "approved") {
