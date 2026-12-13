@@ -4,11 +4,13 @@ import {
   StyleSheet,
   Text,
   View,
-  useColorScheme,
 } from "react-native";
+
 import { router, usePathname, type Href } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { useSaMiTheme } from "@/theme";
 
 type IoniconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -49,25 +51,9 @@ const VISIBLE_PATHS = new Set(["/", "/errands", "/account"]);
 export default function CustomerFooter() {
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
-  const isDark = useColorScheme() === "dark";
 
-const palette = isDark
-  ? {
-      background: "#111A2C",
-      border: "#111A2C",
-      muted: "#9AABC1",
-      blue: "#83B4FF",
-      selected: "#193552",
-    }
-  : {
-      background: "#FFFFFF",
-      border: "#FFFFFF",
-      muted: "#78869A",
-      blue: "#2463B8",
-      selected: "#EAF1FC",
-    };
+  const { colors } = useSaMiTheme();
 
-  // expo-router exposes the index as "/", but guard against "/index" and "/(app)".
   const currentPath =
     pathname === "/index" ||
     pathname === "/(app)" ||
@@ -103,14 +89,16 @@ const palette = isDark
           style={[
             styles.iconWrap,
             selected && {
-              backgroundColor: palette.selected,
+              backgroundColor: colors.blueSoft,
             },
           ]}
         >
           <Ionicons
             name={selected ? tab.activeIcon : tab.icon}
             size={22}
-            color={selected ? palette.blue : palette.muted}
+            color={
+              selected ? colors.blue : colors.muted
+            }
           />
         </View>
 
@@ -119,7 +107,9 @@ const palette = isDark
           style={[
             styles.tabLabel,
             {
-              color: selected ? palette.blue : palette.muted,
+              color: selected
+                ? colors.blue
+                : colors.muted,
               fontWeight: selected ? "800" : "600",
             },
           ]}
@@ -136,7 +126,7 @@ const palette = isDark
       style={[
         styles.footer,
         {
-          backgroundColor: palette.background,
+          backgroundColor: colors.surface,
           paddingBottom: Math.max(insets.bottom, 8),
         },
       ]}
@@ -147,17 +137,17 @@ const palette = isDark
 }
 
 const styles = StyleSheet.create({
-footer: {
-  minHeight: 64,
-  flexDirection: "row",
-  alignItems: "center",
-  justifyContent: "space-around",
-  paddingHorizontal: 18,
-  paddingTop: 6,
-  borderTopWidth: 0,
-  elevation: 0,
-  shadowOpacity: 0,
-},
+  footer: {
+    minHeight: 64,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-around",
+    paddingHorizontal: 18,
+    paddingTop: 6,
+    borderTopWidth: 0,
+    elevation: 0,
+    shadowOpacity: 0,
+  },
 
   tabButton: {
     flex: 1,

@@ -1,5 +1,6 @@
 
 import { useCallback, useState } from "react";
+import { useSaMiTheme } from "@/theme";
 import type { ComponentProps, ReactNode } from "react";
 import {
   ActivityIndicator,
@@ -9,7 +10,6 @@ import {
   StatusBar,
   Text,
   View,
-  useColorScheme,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useFocusEffect } from "expo-router";
@@ -46,36 +46,24 @@ type AccountPalette = {
 };
 
 function useAccountPalette(): AccountPalette {
-  const scheme = useColorScheme();
-  const isDark = scheme === "dark";
+  const { colors, mode } = useSaMiTheme();
 
-  return isDark
-    ? {
-        background: "#080F1D",
-        surface: "#111A2C",
-        heading: "#F4F7FF",
-        muted: "#AAB8CC",
-        blue: "#79AEFF",
-        blueSoft: "#1B3150",
-        border: "#293951",
-        danger: "#FFB8B8",
-        dangerBg: "#3B2028",
-        dangerBorder: "#70404A",
-        statusBar: "light-content",
-      }
-    : {
-        background: "#F7F8FA",
-        surface: "#FFFFFF",
-        heading: "#000535",
-        muted: "#78869A",
-        blue: "#2463B8",
-        blueSoft: "#EAF1FC",
-        border: "#E5EAF1",
-        danger: "#B42318",
-        dangerBg: "#FFF0EF",
-        dangerBorder: "#E9C9C7",
-        statusBar: "dark-content",
-      };
+  return {
+    background: colors.paper,
+    surface: colors.surface,
+    heading: colors.text,
+    muted: colors.muted,
+    blue: colors.blue,
+    blueSoft: colors.blueSoft,
+    border: colors.border,
+    danger: colors.red,
+    dangerBg: colors.dangerSoft,
+    dangerBorder: colors.border,
+    statusBar:
+      mode === "dark"
+        ? "light-content"
+        : "dark-content",
+  };
 }
 
 function AccountSection({
@@ -219,7 +207,7 @@ function MenuDivider({
 
 export default function AccountScreen() {
   const palette = useAccountPalette();
-
+  const { mode, setMode } = useSaMiTheme();
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [loading, setLoading] = useState(true);
   const [signingOut, setSigningOut] = useState(false);
@@ -569,6 +557,98 @@ export default function AccountScreen() {
             }
           />
         </AccountSection>
+        
+        <AccountSection
+  title="Appearance"
+  palette={palette}
+>
+  <View
+    style={{
+      padding: 14,
+      gap: 12,
+    }}
+  >
+    <Text
+      style={{
+        color: palette.muted,
+        fontSize: 13,
+        lineHeight: 19,
+      }}
+    >
+      Choose how SaMi looks. Your preference is saved on this device.
+    </Text>
+
+    <View
+      style={{
+        flexDirection: "row",
+        gap: 10,
+      }}
+    >
+      {(["light", "dark"] as const).map((choice) => {
+        const selected = mode === choice;
+
+        return (
+          <Pressable
+            key={choice}
+            accessibilityRole="button"
+            accessibilityState={{ selected }}
+            onPress={() => void setMode(choice)}
+            style={({ pressed }) => ({
+              flex: 1,
+              minHeight: 54,
+              borderRadius: 14,
+              borderWidth: 1,
+              borderColor: selected
+                ? palette.blue
+                : palette.border,
+              backgroundColor: selected
+                ? palette.blueSoft
+                : palette.surface,
+              paddingHorizontal: 12,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 8,
+              opacity: pressed ? 0.75 : 1,
+            })}
+          >
+            <Ionicons
+              name={
+                choice === "light"
+                  ? "sunny-outline"
+                  : "moon-outline"
+              }
+              size={19}
+              color={
+                selected ? palette.blue : palette.muted
+              }
+            />
+
+            <Text
+              style={{
+                color: selected
+                  ? palette.blue
+                  : palette.heading,
+                fontSize: 14,
+                fontWeight: "800",
+              }}
+            >
+              {choice === "light" ? "Light" : "Dark"}
+            </Text>
+
+            {selected ? (
+              <Ionicons
+                name="checkmark-circle"
+                size={17}
+                color={palette.blue}
+              />
+            ) : null}
+          </Pressable>
+        );
+      })}
+    </View>
+  </View>
+</AccountSection>
 
         {/* Sign out */}
         <Pressable

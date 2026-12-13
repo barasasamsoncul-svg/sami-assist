@@ -1,28 +1,24 @@
-
 import { Stack } from "expo-router";
-import { View, useColorScheme } from "react-native";
+import { View } from "react-native";
 
 import CustomerFooter from "../../components/navigation/CustomerFooter";
+import { useSaMiTheme } from "@/theme";
 
 export default function CustomerAppLayout() {
-  const isDark = useColorScheme() === "dark";
-
-  const backgroundColor = isDark
-  ? "#111A2C"
-  : "#FFFFFF";
+  const { colors } = useSaMiTheme();
 
   return (
     <View
       style={{
         flex: 1,
-        backgroundColor,
+        backgroundColor: colors.surface,
       }}
     >
       <Stack
         screenOptions={{
           headerShown: false,
           contentStyle: {
-            backgroundColor,
+            backgroundColor: colors.surface,
           },
           animation: "slide_from_right",
         }}

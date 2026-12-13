@@ -14,18 +14,15 @@ import {
   StatusBar,
   Text,
   View,
-  useColorScheme,
 } from "react-native";
 
 import { Ionicons } from "@expo/vector-icons";
 
-import {
-  SafeAreaView,
-} from "react-native-safe-area-context";
-
+import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useFocusEffect } from "expo-router";
 
 import { apiRequest, dispatchGet } from "@/api";
+import { useSaMiTheme } from "@/theme";
 
 import HomeHeader from "../../components/home/HomeHeader";
 import HomePromoHero from "../../components/home/HomePromoHero";
@@ -61,6 +58,7 @@ const SPACE = {
   screenX: 20,
   header: 12,
 };
+
 const ACTIVE_ERRAND_STATUSES = new Set([
   "requested",
   "assigned",
@@ -73,42 +71,6 @@ const SERVICE_ROUTES: Record<HomeServiceId, string> = {
   shop_deliver: "/(app)/services/shopping",
   pickup_deliver: "/(app)/services/pickup",
 };
-
-function usePalette() {
-  const isDark = useColorScheme() === "dark";
-
-  return useMemo(
-    () =>
-      isDark
-        ? {
-            isDark,
-            background: NAVY,
-            surface: "#111A2C",
-            border: "#1E2A40",
-            heading: "#F4F7FF",
-            muted: "#AAB8CC",
-            blue: "#79AEFF",
-            dangerText: "#FFB8B8",
-            dangerBg: "#3B2028",
-            emptyBackground: "#18253A",
-            emptyIconBackground: "#26364C",
-          }
-        : {
-            isDark,
-            background: NAVY,
-            surface: "#FFFFFF",
-            border: "#E6E9EF",
-            heading: NAVY,
-            muted: "#78869A",
-            blue: BLUE,
-            dangerText: "#B42318",
-            dangerBg: "#FDECEC",
-            emptyBackground: "#F3F5F8",
-            emptyIconBackground: "#E5E9EF",
-          },
-    [isDark],
-  );
-}
 
 function SkeletonBlock({
   width,
@@ -142,14 +104,14 @@ function HomeGridSkeleton({
     <View style={{ gap: 12 }}>
       <SkeletonBlock
         width="100%"
-        height={144}
+        height={158}
         radius={22}
         color={surface}
       />
 
       <SkeletonBlock
         width="100%"
-        height={144}
+        height={158}
         radius={22}
         color={surface}
       />
@@ -164,7 +126,11 @@ function readableStatus(status: string) {
 }
 
 export default function HomeScreen() {
-  const palette = usePalette();
+  const {
+    colors,
+    isDark,
+  } = useSaMiTheme();
+
   const [user, setUser] = useState<User | null>(null);
 
   const [busy, setBusy] = useState(true);
@@ -176,7 +142,10 @@ export default function HomeScreen() {
 
   const hasLoadedOnce = useRef(false);
 
-  // Load the customer profile and avatar.
+  /* =======================================================
+     CUSTOMER PROFILE
+  ======================================================= */
+
   const loadHome = useCallback(async () => {
     setBusy(true);
     setError("");
@@ -205,7 +174,10 @@ export default function HomeScreen() {
     }
   }, []);
 
-  // Load the customer's errands.
+  /* =======================================================
+     CUSTOMER ERRANDS
+  ======================================================= */
+
   const loadErrands = useCallback(async () => {
     setErrandsBusy(true);
     setErrandsError("");
@@ -227,13 +199,20 @@ export default function HomeScreen() {
     }
   }, []);
 
-  // Refresh profile and errands whenever the dashboard receives focus.
+  /* =======================================================
+     DASHBOARD FOCUS
+  ======================================================= */
+
   useFocusEffect(
     useCallback(() => {
       void loadHome();
       void loadErrands();
     }, [loadHome, loadErrands]),
   );
+
+  /* =======================================================
+     CUSTOMER NAME
+  ======================================================= */
 
   const firstName = useMemo(() => {
     const trimmed = user?.full_name?.trim();
@@ -243,26 +222,37 @@ export default function HomeScreen() {
       : "there";
   }, [user?.full_name]);
 
-  // Only show errands that have not been completed or cancelled.
- const activeErrands = useMemo(
-  () =>
-    errands
-      .filter((item) =>
-        ACTIVE_ERRAND_STATUSES.has(item.status),
-      )
-      .slice(0, 2),
-  [errands],
-);
+  /* =======================================================
+     ACTIVE ERRANDS ONLY
+  ======================================================= */
 
-  // Navigate to one of the two supported services.
-  const openService = useCallback((service: HomeServiceId) => {
-    const destination = SERVICE_ROUTES[service];
+  const activeErrands = useMemo(
+    () =>
+      errands
+        .filter((item) =>
+          ACTIVE_ERRAND_STATUSES.has(item.status),
+        )
+        .slice(0, 2),
+    [errands],
+  );
 
-    router.push(destination as never);
-  }, []);
+  /* =======================================================
+     SERVICE NAVIGATION
+  ======================================================= */
+
+  const openService = useCallback(
+    (service: HomeServiceId) => {
+      router.push(SERVICE_ROUTES[service] as never);
+    },
+    [],
+  );
 
   const showSkeleton =
     !hasLoadedOnce.current && !user && busy;
+
+  /* =======================================================
+     DASHBOARD
+  ======================================================= */
 
   return (
     <SafeAreaView
@@ -272,10 +262,10 @@ export default function HomeScreen() {
         backgroundColor: NAVY,
       }}
     >
-      {/* Status bar and the entire upper section stay navy. */}
+      {/* Navy status bar in both appearance modes. */}
       <StatusBar barStyle="light-content" />
 
-      {/* Existing SaMi header: logo, notification and avatar. */}
+      {/* Existing SaMi header. */}
       <View
         style={{
           paddingHorizontal: SPACE.screenX,
@@ -288,7 +278,7 @@ export default function HomeScreen() {
           firstName={firstName}
           avatarUri={user?.avatar_url}
           unreadNotifications={0}
-          isDark={palette.isDark}
+          isDark={true}
           onNotificationsPress={() =>
             router.push("/(app)/notifications")
           }
@@ -298,14 +288,14 @@ export default function HomeScreen() {
         />
       </View>
 
-        <ScrollView
-          style={{
-            flex: 1,
-            backgroundColor: palette.surface,
-          }}
+      <ScrollView
+        style={{
+          flex: 1,
+          backgroundColor: NAVY,
+        }}
         contentContainerStyle={{
           flexGrow: 1,
-          backgroundColor: palette.surface,
+          backgroundColor: NAVY,
         }}
         refreshControl={
           <RefreshControl
@@ -321,7 +311,7 @@ export default function HomeScreen() {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        {/* Existing hero remains navy in both appearance modes. */}
+        {/* Hero remains navy in both modes. */}
         <View
           style={{
             backgroundColor: NAVY,
@@ -336,25 +326,24 @@ export default function HomeScreen() {
           />
         </View>
 
-        {/* Light-mode rounded content area starts AFTER the hero. */}
+        {/* Rounded content area starts after the hero. */}
         <View
           style={{
             flexGrow: 1,
-            backgroundColor: palette.surface,
+            backgroundColor: colors.surface,
             borderTopLeftRadius: 30,
             borderTopRightRadius: 30,
             paddingHorizontal: SPACE.screenX,
             paddingTop: 24,
             paddingBottom: 28,
             gap: 22,
-         }}
-
+          }}
         >
           {/* Service heading. */}
-          <View style={{ gap: 5 }}>
+          <View>
             <Text
               style={{
-                color: palette.heading,
+                color: colors.text,
                 fontSize: 21,
                 fontWeight: "800",
                 letterSpacing: -0.4,
@@ -369,7 +358,7 @@ export default function HomeScreen() {
             <View
               accessibilityRole="alert"
               style={{
-                backgroundColor: palette.dangerBg,
+                backgroundColor: colors.dangerSoft,
                 borderRadius: 14,
                 padding: 14,
                 gap: 10,
@@ -377,7 +366,7 @@ export default function HomeScreen() {
             >
               <Text
                 style={{
-                  color: palette.dangerText,
+                  color: colors.red,
                   fontSize: 14,
                   lineHeight: 19,
                 }}
@@ -394,14 +383,12 @@ export default function HomeScreen() {
                   paddingHorizontal: 14,
                   paddingVertical: 8,
                   borderRadius: 10,
-                  backgroundColor: palette.blue,
+                  backgroundColor: colors.blue,
                 }}
               >
                 <Text
                   style={{
-                    color: palette.isDark
-                      ? "#06101F"
-                      : "#FFFFFF",
+                    color: "#FFFFFF",
                     fontSize: 13,
                     fontWeight: "700",
                   }}
@@ -412,19 +399,19 @@ export default function HomeScreen() {
             </View>
           ) : null}
 
-          {/* Exactly two service cards. */}
+          {/* Exactly two services. */}
           {showSkeleton ? (
             <HomeGridSkeleton
-              surface={palette.isDark ? "#1B2A40" : "#EDF1F7"}
+              surface={colors.surfaceElevated}
             />
           ) : (
             <HomeServicesGrid
-              isDark={palette.isDark}
+              isDark={isDark}
               onSelect={openService}
             />
           )}
 
-          {/* Your errands section. */}
+          {/* Your active errands. */}
           <View style={{ gap: 12 }}>
             <View
               style={{
@@ -435,7 +422,7 @@ export default function HomeScreen() {
             >
               <Text
                 style={{
-                  color: palette.heading,
+                  color: colors.text,
                   fontSize: 21,
                   fontWeight: "800",
                   letterSpacing: -0.4,
@@ -454,7 +441,7 @@ export default function HomeScreen() {
               >
                 <Text
                   style={{
-                    color: palette.blue,
+                    color: colors.blue,
                     fontSize: 15,
                     fontWeight: "700",
                   }}
@@ -464,21 +451,19 @@ export default function HomeScreen() {
               </Pressable>
             </View>
 
-            {/* Loading state. */}
+            {/* Loading. */}
             {errandsBusy && errands.length === 0 ? (
               <ActivityIndicator
-                color={palette.blue}
+                color={colors.blue}
                 style={{ paddingVertical: 28 }}
               />
             ) : null}
 
-            {/* Errand loading error. */}
+            {/* Loading error. */}
             {!errandsBusy && errandsError ? (
               <View
                 style={{
-                  backgroundColor: palette.isDark
-                    ? "#18253A"
-                    : "#F3F5F8",
+                  backgroundColor: colors.surfaceElevated,
                   borderRadius: 20,
                   padding: 18,
                   gap: 10,
@@ -486,7 +471,7 @@ export default function HomeScreen() {
               >
                 <Text
                   style={{
-                    color: palette.heading,
+                    color: colors.text,
                     fontSize: 14,
                     fontWeight: "700",
                   }}
@@ -496,7 +481,7 @@ export default function HomeScreen() {
 
                 <Text
                   style={{
-                    color: palette.muted,
+                    color: colors.muted,
                     fontSize: 13,
                     lineHeight: 19,
                   }}
@@ -511,7 +496,7 @@ export default function HomeScreen() {
                 >
                   <Text
                     style={{
-                      color: palette.blue,
+                      color: colors.blue,
                       fontWeight: "700",
                     }}
                   >
@@ -521,14 +506,16 @@ export default function HomeScreen() {
               </View>
             ) : null}
 
-            {/* Empty state. */}
+            {/* No active errands. */}
             {!errandsBusy &&
             !errandsError &&
             activeErrands.length === 0 ? (
               <View
                 style={{
                   minHeight: 132,
-                  backgroundColor: palette.emptyBackground,
+                  backgroundColor: isDark
+                    ? "#18253A"
+                    : "#F3F5F8",
                   borderRadius: 20,
                   paddingHorizontal: 18,
                   paddingVertical: 18,
@@ -542,8 +529,9 @@ export default function HomeScreen() {
                     width: 76,
                     height: 76,
                     borderRadius: 38,
-                    backgroundColor:
-                      palette.emptyIconBackground,
+                    backgroundColor: isDark
+                      ? "#26364C"
+                      : "#E5E9EF",
                     alignItems: "center",
                     justifyContent: "center",
                   }}
@@ -551,7 +539,7 @@ export default function HomeScreen() {
                   <Ionicons
                     name="bag-handle-outline"
                     size={34}
-                    color={palette.heading}
+                    color={colors.text}
                   />
                 </View>
 
@@ -563,7 +551,7 @@ export default function HomeScreen() {
                 >
                   <Text
                     style={{
-                      color: palette.heading,
+                      color: colors.text,
                       fontSize: 17,
                       fontWeight: "800",
                     }}
@@ -573,7 +561,7 @@ export default function HomeScreen() {
 
                   <Text
                     style={{
-                      color: palette.muted,
+                      color: colors.muted,
                       fontSize: 14,
                       lineHeight: 20,
                     }}
@@ -600,10 +588,10 @@ export default function HomeScreen() {
                     }
                     style={({ pressed }) => ({
                       minHeight: 94,
-                      backgroundColor: palette.surface,
+                      backgroundColor: colors.surface,
                       borderRadius: 18,
                       borderWidth: 1,
-                      borderColor: palette.border,
+                      borderColor: colors.border,
                       padding: 16,
                       flexDirection: "row",
                       alignItems: "center",
@@ -619,7 +607,7 @@ export default function HomeScreen() {
                     >
                       <Text
                         style={{
-                          color: palette.muted,
+                          color: colors.muted,
                           fontSize: 11,
                           fontWeight: "800",
                         }}
@@ -630,7 +618,7 @@ export default function HomeScreen() {
                       <Text
                         numberOfLines={1}
                         style={{
-                          color: palette.heading,
+                          color: colors.text,
                           fontSize: 16,
                           fontWeight: "800",
                         }}
@@ -640,7 +628,7 @@ export default function HomeScreen() {
 
                       <Text
                         style={{
-                          color: palette.blue,
+                          color: colors.blue,
                           fontSize: 12,
                           fontWeight: "700",
                         }}
@@ -652,7 +640,7 @@ export default function HomeScreen() {
                     <Ionicons
                       name="chevron-forward"
                       size={22}
-                      color={palette.muted}
+                      color={colors.muted}
                     />
                   </Pressable>
                 ))}
