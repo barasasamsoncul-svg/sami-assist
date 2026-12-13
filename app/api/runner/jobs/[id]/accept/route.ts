@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-
+import { scheduleRunnerIntegrationWake } from "@/apps/runner/server/integration-wake";
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import { databasePool } from "@/apps/runner/server/db";
 import { errorResponse } from "@/apps/runner/server/http";
@@ -171,7 +171,11 @@ export async function POST(request: Request, context: RouteContext) {
     );
 
     await client.query("COMMIT");
-
+        scheduleRunnerIntegrationWake(
+      offer.customer_errand_ref,
+      process.env.APP_URL?.trim() ||
+        new URL(request.url).origin,
+    );
     return NextResponse.json(
       {
         ok: true,

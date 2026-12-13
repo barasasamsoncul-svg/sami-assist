@@ -5,6 +5,12 @@
       "path": "/api/internal/runner-dispatch",
       "requestMethod": "POST",
       "timezone": "Africa/Nairobi"
+    },
+    "runner-integration-recovery": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/internal/runner-integration",
+      "requestMethod": "POST",
+      "timezone": "Africa/Nairobi"
     }
   }
 }

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { query as customerQuery } from "@/lib/db";
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import { databasePool } from "@/apps/runner/server/db";
+import { scheduleRunnerIntegrationWake } from "@/apps/runner/server/integration-wake";
 import {
   errorResponse,
   isRecord,
@@ -459,7 +460,11 @@ export async function POST(
     }
 
     await client.query("COMMIT");
-
+         scheduleRunnerIntegrationWake(
+      job.customer_errand_ref,
+      process.env.APP_URL?.trim() ||
+        new URL(request.url).origin,
+    );
     return NextResponse.json(
       {
         ok: true,
