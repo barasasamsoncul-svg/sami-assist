@@ -141,3 +141,249 @@ export async function geocodeAddress(address: string): Promise<{ point: Coordina
   if (!validPoint(point)) throw new Error("The geocoding service returned an invalid location.");
   return { point, label: String(result.display_name || query).slice(0, 300), provider: "nominatim" };
 }
+export type LocationSuggestion = {
+  id: string;
+  provider: "google" | "nominatim";
+  placeId?: string;
+  label: string;
+  subtitle: string;
+  fullAddress: string;
+  point?: Coordinates;
+};
+
+type LocationSearchOptions = {
+  lat?: number;
+  lng?: number;
+  sessionToken: string;
+};
+
+export async function searchLocationSuggestions(
+  query: string,
+  options: LocationSearchOptions,
+): Promise<LocationSuggestion[]> {
+  const input = query.trim().slice(0, 200);
+
+  if (input.length < 3) return [];
+
+  const googleKey =
+    process.env.GOOGLE_PLACES_API_KEY ||
+    process.env.GOOGLE_MAPS_API_KEY ||
+    "";
+
+  if (googleKey) {
+    const body: Record<string, unknown> = {
+      input,
+      languageCode: "en",
+      regionCode: "ke",
+      sessionToken: options.sessionToken,
+    };
+
+    if (
+      Number.isFinite(options.lat) &&
+      Number.isFinite(options.lng) &&
+      options.lat !== undefined &&
+      options.lng !== undefined
+    ) {
+      body.locationBias = {
+        circle: {
+          center: {
+            latitude: options.lat,
+            longitude: options.lng,
+          },
+          radius: 30000,
+        },
+      };
+    }
+
+    const response = await fetch(
+      "https://places.googleapis.com/v1/places:autocomplete",
+      {
+        method: "POST",
+        cache: "no-store",
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Goog-Api-Key": googleKey,
+          "X-Goog-FieldMask":
+            "suggestions.placePrediction.placeId," +
+            "suggestions.placePrediction.text.text," +
+            "suggestions.placePrediction.structuredFormat.mainText.text," +
+            "suggestions.placePrediction.structuredFormat.secondaryText.text",
+        },
+        body: JSON.stringify(body),
+      },
+    );
+
+    const result = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      throw new Error(
+        result?.error?.message ||
+          "Location suggestions are unavailable.",
+      );
+    }
+
+    return (result.suggestions || []).flatMap(
+      (item: {
+        placePrediction?: {
+          placeId?: string;
+          text?: { text?: string };
+          structuredFormat?: {
+            mainText?: { text?: string };
+            secondaryText?: { text?: string };
+          };
+        };
+      }) => {
+        const place = item.placePrediction;
+
+        if (!place?.placeId || !place.text?.text) {
+          return [];
+        }
+
+        return [{
+          id: place.placeId,
+          provider: "google" as const,
+          placeId: place.placeId,
+          label:
+            place.structuredFormat?.mainText?.text ||
+            place.text.text.split(",")[0],
+          subtitle:
+            place.structuredFormat?.secondaryText?.text || "",
+          fullAddress: place.text.text,
+        }];
+      },
+    );
+  }
+
+  // OpenStreetMap fallback.
+  const base = (
+    process.env.MAP_GEOCODING_BASE_URL ||
+    "https://nominatim.openstreetmap.org"
+  ).replace(/\/+$/, "");
+
+  const url = new URL(base + "/search");
+
+  url.searchParams.set("format", "jsonv2");
+  url.searchParams.set("addressdetails", "1");
+  url.searchParams.set("limit", "6");
+  url.searchParams.set("countrycodes", "ke");
+  url.searchParams.set("q", input);
+
+  const response = await fetch(url, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(10000),
+    headers: {
+      "Accept-Language": "en",
+      "User-Agent": "SaMi/1.0",
+    },
+  });
+
+  const results = await response.json().catch(() => []);
+
+  if (!response.ok || !Array.isArray(results)) {
+    throw new Error("Location suggestions are unavailable.");
+  }
+
+  return results.map((place: {
+    osm_type: string;
+    osm_id: number;
+    name?: string;
+    display_name: string;
+    lat: string;
+    lon: string;
+    address?: Record<string, string>;
+  }) => {
+    const address = place.address || {};
+
+    const road = address.road || "";
+    const number = address.house_number || "";
+
+    const label =
+      place.name?.trim() ||
+      [number, road].filter(Boolean).join(" ") ||
+      place.display_name.split(",")[0];
+
+    const subtitle = [
+      road && road !== label ? road : "",
+      address.neighbourhood ||
+        address.suburb ||
+        address.residential,
+      address.city ||
+        address.town ||
+        address.village,
+    ]
+      .filter(Boolean)
+      .filter((value, index, list) =>
+        list.indexOf(value) === index,
+      )
+      .join(", ");
+
+    return {
+      id: `${place.osm_type}:${place.osm_id}`,
+      provider: "nominatim" as const,
+      label,
+      subtitle,
+      fullAddress: place.display_name,
+      point: {
+        lat: Number(place.lat),
+        lng: Number(place.lon),
+      },
+    };
+  });
+}
+
+export async function resolveGooglePlace(
+  placeId: string,
+  sessionToken: string,
+): Promise<{
+  point: Coordinates;
+  label: string;
+}> {
+  const googleKey =
+    process.env.GOOGLE_PLACES_API_KEY ||
+    process.env.GOOGLE_MAPS_API_KEY ||
+    "";
+
+  if (!googleKey) {
+    throw new Error("Google Places is not configured.");
+  }
+
+  const url = new URL(
+    `https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}`,
+  );
+
+  url.searchParams.set("sessionToken", sessionToken);
+  url.searchParams.set("regionCode", "KE");
+
+  const response = await fetch(url, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(10000),
+    headers: {
+      "X-Goog-Api-Key": googleKey,
+      "X-Goog-FieldMask": "formattedAddress,location",
+    },
+  });
+
+  const result = await response.json().catch(() => ({}));
+
+  if (!response.ok || !result.location) {
+    throw new Error(
+      result?.error?.message ||
+        "The selected location could not be resolved.",
+    );
+  }
+
+  const point = {
+    lat: Number(result.location.latitude),
+    lng: Number(result.location.longitude),
+  };
+
+  if (!validPoint(point)) {
+    throw new Error("The selected location has invalid coordinates.");
+  }
+
+  return {
+    point,
+    label: result.formattedAddress || "",
+  };
+}

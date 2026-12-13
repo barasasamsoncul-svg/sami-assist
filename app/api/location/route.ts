@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
-import { geocodeAddress, getRoadRoute } from "@/lib/location";
+import {
+  geocodeAddress,
+  getRoadRoute,
+  searchLocationSuggestions,
+  resolveGooglePlace,
+} from "@/lib/location";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,6 +22,63 @@ export async function GET(request: Request) {
 
   const params = new URL(request.url).searchParams;
   const action = params.get("action");
+      if (action === "suggest") {
+      const q = params.get("q") || "";
+      const sessionToken = params.get("sessionToken") || "";
+
+      if (q.trim().length < 3) {
+        return NextResponse.json({ suggestions: [] });
+      }
+
+      if (!sessionToken) {
+        return NextResponse.json(
+          { error: "Location search session is required." },
+          { status: 400 },
+        );
+      }
+
+      const lat = finiteCoordinate(
+        params.get("lat"), -90, 90,
+      );
+
+      const lng = finiteCoordinate(
+        params.get("lng"), -180, 180,
+      );
+
+      const suggestions =
+        await searchLocationSuggestions(q, {
+          lat: lat ?? undefined,
+          lng: lng ?? undefined,
+          sessionToken,
+        });
+
+      return NextResponse.json(
+        { suggestions },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    if (action === "resolve") {
+      const placeId = params.get("placeId") || "";
+      const sessionToken =
+        params.get("sessionToken") || "";
+
+      if (!placeId || !sessionToken) {
+        return NextResponse.json(
+          { error: "A selected place and search session are required." },
+          { status: 400 },
+        );
+      }
+
+      const result = await resolveGooglePlace(
+        placeId,
+        sessionToken,
+      );
+
+      return NextResponse.json(result, {
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
   try {
     if (action === "route") {
       const fromLat = finiteCoordinate(params.get("fromLat"), -90, 90);
