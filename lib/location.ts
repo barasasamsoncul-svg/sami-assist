@@ -541,26 +541,62 @@ function pointInsideDisplayPolygon(
   return false;
 }
 
+function isBroadGeographicPlace(
+  place: DestinationPlaceView,
+): boolean {
+  const broadTypes = new Set([
+    "country",
+    "political",
+    "locality",
+    "neighborhood",
+    "sublocality",
+    "sublocality_level_1",
+    "sublocality_level_2",
+    "sublocality_level_3",
+    "administrative_area_level_1",
+    "administrative_area_level_2",
+    "administrative_area_level_3",
+    "administrative_area_level_4",
+    "administrative_area_level_5",
+    "postal_code",
+    "postal_town",
+  ]);
+
+  const types = [
+    place.primaryType,
+    ...(place.types || []),
+  ].filter(
+    (type): type is string =>
+      typeof type === "string",
+  );
+
+  return types.some((type) => broadTypes.has(type));
+}
+
 function formatDestinationPlace(
   place: DestinationPlaceView,
 ): string | null {
-  const name =
-    place.displayName?.text?.trim() || "";
-
-  const address =
-    place.formattedAddress?.trim() || "";
-
-  if (name && address) {
-    if (
-      address.toLowerCase().includes(name.toLowerCase())
-    ) {
-      return address;
-    }
-
-    return `${name}, ${address}`;
+  // Do not treat a city, locality or administrative area
+  // as the customer's physical destination.
+  if (isBroadGeographicPlace(place)) {
+    return null;
   }
 
-  return name || address || null;
+  // A real named destination must have a display name.
+  // Never use formattedAddress alone as its identity.
+  const name = place.displayName?.text?.trim() || "";
+
+  if (!name) return null;
+
+  const address = place.formattedAddress?.trim() || "";
+
+  if (!address) return name;
+
+  if (address.toLowerCase().includes(name.toLowerCase())) {
+    return address;
+  }
+
+  return `${name}, ${address}`;
 }
 
 function structurePriority(
@@ -890,9 +926,7 @@ const nearbyArea = candidates.find(
 let label =
   destinationContext.placeLabel ||
   streetLevelResult?.address ||
-  (nearbyArea
-    ? `Unnamed road, ${nearbyArea.address}`
-    : "Unnamed road");
+  "Unnamed road";
 
 if (
   !destinationContext.placeLabel &&
