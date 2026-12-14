@@ -206,7 +206,6 @@ export default function RouteSelectionScreen({
   );
   const [focusedSlot, setFocusedSlot] = useState<LocationSlot | null>(null);
   const [devicePoint, setDevicePoint] = useState<GeoPoint | null>(null);
-  const [deviceLocationPending, setDeviceLocationPending] = useState(true);
   const [history, setHistory] = useState<ErrandHistoryItem[]>([]);
 
   const [searchText, setSearchText] = useState("");
@@ -407,121 +406,135 @@ export default function RouteSelectionScreen({
      CURRENT LOCATION PREFILL
   ------------------------------------------------------- */
 
-  useEffect(() => {
-    let active = true;
-    let foundInitialPoint = false;
-    const targetSlot = initialLocationSlot;
+useEffect(() => {
+  let active = true;
+  let foundInitialPoint = false;
 
-    async function resolveDeviceAddress(point: GeoPoint) {
-      const sequence = ++deviceAddressSequence.current;
+  const targetSlot = initialLocationSlot;
 
-      try {
-        const result = await locationGet<{ point: GeoPoint; label: string }>({
-          action: "reverse",
-          lat: String(point.lat),
-          lng: String(point.lng),
-        });
+  async function resolveDeviceAddress(point: GeoPoint) {
+    const sequence = ++deviceAddressSequence.current;
 
-        if (!active || sequence !== deviceAddressSequence.current) return;
-        if (!result.label?.trim()) return;
+    try {
+      const result = await locationGet<{
+        point: GeoPoint;
+        label: string;
+      }>({
+        action: "reverse",
+        lat: String(point.lat),
+        lng: String(point.lng),
+      });
 
-        const resolved = routePlaceFromAddress(result.label, point, "Current location");
+      if (!active || sequence !== deviceAddressSequence.current) return;
+      if (!isReadableAddress(result.label)) return;
 
-        setSlotPlace(targetSlot, (current) => {
-          if (manuallySelected.current[targetSlot]) return current;
-          if (current && !samePoint(current.point, point)) return current;
-          return resolved;
-        });
-      } catch {
-        // Keep cached coordinates; a reverse failure is not fatal.
-      }
-    }
+      const address = result.label.trim();
 
-    function acceptDevicePoint(point: GeoPoint) {
-      if (!active || !isValidPoint(point)) return;
-      foundInitialPoint = true;
-
-      setDevicePoint(point);
-      searchBiasPoint.current = point;
+      const resolved = routePlaceFromAddress(
+        address,
+        point,
+        address,
+      );
 
       setSlotPlace(targetSlot, (current) => {
         if (manuallySelected.current[targetSlot]) return current;
-
-        const fallback = routePlaceFromAddress(
-          "Current location",
-          point,
-          "Current location",
-        );
-
-        // Preserve an already-resolved readable label while updating coords.
-        if (current && isReadableAddress(current.fullAddress)) {
-          return { ...current, point };
-        }
-        return fallback;
+        return resolved;
       });
-
-      void resolveDeviceAddress(point);
+    } catch {
+      // Do not replace the field with a fake location label.
     }
+  }
 
-    async function loadCurrentLocation() {
+  function acceptDevicePoint(point: GeoPoint) {
+    if (!active || !isValidPoint(point)) return;
+
+    foundInitialPoint = true;
+
+    setDevicePoint(point);
+    searchBiasPoint.current = point;
+
+    setSlotPlace(targetSlot, (current) => {
+      if (manuallySelected.current[targetSlot]) return current;
+
+      if (
+        current &&
+        isReadableAddress(current.fullAddress) &&
+        samePoint(current.point, point)
+      ) {
+        return { ...current, point };
+      }
+
+      return null;
+    });
+
+    void resolveDeviceAddress(point);
+  }
+
+  async function loadCurrentLocation() {
+    try {
+      // Use the permission already granted to SaMi.
+      // Never prompt again from the route screen.
+      const permission = await Location.getForegroundPermissionsAsync();
+
+      if (!active) return;
+
+      if (!permission.granted) {
+        setLocationError(
+          "SaMi cannot access your location. Check its location permission in your device settings.",
+        );
+        return;
+      }
+
+      // Use a recent cached GPS position for the first address lookup.
       try {
-        let permission = await Location.getForegroundPermissionsAsync();
-        if (!permission.granted) {
-          permission = await Location.requestForegroundPermissionsAsync();
+        const cached = await Location.getLastKnownPositionAsync({
+          maxAge: 60_000,
+          requiredAccuracy: 100,
+        });
+
+        if (active && cached) {
+          acceptDevicePoint(pointFromPosition(cached));
         }
+      } catch {
+        // Continue to a fresh GPS position.
+      }
+
+      // Refresh with a more accurate current GPS position.
+      try {
+        const fresh = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.High,
+        });
 
         if (!active) return;
 
-        if (!permission.granted) {
-          setLocationError(
-            "Allow location access to automatically set your current location. You can still enter a location manually.",
-          );
-          return;
-        }
-
-        try {
-          const cached = await Location.getLastKnownPositionAsync();
-          if (active && cached) acceptDevicePoint(pointFromPosition(cached));
-        } catch {
-          // Continue to fresh GPS.
-        }
-
-        try {
-          const fresh = await Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.Balanced,
-          });
-          if (!active) return;
-          acceptDevicePoint(pointFromPosition(fresh));
-        } catch (error) {
-          if (!active) return;
-          if (!foundInitialPoint) {
-            setLocationError(
-              error instanceof Error
-                ? error.message
-                : "Could not find your current location. You can still enter it manually.",
-            );
-          }
-        }
+        acceptDevicePoint(pointFromPosition(fresh));
       } catch (error) {
-        if (active) {
-          setLocationError(
-            error instanceof Error
-              ? error.message
-              : "Could not access your current location.",
-          );
-        }
-      } finally {
-        if (active) setDeviceLocationPending(false);
+        if (!active || foundInitialPoint) return;
+
+        setLocationError(
+          error instanceof Error
+            ? error.message
+            : "Could not determine your current position.",
+        );
       }
+    } catch (error) {
+      if (!active || foundInitialPoint) return;
+
+      setLocationError(
+        error instanceof Error
+          ? error.message
+          : "Could not access your current position.",
+      );
     }
+  }
 
-    void loadCurrentLocation();
+  void loadCurrentLocation();
 
-    return () => {
-      active = false;
-      deviceAddressSequence.current += 1;
-    };
-  }, [initialLocationSlot]);
+  return () => {
+    active = false;
+    deviceAddressSequence.current += 1;
+  };
+}, [initialLocationSlot]);
 
   /* -------------------------------------------------------
      CUSTOMER ERRAND HISTORY
@@ -1034,11 +1047,11 @@ export default function RouteSelectionScreen({
     const value = isFocused ? searchText : place?.label || "";
 
     const placeholder =
-      !place && slot === initialLocationSlot && deviceLocationPending
-        ? "Finding your current location..."
-        : isPickup
-          ? "Enter pickup location"
-          : "Enter drop-off location";
+  slot === initialLocationSlot && !place && focusedSlot !== slot
+    ? ""
+    : isPickup
+      ? "Enter pickup location"
+      : "Enter drop-off location";
 
     return (
       <View
@@ -1300,17 +1313,31 @@ export default function RouteSelectionScreen({
                   <Ionicons name="arrow-back" size={20} color={colors.text} />
                 </Pressable>
 
+                <View style={styles.header}>
+                <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Go back"
+                    onPress={() => {
+                    Keyboard.dismiss();
+                    router.back();
+                    }}
+                    style={[
+                    styles.backButton,
+                    {
+                        backgroundColor: colors.surfaceElevated,
+                        borderColor: colors.border,
+                    },
+                    ]}
+                >
+                    <Ionicons name="arrow-back" size={20} color={colors.text} />
+                </Pressable>
+
                 <View style={styles.headerText}>
-                  <Text
-                    style={[styles.headerEyebrow, { color: colors.textMuted }]}
-                  >
-                    PICK UP & DELIVER
-                  </Text>
-                  <Text style={[styles.headerTitle, { color: colors.text }]}>
+                    <Text style={[styles.headerTitle, { color: colors.text }]}>
                     Choose route
-                  </Text>
+                    </Text>
                 </View>
-              </View>
+                </View>
 
               <View
                 onLayout={(event) => {
@@ -1636,35 +1663,38 @@ const styles = StyleSheet.create({
     gap: 0,
   },
 
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 13,
-    marginBottom: 24,
-  },
+header: {
+  minHeight: 43,
+  alignItems: "center",
+  justifyContent: "center",
+  marginBottom: 24,
+  position: "relative",
+},
 
-  backButton: {
-    width: 43,
-    height: 43,
-    borderRadius: 14,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-  },
+backButton: {
+  width: 43,
+  height: 43,
+  borderRadius: 14,
+  alignItems: "center",
+  justifyContent: "center",
+  borderWidth: 1,
+  position: "absolute",
+  left: 0,
+  zIndex: 2,
+},
 
-  headerText: { flex: 1, gap: 3 },
+headerText: {
+  width: "100%",
+  alignItems: "center",
+  justifyContent: "center",
+},
 
-  headerEyebrow: {
-    fontSize: 10,
-    fontWeight: "900",
-    letterSpacing: 1,
-  },
-
-  headerTitle: {
-    fontSize: 23,
-    lineHeight: 29,
-    fontWeight: "900",
-  },
+headerTitle: {
+  fontSize: 23,
+  lineHeight: 29,
+  fontWeight: "900",
+  textAlign: "center",
+},
 
   routeCard: {
     gap: 0,
