@@ -1259,11 +1259,13 @@ export default function RouteSelectionScreen({
   ------------------------------------------------------- */
 
   return (
-    <SafeAreaView
-      edges={["top", "left", "right"]}
-      style={[styles.safeRoot, { backgroundColor: NAVY }]}
-    >
-      <StatusBar barStyle="light-content" />
+<SafeAreaView
+  edges={["top", "left", "right"]}
+  style={[styles.safeRoot, { backgroundColor: colors.paper }]}
+>
+  <StatusBar
+    barStyle={isDark ? "light-content" : "dark-content"}
+  />
 
       <View style={[styles.screenBody, { backgroundColor: colors.paper }]}>
         {!mapPickerOpen ? (

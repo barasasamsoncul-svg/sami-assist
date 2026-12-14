@@ -14,7 +14,7 @@ export default function PickupDeliveryRoute() {
     <>
       <Stack.Screen
         options={{
-          statusBarHidden: true,
+         statusBarHidden: false,
         }}
       />
 
