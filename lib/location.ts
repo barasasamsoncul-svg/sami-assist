@@ -152,26 +152,21 @@ export async function reverseGeocodeCoordinates(
     throw new Error("Invalid coordinates for reverse geocoding.");
   }
 
- const googleKey =
-  process.env.GOOGLE_GEOCODING_API_KEY?.trim() ||
-  process.env.GOOGLE_MAPS_API_KEY?.trim() ||
-  process.env.GOOGLE_PLACES_API_KEY?.trim() ||
-  "";
+  const googleKey =
+    process.env.GOOGLE_GEOCODING_API_KEY?.trim() ||
+    process.env.GOOGLE_MAPS_API_KEY?.trim() ||
+    process.env.GOOGLE_PLACES_API_KEY?.trim() ||
+    "";
 
   if (!googleKey) {
-    throw new Error(
-      "GOOGLE_GEOCODING_API_KEY is not configured.",
-    );
+    throw new Error("GOOGLE_GEOCODING_API_KEY is not configured.");
   }
 
   const url = new URL(
     "https://maps.googleapis.com/maps/api/geocode/json",
   );
 
-  url.searchParams.set(
-    "latlng",
-    `${point.lat},${point.lng}`,
-  );
+  url.searchParams.set("latlng", `${point.lat},${point.lng}`);
   url.searchParams.set("key", googleKey);
   url.searchParams.set("language", "en");
   url.searchParams.set("region", "ke");
@@ -182,22 +177,66 @@ export async function reverseGeocodeCoordinates(
   });
 
   const body = await response.json().catch(() => ({}));
-  const result = Array.isArray(body?.results)
-    ? body.results[0]
-    : null;
 
-  if (
-    !response.ok ||
-    body?.status !== "OK" ||
-    !result?.formatted_address
-  ) {
-    const message =
+  if (!response.ok || body?.status !== "OK") {
+    throw new Error(
       body?.error_message ||
-      (body?.status === "ZERO_RESULTS"
-        ? "Google could not find a readable address at this point."
-        : "Google reverse geocoding is unavailable.");
+        "Google reverse geocoding is unavailable.",
+    );
+  }
 
-    throw new Error(message);
+  const preferredTypes = [
+    "street_address",
+    "premise",
+    "subpremise",
+    "route",
+    "intersection",
+    "point_of_interest",
+    "establishment",
+    "neighborhood",
+    "sublocality",
+    "locality",
+    "administrative_area_level_3",
+    "administrative_area_level_2",
+  ];
+
+  const plusCodePattern =
+    /^[A-Z0-9]{4,8}\+[A-Z0-9]{2,}(?:\s|,|$)/i;
+
+  const candidates = (
+    Array.isArray(body?.results) ? body.results : []
+  ).filter(
+    (result: {
+      formatted_address?: string;
+      types?: string[];
+    }) => {
+      const address = result.formatted_address?.trim();
+      const types = Array.isArray(result.types) ? result.types : [];
+
+      return Boolean(address) &&
+        !types.includes("plus_code") &&
+        !plusCodePattern.test(address!);
+    },
+  );
+
+  const rank = (types: string[] = []) => {
+    const index = preferredTypes.findIndex((type) =>
+      types.includes(type),
+    );
+
+    return index === -1 ? preferredTypes.length : index;
+  };
+
+  candidates.sort((a: any, b: any) =>
+    rank(a.types) - rank(b.types),
+  );
+
+  const result = candidates[0];
+
+  if (!result?.formatted_address) {
+    throw new Error(
+      "SaMi could not identify a nearby road or named area. Please choose the location on the map.",
+    );
   }
 
   return {
@@ -267,7 +306,7 @@ export async function searchLocationSuggestions(
           latitude: options.lat,
           longitude: options.lng,
         },
-        radius: 30000,
+       radius: 8000,
       },
     };
   }

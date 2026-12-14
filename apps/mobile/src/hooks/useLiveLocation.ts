@@ -28,9 +28,10 @@ function distanceMeters(a: LiveLocationPoint, b: LiveLocationPoint) {
 
   const safeH = Math.min(1, Math.max(0, h));
 
-  return 6371000 * 2 * Math.atan2(
-    Math.sqrt(safeH),
-    Math.sqrt(1 - safeH),
+  return (
+    6371000 *
+    2 *
+    Math.atan2(Math.sqrt(safeH), Math.sqrt(1 - safeH))
   );
 }
 
@@ -38,17 +39,22 @@ export function useLiveLocation(enabled: boolean) {
   const [point, setPoint] = useState<LiveLocationPoint | null>(null);
   const [snapshot, setSnapshot] = useState<LiveLocationSnapshot | null>(null);
   const [error, setError] = useState("");
+  const [isLocating, setIsLocating] = useState(true);
+  const [isResolvingAddress, setIsResolvingAddress] = useState(false);
 
   const activeRef = useRef(false);
   const refreshingRef = useRef(false);
   const latestPointRef = useRef<LiveLocationPoint | null>(null);
   const latestSnapshotRef = useRef<LiveLocationSnapshot | null>(null);
+
   const lastLookupRef = useRef<{
     point: LiveLocationPoint;
     at: number;
   } | null>(null);
+
   const sequenceRef = useRef(0);
 
+  // Resolve GPS coordinates into a readable street or nearby address.
   const resolveAddress = useCallback(
     async (
       currentPoint: LiveLocationPoint,
@@ -57,6 +63,7 @@ export function useLiveLocation(enabled: boolean) {
       const previous = lastLookupRef.current;
       const now = Date.now();
 
+      // Avoid unnecessary reverse-geocoding requests.
       if (!force && previous) {
         const elapsed = now - previous.at;
         const moved = distanceMeters(previous.point, currentPoint);
@@ -73,6 +80,8 @@ export function useLiveLocation(enabled: boolean) {
 
       const sequence = ++sequenceRef.current;
 
+      setIsResolvingAddress(true);
+
       try {
         const result = await locationGet<{
           point: LiveLocationPoint;
@@ -83,6 +92,7 @@ export function useLiveLocation(enabled: boolean) {
           lng: String(currentPoint.lng),
         });
 
+        // Ignore responses belonging to an older location request.
         if (
           !activeRef.current ||
           sequence !== sequenceRef.current
@@ -100,7 +110,9 @@ export function useLiveLocation(enabled: boolean) {
             "selected location",
           ].includes(label.toLowerCase())
         ) {
-          throw new Error("A readable address could not be resolved.");
+          throw new Error(
+            "A readable address could not be resolved.",
+          );
         }
 
         const resolved: LiveLocationSnapshot = {
@@ -110,6 +122,7 @@ export function useLiveLocation(enabled: boolean) {
         };
 
         latestSnapshotRef.current = resolved;
+
         setSnapshot(resolved);
         setError("");
 
@@ -120,6 +133,11 @@ export function useLiveLocation(enabled: boolean) {
         }
 
         throw cause;
+      } finally {
+        // Only the latest request controls the loading indicator.
+        if (sequence === sequenceRef.current) {
+          setIsResolvingAddress(false);
+        }
       }
     },
     [],
@@ -135,6 +153,8 @@ export function useLiveLocation(enabled: boolean) {
     let removeWatch: (() => void) | null = null;
 
     activeRef.current = true;
+    setIsLocating(true);
+    setError("");
 
     function acceptPosition(
       position: Location.LocationObject,
@@ -142,7 +162,7 @@ export function useLiveLocation(enabled: boolean) {
     ) {
       if (!active) return;
 
-      const currentPoint = {
+      const currentPoint: LiveLocationPoint = {
         lat: position.coords.latitude,
         lng: position.coords.longitude,
       };
@@ -155,19 +175,23 @@ export function useLiveLocation(enabled: boolean) {
       }
 
       latestPointRef.current = currentPoint;
+
       setPoint(currentPoint);
+      setIsLocating(false);
 
       if (refreshingRef.current) return;
 
-      void resolveAddress(currentPoint, forceAddress).catch((cause) => {
-        if (active && !latestSnapshotRef.current) {
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "Could not resolve your current address.",
-          );
-        }
-      });
+      void resolveAddress(currentPoint, forceAddress).catch(
+        (cause) => {
+          if (active && !latestSnapshotRef.current) {
+            setError(
+              cause instanceof Error
+                ? cause.message
+                : "Could not resolve your current address.",
+            );
+          }
+        },
+      );
     }
 
     async function startTracking() {
@@ -184,6 +208,9 @@ export function useLiveLocation(enabled: boolean) {
 
       let hasCachedPosition = false;
 
+      // First use a recent cached GPS position when available.
+      // This allows the route screen to populate without waiting
+      // for a completely new GPS fix.
       try {
         const cached =
           await Location.getLastKnownPositionAsync({
@@ -196,9 +223,10 @@ export function useLiveLocation(enabled: boolean) {
           acceptPosition(cached, true);
         }
       } catch {
-        // Continue to live GPS.
+        // Continue to obtain a fresh GPS position.
       }
 
+      // Watch for position updates while the route screen is active.
       try {
         const subscription = await Location.watchPositionAsync(
           {
@@ -216,30 +244,39 @@ export function useLiveLocation(enabled: boolean) {
 
         removeWatch = () => subscription.remove();
       } catch {
-        // A fresh GPS fix is still attempted below.
+        // The fresh GPS request below is still attempted.
       }
 
+      // Obtain a fresh position without unnecessarily waiting
+      // for the highest GPS accuracy during initial screen loading.
       try {
-        const fresh = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.High,
-        });
+        const fresh =
+          await Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.Balanced,
+          });
 
         if (active) {
           acceptPosition(fresh, !hasCachedPosition);
         }
       } catch (cause) {
-        if (active && !latestPointRef.current) {
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "Could not determine your current position.",
-          );
+        if (active) {
+          setIsLocating(false);
+
+          if (!latestPointRef.current) {
+            setError(
+              cause instanceof Error
+                ? cause.message
+                : "Could not determine your current position.",
+            );
+          }
         }
       }
     }
 
     void startTracking().catch((cause) => {
       if (active) {
+        setIsLocating(false);
+
         setError(
           cause instanceof Error
             ? cause.message
@@ -251,54 +288,69 @@ export function useLiveLocation(enabled: boolean) {
     return () => {
       active = false;
       activeRef.current = false;
+
+      // Invalidate any outstanding reverse-geocoding response.
       sequenceRef.current += 1;
+
       removeWatch?.();
     };
   }, [enabled, resolveAddress]);
 
-  const refresh = useCallback(async (): Promise<LiveLocationSnapshot> => {
-    const permission =
-      await Location.getForegroundPermissionsAsync();
+  // Explicit refresh uses high GPS accuracy.
+  const refresh = useCallback(
+    async (): Promise<LiveLocationSnapshot> => {
+      const permission =
+        await Location.getForegroundPermissionsAsync();
 
-    if (!permission.granted) {
-      throw new Error(
-        "SaMi cannot access your current location. Check location permission in device settings.",
-      );
-    }
-
-    refreshingRef.current = true;
-
-    try {
-      const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High,
-      });
-
-      const currentPoint = {
-        lat: position.coords.latitude,
-        lng: position.coords.longitude,
-      };
-
-      latestPointRef.current = currentPoint;
-      setPoint(currentPoint);
-
-      const resolved = await resolveAddress(currentPoint, true);
-
-      if (!resolved) {
+      if (!permission.granted) {
         throw new Error(
-          "SaMi could not verify your latest address. Please try again.",
+          "SaMi cannot access your current location. Check location permission in device settings.",
         );
       }
 
-      return resolved;
-    } finally {
-      refreshingRef.current = false;
-    }
-  }, [resolveAddress]);
+      refreshingRef.current = true;
+
+      try {
+        const position =
+          await Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.High,
+          });
+
+        const currentPoint: LiveLocationPoint = {
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+        };
+
+        latestPointRef.current = currentPoint;
+
+        setPoint(currentPoint);
+        setIsLocating(false);
+
+        const resolved = await resolveAddress(
+          currentPoint,
+          true,
+        );
+
+        if (!resolved) {
+          throw new Error(
+            "SaMi could not verify your latest address. Please try again.",
+          );
+        }
+
+        return resolved;
+      } finally {
+        refreshingRef.current = false;
+      }
+    },
+    [resolveAddress],
+  );
 
   return {
     point,
     snapshot,
     error,
     refresh,
+    isLocating,
+    isResolvingAddress,
   };
 }

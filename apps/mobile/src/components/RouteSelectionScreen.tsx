@@ -497,8 +497,14 @@ useEffect(() => {
     if (editing !== slot || focusedSlot !== slot) {
       setEditing(slot);
       setFocusedSlot(slot);
-      setSearchText(selectedPlace?.label || "");
-      setSearchEnabled(false);
+      const seedQuery = selectedPlace
+  ? [selectedPlace.label, selectedPlace.subtitle]
+      .filter(Boolean)
+      .join(", ")
+  : "";
+
+setSearchText(seedQuery);
+setSearchEnabled(seedQuery.trim().length >= 3);
       setSuggestions([]);
       setResolvingId("");
       setLocationError("");
@@ -556,16 +562,16 @@ useEffect(() => {
     const sequence = ++searchSequence.current;
     let active = true;
 
-    if (!searchEnabled || query.length < 3) {
-      setSuggestions([]);
-      setSearchLoading(false);
-      return;
-    }
+if (!searchEnabled || query.length < 3) {
+  setSuggestions([]);
+  setSearchLoading(false);
+  return;
+}
 
-    const timeout = setTimeout(async () => {
-      setSearchLoading(true);
+setSearchLoading(true);
 
-      try {
+const timeout = setTimeout(async () => {
+  try {
         const token = sessionTokens.current[editing];
         const biasPoint = searchBiasPoint.current;
 
@@ -593,7 +599,7 @@ useEffect(() => {
           setSearchLoading(false);
         }
       }
-    }, 300);
+    }, 220);
 
     return () => {
       active = false;
@@ -988,15 +994,29 @@ function selectRecentPlace(place: RoutePlace) {
   function renderLocationField(slot: LocationSlot, place: RoutePlace | null) {
     const isPickup = slot === "pickup";
     const isFocused = focusedSlot === slot;
+    const isCurrentLocationField =
+  slot === initialLocationSlot &&
+  !manuallySelected.current[slot] &&
+  !place;
 
+const currentLocationPending =
+  isCurrentLocationField &&
+  !liveLocation.error &&
+  (liveLocation.isLocating ||
+    liveLocation.isResolvingAddress);
     const value = isFocused ? searchText : place?.label || "";
 
-    const placeholder =
-  slot === initialLocationSlot && !place && focusedSlot !== slot
-    ? ""
-    : isPickup
-      ? "Enter pickup location"
-      : "Enter drop-off location";
+const placeholder = currentLocationPending
+  ? liveLocation.point
+    ? "Finding nearby road..."
+    : "Getting your current location..."
+  : isCurrentLocationField && liveLocation.error
+    ? "Choose your location on the map"
+    : slot === initialLocationSlot && !place && focusedSlot !== slot
+      ? ""
+      : isPickup
+        ? "Enter pickup location"
+        : "Enter drop-off location";
 
     return (
       <View
@@ -1056,7 +1076,12 @@ function selectRecentPlace(place: RoutePlace) {
             </Text>
           ) : null}
         </View>
-
+        {currentLocationPending ? (
+  <ActivityIndicator
+    size="small"
+    color={colors.blue}
+  />
+) : null}
         {isFocused && value.length > 0 ? (
           <Pressable
             accessibilityRole="button"
@@ -1131,7 +1156,7 @@ function selectRecentPlace(place: RoutePlace) {
         </View>
 
         <Ionicons
-          name="arrow-up-left-box"
+          name="chevron-forward"
           size={17}
           color={colors.textMuted}
         />
@@ -1143,32 +1168,123 @@ function selectRecentPlace(place: RoutePlace) {
      MAIN SUGGESTIONS
   ------------------------------------------------------- */
 
-  function renderMainSuggestions(slot: LocationSlot) {
-    const shouldShow =
-      !mapPickerOpen &&
-      editing === slot &&
-      focusedSlot === slot &&
-      searchEnabled &&
-      searchText.trim().length >= 3 &&
-      suggestions.length > 0;
+function renderMainSuggestions(slot: LocationSlot) {
+  const shouldShow =
+    !mapPickerOpen &&
+    editing === slot &&
+    focusedSlot === slot &&
+    searchEnabled &&
+    searchText.trim().length >= 3;
 
-    if (!shouldShow) return null;
+  if (!shouldShow) return null;
 
-    return (
+  return (
+    <View
+      style={[
+        styles.listCard,
+        styles.mainSuggestionCard,
+        {
+          backgroundColor: colors.surfaceElevated,
+          borderColor: colors.border,
+        },
+      ]}
+    >
       <View
         style={[
-          styles.listCard,
-          styles.mainSuggestionCard,
-          {
-            backgroundColor: colors.surfaceElevated,
-            borderColor: colors.border,
-          },
+          styles.suggestionHeader,
+          { borderBottomColor: colors.border },
         ]}
       >
-        {suggestions.map((item) => renderSuggestionRow(item))}
+        <View
+          style={[
+            styles.suggestionHeaderIcon,
+            { backgroundColor: colors.blueSoft },
+          ]}
+        >
+          <Ionicons
+            name="navigate-outline"
+            size={16}
+            color={colors.blue}
+          />
+        </View>
+
+        <View style={styles.suggestionHeaderText}>
+          <Text
+            style={[
+              styles.suggestionEyebrow,
+              { color: colors.text },
+            ]}
+          >
+            SUGGESTED PLACES
+          </Text>
+
+          <Text
+            style={[
+              styles.suggestionHint,
+              { color: colors.textMuted },
+            ]}
+          >
+            Choose the closest matching location
+          </Text>
+        </View>
+
+        {searchLoading ? (
+          <ActivityIndicator size="small" color={colors.blue} />
+        ) : suggestions.length > 0 ? (
+          <Text
+            style={[
+              styles.suggestionCount,
+              { color: colors.blue },
+            ]}
+          >
+            {suggestions.length} found
+          </Text>
+        ) : null}
       </View>
-    );
-  }
+
+      {searchLoading && suggestions.length === 0 ? (
+        <View style={styles.suggestionStateRow}>
+          <ActivityIndicator size="small" color={colors.blue} />
+          <Text
+            style={[
+              styles.suggestionStateText,
+              { color: colors.textMuted },
+            ]}
+          >
+            Finding nearby roads and places...
+          </Text>
+        </View>
+      ) : suggestions.length > 0 ? (
+        <ScrollView
+          nestedScrollEnabled
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          style={styles.suggestionResults}
+        >
+          {suggestions.map((item) =>
+            renderSuggestionRow(item)
+          )}
+        </ScrollView>
+      ) : (
+        <View style={styles.suggestionStateRow}>
+          <Ionicons
+            name="search-outline"
+            size={19}
+            color={colors.textMuted}
+          />
+          <Text
+            style={[
+              styles.suggestionStateText,
+              { color: colors.textMuted },
+            ]}
+          >
+            No matching places. Try a road, estate, building or landmark.
+          </Text>
+        </View>
+      )}
+    </View>
+  );
+}
 
   /* -------------------------------------------------------
      RECENT PLACE ROW
@@ -1700,45 +1816,111 @@ headerTitle: {
     overflow: "hidden",
   },
 
-  mainSuggestionCard: {
-    marginTop: 7,
-    maxHeight: 250,
-  },
+mainSuggestionCard: {
+  marginTop: 9,
+  maxHeight: 295,
+  borderRadius: 19,
+  shadowColor: "#000535",
+  shadowOffset: { width: 0, height: 6 },
+  shadowOpacity: 0.08,
+  shadowRadius: 15,
+  elevation: 3,
+},
 
-  suggestionRow: {
-    minHeight: 66,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 11,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
+suggestionRow: {
+  minHeight: 70,
+  paddingHorizontal: 14,
+  paddingVertical: 11,
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 12,
+  borderBottomWidth: StyleSheet.hairlineWidth,
+},
 
-  suggestionIcon: {
-    width: 37,
-    height: 37,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+suggestionIcon: {
+  width: 40,
+  height: 40,
+  borderRadius: 13,
+  alignItems: "center",
+  justifyContent: "center",
+},
 
-  suggestionText: {
+suggestionTitle: {
+  fontSize: 14,
+  lineHeight: 19,
+  fontWeight: "800",
+},
+
+suggestionSubtitle: {
+  fontSize: 12,
+  lineHeight: 16,
+},
+ 
+suggestionText: {
     flex: 1,
     minWidth: 0,
     gap: 4,
-  },
+ },
 
-  suggestionTitle: {
-    fontSize: 13,
-    lineHeight: 18,
-    fontWeight: "800",
-  },
+  suggestionHeader: {
+  minHeight: 60,
+  paddingHorizontal: 14,
+  paddingVertical: 10,
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 10,
+  borderBottomWidth: StyleSheet.hairlineWidth,
+},
 
-  suggestionSubtitle: {
-    fontSize: 11,
-    lineHeight: 15,
-  },
+suggestionHeaderIcon: {
+  width: 34,
+  height: 34,
+  borderRadius: 11,
+  alignItems: "center",
+  justifyContent: "center",
+},
+
+suggestionHeaderText: {
+  flex: 1,
+  minWidth: 0,
+  gap: 3,
+},
+
+suggestionEyebrow: {
+  fontSize: 10,
+  fontWeight: "900",
+  letterSpacing: 0.8,
+},
+
+suggestionHint: {
+  fontSize: 11,
+  lineHeight: 15,
+},
+
+suggestionCount: {
+  fontSize: 10,
+  fontWeight: "900",
+},
+
+suggestionResults: {
+  maxHeight: 225,
+},
+
+suggestionStateRow: {
+  minHeight: 68,
+  paddingHorizontal: 15,
+  paddingVertical: 12,
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 11,
+},
+
+suggestionStateText: {
+  flex: 1,
+  fontSize: 12,
+  lineHeight: 18,
+  fontWeight: "600",
+},
 
   recentSection: {
     gap: 10,
