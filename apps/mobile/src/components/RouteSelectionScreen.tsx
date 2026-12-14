@@ -453,19 +453,6 @@ useEffect(() => {
     setDevicePoint(point);
     searchBiasPoint.current = point;
 
-    setSlotPlace(targetSlot, (current) => {
-      if (manuallySelected.current[targetSlot]) return current;
-
-      if (
-        current &&
-        isReadableAddress(current.fullAddress) &&
-        samePoint(current.point, point)
-      ) {
-        return { ...current, point };
-      }
-
-      return null;
-    });
 
     void resolveDeviceAddress(point);
   }
