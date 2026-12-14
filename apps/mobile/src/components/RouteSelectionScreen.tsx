@@ -268,7 +268,7 @@ useFocusEffect(
   }, []),
 );
 
-  const routeComplete = Boolean(pickup && delivery);
+
   const editingLabel = editing === "pickup" ? "Pickup" : "Drop-off";
 
   const recentPlaces = useMemo(() => {
@@ -605,7 +605,11 @@ useEffect(() => {
      COMMIT A LOCATION
   ------------------------------------------------------- */
 
-  function commitLocation(slot: LocationSlot, place: RoutePlace) {
+  function commitLocation(
+  slot: LocationSlot,
+  place: RoutePlace,
+  advanceAfterSelection = false,
+) {
     if (!isValidPoint(place.point)) {
       setLocationError("This location does not have valid coordinates.");
       return;
@@ -626,7 +630,12 @@ useEffect(() => {
     Keyboard.dismiss();
 
     // Both ends committed → hand off to the confirm screen.
-    if (!hasNavigated.current && nextPickup && nextDelivery) {
+    if (
+  advanceAfterSelection &&
+  !hasNavigated.current &&
+  nextPickup &&
+  nextDelivery
+) {
       hasNavigated.current = true;
       navigateToNext(nextPickup, nextDelivery);
       return;
@@ -663,10 +672,19 @@ useEffect(() => {
         throw new Error("Google returned an invalid location.");
       }
 
-      const address =
-        result.label?.trim() ||
-        suggestion.fullAddress?.trim() ||
-        suggestion.label;
+const suggestionAddress =
+  suggestion.fullAddress?.trim() ||
+  [
+    suggestion.label?.trim(),
+    suggestion.subtitle?.trim(),
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+const address =
+  suggestionAddress ||
+  result.label?.trim() ||
+  suggestion.label;
 
       const place = routePlaceFromAddress(
         address,
@@ -697,9 +715,9 @@ useEffect(() => {
         sessionTokens.current[targetSlot] = createPlacesSessionToken();
 
         mapRef.current?.animateToRegion(region, 350);
-      } else {
-        commitLocation(targetSlot, place);
-      }
+        } else {
+        commitLocation(targetSlot, place, true);
+        }
     } catch (error) {
       setLocationError(
         error instanceof Error
@@ -952,21 +970,16 @@ useEffect(() => {
 
     Keyboard.dismiss();
 
-    // Swapping with both endpoints committed is itself a route decision.
-    if (!hasNavigated.current) {
-      hasNavigated.current = true;
-      navigateToNext(nextPickup, nextDelivery);
-    }
   }
 
   /* -------------------------------------------------------
      SELECT RECENT PLACE
   ------------------------------------------------------- */
 
-  function selectRecentPlace(place: RoutePlace) {
-    const targetSlot = focusedSlot || editing;
-    commitLocation(targetSlot, place);
-  }
+function selectRecentPlace(place: RoutePlace) {
+  const targetSlot = focusedSlot || editing;
+  commitLocation(targetSlot, place, true);
+}
 
   /* -------------------------------------------------------
      LOCATION INPUT FIELD
@@ -1325,22 +1338,6 @@ useEffect(() => {
                 </View>
               </View>
 
-              {routeComplete ? (
-                <View
-                  style={[
-                    styles.completeCard,
-                    {
-                      backgroundColor: colors.successSoft,
-                      borderColor: colors.success,
-                    },
-                  ]}
-                >
-                  <Ionicons name="checkmark-circle" size={21} color={colors.success} />
-                  <Text style={[styles.completeText, { color: colors.text }]}>
-                    Both locations selected
-                  </Text>
-                </View>
-              ) : null}
             </ScrollView>
           </KeyboardAvoidingView>
         ) : (
@@ -1791,21 +1788,6 @@ headerTitle: {
     fontWeight: "900",
   },
 
-  completeCard: {
-    minHeight: 48,
-    marginTop: 18,
-    paddingHorizontal: 13,
-    borderRadius: 14,
-    borderWidth: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 9,
-  },
-
-  completeText: {
-    fontSize: 13,
-    fontWeight: "800",
-  },
 
   mapScreen: {
     flex: 1,
