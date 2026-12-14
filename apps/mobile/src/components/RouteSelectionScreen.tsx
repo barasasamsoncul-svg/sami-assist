@@ -1294,50 +1294,31 @@ useEffect(() => {
               showsVerticalScrollIndicator={false}
               contentContainerStyle={[common.content, styles.mainContent]}
             >
-              <View style={styles.header}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Go back"
-                  onPress={() => {
-                    Keyboard.dismiss();
-                    router.back();
-                  }}
-                  style={[
-                    styles.backButton,
-                    {
-                      backgroundColor: colors.surfaceElevated,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                >
-                  <Ionicons name="arrow-back" size={20} color={colors.text} />
-                </Pressable>
+<View style={styles.header}>
+  <Pressable
+    accessibilityRole="button"
+    accessibilityLabel="Go back"
+    onPress={() => {
+      Keyboard.dismiss();
+      router.back();
+    }}
+    style={[
+      styles.backButton,
+      {
+        backgroundColor: colors.surfaceElevated,
+        borderColor: colors.border,
+      },
+    ]}
+  >
+    <Ionicons name="arrow-back" size={20} color={colors.text} />
+  </Pressable>
 
-                <View style={styles.header}>
-                <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Go back"
-                    onPress={() => {
-                    Keyboard.dismiss();
-                    router.back();
-                    }}
-                    style={[
-                    styles.backButton,
-                    {
-                        backgroundColor: colors.surfaceElevated,
-                        borderColor: colors.border,
-                    },
-                    ]}
-                >
-                    <Ionicons name="arrow-back" size={20} color={colors.text} />
-                </Pressable>
-
-                <View style={styles.headerText}>
-                    <Text style={[styles.headerTitle, { color: colors.text }]}>
-                    Choose route
-                    </Text>
-                </View>
-                </View>
+  <View style={styles.headerText}>
+    <Text style={[styles.headerTitle, { color: colors.text }]}>
+      Choose route
+    </Text>
+  </View>
+</View>
 
               <View
                 onLayout={(event) => {
