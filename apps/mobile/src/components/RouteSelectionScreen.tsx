@@ -611,45 +611,68 @@ const timeout = setTimeout(async () => {
      COMMIT A LOCATION
   ------------------------------------------------------- */
 
-  function commitLocation(
+function commitLocation(
   slot: LocationSlot,
   place: RoutePlace,
   advanceAfterSelection = false,
+  preserveCurrentGps = false,
 ) {
-    if (!isValidPoint(place.point)) {
-      setLocationError("This location does not have valid coordinates.");
-      return;
-    }
-
-    const nextPickup = slot === "pickup" ? place : pickup;
-    const nextDelivery = slot === "delivery" ? place : delivery;
-
-    manuallySelected.current[slot] = true;
-    setSlotPlace(slot, () => place);
-
-    sessionTokens.current[slot] = createPlacesSessionToken();
-    setSearchText("");
-    setSearchEnabled(false);
-    setSuggestions([]);
-    setResolvingId("");
-    setFocusedSlot(null);
-    Keyboard.dismiss();
-
-    // Both ends committed → hand off to the confirm screen.
-    if (
-  advanceAfterSelection &&
-  !hasNavigated.current &&
-  nextPickup &&
-  nextDelivery
-) {
-      hasNavigated.current = true;
-      navigateToNext(nextPickup, nextDelivery);
-      return;
-    }
-
-    // Otherwise shift the cursor to the empty field.
-    setEditing(slot === "pickup" ? "delivery" : "pickup");
+  if (!isValidPoint(place.point)) {
+    setLocationError("This location does not have valid coordinates.");
+    return;
   }
+
+  const keepGps =
+    preserveCurrentGps &&
+    slot === initialLocationSlot;
+
+  if (keepGps && !isValidPoint(devicePoint)) {
+    setLocationError(
+      "Your actual GPS position is still being determined. Please try again.",
+    );
+    return;
+  }
+
+  // Keep the customer's actual GPS coordinates.
+  // The selected suggestion only supplies the readable label.
+  const committedPlace = keepGps
+    ? { ...place, point: devicePoint! }
+    : place;
+
+  const nextPickup =
+    slot === "pickup" ? committedPlace : pickup;
+
+  const nextDelivery =
+    slot === "delivery" ? committedPlace : delivery;
+
+  // Preserve live GPS tracking when this is the current-location endpoint.
+  manuallySelected.current[slot] = !keepGps;
+
+  setSlotPlace(slot, () => committedPlace);
+
+  sessionTokens.current[slot] = createPlacesSessionToken();
+
+  setSearchText("");
+  setSearchEnabled(false);
+  setSuggestions([]);
+  setResolvingId("");
+  setFocusedSlot(null);
+
+  Keyboard.dismiss();
+
+  if (
+    advanceAfterSelection &&
+    !hasNavigated.current &&
+    nextPickup &&
+    nextDelivery
+  ) {
+    hasNavigated.current = true;
+    navigateToNext(nextPickup, nextDelivery);
+    return;
+  }
+
+  setEditing(slot === "pickup" ? "delivery" : "pickup");
+}
 
   /* -------------------------------------------------------
      RESOLVE A GOOGLE PLACE SUGGESTION
@@ -661,6 +684,20 @@ const timeout = setTimeout(async () => {
 
     const targetSlot = editing;
     const isMapSelection = mapPickerOpen;
+    const preserveCustomerGps =
+  !isMapSelection &&
+  targetSlot === initialLocationSlot &&
+  !manuallySelected.current[targetSlot];
+
+if (
+  preserveCustomerGps &&
+  !isValidPoint(devicePoint)
+) {
+  setLocationError(
+    "Your current GPS position is not ready yet.",
+  );
+  return;
+}
     const token = sessionTokens.current[targetSlot];
 
     Keyboard.dismiss();
@@ -692,11 +729,11 @@ const address =
   result.label?.trim() ||
   suggestion.label;
 
-      const place = routePlaceFromAddress(
-        address,
-        result.point,
-        suggestion.label || "Selected location",
-      );
+const place = routePlaceFromAddress(
+  address,
+  preserveCustomerGps ? devicePoint! : result.point,
+  suggestion.label || "Selected location",
+);
       place.placeId = suggestion.placeId || suggestion.id;
 
       if (isMapSelection) {
@@ -722,7 +759,12 @@ const address =
 
         mapRef.current?.animateToRegion(region, 350);
         } else {
-        commitLocation(targetSlot, place, true);
+        commitLocation(
+  targetSlot,
+  place,
+  true,
+  preserveCustomerGps,
+);
         }
     } catch (error) {
       setLocationError(

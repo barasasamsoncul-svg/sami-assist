@@ -185,59 +185,34 @@ export async function reverseGeocodeCoordinates(
     );
   }
 
-  const preferredTypes = [
-    "street_address",
-    "premise",
-    "subpremise",
-    "route",
-    "intersection",
-    "point_of_interest",
-    "establishment",
-    "neighborhood",
-    "sublocality",
-    "locality",
-    "administrative_area_level_3",
-    "administrative_area_level_2",
-  ];
-
-  const plusCodePattern =
-    /^[A-Z0-9]{4,8}\+[A-Z0-9]{2,}(?:\s|,|$)/i;
-
   const candidates = (
-    Array.isArray(body?.results) ? body.results : []
-  ).filter(
-    (result: {
-      formatted_address?: string;
-      types?: string[];
-    }) => {
-      const address = result.formatted_address?.trim();
-      const types = Array.isArray(result.types) ? result.types : [];
+  Array.isArray(body?.results) ? body.results : []
+).filter(
+  (result: {
+    formatted_address?: string;
+    types?: string[];
+  }) => {
+    const address = result.formatted_address?.trim();
+    const types = Array.isArray(result.types) ? result.types : [];
 
-      return Boolean(address) &&
-        !types.includes("plus_code") &&
-        !plusCodePattern.test(address!);
-    },
+    const isPlusCode =
+      types.includes("plus_code") ||
+      /^[A-Z0-9]{4,8}\+[A-Z0-9]{2,}(?:\s|,|$)/i.test(
+        address || "",
+      );
+
+    return Boolean(address) && !isPlusCode;
+  },
+);
+
+// Preserve Google's relevance order.
+const result = candidates[0];
+
+if (!result?.formatted_address) {
+  throw new Error(
+    "SaMi could not identify a nearby road or address.",
   );
-
-  const rank = (types: string[] = []) => {
-    const index = preferredTypes.findIndex((type) =>
-      types.includes(type),
-    );
-
-    return index === -1 ? preferredTypes.length : index;
-  };
-
-  candidates.sort((a: any, b: any) =>
-    rank(a.types) - rank(b.types),
-  );
-
-  const result = candidates[0];
-
-  if (!result?.formatted_address) {
-    throw new Error(
-      "SaMi could not identify a nearby road or named area. Please choose the location on the map.",
-    );
-  }
+}
 
   return {
     point,

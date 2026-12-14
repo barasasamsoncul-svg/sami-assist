@@ -214,8 +214,8 @@ export function useLiveLocation(enabled: boolean) {
       try {
         const cached =
           await Location.getLastKnownPositionAsync({
-            maxAge: 60_000,
-            requiredAccuracy: 100,
+           maxAge: 20_000,
+           requiredAccuracy: 25,
           });
 
         if (active && cached) {
@@ -230,9 +230,9 @@ export function useLiveLocation(enabled: boolean) {
       try {
         const subscription = await Location.watchPositionAsync(
           {
-            accuracy: Location.Accuracy.Balanced,
-            timeInterval: 10_000,
-            distanceInterval: 25,
+            accuracy: Location.Accuracy.High,
+            timeInterval: 5_000,
+            distanceInterval: 10,
           },
           (position) => acceptPosition(position),
         );
@@ -252,7 +252,7 @@ export function useLiveLocation(enabled: boolean) {
       try {
         const fresh =
           await Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.Balanced,
+            accuracy: Location.Accuracy.High,
           });
 
         if (active) {
