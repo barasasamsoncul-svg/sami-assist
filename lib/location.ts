@@ -685,22 +685,29 @@ async function resolveDestinationContext(
 
       // Only consider places whose mapped boundary actually
       // contains the customer's device GPS coordinate.
-      for (const place of views) {
-        const label = formatDestinationPlace(place);
+for (const place of views) {
+  const label = formatDestinationPlace(place);
 
-        if (
-          label &&
-          pointInsideDisplayPolygon(
-            point,
-            place.displayPolygon,
-          )
-        ) {
-          containingMatches.push({
-            place,
-            label,
-          });
-        }
-      }
+  const isPhysicalDestination = [
+    "BUILDING",
+    "GROUNDS",
+    "SECTION",
+  ].includes(place.structureType || "");
+
+  if (
+    isPhysicalDestination &&
+    label &&
+    pointInsideDisplayPolygon(
+      point,
+      place.displayPolygon,
+    )
+  ) {
+    containingMatches.push({
+      place,
+      label,
+    });
+  }
+}
 
       // Nearby landmarks are retained as secondary context.
       const landmarks = Array.isArray(destination?.landmarks)
@@ -826,97 +833,86 @@ export async function reverseGeocodeCoordinates(
     ? body.results
     : [];
 
-  const candidates = results.flatMap((result: any) => {
-    const address = result.formatted_address?.trim();
+const candidates = results.flatMap((result: any) => {
+  const address = result.formatted_address?.trim();
 
-    const types: string[] = Array.isArray(result.types)
-      ? result.types
-      : [];
+  const types: string[] = Array.isArray(result.types)
+    ? result.types
+    : [];
 
-    const resultPoint = {
-      lat: Number(result.geometry?.location?.lat),
-      lng: Number(result.geometry?.location?.lng),
-    };
+  const isPlusCode =
+    types.includes("plus_code") ||
+    /^[A-Z0-9]{4,8}\+[A-Z0-9]{2,}(?:\s|,|$)/i.test(
+      address || "",
+    );
 
-    const isPlusCode =
-      types.includes("plus_code") ||
-      /^[A-Z0-9]{4,8}\+[A-Z0-9]{2,}(?:\s|,|$)/i.test(
-        address || "",
-      );
+  if (!address || isPlusCode) {
+    return [];
+  }
 
-    if (
-      !address ||
-      isPlusCode ||
-      !validPoint(resultPoint)
-    ) {
-      return [];
-    }
+  return [{
+    address,
+    types,
+  }];
+});
 
-    return [{
-      address,
-      types,
-      distance: distanceBetweenCoordinatesMeters(
-        point,
-        resultPoint,
-      ),
-    }];
-  });
+// Keep Google's original relevance ordering.
+// Do not calculate distance from the result's representative
+// geometry point; it is not necessarily the customer's GPS point.
+const streetLevelResult = candidates.find(
+  (candidate: any) =>
+    candidate.types.some((type: string) =>
+      [
+        "street_address",
+        "intersection",
+        "route",
+        "premise",
+        "subpremise",
+      ].includes(type),
+    ),
+);
 
-  const nearest = (
-    typesToMatch: string[],
-    maxDistance: number,
-  ) =>
-    candidates
-      .filter(
-        (candidate: any) =>
-          candidate.distance <= maxDistance &&
-          candidate.types.some((type: string) =>
-            typesToMatch.includes(type),
-          ),
-      )
-      .sort(
-        (a: any, b: any) =>
-          a.distance - b.distance,
-      )[0];
+// Only use a neighbourhood or sublocality as context.
+// Never use Nairobi, a county, or another broad locality
+// as the customer's main pickup address.
+const nearbyArea = candidates.find(
+  (candidate: any) =>
+    candidate.types.some((type: string) =>
+      [
+        "neighborhood",
+        "sublocality",
+        "sublocality_level_1",
+        "sublocality_level_2",
+      ].includes(type),
+    ),
+);
 
-  // A named destination wins only when the GPS coordinate
-  // is inside that destination's mapped boundary.
-  const nearbyIntersection = nearest(
-    ["intersection"],
-    80,
-  );
+let label =
+  destinationContext.placeLabel ||
+  streetLevelResult?.address ||
+  (nearbyArea
+    ? `Unnamed road, ${nearbyArea.address}`
+    : "Unnamed road");
 
-  const nearbyRoad = nearest(
-    ["route"],
-    100,
-  );
+if (
+  !destinationContext.placeLabel &&
+  destinationContext.landmarkLabel
+) {
+  const landmarkName =
+    destinationContext.landmarkLabel.replace(
+      /^near\s+/i,
+      "",
+    );
 
-  const nearbyAddress = nearest(
-    ["street_address", "premise", "subpremise"],
-    60,
-  );
+  if (
+    !label.toLowerCase().includes(
+      landmarkName.toLowerCase(),
+    )
+  ) {
+    label = `${label}, ${destinationContext.landmarkLabel}`;
+  }
+}
 
-  const nearbyArea = nearest(
-    [
-      "neighborhood",
-      "sublocality",
-      "sublocality_level_1",
-      "locality",
-    ],
-    1000,
-  );
-
-  const roadOrAddress =
-    nearbyIntersection ||
-    nearbyRoad ||
-    nearbyAddress;
-
-  let label =
-    destinationContext.placeLabel ||
-    roadOrAddress?.address ||
-    (nearbyArea
-      ? `Unnamed road, ${nearbyArea.address}`
-      : "Unnamed road");
 
   // A nearby business is secondary context only.
   // It cannot replace the road label unless the GPS point
