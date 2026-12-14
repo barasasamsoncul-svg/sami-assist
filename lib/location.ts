@@ -167,6 +167,115 @@ function distanceBetweenCoordinatesMeters(
   );
 }
 
+async function resolveDestinationLabel(
+  point: Coordinates,
+  apiKey: string,
+): Promise<string | null> {
+  try {
+    const response = await fetch(
+      "https://geocode.googleapis.com/v4/geocode/destinations",
+      {
+        method: "POST",
+        cache: "no-store",
+        signal: AbortSignal.timeout(5000),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Goog-Api-Key": apiKey,
+          "X-Goog-FieldMask": [
+            "destinations.primary.displayName",
+            "destinations.primary.formattedAddress",
+            "destinations.primary.structureType",
+            "destinations.containingPlaces.displayName",
+            "destinations.containingPlaces.formattedAddress",
+            "destinations.containingPlaces.structureType",
+            "destinations.landmarks.place.displayName",
+            "destinations.landmarks.relationalDescription",
+          ].join(","),
+        },
+        body: JSON.stringify({
+          languageCode: "en",
+          regionCode: "KE",
+          travelModes: ["DRIVE"],
+          locationQuery: {
+            location: {
+              latitude: point.lat,
+              longitude: point.lng,
+            },
+            placeFilter: {
+              addressability: "ANY",
+            },
+          },
+        }),
+      },
+    );
+
+    if (!response.ok) return null;
+
+    const body = await response.json().catch(() => ({}));
+    const destination = body?.destinations?.[0];
+
+    if (!destination) return null;
+
+    const primary = destination.primary;
+
+    const containingPlaces = Array.isArray(
+      destination.containingPlaces,
+    )
+      ? destination.containingPlaces
+      : [];
+
+    // When a coordinate is inside a larger campus or property,
+    // prefer the named grounds over an internal sub-location.
+    const grounds = containingPlaces.find(
+      (place: any) =>
+        place.structureType === "GROUNDS" &&
+        place.displayName?.text?.trim(),
+    );
+
+    const namedContainer = containingPlaces.find(
+      (place: any) =>
+        place.displayName?.text?.trim(),
+    );
+
+    const selected =
+      (primary?.structureType === "GROUNDS" ? primary : null) ||
+      grounds ||
+      primary ||
+      namedContainer;
+
+    const name = selected?.displayName?.text?.trim();
+    const address = selected?.formattedAddress?.trim();
+
+    if (name) {
+      if (
+        address &&
+        !address.toLowerCase().includes(name.toLowerCase())
+      ) {
+        return `${name}, ${address}`;
+      }
+
+      return address || name;
+    }
+
+    // A nearby named landmark is a useful fallback when
+    // Google cannot identify a primary destination.
+    const landmark = destination.landmarks?.find(
+      (item: any) => item.place?.displayName?.text?.trim(),
+    );
+
+    const landmarkName =
+      landmark?.place?.displayName?.text?.trim();
+
+    if (landmarkName) {
+      return `Near ${landmarkName}`;
+    }
+
+    return null;
+  } catch {
+    // Preserve the existing reverse-geocoding fallback.
+    return null;
+  }
+}
 export async function reverseGeocodeCoordinates(
   point: Coordinates,
 ): Promise<{
@@ -298,7 +407,12 @@ const selected =
   nearbyAddress ||
   nearbyRoad;
 
+const destinationLabel = nearbyPlace
+  ? null
+  : await resolveDestinationLabel(point, googleKey);
+
 const label =
+  destinationLabel ||
   selected?.address ||
   (nearbyArea
     ? `Unnamed road, ${nearbyArea.address}`
