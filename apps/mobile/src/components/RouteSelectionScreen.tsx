@@ -1,5 +1,6 @@
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLiveLocation } from "@/hooks/useLiveLocation";
 import {
   ActivityIndicator,
   Keyboard,
@@ -195,7 +196,8 @@ export default function RouteSelectionScreen({
   mode: RouteMode;
 }) {
   const { colors, common, showOverlay, isDark } = useSaMiTheme();
-
+ const [screenActive, setScreenActive] = useState(true);
+ const liveLocation = useLiveLocation(screenActive);
   const [pickup, setPickup] = useState<RoutePlace | null>(null);
   const [delivery, setDelivery] = useState<RoutePlace | null>(null);
 
@@ -233,7 +235,6 @@ export default function RouteSelectionScreen({
   const deliveryRowY = useRef(0);
 
   const searchSequence = useRef(0);
-  const deviceAddressSequence = useRef(0);
   const mapAddressSequence = useRef(0);
 
   const searchBiasPoint = useRef<GeoPoint | null>(null);
@@ -256,12 +257,16 @@ export default function RouteSelectionScreen({
   // once per commit.
   const hasNavigated = useRef(false);
 
-  useFocusEffect(
-    useCallback(() => {
-      hasNavigated.current = false;
-      return () => {};
-    }, []),
-  );
+useFocusEffect(
+  useCallback(() => {
+    hasNavigated.current = false;
+    setScreenActive(true);
+
+    return () => {
+      setScreenActive(false);
+    };
+  }, []),
+);
 
   const routeComplete = Boolean(pickup && delivery);
   const editingLabel = editing === "pickup" ? "Pickup" : "Drop-off";
@@ -323,28 +328,53 @@ export default function RouteSelectionScreen({
    * map confirm, swap) and never from auto-fill or background refresh.
    */
   function navigateToNext(
-    pickupPlace: RoutePlace,
-    deliveryPlace: RoutePlace,
-  ) {
-    const p = formatPoint(pickupPlace.point);
-    const d = formatPoint(deliveryPlace.point);
+  pickupPlace: RoutePlace,
+  deliveryPlace: RoutePlace,
+) {
+  const liveSlot = manuallySelected.current[initialLocationSlot]
+    ? null
+    : initialLocationSlot;
 
-    router.push({
-      pathname: NEXT_ROUTE,
-      params: {
-        mode,
-        pickupLat: p.lat,
-        pickupLng: p.lng,
-        pickupLabel: pickupPlace.fullAddress || pickupPlace.label,
-        pickupPlaceId: pickupPlace.placeId || "",
-        deliveryLat: d.lat,
-        deliveryLng: d.lng,
-        deliveryLabel: deliveryPlace.fullAddress || deliveryPlace.label,
-        deliveryPlaceId: deliveryPlace.placeId || "",
-      },
-    } as never);
-  }
+  const latestPoint = liveSlot ? devicePoint : null;
 
+  const finalPickup =
+    liveSlot === "pickup" && latestPoint
+      ? { ...pickupPlace, point: latestPoint }
+      : pickupPlace;
+
+  const finalDelivery =
+    liveSlot === "delivery" && latestPoint
+      ? { ...deliveryPlace, point: latestPoint }
+      : deliveryPlace;
+
+  const p = formatPoint(finalPickup.point);
+  const d = formatPoint(finalDelivery.point);
+
+  router.push({
+    pathname:
+      mode === "send"
+        ? "/(app)/services/pickup-send"
+        : "/(app)/services/pickup-receive",
+    params: {
+      pickupLat: p.lat,
+      pickupLng: p.lng,
+      pickupLabel: finalPickup.fullAddress || finalPickup.label,
+      pickupPlaceId: finalPickup.placeId || "",
+
+      deliveryLat: d.lat,
+      deliveryLng: d.lng,
+      deliveryLabel: finalDelivery.fullAddress || finalDelivery.label,
+      deliveryPlaceId: finalDelivery.placeId || "",
+
+      currentLocationSlot:
+        liveSlot === "pickup"
+          ? "pickup"
+          : liveSlot === "delivery"
+            ? "destination"
+            : "",
+    },
+  } as never);
+}
   /* -------------------------------------------------------
      GLOBAL ERROR OVERLAY
   ------------------------------------------------------- */
@@ -407,122 +437,37 @@ export default function RouteSelectionScreen({
   ------------------------------------------------------- */
 
 useEffect(() => {
-  let active = true;
-  let foundInitialPoint = false;
+  if (!liveLocation.point) return;
 
-  const targetSlot = initialLocationSlot;
+  setDevicePoint(liveLocation.point);
+  searchBiasPoint.current = liveLocation.point;
+}, [liveLocation.point]);
 
-  async function resolveDeviceAddress(point: GeoPoint) {
-    const sequence = ++deviceAddressSequence.current;
+useEffect(() => {
+  const current = liveLocation.snapshot;
 
-    try {
-      const result = await locationGet<{
-        point: GeoPoint;
-        label: string;
-      }>({
-        action: "reverse",
-        lat: String(point.lat),
-        lng: String(point.lng),
-      });
+  if (!current) return;
 
-      if (!active || sequence !== deviceAddressSequence.current) return;
-      if (!isReadableAddress(result.label)) return;
+  const resolved = routePlaceFromAddress(
+    current.label,
+    current.point,
+    current.label,
+  );
 
-      const address = result.label.trim();
-
-      const resolved = routePlaceFromAddress(
-        address,
-        point,
-        address,
-      );
-
-      setSlotPlace(targetSlot, (current) => {
-        if (manuallySelected.current[targetSlot]) return current;
-        return resolved;
-      });
-    } catch {
-      // Do not replace the field with a fake location label.
+  setSlotPlace(initialLocationSlot, (existing) => {
+    if (manuallySelected.current[initialLocationSlot]) {
+      return existing;
     }
+
+    return resolved;
+  });
+}, [liveLocation.snapshot, initialLocationSlot]);
+
+useEffect(() => {
+  if (liveLocation.error) {
+    setLocationError(liveLocation.error);
   }
-
-  function acceptDevicePoint(point: GeoPoint) {
-    if (!active || !isValidPoint(point)) return;
-
-    foundInitialPoint = true;
-
-    setDevicePoint(point);
-    searchBiasPoint.current = point;
-
-
-    void resolveDeviceAddress(point);
-  }
-
-  async function loadCurrentLocation() {
-    try {
-      // Use the permission already granted to SaMi.
-      // Never prompt again from the route screen.
-      const permission = await Location.getForegroundPermissionsAsync();
-
-      if (!active) return;
-
-      if (!permission.granted) {
-        setLocationError(
-          "SaMi cannot access your location. Check its location permission in your device settings.",
-        );
-        return;
-      }
-
-      // Use a recent cached GPS position for the first address lookup.
-      try {
-        const cached = await Location.getLastKnownPositionAsync({
-          maxAge: 60_000,
-          requiredAccuracy: 100,
-        });
-
-        if (active && cached) {
-          acceptDevicePoint(pointFromPosition(cached));
-        }
-      } catch {
-        // Continue to a fresh GPS position.
-      }
-
-      // Refresh with a more accurate current GPS position.
-      try {
-        const fresh = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.High,
-        });
-
-        if (!active) return;
-
-        acceptDevicePoint(pointFromPosition(fresh));
-      } catch (error) {
-        if (!active || foundInitialPoint) return;
-
-        setLocationError(
-          error instanceof Error
-            ? error.message
-            : "Could not determine your current position.",
-        );
-      }
-    } catch (error) {
-      if (!active || foundInitialPoint) return;
-
-      setLocationError(
-        error instanceof Error
-          ? error.message
-          : "Could not access your current position.",
-      );
-    }
-  }
-
-  void loadCurrentLocation();
-
-  return () => {
-    active = false;
-    deviceAddressSequence.current += 1;
-  };
-}, [initialLocationSlot]);
-
+}, [liveLocation.error]);
   /* -------------------------------------------------------
      CUSTOMER ERRAND HISTORY
   ------------------------------------------------------- */

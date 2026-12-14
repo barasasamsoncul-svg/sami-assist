@@ -1,5 +1,11 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import {
+  router,
+  useFocusEffect,
+  useLocalSearchParams,
+} from "expo-router";
 
+import { useLiveLocation } from "@/hooks/useLiveLocation";
 import {
   Pressable,
   ScrollView,
@@ -8,7 +14,6 @@ import {
   View,
 } from "react-native";
 
-import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -120,69 +125,129 @@ export default function PickupDeliveryIntakeScreen({
   const [values, setValues] = useState<
     Record<string, string>
   >({});
+   const routeParams = useLocalSearchParams<{
+  pickupLat?: string;
+  pickupLng?: string;
+  pickupLabel?: string;
+  deliveryLat?: string;
+  deliveryLng?: string;
+  deliveryLabel?: string;
+  currentLocationSlot?: string;
+}>();
 
+const currentLocationSlot =
+  routeParams.currentLocationSlot === "pickup" ||
+  routeParams.currentLocationSlot === "destination"
+    ? routeParams.currentLocationSlot
+    : null;
+
+const [screenActive, setScreenActive] = useState(true);
+const [continuing, setContinuing] = useState(false);
+
+useFocusEffect(
+  useCallback(() => {
+    setScreenActive(true);
+    return () => setScreenActive(false);
+  }, []),
+);
+
+const liveLocation = useLiveLocation(
+  screenActive && currentLocationSlot !== null,
+);
   const [error, setError] = useState("");
 
-  function continueToLocations() {
-    setError("");
+async function continueToLocations() {
+  if (continuing) return;
 
-    const item = values.item?.trim() || "";
+  setError("");
 
-    const contactName =
-      values[
-        mode === "send" ? "recipient" : "sender"
-      ]?.trim() || "";
+  const item = values.item?.trim() || "";
 
-    const contactPhone =
-      values[
-        mode === "send"
-          ? "recipientPhone"
-          : "senderPhone"
-      ]?.trim() || "";
+  const contactName =
+    values[mode === "send" ? "recipient" : "sender"]?.trim() || "";
 
-    if (item.length < 5) {
-      setError(
-        "Please describe the item you want to send or receive.",
-      );
-      return;
+  const contactPhone =
+    values[
+      mode === "send" ? "recipientPhone" : "senderPhone"
+    ]?.trim() || "";
+
+  if (item.length < 5) {
+    setError("Please describe the item you want to send or receive.");
+    return;
+  }
+
+  if (!contactName || !contactPhone) {
+    setError(
+      mode === "send"
+        ? "Enter the recipient's name and phone number."
+        : "Enter the sender's name and phone number.",
+    );
+    return;
+  }
+
+  const description = [
+    `Request type: ${mode === "send" ? "Send" : "Receive"}`,
+    ...config.fields
+      .map((field) => {
+        const value = values[field.key]?.trim();
+        return value ? `${field.label}: ${value}` : "";
+      })
+      .filter(Boolean),
+  ].join("\n");
+
+  const title = (
+    `${config.title} — ${item.replace(/\s+/g, " ")}`
+  ).slice(0, 100);
+
+  setContinuing(true);
+
+  try {
+    const params: Record<string, string> = {
+      category: "pickup_delivery",
+      title,
+      description,
+
+      pickupLat: routeParams.pickupLat || "",
+      pickupLng: routeParams.pickupLng || "",
+      pickupLabel: routeParams.pickupLabel || "",
+
+      deliveryLat: routeParams.deliveryLat || "",
+      deliveryLng: routeParams.deliveryLng || "",
+      deliveryLabel: routeParams.deliveryLabel || "",
+
+      currentLocationSlot: currentLocationSlot || "",
+    };
+
+    // Refresh the current position immediately before handing
+    // the customer to the request form.
+    if (currentLocationSlot) {
+      const latest = await liveLocation.refresh();
+
+      if (currentLocationSlot === "pickup") {
+        params.pickupLat = String(latest.point.lat);
+        params.pickupLng = String(latest.point.lng);
+        params.pickupLabel = latest.label;
+      } else {
+        params.deliveryLat = String(latest.point.lat);
+        params.deliveryLng = String(latest.point.lng);
+        params.deliveryLabel = latest.label;
+      }
     }
-
-    if (!contactName || !contactPhone) {
-      setError(
-        mode === "send"
-          ? "Enter the recipient's name and phone number."
-          : "Enter the sender's name and phone number.",
-      );
-      return;
-    }
-
-    const description = [
-      `Request type: ${mode === "send" ? "Send" : "Receive"}`,
-
-      ...config.fields
-        .map((field) => {
-          const value = values[field.key]?.trim();
-
-          return value
-            ? `${field.label}: ${value}`
-            : "";
-        })
-        .filter(Boolean),
-    ].join("\n");
-
-    const title = (
-      `${config.title} — ${item.replace(/\s+/g, " ")}`
-    ).slice(0, 100);
 
     router.push({
       pathname: "/(app)/request",
-      params: {
-        category: "pickup_delivery",
-        title,
-        description,
-      },
+      params,
     });
+  } catch (cause) {
+    setError(
+      cause instanceof Error
+        ? cause.message
+        : "Could not verify your latest location.",
+    );
+  } finally {
+    setContinuing(false);
   }
+}
 
   return (
     <SafeAreaView style={common.screen}>
@@ -377,21 +442,18 @@ export default function PickupDeliveryIntakeScreen({
           style={common.primaryButton}
         >
           <Text style={common.primaryButtonText}>
-            Continue to locations
+            Continue to request
           </Text>
         </Pressable>
 
-        <Text
-          style={{
-            color: colors.muted,
-            fontSize: 11,
-            lineHeight: 16,
-            textAlign: "center",
-          }}
-        >
-          Next, select collection and delivery locations
-          and review your SaMi service fee.
-        </Text>
+<Text style={{
+  color: colors.muted,
+  fontSize: 11,
+  lineHeight: 16,
+  textAlign: "center",
+}}>
+  Your route is set. Next, review the request details and service fee before posting.
+</Text>
       </ScrollView>
     </SafeAreaView>
   );
