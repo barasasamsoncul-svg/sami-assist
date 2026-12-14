@@ -141,6 +141,32 @@ export async function geocodeAddress(address: string): Promise<{ point: Coordina
   if (!validPoint(point)) throw new Error("The geocoding service returned an invalid location.");
   return { point, label: String(result.display_name || query).slice(0, 300), provider: "nominatim" };
 }
+
+function distanceBetweenCoordinatesMeters(
+  a: Coordinates,
+  b: Coordinates,
+): number {
+  const radians = (value: number) => (value * Math.PI) / 180;
+
+  const dLat = radians(b.lat - a.lat);
+  const dLng = radians(b.lng - a.lng);
+
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(radians(a.lat)) *
+      Math.cos(radians(b.lat)) *
+      Math.sin(dLng / 2) ** 2;
+
+  return (
+    6371000 *
+    2 *
+    Math.atan2(
+      Math.sqrt(h),
+      Math.sqrt(1 - h),
+    )
+  );
+}
+
 export async function reverseGeocodeCoordinates(
   point: Coordinates,
 ): Promise<{
@@ -178,46 +204,112 @@ export async function reverseGeocodeCoordinates(
 
   const body = await response.json().catch(() => ({}));
 
-  if (!response.ok || body?.status !== "OK") {
-    throw new Error(
-      body?.error_message ||
-        "Google reverse geocoding is unavailable.",
-    );
-  }
-
-  const candidates = (
-  Array.isArray(body?.results) ? body.results : []
-).filter(
-  (result: {
-    formatted_address?: string;
-    types?: string[];
-  }) => {
-    const address = result.formatted_address?.trim();
-    const types = Array.isArray(result.types) ? result.types : [];
-
-    const isPlusCode =
-      types.includes("plus_code") ||
-      /^[A-Z0-9]{4,8}\+[A-Z0-9]{2,}(?:\s|,|$)/i.test(
-        address || "",
-      );
-
-    return Boolean(address) && !isPlusCode;
-  },
-);
-
-// Preserve Google's relevance order.
-const result = candidates[0];
-
-if (!result?.formatted_address) {
+if (!response.ok || body?.status !== "OK") {
   throw new Error(
-    "SaMi could not identify a nearby road or address.",
+    body?.error_message ||
+      "Google reverse geocoding is unavailable.",
   );
 }
 
-  return {
-    point,
-    label: String(result.formatted_address).slice(0, 300),
-    provider: "google-geocoding",
+const results = Array.isArray(body?.results)
+  ? body.results
+  : [];
+
+const candidates = results.flatMap((result: any) => {
+  const address = result.formatted_address?.trim();
+  const types: string[] = Array.isArray(result.types)
+    ? result.types
+    : [];
+
+  const resultPoint = {
+    lat: Number(result.geometry?.location?.lat),
+    lng: Number(result.geometry?.location?.lng),
+  };
+
+  const isPlusCode =
+    types.includes("plus_code") ||
+    /^[A-Z0-9]{4,8}\+[A-Z0-9]{2,}(?:\s|,|$)/i.test(
+      address || "",
+    );
+
+  if (
+    !address ||
+    isPlusCode ||
+    !validPoint(resultPoint)
+  ) {
+    return [];
+  }
+
+  return [{
+    address,
+    types,
+    distance: distanceBetweenCoordinatesMeters(
+      point,
+      resultPoint,
+    ),
+  }];
+});
+
+const nearest = (
+  typesToMatch: string[],
+  maxDistance: number,
+) =>
+  candidates
+    .filter(
+      (candidate: any) =>
+        candidate.distance <= maxDistance &&
+        candidate.types.some((type: string) =>
+          typesToMatch.includes(type),
+        ),
+    )
+    .sort(
+      (a: any, b: any) => a.distance - b.distance,
+    )[0];
+
+// Prefer an establishment or named building when
+// the customer is actually very close to it.
+const nearbyPlace = nearest(
+  ["point_of_interest", "establishment"],
+  60,
+);
+
+const nearbyAddress = nearest(
+  ["street_address", "premise", "subpremise", "intersection"],
+  150,
+);
+
+const nearbyRoad = nearest(
+  ["route"],
+  150,
+);
+
+const nearbyArea = nearest(
+  [
+    "neighborhood",
+    "sublocality",
+    "sublocality_level_1",
+    "locality",
+  ],
+  1000,
+);
+
+const selected =
+  nearbyPlace ||
+  nearbyAddress ||
+  nearbyRoad;
+
+const label =
+  selected?.address ||
+  (nearbyArea
+    ? `Unnamed road, ${nearbyArea.address}`
+    : "Unnamed road");
+
+return {
+  // CRITICAL: return the original device GPS coordinates.
+  // Never use Google's result.geometry.location here.
+  point,
+  label: label.slice(0, 300),
+  provider: "google-geocoding",
   };
 }
 export type LocationSuggestion = {
