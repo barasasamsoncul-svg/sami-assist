@@ -1,5 +1,5 @@
-import { router } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { router, useFocusEffect } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Keyboard,
@@ -58,6 +58,14 @@ type ErrandHistoryItem = {
   destination_longitude?: string | number | null;
 };
 
+const NAVY = "#000535";
+
+/**
+ * Next screen after both locations are set.
+ * Swap for the actual route once the errand-confirm screen is mounted.
+ */
+const NEXT_ROUTE = "/(app)/errand/confirm";
+
 const NAIROBI_REGION: Region = {
   latitude: -1.286389,
   longitude: 36.817223,
@@ -66,77 +74,24 @@ const NAIROBI_REGION: Region = {
 };
 
 const LIGHT_MAP_STYLE: any[] = [
-  {
-    elementType: "geometry",
-    stylers: [{ color: "#F1F5FA" }],
-  },
-  {
-    elementType: "labels.text.fill",
-    stylers: [{ color: "#53657B" }],
-  },
-  {
-    elementType: "labels.text.stroke",
-    stylers: [{ color: "#F1F5FA" }],
-  },
-  {
-    featureType: "road",
-    elementType: "geometry",
-    stylers: [{ color: "#FFFFFF" }],
-  },
-  {
-    featureType: "road",
-    elementType: "geometry.stroke",
-    stylers: [{ color: "#D9E2EF" }],
-  },
-  {
-    featureType: "water",
-    elementType: "geometry",
-    stylers: [{ color: "#DDEAF7" }],
-  },
-  {
-    featureType: "poi.park",
-    elementType: "geometry",
-    stylers: [{ color: "#E4EEE7" }],
-  },
+  { elementType: "geometry", stylers: [{ color: "#F1F5FA" }] },
+  { elementType: "labels.text.fill", stylers: [{ color: "#53657B" }] },
+  { elementType: "labels.text.stroke", stylers: [{ color: "#F1F5FA" }] },
+  { featureType: "road", elementType: "geometry", stylers: [{ color: "#FFFFFF" }] },
+  { featureType: "road", elementType: "geometry.stroke", stylers: [{ color: "#D9E2EF" }] },
+  { featureType: "water", elementType: "geometry", stylers: [{ color: "#DDEAF7" }] },
+  { featureType: "poi.park", elementType: "geometry", stylers: [{ color: "#E4EEE7" }] },
 ];
 
 const DARK_MAP_STYLE: any[] = [
-  {
-    elementType: "geometry",
-    stylers: [{ color: "#18283B" }],
-  },
-  {
-    elementType: "labels.text.fill",
-    stylers: [{ color: "#A9B8CC" }],
-  },
-  {
-    elementType: "labels.text.stroke",
-    stylers: [{ color: "#18283B" }],
-  },
-  {
-    featureType: "road",
-    elementType: "geometry",
-    stylers: [{ color: "#30445D" }],
-  },
-  {
-    featureType: "road",
-    elementType: "geometry.stroke",
-    stylers: [{ color: "#24374D" }],
-  },
-  {
-    featureType: "water",
-    elementType: "geometry",
-    stylers: [{ color: "#0B1728" }],
-  },
-  {
-    featureType: "poi",
-    elementType: "labels.text.fill",
-    stylers: [{ color: "#91A3B8" }],
-  },
-  {
-    featureType: "transit",
-    stylers: [{ visibility: "off" }],
-  },
+  { elementType: "geometry", stylers: [{ color: "#18283B" }] },
+  { elementType: "labels.text.fill", stylers: [{ color: "#A9B8CC" }] },
+  { elementType: "labels.text.stroke", stylers: [{ color: "#18283B" }] },
+  { featureType: "road", elementType: "geometry", stylers: [{ color: "#30445D" }] },
+  { featureType: "road", elementType: "geometry.stroke", stylers: [{ color: "#24374D" }] },
+  { featureType: "water", elementType: "geometry", stylers: [{ color: "#0B1728" }] },
+  { featureType: "poi", elementType: "labels.text.fill", stylers: [{ color: "#91A3B8" }] },
+  { featureType: "transit", stylers: [{ visibility: "off" }] },
 ];
 
 function createPlacesSessionToken() {
@@ -146,9 +101,7 @@ function createPlacesSessionToken() {
   ).slice(0, 36);
 }
 
-function isValidPoint(
-  point: GeoPoint | null | undefined,
-): boolean {
+function isValidPoint(point: GeoPoint | null | undefined): boolean {
   return Boolean(
     point &&
       Number.isFinite(point.lat) &&
@@ -167,10 +120,10 @@ function samePoint(a: GeoPoint, b: GeoPoint) {
   );
 }
 
-function exactlySamePoint(a: GeoPoint, b: GeoPoint) {
+function nearlySamePoint(a: GeoPoint, b: GeoPoint) {
   return (
-    Math.abs(a.lat - b.lat) < 0.000001 &&
-    Math.abs(a.lng - b.lng) < 0.000001
+    Math.abs(a.lat - b.lat) < 0.00002 &&
+    Math.abs(a.lng - b.lng) < 0.00002
   );
 }
 
@@ -184,10 +137,26 @@ function toRegion(point: GeoPoint): Region {
 }
 
 function pointFromRegion(region: Region): GeoPoint {
-  return {
-    lat: region.latitude,
-    lng: region.longitude,
-  };
+  return { lat: region.latitude, lng: region.longitude };
+}
+
+function isReadableAddress(value: string | null | undefined) {
+  const address = value?.trim();
+  if (!address) return false;
+
+  const normalized = address.toLowerCase();
+  const placeholders = [
+    "current location",
+    "finding current location",
+    "finding address",
+    "identifying location",
+    "identifying place",
+    "pickup location",
+    "drop-off location",
+    "drop off location",
+    "selected location",
+  ];
+  return !placeholders.includes(normalized);
 }
 
 function routePlaceFromAddress(
@@ -196,11 +165,7 @@ function routePlaceFromAddress(
   fallbackLabel: string,
 ): RoutePlace {
   const fullAddress = address.trim();
-
-  const parts = fullAddress
-    .split(",")
-    .map((part) => part.trim())
-    .filter(Boolean);
+  const parts = fullAddress.split(",").map((p) => p.trim()).filter(Boolean);
 
   return {
     label: parts[0] || fallbackLabel,
@@ -210,70 +175,75 @@ function routePlaceFromAddress(
   };
 }
 
+function pointFromPosition(position: Location.LocationObject): GeoPoint {
+  return {
+    lat: position.coords.latitude,
+    lng: position.coords.longitude,
+  };
+}
+
+function formatPoint(point: GeoPoint) {
+  return {
+    lat: point.lat.toFixed(7),
+    lng: point.lng.toFixed(7),
+  };
+}
+
 export default function RouteSelectionScreen({
   mode,
 }: {
   mode: RouteMode;
 }) {
-  const {
-    colors,
-    common,
-    isDark,
-    showOverlay,
-  } = useSaMiTheme();
+  const { colors, common, showOverlay, isDark } = useSaMiTheme();
 
   const [pickup, setPickup] = useState<RoutePlace | null>(null);
   const [delivery, setDelivery] = useState<RoutePlace | null>(null);
 
+  const initialLocationSlot: LocationSlot = mode === "send" ? "pickup" : "delivery";
+
   const [editing, setEditing] = useState<LocationSlot>(
     mode === "send" ? "delivery" : "pickup",
   );
-
-  const [focusedSlot, setFocusedSlot] =
-    useState<LocationSlot | null>(null);
-
-  const [devicePoint, setDevicePoint] =
-    useState<GeoPoint | null>(null);
-
+  const [focusedSlot, setFocusedSlot] = useState<LocationSlot | null>(null);
+  const [devicePoint, setDevicePoint] = useState<GeoPoint | null>(null);
+  const [deviceLocationPending, setDeviceLocationPending] = useState(true);
   const [history, setHistory] = useState<ErrandHistoryItem[]>([]);
 
   const [searchText, setSearchText] = useState("");
   const [searchEnabled, setSearchEnabled] = useState(false);
-  const [suggestions, setSuggestions] =
-    useState<PlaceSuggestion[]>([]);
-
-  const [locationLoading, setLocationLoading] = useState(true);
+  const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [resolvingId, setResolvingId] = useState("");
-
   const [locationError, setLocationError] = useState("");
 
   const [mapPickerOpen, setMapPickerOpen] = useState(false);
+  const [mapRegion, setMapRegion] = useState<Region>(NAIROBI_REGION);
+  const [mapSelectedPlace, setMapSelectedPlace] = useState<RoutePlace | null>(null);
+  const [mapAddressText, setMapAddressText] = useState("");
+  const [mapAddressFocused, setMapAddressFocused] = useState(false);
+  const [mapAddressLoading, setMapAddressLoading] = useState(false);
   const [mapLoading, setMapLoading] = useState(false);
   const [reverseLoading, setReverseLoading] = useState(false);
 
-  const [mapRegion, setMapRegion] =
-    useState<Region>(NAIROBI_REGION);
-
-  const [mapSelectedPlace, setMapSelectedPlace] =
-    useState<RoutePlace | null>(null);
-
-  const [mapAddressText, setMapAddressText] = useState("");
-  const [mapAddressFocused, setMapAddressFocused] =
-    useState(false);
-
- const scrollRef = useRef<ScrollViewInstance>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
   const mapRef = useRef<MapView | null>(null);
-const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
 
+  const routeCardY = useRef(0);
   const pickupRowY = useRef(0);
   const deliveryRowY = useRef(0);
 
   const searchSequence = useRef(0);
-  const mapReverseSequence = useRef(0);
+  const deviceAddressSequence = useRef(0);
+  const mapAddressSequence = useRef(0);
 
   const searchBiasPoint = useRef<GeoPoint | null>(null);
-  const lastMapReversePoint = useRef<GeoPoint | null>(null);
+  const lastMapHandledPoint = useRef<GeoPoint | null>(null);
+
+  const manuallySelected = useRef<Record<LocationSlot, boolean>>({
+    pickup: false,
+    delivery: false,
+  });
 
   const mapAddressEdited = useRef(false);
 
@@ -282,13 +252,20 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
     delivery: createPlacesSessionToken(),
   });
 
+  // Guards against pushing the next screen twice. Reset whenever this
+  // screen regains focus so a "back → edit → re-commit" cycle navigates
+  // once per commit.
+  const hasNavigated = useRef(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      hasNavigated.current = false;
+      return () => {};
+    }, []),
+  );
+
   const routeComplete = Boolean(pickup && delivery);
-
-  const editingLabel =
-    editing === "pickup" ? "Pickup" : "Drop-off";
-
-  const activePlace =
-    editing === "pickup" ? pickup : delivery;
+  const editingLabel = editing === "pickup" ? "Pickup" : "Drop-off";
 
   const recentPlaces = useMemo(() => {
     const places: RoutePlace[] = [];
@@ -302,32 +279,19 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
       const label = labelValue?.trim() || "";
       const lat = Number(latValue);
       const lng = Number(lngValue);
-
       const point = { lat, lng };
 
       if (!label || !isValidPoint(point)) return;
 
       const key = `${lat.toFixed(5)},${lng.toFixed(5)}`;
-
       if (seen.has(key)) return;
-
       seen.add(key);
 
-      places.push({
-        label,
-        subtitle: "",
-        fullAddress: label,
-        point,
-      });
+      places.push({ label, subtitle: "", fullAddress: label, point });
     }
 
     for (const errand of history) {
-      addPlace(
-        errand.pickup_location,
-        errand.pickup_latitude,
-        errand.pickup_longitude,
-      );
-
+      addPlace(errand.pickup_location, errand.pickup_latitude, errand.pickup_longitude);
       addPlace(
         errand.destination_location,
         errand.destination_latitude,
@@ -339,12 +303,55 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
   }, [history]);
 
   /* -------------------------------------------------------
+     SHARED LOCATION HELPERS
+  ------------------------------------------------------- */
+
+  function setSlotPlace(
+    slot: LocationSlot,
+    updater: (current: RoutePlace | null) => RoutePlace | null,
+  ) {
+    if (slot === "pickup") setPickup(updater);
+    else setDelivery(updater);
+  }
+
+  function getSlotPlace(slot: LocationSlot): RoutePlace | null {
+    return slot === "pickup" ? pickup : delivery;
+  }
+
+  /**
+   * Navigate to the next step with the committed route.
+   * Called only from explicit commits (suggestion select, recent tap,
+   * map confirm, swap) and never from auto-fill or background refresh.
+   */
+  function navigateToNext(
+    pickupPlace: RoutePlace,
+    deliveryPlace: RoutePlace,
+  ) {
+    const p = formatPoint(pickupPlace.point);
+    const d = formatPoint(deliveryPlace.point);
+
+    router.push({
+      pathname: NEXT_ROUTE,
+      params: {
+        mode,
+        pickupLat: p.lat,
+        pickupLng: p.lng,
+        pickupLabel: pickupPlace.fullAddress || pickupPlace.label,
+        pickupPlaceId: pickupPlace.placeId || "",
+        deliveryLat: d.lat,
+        deliveryLng: d.lng,
+        deliveryLabel: deliveryPlace.fullAddress || deliveryPlace.label,
+        deliveryPlaceId: deliveryPlace.placeId || "",
+      },
+    } as never);
+  }
+
+  /* -------------------------------------------------------
      GLOBAL ERROR OVERLAY
   ------------------------------------------------------- */
 
   useEffect(() => {
     const message = locationError.trim();
-
     if (!message) return;
 
     showOverlay({
@@ -358,146 +365,153 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
   }, [locationError, showOverlay]);
 
   /* -------------------------------------------------------
-     KEYBOARD AWARENESS
+     KEYBOARD HANDLING
   ------------------------------------------------------- */
 
   useEffect(() => {
-    const keyboardSubscription = Keyboard.addListener(
-      "keyboardDidShow",
-      () => {
-        const activeY =
-          focusedSlot === "pickup"
-            ? pickupRowY.current
-            : focusedSlot === "delivery"
-              ? deliveryRowY.current
-              : null;
-
-        if (activeY !== null) {
-          scrollRef.current?.scrollTo({
-            y: Math.max(0, activeY - 22),
-            animated: true,
+    const showSubscription = Keyboard.addListener("keyboardDidShow", () => {
+      if (mapPickerOpen) {
+        if (mapAddressFocused) {
+          requestAnimationFrame(() => {
+            mapBottomSheetRef.current?.scrollTo({ y: 0, animated: true });
           });
         }
-      },
-    );
+        return;
+      }
 
-    const hideSubscription = Keyboard.addListener(
-      "keyboardDidHide",
-      () => {
-        if (!mapPickerOpen) {
-          setFocusedSlot(null);
-        }
-      },
-    );
+      if (focusedSlot) {
+        const rowY =
+          focusedSlot === "pickup" ? pickupRowY.current : deliveryRowY.current;
+        const absoluteY = routeCardY.current + rowY;
+        requestAnimationFrame(() => {
+          scrollRef.current?.scrollTo({
+            y: Math.max(0, absoluteY - 18),
+            animated: true,
+          });
+        });
+      }
+    });
+
+    const hideSubscription = Keyboard.addListener("keyboardDidHide", () => {
+      if (mapPickerOpen) setMapAddressFocused(false);
+      else setFocusedSlot(null);
+    });
 
     return () => {
-      keyboardSubscription.remove();
+      showSubscription.remove();
       hideSubscription.remove();
     };
-  }, [focusedSlot, mapPickerOpen]);
+  }, [focusedSlot, mapPickerOpen, mapAddressFocused]);
 
   /* -------------------------------------------------------
-     CURRENT DEVICE LOCATION
+     CURRENT LOCATION PREFILL
   ------------------------------------------------------- */
 
   useEffect(() => {
     let active = true;
+    let foundInitialPoint = false;
+    const targetSlot = initialLocationSlot;
 
-    async function loadCurrentLocation() {
-      setLocationLoading(true);
+    async function resolveDeviceAddress(point: GeoPoint) {
+      const sequence = ++deviceAddressSequence.current;
 
       try {
-        const permission =
-          await Location.requestForegroundPermissionsAsync();
+        const result = await locationGet<{ point: GeoPoint; label: string }>({
+          action: "reverse",
+          lat: String(point.lat),
+          lng: String(point.lng),
+        });
 
-        if (!permission.granted) {
-          throw new Error(
-            "Allow location access to use your current location.",
-          );
+        if (!active || sequence !== deviceAddressSequence.current) return;
+        if (!result.label?.trim()) return;
+
+        const resolved = routePlaceFromAddress(result.label, point, "Current location");
+
+        setSlotPlace(targetSlot, (current) => {
+          if (manuallySelected.current[targetSlot]) return current;
+          if (current && !samePoint(current.point, point)) return current;
+          return resolved;
+        });
+      } catch {
+        // Keep cached coordinates; a reverse failure is not fatal.
+      }
+    }
+
+    function acceptDevicePoint(point: GeoPoint) {
+      if (!active || !isValidPoint(point)) return;
+      foundInitialPoint = true;
+
+      setDevicePoint(point);
+      searchBiasPoint.current = point;
+
+      setSlotPlace(targetSlot, (current) => {
+        if (manuallySelected.current[targetSlot]) return current;
+
+        const fallback = routePlaceFromAddress(
+          "Current location",
+          point,
+          "Current location",
+        );
+
+        // Preserve an already-resolved readable label while updating coords.
+        if (current && isReadableAddress(current.fullAddress)) {
+          return { ...current, point };
         }
+        return fallback;
+      });
 
-        const position =
-          await Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.Balanced,
-          });
+      void resolveDeviceAddress(point);
+    }
+
+    async function loadCurrentLocation() {
+      try {
+        let permission = await Location.getForegroundPermissionsAsync();
+        if (!permission.granted) {
+          permission = await Location.requestForegroundPermissionsAsync();
+        }
 
         if (!active) return;
 
-        const point: GeoPoint = {
-          lat: position.coords.latitude,
-          lng: position.coords.longitude,
-        };
-
-        const currentPlace: RoutePlace = {
-          label: "Current location",
-          subtitle: "Finding address...",
-          fullAddress: "Current location",
-          point,
-        };
-
-        setDevicePoint(point);
-        searchBiasPoint.current = point;
-
-        if (mode === "send") {
-          setPickup((current) => current ?? currentPlace);
-        } else {
-          setDelivery((current) => current ?? currentPlace);
+        if (!permission.granted) {
+          setLocationError(
+            "Allow location access to automatically set your current location. You can still enter a location manually.",
+          );
+          return;
         }
 
         try {
-          const result = await locationGet<{
-            point: GeoPoint;
-            label: string;
-          }>({
-            action: "reverse",
-            lat: String(point.lat),
-            lng: String(point.lng),
-          });
-
-          if (!active) return;
-
-          const resolvedPlace = routePlaceFromAddress(
-            result.label || "",
-            point,
-            "Current location",
-          );
-
-          const replaceGpsPrefill = (
-            current: RoutePlace | null,
-          ) => {
-            if (!current) return resolvedPlace;
-
-            if (
-              current.fullAddress === "Current location" &&
-              samePoint(current.point, point)
-            ) {
-              return resolvedPlace;
-            }
-
-            return current;
-          };
-
-          if (mode === "send") {
-            setPickup(replaceGpsPrefill);
-          } else {
-            setDelivery(replaceGpsPrefill);
-          }
+          const cached = await Location.getLastKnownPositionAsync();
+          if (active && cached) acceptDevicePoint(pointFromPosition(cached));
         } catch {
-          // The coordinates remain valid even if reverse
-          // geocoding cannot provide a readable address.
+          // Continue to fresh GPS.
+        }
+
+        try {
+          const fresh = await Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.Balanced,
+          });
+          if (!active) return;
+          acceptDevicePoint(pointFromPosition(fresh));
+        } catch (error) {
+          if (!active) return;
+          if (!foundInitialPoint) {
+            setLocationError(
+              error instanceof Error
+                ? error.message
+                : "Could not find your current location. You can still enter it manually.",
+            );
+          }
         }
       } catch (error) {
         if (active) {
           setLocationError(
             error instanceof Error
               ? error.message
-              : "Could not get your current location.",
+              : "Could not access your current location.",
           );
         }
       } finally {
-        if (active) {
-          setLocationLoading(false);
-        }
+        if (active) setDeviceLocationPending(false);
       }
     }
 
@@ -505,8 +519,9 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
 
     return () => {
       active = false;
+      deviceAddressSequence.current += 1;
     };
-  }, [mode]);
+  }, [initialLocationSlot]);
 
   /* -------------------------------------------------------
      CUSTOMER ERRAND HISTORY
@@ -514,14 +529,9 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
 
   useEffect(() => {
     let active = true;
-
-    dispatchGet<{
-      errands: ErrandHistoryItem[];
-    }>("errands")
+    dispatchGet<{ errands: ErrandHistoryItem[] }>("errands")
       .then((result) => {
-        if (active) {
-          setHistory(result.errands || []);
-        }
+        if (active) setHistory(result.errands || []);
       })
       .catch(() => {
         if (active) setHistory([]);
@@ -533,39 +543,30 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
   }, []);
 
   /* -------------------------------------------------------
-     INPUT FOCUS AND SEARCH
+     INPUT FOCUS AND SEARCH HANDLERS
   ------------------------------------------------------- */
 
   function focusLocationInput(slot: LocationSlot) {
-    const isChangingSlot = editing !== slot;
+    const selectedPlace = getSlotPlace(slot);
 
-    if (isChangingSlot || focusedSlot !== slot) {
-      const selectedPlace =
-        slot === "pickup" ? pickup : delivery;
-
+    if (editing !== slot || focusedSlot !== slot) {
       setEditing(slot);
       setFocusedSlot(slot);
-
       setSearchText(selectedPlace?.label || "");
       setSearchEnabled(false);
       setSuggestions([]);
       setResolvingId("");
       setLocationError("");
-
-      sessionTokens.current[slot] =
-        createPlacesSessionToken();
-
+      sessionTokens.current[slot] = createPlacesSessionToken();
       searchBiasPoint.current = devicePoint;
     }
 
-    const rowY =
-      slot === "pickup"
-        ? pickupRowY.current
-        : deliveryRowY.current;
+    const rowY = slot === "pickup" ? pickupRowY.current : deliveryRowY.current;
+    const absoluteY = routeCardY.current + rowY;
 
     requestAnimationFrame(() => {
       scrollRef.current?.scrollTo({
-        y: Math.max(0, rowY - 22),
+        y: Math.max(0, absoluteY - 18),
         animated: true,
       });
     });
@@ -573,20 +574,32 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
 
   function handleMainSearchChange(value: string) {
     searchBiasPoint.current = devicePoint;
-
     setSearchText(value);
     setSearchEnabled(true);
+    setSuggestions([]);
     setLocationError("");
   }
 
   function handleMapAddressChange(value: string) {
     mapAddressEdited.current = true;
-
+    searchBiasPoint.current = pointFromRegion(mapRegion);
     setMapAddressText(value);
     setSearchText(value);
     setSearchEnabled(true);
     setMapSelectedPlace(null);
+    setSuggestions([]);
     setLocationError("");
+  }
+
+  function clearLocationField(slot: LocationSlot) {
+    manuallySelected.current[slot] = false;
+    setSlotPlace(slot, () => null);
+    setSearchText("");
+    setSearchEnabled(false);
+    setSuggestions([]);
+    setLocationError("");
+    setFocusedSlot(null);
+    Keyboard.dismiss();
   }
 
   /* -------------------------------------------------------
@@ -604,10 +617,6 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
       return;
     }
 
-    searchBiasPoint.current = mapPickerOpen
-      ? pointFromRegion(mapRegion)
-      : devicePoint;
-
     const timeout = setTimeout(async () => {
       setSearchLoading(true);
 
@@ -615,44 +624,27 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
         const token = sessionTokens.current[editing];
         const biasPoint = searchBiasPoint.current;
 
-        const result = await locationGet<{
-          suggestions: PlaceSuggestion[];
-        }>({
+        const result = await locationGet<{ suggestions: PlaceSuggestion[] }>({
           action: "suggest",
           q: query,
           sessionToken: token,
           ...(biasPoint
-            ? {
-                lat: String(biasPoint.lat),
-                lng: String(biasPoint.lng),
-              }
+            ? { lat: String(biasPoint.lat), lng: String(biasPoint.lng) }
             : {}),
         });
 
-        if (
-          active &&
-          sequence === searchSequence.current
-        ) {
+        if (active && sequence === searchSequence.current) {
           setSuggestions(result.suggestions || []);
         }
       } catch (error) {
-        if (
-          active &&
-          sequence === searchSequence.current
-        ) {
+        if (active && sequence === searchSequence.current) {
           setSuggestions([]);
-
           setLocationError(
-            error instanceof Error
-              ? error.message
-              : "Location search failed.",
+            error instanceof Error ? error.message : "Location search failed.",
           );
         }
       } finally {
-        if (
-          active &&
-          sequence === searchSequence.current
-        ) {
+        if (active && sequence === searchSequence.current) {
           setSearchLoading(false);
         }
       }
@@ -662,55 +654,48 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
       active = false;
       clearTimeout(timeout);
     };
-  }, [
-    searchText,
-    searchEnabled,
-    editing,
-    mapPickerOpen,
-    mapRegion,
-    devicePoint,
-  ]);
+  }, [searchText, searchEnabled, editing, mapPickerOpen]);
 
   /* -------------------------------------------------------
      COMMIT A LOCATION
   ------------------------------------------------------- */
 
-  function commitLocation(
-    slot: LocationSlot,
-    place: RoutePlace,
-  ) {
+  function commitLocation(slot: LocationSlot, place: RoutePlace) {
     if (!isValidPoint(place.point)) {
       setLocationError("This location does not have valid coordinates.");
       return;
     }
 
-    if (slot === "pickup") {
-      setPickup(place);
-      setEditing("delivery");
-    } else {
-      setDelivery(place);
-      setEditing("pickup");
-    }
+    const nextPickup = slot === "pickup" ? place : pickup;
+    const nextDelivery = slot === "delivery" ? place : delivery;
 
-    sessionTokens.current[slot] =
-      createPlacesSessionToken();
+    manuallySelected.current[slot] = true;
+    setSlotPlace(slot, () => place);
 
+    sessionTokens.current[slot] = createPlacesSessionToken();
     setSearchText("");
     setSearchEnabled(false);
     setSuggestions([]);
     setResolvingId("");
     setFocusedSlot(null);
-
     Keyboard.dismiss();
+
+    // Both ends committed → hand off to the confirm screen.
+    if (!hasNavigated.current && nextPickup && nextDelivery) {
+      hasNavigated.current = true;
+      navigateToNext(nextPickup, nextDelivery);
+      return;
+    }
+
+    // Otherwise shift the cursor to the empty field.
+    setEditing(slot === "pickup" ? "delivery" : "pickup");
   }
 
   /* -------------------------------------------------------
-     RESOLVE A GOOGLE PLACE
+     RESOLVE A GOOGLE PLACE SUGGESTION
   ------------------------------------------------------- */
 
-  async function resolveSuggestion(
-    suggestion: PlaceSuggestion,
-  ) {
+  async function resolveSuggestion(suggestion: PlaceSuggestion) {
     if (!suggestion.placeId && !suggestion.id) return;
     if (resolvingId) return;
 
@@ -719,62 +704,52 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
     const token = sessionTokens.current[targetSlot];
 
     Keyboard.dismiss();
-
     setResolvingId(suggestion.id);
     setLocationError("");
 
     try {
-      const result = await locationGet<{
-        point: GeoPoint;
-        label: string;
-      }>({
+      const result = await locationGet<{ point: GeoPoint; label: string }>({
         action: "resolve",
         placeId: suggestion.placeId || suggestion.id,
         sessionToken: token,
       });
 
       if (!isValidPoint(result.point)) {
-        throw new Error(
-          "Google returned an invalid location.",
-        );
+        throw new Error("Google returned an invalid location.");
       }
 
-      const place: RoutePlace = {
-        label:
-          suggestion.label ||
-          routePlaceFromAddress(
-            result.label || suggestion.fullAddress,
-            result.point,
-            "Selected location",
-          ).label,
-        subtitle: suggestion.subtitle || "",
-        fullAddress:
-          result.label ||
-          suggestion.fullAddress ||
-          suggestion.label,
-        point: result.point,
-        placeId: suggestion.placeId || suggestion.id,
-      };
+      const address =
+        result.label?.trim() ||
+        suggestion.fullAddress?.trim() ||
+        suggestion.label;
+
+      const place = routePlaceFromAddress(
+        address,
+        result.point,
+        suggestion.label || "Selected location",
+      );
+      place.placeId = suggestion.placeId || suggestion.id;
 
       if (isMapSelection) {
         const region = toRegion(result.point);
 
+        mapAddressSequence.current += 1;
+        setMapAddressLoading(false);
+        setReverseLoading(false);
+
         setMapSelectedPlace(place);
         setMapRegion(region);
-
-        setMapAddressText(place.fullAddress);
+        setMapAddressText(
+          isReadableAddress(place.fullAddress) ? place.fullAddress : place.label,
+        );
         mapAddressEdited.current = false;
-        lastMapReversePoint.current = result.point;
-
-        mapReverseSequence.current += 1;
-        setReverseLoading(false);
+        lastMapHandledPoint.current = result.point;
+        searchBiasPoint.current = result.point;
 
         setSearchText("");
         setSearchEnabled(false);
         setSuggestions([]);
-
-        sessionTokens.current[targetSlot] =
-          createPlacesSessionToken();
+        sessionTokens.current[targetSlot] = createPlacesSessionToken();
 
         mapRef.current?.animateToRegion(region, 350);
       } else {
@@ -795,59 +770,41 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
      MAP REVERSE GEOCODING
   ------------------------------------------------------- */
 
-  async function refreshMapAddress(
-    point: GeoPoint,
-    slot: LocationSlot,
-  ) {
-    const sequence = ++mapReverseSequence.current;
+  async function resolveMapAddress(point: GeoPoint, slot: LocationSlot) {
+    const sequence = ++mapAddressSequence.current;
+    const fallback = slot === "pickup" ? "Pickup location" : "Drop-off location";
 
-    setReverseLoading(true);
+    setMapAddressLoading(true);
 
     try {
-      const result = await locationGet<{
-        point: GeoPoint;
-        label: string;
-      }>({
+      const result = await locationGet<{ point: GeoPoint; label: string }>({
         action: "reverse",
         lat: String(point.lat),
         lng: String(point.lng),
       });
 
-      if (sequence !== mapReverseSequence.current) return;
+      if (sequence !== mapAddressSequence.current) return;
       if (mapAddressEdited.current) return;
 
-      const fallback =
-        slot === "pickup"
-          ? "Pickup location"
-          : "Drop-off location";
-
-      setMapAddressText(
-        result.label?.trim() || fallback,
-      );
-    } catch {
-      if (sequence !== mapReverseSequence.current) return;
-      if (mapAddressEdited.current) return;
-
-      setMapAddressText(
-        slot === "pickup"
-          ? "Pickup location"
-          : "Drop-off location",
-      );
-    } finally {
-      if (sequence === mapReverseSequence.current) {
-        setReverseLoading(false);
+      if (isReadableAddress(result.label)) {
+        setMapAddressText(result.label.trim());
+      } else {
+        setMapAddressText(fallback);
       }
+    } catch {
+      if (sequence !== mapAddressSequence.current) return;
+      if (!mapAddressEdited.current) setMapAddressText(fallback);
+    } finally {
+      if (sequence === mapAddressSequence.current) setMapAddressLoading(false);
     }
   }
 
   /* -------------------------------------------------------
-     OPEN THE FULL-SCREEN MAP PICKER
+     OPEN / CLOSE MAP PICKER
   ------------------------------------------------------- */
 
   function openMapPicker(slot: LocationSlot) {
-    const savedPlace =
-      slot === "pickup" ? pickup : delivery;
-
+    const savedPlace = getSlotPlace(slot);
     const point =
       savedPlace?.point ||
       devicePoint || {
@@ -856,6 +813,16 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
       };
 
     const region = toRegion(point);
+
+    const savedAddress = isReadableAddress(savedPlace?.fullAddress)
+      ? savedPlace!.fullAddress
+      : isReadableAddress(savedPlace?.label)
+        ? savedPlace!.label
+        : "";
+
+    mapAddressSequence.current += 1;
+    setMapAddressLoading(false);
+    setReverseLoading(false);
 
     setEditing(slot);
     setFocusedSlot(null);
@@ -868,45 +835,31 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
 
     setMapSelectedPlace(null);
     setMapRegion(region);
-
-    setMapAddressText(
-      savedPlace?.fullAddress ||
-        savedPlace?.label ||
-        "",
-    );
+    setMapAddressText(savedAddress || "Finding address...");
 
     mapAddressEdited.current = false;
-    lastMapReversePoint.current = point;
+    lastMapHandledPoint.current = point;
+    searchBiasPoint.current = point;
 
-    sessionTokens.current[slot] =
-      createPlacesSessionToken();
-
+    sessionTokens.current[slot] = createPlacesSessionToken();
     setMapPickerOpen(true);
-
     Keyboard.dismiss();
 
-    void refreshMapAddress(point, slot);
+    if (!savedAddress) void resolveMapAddress(point, slot);
   }
 
   function closeMapPicker() {
-    mapReverseSequence.current += 1;
-
+    mapAddressSequence.current += 1;
     setMapPickerOpen(false);
     setMapSelectedPlace(null);
-
     setSearchText("");
     setSearchEnabled(false);
     setSuggestions([]);
-
     setMapAddressFocused(false);
+    setMapAddressLoading(false);
     setReverseLoading(false);
-    setLocationError("");
-
     mapAddressEdited.current = false;
-
-    sessionTokens.current[editing] =
-      createPlacesSessionToken();
-
+    sessionTokens.current[editing] = createPlacesSessionToken();
     Keyboard.dismiss();
   }
 
@@ -916,29 +869,20 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
 
   function handleMapRegionChange(region: Region) {
     const point = pointFromRegion(region);
-
     setMapRegion(region);
 
-    if (
-      lastMapReversePoint.current &&
-      exactlySamePoint(lastMapReversePoint.current, point)
-    ) {
-      return;
-    }
+    const previousPoint = lastMapHandledPoint.current;
+    if (previousPoint && nearlySamePoint(previousPoint, point)) return;
 
-    lastMapReversePoint.current = point;
-
+    lastMapHandledPoint.current = point;
     setMapSelectedPlace(null);
-
     mapAddressEdited.current = false;
-
-    setMapAddressFocused(false);
-
     setSearchText("");
     setSearchEnabled(false);
     setSuggestions([]);
-
-    void refreshMapAddress(point, editing);
+    searchBiasPoint.current = point;
+    setMapAddressText("Identifying place...");
+    void resolveMapAddress(point, editing);
   }
 
   /* -------------------------------------------------------
@@ -953,53 +897,40 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
       return;
     }
 
-    const fallback =
-      editing === "pickup"
-        ? "Pickup location"
-        : "Drop-off location";
+    Keyboard.dismiss();
 
+    const fallback = editing === "pickup" ? "Pickup location" : "Drop-off location";
     let address = mapAddressText.trim();
 
-    if (!address && mapSelectedPlace) {
-      address = mapSelectedPlace.fullAddress;
-    }
-
-    if (!address) {
-      setReverseLoading(true);
-
-      try {
-        const result = await locationGet<{
-          point: GeoPoint;
-          label: string;
-        }>({
-          action: "reverse",
-          lat: String(point.lat),
-          lng: String(point.lng),
-        });
-
-        address = result.label?.trim() || fallback;
-      } catch {
-        address = fallback;
-      } finally {
-        setReverseLoading(false);
+    if (!isReadableAddress(address)) {
+      if (mapSelectedPlace && isReadableAddress(mapSelectedPlace.fullAddress)) {
+        address = mapSelectedPlace.fullAddress;
+      } else {
+        setReverseLoading(true);
+        try {
+          const result = await locationGet<{ point: GeoPoint; label: string }>({
+            action: "reverse",
+            lat: String(point.lat),
+            lng: String(point.lng),
+          });
+          if (isReadableAddress(result.label)) address = result.label.trim();
+        } catch {
+          // Coordinates remain authoritative even if reverse fails.
+        } finally {
+          setReverseLoading(false);
+        }
       }
     }
 
-    const place = routePlaceFromAddress(
-      address,
-      point,
-      fallback,
-    );
+    if (!isReadableAddress(address)) address = fallback;
 
-    if (
-      mapSelectedPlace &&
-      samePoint(mapSelectedPlace.point, point)
-    ) {
+    const place = routePlaceFromAddress(address, point, fallback);
+
+    if (mapSelectedPlace && samePoint(mapSelectedPlace.point, point)) {
       place.placeId = mapSelectedPlace.placeId;
     }
 
-    mapReverseSequence.current += 1;
-
+    mapAddressSequence.current += 1;
     setMapPickerOpen(false);
     setMapSelectedPlace(null);
     setMapAddressFocused(false);
@@ -1016,43 +947,32 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
     setLocationError("");
 
     try {
-      const permission =
-        await Location.requestForegroundPermissionsAsync();
-
+      const permission = await Location.getForegroundPermissionsAsync();
       if (!permission.granted) {
-        throw new Error(
-          "Allow location access to find your position.",
-        );
+        throw new Error("Allow location access to find your current position.");
       }
 
-      const position =
-        await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Balanced,
-        });
+      const position = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
 
-      const point: GeoPoint = {
-        lat: position.coords.latitude,
-        lng: position.coords.longitude,
-      };
-
-      setDevicePoint(point);
-      setMapSelectedPlace(null);
-
-      mapAddressEdited.current = false;
-
+      const point = pointFromPosition(position);
       const region = toRegion(point);
 
+      setDevicePoint(point);
       setMapRegion(region);
-      lastMapReversePoint.current = point;
+      setMapSelectedPlace(null);
+      mapAddressEdited.current = false;
+      lastMapHandledPoint.current = point;
+      searchBiasPoint.current = point;
 
       mapRef.current?.animateToRegion(region, 350);
-
-      void refreshMapAddress(point, editing);
+      void resolveMapAddress(point, editing);
     } catch (error) {
       setLocationError(
         error instanceof Error
           ? error.message
-          : "Could not find your current location.",
+          : "Could not find your current position.",
       );
     } finally {
       setMapLoading(false);
@@ -1060,80 +980,78 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
   }
 
   /* -------------------------------------------------------
-     SWAP PICKUP AND DELIVERY
+     SWAP LOCATIONS
   ------------------------------------------------------- */
 
   function swapLocations() {
-    setPickup(delivery);
-    setDelivery(pickup);
+    if (!pickup || !delivery) return;
+
+    const nextPickup = delivery;
+    const nextDelivery = pickup;
+
+    setPickup(nextPickup);
+    setDelivery(nextDelivery);
+
+    manuallySelected.current.pickup = true;
+    manuallySelected.current.delivery = true;
 
     setEditing("pickup");
     setFocusedSlot(null);
-
     setSearchText("");
     setSearchEnabled(false);
     setSuggestions([]);
     setLocationError("");
 
-    sessionTokens.current.pickup =
-      createPlacesSessionToken();
-
-    sessionTokens.current.delivery =
-      createPlacesSessionToken();
+    sessionTokens.current.pickup = createPlacesSessionToken();
+    sessionTokens.current.delivery = createPlacesSessionToken();
 
     Keyboard.dismiss();
+
+    // Swapping with both endpoints committed is itself a route decision.
+    if (!hasNavigated.current) {
+      hasNavigated.current = true;
+      navigateToNext(nextPickup, nextDelivery);
+    }
   }
 
   /* -------------------------------------------------------
-     SELECT A RECENT PLACE
+     SELECT RECENT PLACE
   ------------------------------------------------------- */
 
   function selectRecentPlace(place: RoutePlace) {
     const targetSlot = focusedSlot || editing;
-
     commitLocation(targetSlot, place);
   }
 
   /* -------------------------------------------------------
-     RENDER LOCATION INPUT
+     LOCATION INPUT FIELD
   ------------------------------------------------------- */
 
-  function renderLocationField(
-    slot: LocationSlot,
-    place: RoutePlace | null,
-  ) {
+  function renderLocationField(slot: LocationSlot, place: RoutePlace | null) {
     const isPickup = slot === "pickup";
     const isFocused = focusedSlot === slot;
-    const isEditingThisField = editing === slot;
 
-    const inputValue =
-      (isFocused || (isEditingThisField && searchEnabled))
-        ? searchText
-        : place?.label || "";
+    const value = isFocused ? searchText : place?.label || "";
 
-    const isSearchingThisField =
-      isEditingThisField &&
-      searchEnabled &&
-      searchText.trim().length >= 3;
+    const placeholder =
+      !place && slot === initialLocationSlot && deviceLocationPending
+        ? "Finding your current location..."
+        : isPickup
+          ? "Enter pickup location"
+          : "Enter drop-off location";
 
     return (
       <View
         onLayout={(event) => {
           const y = event.nativeEvent.layout.y;
-
-          if (slot === "pickup") {
-            pickupRowY.current = y;
-          } else {
-            deliveryRowY.current = y;
-          }
+          if (slot === "pickup") pickupRowY.current = y;
+          else deliveryRowY.current = y;
         }}
         style={[
           styles.locationRow,
           {
             backgroundColor: colors.surfaceElevated,
-            borderColor: isFocused
-              ? colors.blue
-              : colors.border,
+            borderColor: isFocused ? colors.blue : colors.border,
           },
         ]}
       >
@@ -1141,101 +1059,72 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
           style={[
             styles.locationIcon,
             {
-              backgroundColor: isPickup
-                ? colors.blueSoft
-                : colors.warningSoft,
+              backgroundColor: isPickup ? colors.blueSoft : colors.warningSoft,
             },
           ]}
         >
           <Ionicons
-            name={
-              isPickup
-                ? "radio-button-on"
-                : "location"
-            }
+            name={isPickup ? "radio-button-on" : "location"}
             size={19}
-            color={
-              isPickup
-                ? colors.blue
-                : colors.amber
-            }
+            color={isPickup ? colors.blue : colors.amber}
           />
         </View>
 
         <View style={styles.locationText}>
-          <Text
-            style={[
-              styles.locationLabel,
-              { color: colors.textMuted },
-            ]}
-          >
+          <Text style={[styles.locationLabel, { color: colors.textMuted }]}>
             {isPickup ? "PICK UP" : "DROP OFF"}
           </Text>
 
           <TextInput
-            value={inputValue}
+            value={value}
             onFocus={() => focusLocationInput(slot)}
             onChangeText={handleMainSearchChange}
-            placeholder={
-              isPickup
-                ? "Enter pickup location"
-                : "Enter drop-off location"
-            }
+            placeholder={placeholder}
             placeholderTextColor={colors.textMuted}
             autoCorrect={false}
             autoCapitalize="words"
+            selectTextOnFocus
             returnKeyType="search"
             blurOnSubmit={false}
-            style={[
-              styles.locationInput,
-              { color: colors.text },
-            ]}
+            style={[styles.locationInput, { color: colors.text }]}
           />
 
           {!isFocused && place?.subtitle ? (
             <Text
               numberOfLines={1}
-              style={[
-                styles.locationSubtitle,
-                { color: colors.textMuted },
-              ]}
+              style={[styles.locationSubtitle, { color: colors.textMuted }]}
             >
               {place.subtitle}
             </Text>
           ) : null}
-
-          {isSearchingThisField && searchLoading ? (
-            <Text
-              style={[
-                styles.searchStatusText,
-                { color: colors.textMuted },
-              ]}
-            >
-              Finding places...
-            </Text>
-          ) : null}
         </View>
+
+        {isFocused && value.length > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Clear this location"
+            hitSlop={8}
+            onPress={() => clearLocationField(slot)}
+            style={[
+              styles.clearButton,
+              { backgroundColor: colors.surface },
+            ]}
+          >
+            <Ionicons name="close-circle" size={20} color={colors.textMuted} />
+          </Pressable>
+        ) : null}
 
         {isFocused ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={
-              isPickup
-                ? "Choose pickup on map"
-                : "Choose drop-off on map"
+              isPickup ? "Choose pickup on map" : "Choose drop-off on map"
             }
             hitSlop={10}
             onPress={() => openMapPicker(slot)}
-            style={[
-              styles.mapButton,
-              { backgroundColor: colors.blueSoft },
-            ]}
+            style={[styles.mapButton, { backgroundColor: colors.blueSoft }]}
           >
-            <Ionicons
-              name="map-outline"
-              size={20}
-              color={colors.blue}
-            />
+            <Ionicons name="map-outline" size={20} color={colors.blue} />
           </Pressable>
         ) : null}
       </View>
@@ -1243,7 +1132,7 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
   }
 
   /* -------------------------------------------------------
-     RENDER PLACE SUGGESTION
+     SUGGESTION ROW
   ------------------------------------------------------- */
 
   function renderSuggestionRow(item: PlaceSuggestion) {
@@ -1255,38 +1144,20 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
         accessibilityRole="button"
         disabled={Boolean(resolvingId)}
         onPress={() => void resolveSuggestion(item)}
-        style={[
-          styles.suggestionRow,
-          { borderBottomColor: colors.border },
-        ]}
+        style={[styles.suggestionRow, { borderBottomColor: colors.border }]}
       >
-        <View
-          style={[
-            styles.suggestionIcon,
-            { backgroundColor: colors.blueSoft },
-          ]}
-        >
+        <View style={[styles.suggestionIcon, { backgroundColor: colors.blueSoft }]}>
           {isResolving ? (
-            <ActivityIndicator
-              size="small"
-              color={colors.blue}
-            />
+            <ActivityIndicator size="small" color={colors.blue} />
           ) : (
-            <Ionicons
-              name="location-outline"
-              size={19}
-              color={colors.blue}
-            />
+            <Ionicons name="location-outline" size={19} color={colors.blue} />
           )}
         </View>
 
         <View style={styles.suggestionText}>
           <Text
             numberOfLines={2}
-            style={[
-              styles.suggestionTitle,
-              { color: colors.text },
-            ]}
+            style={[styles.suggestionTitle, { color: colors.text }]}
           >
             {item.label}
           </Text>
@@ -1294,10 +1165,7 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
           {item.subtitle ? (
             <Text
               numberOfLines={2}
-              style={[
-                styles.suggestionSubtitle,
-                { color: colors.textMuted },
-              ]}
+              style={[styles.suggestionSubtitle, { color: colors.textMuted }]}
             >
               {item.subtitle}
             </Text>
@@ -1314,13 +1182,14 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
   }
 
   /* -------------------------------------------------------
-     RENDER SUGGESTIONS FOR A MAIN LOCATION FIELD
+     MAIN SUGGESTIONS
   ------------------------------------------------------- */
 
   function renderMainSuggestions(slot: LocationSlot) {
     const shouldShow =
       !mapPickerOpen &&
       editing === slot &&
+      focusedSlot === slot &&
       searchEnabled &&
       searchText.trim().length >= 3 &&
       suggestions.length > 0;
@@ -1338,15 +1207,13 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
           },
         ]}
       >
-        {suggestions.map((item) =>
-          renderSuggestionRow(item),
-        )}
+        {suggestions.map((item) => renderSuggestionRow(item))}
       </View>
     );
   }
 
   /* -------------------------------------------------------
-     RENDER RECENT PLACE
+     RECENT PLACE ROW
   ------------------------------------------------------- */
 
   function renderRecentPlace(place: RoutePlace, index: number) {
@@ -1355,46 +1222,19 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
         key={`${place.point.lat}-${place.point.lng}-${index}`}
         accessibilityRole="button"
         onPress={() => selectRecentPlace(place)}
-        style={[
-          styles.recentRow,
-          { borderBottomColor: colors.border },
-        ]}
+        style={[styles.recentRow, { borderBottomColor: colors.border }]}
       >
-        <View
-          style={[
-            styles.recentIcon,
-            { backgroundColor: colors.surface },
-          ]}
-        >
-          <Ionicons
-            name="time-outline"
-            size={18}
-            color={colors.textMuted}
-          />
+        <View style={[styles.recentIcon, { backgroundColor: colors.surface }]}>
+          <Ionicons name="time-outline" size={18} color={colors.textMuted} />
         </View>
 
         <View style={styles.suggestionText}>
           <Text
             numberOfLines={2}
-            style={[
-              styles.suggestionTitle,
-              { color: colors.text },
-            ]}
+            style={[styles.suggestionTitle, { color: colors.text }]}
           >
             {place.label}
           </Text>
-
-          {place.subtitle ? (
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.suggestionSubtitle,
-                { color: colors.textMuted },
-              ]}
-            >
-              {place.subtitle}
-            </Text>
-          ) : null}
         </View>
 
         <Ionicons
@@ -1412,580 +1252,370 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
     searchText.trim().length >= 3 &&
     suggestions.length > 0;
 
+  const canSwap = Boolean(pickup && delivery);
+
   /* -------------------------------------------------------
-     SCREEN
+     RENDER
   ------------------------------------------------------- */
 
   return (
-    <>
-      <StatusBar
-        barStyle={isDark ? "light-content" : "dark-content"}
-      />
+    <SafeAreaView
+      edges={["top", "left", "right"]}
+      style={[styles.safeRoot, { backgroundColor: NAVY }]}
+    >
+      <StatusBar barStyle="light-content" />
 
-      <SafeAreaView
-        style={[
-          common.screen,
-          { flex: 1 },
-        ]}
-      >
-        <KeyboardAvoidingView
-          style={styles.keyboardContainer}
-          behavior={
-            Platform.OS === "ios"
-              ? "padding"
-              : "height"
-          }
-          keyboardVerticalOffset={0}
-        >
-          <ScrollView
-            ref={scrollRef}
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode={
-              Platform.OS === "ios"
-                ? "interactive"
-                : "on-drag"
-            }
-            contentContainerStyle={[
-              common.content,
-              styles.mainContent,
-            ]}
+      <View style={[styles.screenBody, { backgroundColor: colors.paper }]}>
+        {!mapPickerOpen ? (
+          <KeyboardAvoidingView
+            style={styles.flex}
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
+            keyboardVerticalOffset={0}
           >
-            {/* HEADER */}
+            <ScrollView
+              ref={scrollRef}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={[common.content, styles.mainContent]}
+            >
+              <View style={styles.header}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Go back"
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    router.back();
+                  }}
+                  style={[
+                    styles.backButton,
+                    {
+                      backgroundColor: colors.surfaceElevated,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <Ionicons name="arrow-back" size={20} color={colors.text} />
+                </Pressable>
 
-            <View style={styles.header}>
+                <View style={styles.headerText}>
+                  <Text
+                    style={[styles.headerEyebrow, { color: colors.textMuted }]}
+                  >
+                    PICK UP & DELIVER
+                  </Text>
+                  <Text style={[styles.headerTitle, { color: colors.text }]}>
+                    Choose route
+                  </Text>
+                </View>
+              </View>
+
+              <View
+                onLayout={(event) => {
+                  routeCardY.current = event.nativeEvent.layout.y;
+                }}
+                style={styles.routeCard}
+              >
+                {renderLocationField("pickup", pickup)}
+                {renderMainSuggestions("pickup")}
+
+                <View style={styles.connector}>
+                  <View
+                    style={[styles.connectorLine, { backgroundColor: colors.border }]}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Swap pickup and drop-off"
+                    disabled={!canSwap}
+                    onPress={swapLocations}
+                    style={[
+                      styles.swapButton,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: colors.border,
+                        opacity: canSwap ? 1 : 0.4,
+                      },
+                    ]}
+                  >
+                    <Ionicons name="swap-vertical" size={19} color={colors.blue} />
+                  </Pressable>
+                </View>
+
+                {renderLocationField("delivery", delivery)}
+                {renderMainSuggestions("delivery")}
+              </View>
+
+              <View style={styles.recentSection}>
+                <View style={styles.recentHeader}>
+                  <Text style={[styles.sectionTitle, { color: colors.text }]}>
+                    Recent places
+                  </Text>
+                  <Ionicons name="time-outline" size={18} color={colors.textMuted} />
+                </View>
+
+                <View
+                  style={[
+                    styles.listCard,
+                    {
+                      backgroundColor: colors.surfaceElevated,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  {recentPlaces.length > 0 ? (
+                    recentPlaces.map((place, index) =>
+                      renderRecentPlace(place, index),
+                    )
+                  ) : (
+                    <View style={styles.emptyRecent}>
+                      <Ionicons
+                        name="time-outline"
+                        size={19}
+                        color={colors.textMuted}
+                      />
+                      <Text
+                        style={[styles.emptyRecentText, { color: colors.textMuted }]}
+                      >
+                        Your recent places will appear here
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              </View>
+
+              {routeComplete ? (
+                <View
+                  style={[
+                    styles.completeCard,
+                    {
+                      backgroundColor: colors.successSoft,
+                      borderColor: colors.success,
+                    },
+                  ]}
+                >
+                  <Ionicons name="checkmark-circle" size={21} color={colors.success} />
+                  <Text style={[styles.completeText, { color: colors.text }]}>
+                    Both locations selected
+                  </Text>
+                </View>
+              ) : null}
+            </ScrollView>
+          </KeyboardAvoidingView>
+        ) : (
+          <KeyboardAvoidingView
+            style={styles.mapScreen}
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
+            keyboardVerticalOffset={0}
+          >
+            <View style={[styles.mapHeader, { backgroundColor: colors.paper }]}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Go back"
-                onPress={() => {
-                  Keyboard.dismiss();
-                  router.back();
-                }}
+                accessibilityLabel="Close map picker"
+                onPress={closeMapPicker}
                 style={[
-                  styles.backButton,
+                  styles.mapBackButton,
                   {
                     backgroundColor: colors.surfaceElevated,
                     borderColor: colors.border,
                   },
                 ]}
               >
-                <Ionicons
-                  name="arrow-back"
-                  size={20}
-                  color={colors.text}
-                />
+                <Ionicons name="arrow-back" size={20} color={colors.text} />
               </Pressable>
 
-              <View style={styles.headerText}>
-                <Text
-                  style={[
-                    styles.headerEyebrow,
-                    { color: colors.textMuted },
-                  ]}
-                >
-                  PICK UP & DELIVER
+              <View style={styles.mapHeaderText}>
+                <Text style={[styles.mapHeaderTitle, { color: colors.text }]}>
+                  Choose {editingLabel.toLowerCase()} spot
                 </Text>
-
                 <Text
-                  style={[
-                    styles.headerTitle,
-                    { color: colors.text },
-                  ]}
+                  style={[styles.mapHeaderSubtitle, { color: colors.textMuted }]}
                 >
-                  Choose route
+                  Move the map to position the pin
                 </Text>
               </View>
             </View>
 
-            {/* PICKUP AND DROP-OFF */}
+            <View
+              style={[styles.mapArea, { backgroundColor: colors.mapBackground }]}
+            >
+              <MapView
+                ref={mapRef}
+                provider={PROVIDER_GOOGLE}
+                style={StyleSheet.absoluteFill}
+                initialRegion={mapRegion}
+                customMapStyle={isDark ? DARK_MAP_STYLE : LIGHT_MAP_STYLE}
+                mapType="standard"
+                showsCompass={false}
+                showsMyLocationButton={false}
+                showsUserLocation={Boolean(devicePoint)}
+                showsBuildings
+                toolbarEnabled={false}
+                rotateEnabled={false}
+                pitchEnabled={false}
+                onRegionChangeComplete={handleMapRegionChange}
+              />
 
-            <View style={styles.routeCard}>
-              {renderLocationField("pickup", pickup)}
-
-              {renderMainSuggestions("pickup")}
-
-              <View style={styles.connector}>
+              <View pointerEvents="none" style={styles.fixedPin}>
+                <Ionicons
+                  name="location"
+                  size={43}
+                  color={editing === "pickup" ? colors.blue : colors.amber}
+                />
                 <View
-                  style={[
-                    styles.connectorLine,
-                    { backgroundColor: colors.border },
-                  ]}
+                  style={[styles.pinShadow, { backgroundColor: colors.text }]}
+                />
+              </View>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Recenter on current location"
+                onPress={() => void recenterMap()}
+                style={[
+                  styles.recenterButton,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                {mapLoading ? (
+                  <ActivityIndicator size="small" color={colors.blue} />
+                ) : (
+                  <Ionicons name="locate" size={22} color={colors.blue} />
+                )}
+              </Pressable>
+            </View>
+
+            <ScrollView
+              ref={mapBottomSheetRef}
+              style={[
+                styles.mapBottomSheetScroll,
+                {
+                  backgroundColor: colors.surfaceElevated,
+                  borderColor: colors.border,
+                },
+              ]}
+              contentContainerStyle={styles.mapBottomSheet}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="none"
+              nestedScrollEnabled
+              showsVerticalScrollIndicator={false}
+            >
+              <Text style={[styles.mapConfirmTitle, { color: colors.text }]}>
+                {editing === "pickup"
+                  ? "Confirm pickup spot"
+                  : "Confirm drop-off spot"}
+              </Text>
+
+              <Text
+                style={[styles.mapConfirmSubtitle, { color: colors.textMuted }]}
+              >
+                Confirm the place name for this exact map point.
+              </Text>
+
+              <View
+                style={[
+                  styles.mapAddressInputBox,
+                  {
+                    backgroundColor: colors.input,
+                    borderColor: mapAddressFocused
+                      ? colors.blue
+                      : colors.border,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="location-outline"
+                  size={19}
+                  color={colors.textMuted}
                 />
 
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Swap pickup and delivery"
-                  onPress={swapLocations}
+                <TextInput
+                  value={mapAddressText}
+                  onFocus={() => {
+                    setMapAddressFocused(true);
+                    requestAnimationFrame(() => {
+                      mapBottomSheetRef.current?.scrollTo({ y: 0, animated: true });
+                    });
+                  }}
+                  onBlur={() => setMapAddressFocused(false)}
+                  onChangeText={handleMapAddressChange}
+                  placeholder="Place name, road or area"
+                  placeholderTextColor={colors.textMuted}
+                  autoCorrect={false}
+                  autoCapitalize="words"
+                  selectTextOnFocus
+                  returnKeyType="search"
+                  blurOnSubmit={false}
+                  style={[styles.mapAddressInput, { color: colors.text }]}
+                />
+
+                {mapAddressLoading || searchLoading ? (
+                  <ActivityIndicator size="small" color={colors.blue} />
+                ) : mapAddressText ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear place name"
+                    hitSlop={8}
+                    onPress={() => {
+                      mapAddressEdited.current = true;
+                      setMapAddressText("");
+                      setSearchText("");
+                      setSearchEnabled(false);
+                      setSuggestions([]);
+                      setMapSelectedPlace(null);
+                    }}
+                  >
+                    <Ionicons
+                      name="close-circle"
+                      size={20}
+                      color={colors.textMuted}
+                    />
+                  </Pressable>
+                ) : null}
+              </View>
+
+              {showMapSuggestions ? (
+                <View
                   style={[
-                    styles.swapButton,
+                    styles.listCard,
+                    styles.mapSuggestionCard,
                     {
                       backgroundColor: colors.surface,
                       borderColor: colors.border,
                     },
                   ]}
                 >
-                  <Ionicons
-                    name="swap-vertical"
-                    size={19}
-                    color={colors.blue}
-                  />
-                </Pressable>
-              </View>
+                  {suggestions.map((item) => renderSuggestionRow(item))}
+                </View>
+              ) : null}
 
-              {renderLocationField("delivery", delivery)}
-
-              {renderMainSuggestions("delivery")}
-            </View>
-
-            {/* RECENT PLACES */}
-
-            <View style={styles.recentSection}>
-              <View style={styles.recentHeader}>
-                <Text
-                  style={[
-                    styles.sectionTitle,
-                    { color: colors.text },
-                  ]}
-                >
-                  Recent places
-                </Text>
-
-                <Ionicons
-                  name="time-outline"
-                  size={18}
-                  color={colors.textMuted}
-                />
-              </View>
-
-              <View
+              <Pressable
+                accessibilityRole="button"
+                disabled={reverseLoading}
+                onPress={() => void confirmMapLocation()}
                 style={[
-                  styles.listCard,
-                  {
-                    backgroundColor: colors.surfaceElevated,
-                    borderColor: colors.border,
-                  },
+                  styles.confirmMapButton,
+                  { backgroundColor: colors.blue },
+                  reverseLoading && { opacity: 0.7 },
                 ]}
               >
-                {recentPlaces.length > 0 ? (
-                  recentPlaces.map((place, index) =>
-                    renderRecentPlace(place, index),
-                  )
+                {reverseLoading ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
-                  <View style={styles.emptyRecent}>
-                    {locationLoading ? (
-                      <ActivityIndicator
-                        size="small"
-                        color={colors.blue}
-                      />
-                    ) : (
-                      <Ionicons
-                        name="time-outline"
-                        size={19}
-                        color={colors.textMuted}
-                      />
-                    )}
-
-                    <Text
-                      style={[
-                        styles.emptyRecentText,
-                        { color: colors.textMuted },
-                      ]}
-                    >
-                      {locationLoading
-                        ? "Loading your recent places"
-                        : "Your recent places will appear here"}
+                  <>
+                    <Text style={styles.confirmMapButtonText}>
+                      Confirm {editing === "pickup" ? "pickup" : "drop-off"} spot
                     </Text>
-                  </View>
+                    <Ionicons name="checkmark" size={20} color="#FFFFFF" />
+                  </>
                 )}
-              </View>
-            </View>
-
-            {/* LOCATION LOADING */}
-
-            {locationLoading ? (
-              <View style={styles.loadingRow}>
-                <ActivityIndicator
-                  size="small"
-                  color={colors.blue}
-                />
-
-                <Text
-                  style={[
-                    styles.loadingText,
-                    { color: colors.textMuted },
-                  ]}
-                >
-                  Locating your device
-                </Text>
-              </View>
-            ) : null}
-
-            {/* ROUTE COMPLETION */}
-
-            {routeComplete ? (
-              <View
-                style={[
-                  styles.completeCard,
-                  {
-                    backgroundColor: colors.successSoft,
-                    borderColor: colors.success,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name="checkmark-circle"
-                  size={21}
-                  color={colors.success}
-                />
-
-                <Text
-                  style={[
-                    styles.completeText,
-                    { color: colors.text },
-                  ]}
-                >
-                  Both locations selected
-                </Text>
-              </View>
-            ) : null}
-          </ScrollView>
-        </KeyboardAvoidingView>
-
-        {/* -------------------------------------------------
-            FULL-SCREEN MAP PICKER
-        ------------------------------------------------- */}
-
-        {mapPickerOpen ? (
-          <View
-            style={[
-              StyleSheet.absoluteFill,
-              styles.mapOverlay,
-              { backgroundColor: colors.paper },
-            ]}
-          >
-            <SafeAreaView
-              edges={["bottom"]}
-              style={[
-                styles.mapScreen,
-                { backgroundColor: colors.paper },
-              ]}
-            >
-              <KeyboardAvoidingView
-                style={styles.keyboardContainer}
-                behavior={
-                  Platform.OS === "ios"
-                    ? "padding"
-                    : "height"
-                }
-                keyboardVerticalOffset={0}
-              >
-                {/* MAP HEADER */}
-
-                <View style={styles.mapHeader}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Close map picker"
-                    onPress={closeMapPicker}
-                    style={[
-                      styles.mapBackButton,
-                      {
-                        backgroundColor: colors.surfaceElevated,
-                        borderColor: colors.border,
-                      },
-                    ]}
-                  >
-                    <Ionicons
-                      name="arrow-back"
-                      size={20}
-                      color={colors.text}
-                    />
-                  </Pressable>
-
-                  <View style={styles.mapHeaderText}>
-                    <Text
-                      style={[
-                        styles.mapHeaderTitle,
-                        { color: colors.text },
-                      ]}
-                    >
-                      Choose {editingLabel.toLowerCase()} spot
-                    </Text>
-
-                    <Text
-                      style={[
-                        styles.mapHeaderSubtitle,
-                        { color: colors.textMuted },
-                      ]}
-                    >
-                      Move the map to position the pin
-                    </Text>
-                  </View>
-                </View>
-
-                {/* MAP */}
-
-                <View
-                  style={[
-                    styles.mapArea,
-                    { backgroundColor: colors.mapBackground },
-                  ]}
-                >
-                  <MapView
-                    ref={mapRef}
-                    provider={PROVIDER_GOOGLE}
-                    style={StyleSheet.absoluteFill}
-                    initialRegion={mapRegion}
-                    customMapStyle={
-                      isDark
-                        ? DARK_MAP_STYLE
-                        : LIGHT_MAP_STYLE
-                    }
-                    mapType="standard"
-                    showsCompass={false}
-                    showsMyLocationButton={false}
-                    showsUserLocation={Boolean(devicePoint)}
-                    showsBuildings
-                    toolbarEnabled={false}
-                    rotateEnabled={false}
-                    pitchEnabled={false}
-                    onRegionChangeComplete={
-                      handleMapRegionChange
-                    }
-                  />
-
-                  {/* FIXED CENTRE PIN */}
-
-                  <View
-                    pointerEvents="none"
-                    style={styles.fixedPin}
-                  >
-                    <Ionicons
-                      name="location"
-                      size={43}
-                      color={
-                        editing === "pickup"
-                          ? colors.blue
-                          : colors.amber
-                      }
-                    />
-
-                    <View
-                      style={[
-                        styles.pinShadow,
-                        { backgroundColor: colors.text },
-                      ]}
-                    />
-                  </View>
-
-                  {/* RECENTER */}
-
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Recenter on current location"
-                    onPress={() => void recenterMap()}
-                    style={[
-                      styles.recenterButton,
-                      {
-                        backgroundColor: colors.surfaceElevated,
-                        borderColor: colors.border,
-                      },
-                    ]}
-                  >
-                    {mapLoading ? (
-                      <ActivityIndicator
-                        size="small"
-                        color={colors.blue}
-                      />
-                    ) : (
-                      <Ionicons
-                        name="locate"
-                        size={22}
-                        color={colors.blue}
-                      />
-                    )}
-                  </Pressable>
-                </View>
-
-                {/* ADDRESS AND CONFIRMATION */}
-
-                <ScrollView
-                  ref={mapBottomSheetRef}
-                  style={[
-                    styles.mapBottomSheetScroll,
-                    {
-                      backgroundColor: colors.surfaceElevated,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                  contentContainerStyle={styles.mapBottomSheet}
-                  keyboardShouldPersistTaps="handled"
-                  keyboardDismissMode="none"
-                  nestedScrollEnabled
-                >
-                  <Text
-                    style={[
-                      styles.mapConfirmTitle,
-                      { color: colors.text },
-                    ]}
-                  >
-                    {editing === "pickup"
-                      ? "Confirm pickup spot"
-                      : "Confirm drop-off spot"}
-                  </Text>
-
-                  <Text
-                    style={[
-                      styles.mapConfirmSubtitle,
-                      { color: colors.textMuted },
-                    ]}
-                  >
-                    Check or edit the place name before confirming.
-                  </Text>
-
-                  {/* EDITABLE MAP ADDRESS */}
-
-                  <View
-                    style={[
-                      styles.mapAddressInputBox,
-                      {
-                        backgroundColor: colors.input,
-                        borderColor: mapAddressFocused
-                          ? colors.blue
-                          : colors.border,
-                      },
-                    ]}
-                  >
-                    <Ionicons
-                      name="location-outline"
-                      size={19}
-                      color={colors.textMuted}
-                    />
-
-                    <TextInput
-                      value={mapAddressText}
-                      onFocus={() => {
-                        setMapAddressFocused(true);
-
-                        requestAnimationFrame(() => {
-                          mapBottomSheetRef.current?.scrollTo({
-                            y: 0,
-                            animated: true,
-                          });
-                        });
-                      }}
-                      onBlur={() => setMapAddressFocused(false)}
-                      onChangeText={handleMapAddressChange}
-                      placeholder="Place name, road or area"
-                      placeholderTextColor={colors.textMuted}
-                      autoCorrect={false}
-                      autoCapitalize="words"
-                      returnKeyType="search"
-                      blurOnSubmit={false}
-                      style={[
-                        styles.mapAddressInput,
-                        { color: colors.text },
-                      ]}
-                    />
-
-                    {reverseLoading ? (
-                      <ActivityIndicator
-                        size="small"
-                        color={colors.blue}
-                      />
-                    ) : searchLoading ? (
-                      <ActivityIndicator
-                        size="small"
-                        color={colors.blue}
-                      />
-                    ) : mapAddressText ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Clear place name"
-                        hitSlop={8}
-                        onPress={() => {
-                          mapAddressEdited.current = true;
-
-                          setMapAddressText("");
-                          setSearchText("");
-                          setSearchEnabled(false);
-                          setSuggestions([]);
-                          setMapSelectedPlace(null);
-                        }}
-                      >
-                        <Ionicons
-                          name="close-circle"
-                          size={20}
-                          color={colors.textMuted}
-                        />
-                      </Pressable>
-                    ) : null}
-                  </View>
-
-                  {/* MAP ADDRESS SUGGESTIONS */}
-
-                  {showMapSuggestions ? (
-                    <View
-                      style={[
-                        styles.listCard,
-                        styles.mapSuggestionCard,
-                        {
-                          backgroundColor: colors.surface,
-                          borderColor: colors.border,
-                        },
-                      ]}
-                    >
-                      <ScrollView
-                        keyboardShouldPersistTaps="handled"
-                        nestedScrollEnabled
-                      >
-                        {suggestions.map((item) =>
-                          renderSuggestionRow(item),
-                        )}
-                      </ScrollView>
-                    </View>
-                  ) : null}
-
-                  {/* CONFIRM BUTTON */}
-
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={reverseLoading}
-                    onPress={() => void confirmMapLocation()}
-                    style={[
-                      styles.confirmMapButton,
-                      { backgroundColor: colors.blue },
-                      reverseLoading && { opacity: 0.7 },
-                    ]}
-                  >
-                    {reverseLoading ? (
-                      <ActivityIndicator
-                        size="small"
-                        color="#FFFFFF"
-                      />
-                    ) : (
-                      <>
-                        <Text style={styles.confirmMapButtonText}>
-                          Confirm{" "}
-                          {editing === "pickup"
-                            ? "pickup"
-                            : "drop-off"}{" "}
-                          spot
-                        </Text>
-
-                        <Ionicons
-                          name="checkmark"
-                          size={20}
-                          color="#FFFFFF"
-                        />
-                      </>
-                    )}
-                  </Pressable>
-                </ScrollView>
-              </KeyboardAvoidingView>
-            </SafeAreaView>
-          </View>
-        ) : null}
-      </SafeAreaView>
-    </>
+              </Pressable>
+            </ScrollView>
+          </KeyboardAvoidingView>
+        )}
+      </View>
+    </SafeAreaView>
   );
 }
 
@@ -1994,9 +1624,9 @@ const mapBottomSheetRef = useRef<ScrollViewInstance>(null);
 ========================================================= */
 
 const styles = StyleSheet.create({
-  keyboardContainer: {
-    flex: 1,
-  },
+  flex: { flex: 1 },
+  safeRoot: { flex: 1 },
+  screenBody: { flex: 1 },
 
   mainContent: {
     paddingTop: 10,
@@ -2020,10 +1650,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
 
-  headerText: {
-    flex: 1,
-    gap: 3,
-  },
+  headerText: { flex: 1, gap: 3 },
 
   headerEyebrow: {
     fontSize: 10,
@@ -2088,9 +1715,12 @@ const styles = StyleSheet.create({
     lineHeight: 15,
   },
 
-  searchStatusText: {
-    fontSize: 10,
-    fontWeight: "600",
+  clearButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
   },
 
   mapButton: {
@@ -2120,11 +1750,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
-  },
-
-  sectionTitle: {
-    fontSize: 15,
-    fontWeight: "900",
   },
 
   listCard: {
@@ -2216,17 +1841,9 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
 
-  loadingRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 9,
-    paddingVertical: 8,
-    marginTop: 10,
-  },
-
-  loadingText: {
-    fontSize: 12,
-    fontWeight: "600",
+  sectionTitle: {
+    fontSize: 15,
+    fontWeight: "900",
   },
 
   completeCard: {
@@ -2245,13 +1862,9 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
 
-  mapOverlay: {
-    zIndex: 100,
-    elevation: 100,
-  },
-
   mapScreen: {
     flex: 1,
+    minHeight: 0,
   },
 
   mapHeader: {
@@ -2272,10 +1885,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
 
-  mapHeaderText: {
-    flex: 1,
-    gap: 3,
-  },
+  mapHeaderText: { flex: 1, gap: 3 },
 
   mapHeaderTitle: {
     fontSize: 16,
@@ -2289,7 +1899,7 @@ const styles = StyleSheet.create({
 
   mapArea: {
     flex: 1,
-    minHeight: 110,
+    minHeight: 100,
     position: "relative",
     overflow: "hidden",
   },
@@ -2369,7 +1979,6 @@ const styles = StyleSheet.create({
 
   mapSuggestionCard: {
     maxHeight: 185,
-    elevation: 3,
   },
 
   confirmMapButton: {
