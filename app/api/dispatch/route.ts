@@ -1820,7 +1820,7 @@ const {
             transportFareAmount,
             transportQuoteSnapshot
               ? JSON.stringify(transportQuoteSnapshot)
-              : null,
+              : JSON.stringify({}),
           ]
         );
         row = insert.rows[0];
