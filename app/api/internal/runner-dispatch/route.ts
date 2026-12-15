@@ -23,6 +23,7 @@ type CustomerErrand = {
   public_code: string;
   title: string;
   category: string;
+  transport_type: string | null;
   description: string;
   status: string;
   created_at_epoch_ms: string;
@@ -202,6 +203,7 @@ async function loadCustomerErrand(
        e.category,
        e.description,
        e.status,
+       e.transport_type,
 
         floor(
         extract(epoch FROM e.created_at) * 1000
@@ -383,6 +385,7 @@ async function projectAndDispatch(
       source: "automatic_dispatch",
       dispatchMode: "nearest_first",
       customerErrandRef: errand.id,
+      transportType: errand.transport_type,
       customerName:
         cleanText(errand.customer_name, 120) || null,
       customerPhone:
@@ -409,14 +412,15 @@ async function projectAndDispatch(
          distance_km,
          runner_payout_amount,
          currency,
-         status,
-         source_projection
+        status,
+        source_projection,
+        transport_type
        )
        VALUES (
          $1, $2, $3, $4, $5,
          $6, $7, $8, $9, $10,
          $11, $12, $13, $14,
-         'offered', $15::jsonb
+        'offered', $15::jsonb, $16
        )
        ON CONFLICT (customer_errand_ref)
        DO NOTHING
@@ -447,6 +451,7 @@ async function projectAndDispatch(
         nullableNumber(errand.provider_earning_amount),
         (errand.currency || "KES").trim(),
         JSON.stringify(projection),
+        errand.transport_type,
       ],
     );
 
@@ -518,6 +523,7 @@ async function projectAndDispatch(
           JSON.stringify({
             customerErrandRef: errand.id,
             serviceType,
+            transportType: errand.transport_type,
           }),
         ],
       );

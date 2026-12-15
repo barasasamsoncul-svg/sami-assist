@@ -293,6 +293,30 @@ async function findNearestEligibleRunner(
 
        AND j.pickup_latitude IS NOT NULL
        AND j.pickup_longitude IS NOT NULL
+        AND (
+  j.transport_type IS NULL
+  OR EXISTS (
+    SELECT 1
+    FROM public.runner_vehicles AS rv
+    WHERE rv.runner_id = a.id
+      AND rv.is_active = true
+      AND rv.status = 'approved'
+      AND (
+        (
+          j.transport_type = 'bicycle'
+          AND rv.vehicle_type = 'bicycle'
+        )
+        OR (
+          j.transport_type = 'motorbike'
+          AND rv.vehicle_type = 'motorcycle'
+        )
+        OR (
+          j.transport_type = 'vehicle'
+          AND rv.vehicle_type IN ('car', 'van')
+        )
+      )
+  )
+)
 
        AND NOT EXISTS (
          SELECT 1

@@ -16,6 +16,32 @@ const text = (value: unknown, max = 1000) => typeof value === "string" ? value.t
 const emailText = (value: unknown) => text(value, 254).toLowerCase();
 const num = (value: unknown) => value === "" || value == null ? null : Number(value);
 const itemSizes = new Set(["none","small","medium","large","bulky"]);
+  const transportTypes = ["bicycle", "motorbike", "vehicle"] as const;
+
+type TransportType = typeof transportTypes[number];
+
+function calculateTransportFare(
+  rule: Record<string, any>,
+  distanceKm: number,
+  priorityMultiplier: number,
+) {
+  const baseFare = Number(rule.base_fare);
+  const distanceRate = Number(rule.distance_rate_per_km);
+  const minimumFare = Number(rule.minimum_fare);
+
+  const rawFare = Math.max(
+    minimumFare,
+    baseFare + distanceKm * distanceRate,
+  );
+
+  return {
+    amount: Math.round(rawFare * priorityMultiplier),
+    baseFare,
+    distanceRate,
+    minimumFare,
+    priorityMultiplier,
+  };
+}
 function calculateServicePrice(rule: Record<string, any>, input: { distanceKm: number; itemSize: string; itemValue: number; priority: string }) {
   const baseFee = Number(rule.base_fee);
   const multiplier = Number(rule[input.priority + "_priority_multiplier"] ?? rule.standard_priority_multiplier ?? 1);
@@ -171,18 +197,193 @@ export async function GET(request: Request) {
       return NextResponse.json({ pricing: r.rows.map(p => Object.fromEntries(Object.entries(p).map(([k,v]) => [k, keys.includes(k) ? Number(v) : v]))) });
     } catch (e) {
       console.error("[SaMi pricing] Unable to load configurable pricing rules.");
-      return error("Service pricing is temporarily unavailable. The pricing migration may not have been applied.", 503);
+      return error("Service pricing is temporarily unavailable. Please try again.", 503);
     }
   }
   const user = await getCurrentUser(request).catch(() => null);
   if (action === "me") return user ? NextResponse.json({ user }) : error("Not signed in.", 401);
   if (!user) return error("Sign in to continue.", 401);
+  if (action === "transportQuotes") {
+  if (user.role !== "customer") {
+    return error("Only customer accounts can request transport quotes.", 403);
+  }
+
+  const category = text(params.get("category"), 40);
+  const priorityValue = text(params.get("priority"), 20);
+
+  if (!["pickup_delivery", "shopping"].includes(category)) {
+    return error("Choose a valid errand service.");
+  }
+
+  const priority = ["low", "standard", "high", "urgent"].includes(priorityValue)
+    ? priorityValue
+    : "standard";
+
+  const readCoordinate = (key: string, min: number, max: number) => {
+    const raw = params.get(key);
+    if (raw === null || raw.trim() === "") return null;
+
+    const value = Number(raw);
+
+    return Number.isFinite(value) && value >= min && value <= max
+      ? value
+      : null;
+  };
+
+  const pickupLat = readCoordinate("pickupLat", -90, 90);
+  const pickupLng = readCoordinate("pickupLng", -180, 180);
+  const destinationLat = readCoordinate("destinationLat", -90, 90);
+  const destinationLng = readCoordinate("destinationLng", -180, 180);
+
+  if (
+    pickupLat === null ||
+    pickupLng === null ||
+    destinationLat === null ||
+    destinationLng === null
+  ) {
+    return error("Select both pickup and destination locations.");
+  }
+
+  try {
+    const route = await getRoadRoute(
+      { lat: pickupLat, lng: pickupLng },
+      { lat: destinationLat, lng: destinationLng },
+    );
+
+    const distanceKm = Math.round(route.distanceKm * 100) / 100;
+
+    const serviceResult = await query(
+      `SELECT
+         commission_rate,
+         low_priority_multiplier,
+         standard_priority_multiplier,
+         high_priority_multiplier,
+         urgent_priority_multiplier
+       FROM service_pricing
+       WHERE category = $1 AND enabled = true
+       LIMIT 1`,
+      [category],
+    );
+
+    const serviceRule = serviceResult.rows[0];
+
+    if (!serviceRule) {
+      return error("Transport options are temporarily unavailable.", 503);
+    }
+
+    const multiplier = Number(
+      serviceRule[`${priority}_priority_multiplier`] ??
+      serviceRule.standard_priority_multiplier ??
+      1,
+    );
+
+    const pricingResult = await query(
+      `SELECT
+         transport_type,
+         base_fare,
+         distance_rate_per_km,
+         minimum_fare,
+         enabled
+       FROM transport_pricing
+       WHERE category = $1`,
+      [category],
+    );
+
+    const pricingByType = new Map(
+      pricingResult.rows.map((row: any) => [row.transport_type, row]),
+    );
+
+    const quotes = transportTypes.map((transportType) => {
+      const rule = pricingByType.get(transportType) as Record<string, any> | undefined;
+
+      if (!rule || !rule.enabled) {
+        return {
+          transportType,
+          available: false,
+          amount: null,
+        };
+      }
+
+      const fare = calculateTransportFare(
+        rule,
+        distanceKm,
+        multiplier,
+      );
+
+      return {
+        transportType,
+        available: true,
+        amount: fare.amount,
+        currency: "KES",
+      };
+    });
+
+    return NextResponse.json(
+      {
+        quotes,
+        route: {
+          distanceKm,
+          distanceMeters: Math.round(route.distanceMeters),
+          durationSeconds: Math.round(route.durationSeconds),
+        },
+      },
+      {
+        headers: { "Cache-Control": "no-store" },
+      },
+    );
+  } catch (cause) {
+    console.error(
+      "[SaMi transport quotes] Quote calculation failed.",
+      cause instanceof Error ? cause.message : "Unknown error",
+    );
+
+    return error("We couldn't calculate the transport options. Please try again.", 503);
+  }
+}
   if (["errands","errandDetail"].includes(action)) {
     try { await ensureErrandLocationSchema(); } catch (e) {
       console.error("[SaMi location migration] Could not prepare location tracking schema.", e instanceof Error ? e.message : "unknown error");
       return error("SaMi location tracking is not ready. Check the errands database migration.", 503);
     }
   }
+  
+  if (action === "transportPricing") {
+  if (user.role !== "admin") {
+    return error("Operations access is required.", 403);
+  }
+
+  try {
+    const result = await query(
+      `SELECT
+         category,
+         transport_type,
+         base_fare,
+         distance_rate_per_km,
+         minimum_fare,
+         enabled,
+         updated_at
+       FROM transport_pricing
+       ORDER BY category, transport_type`,
+    );
+
+    const pricing = result.rows.map((row: any) => ({
+      ...row,
+      base_fare: Number(row.base_fare),
+      distance_rate_per_km: Number(row.distance_rate_per_km),
+      minimum_fare: Number(row.minimum_fare),
+      enabled: Boolean(row.enabled),
+    }));
+
+    return NextResponse.json({ pricing });
+  } catch (cause) {
+    console.error(
+      "[SaMi transport pricing] Admin pricing load failed.",
+      cause instanceof Error ? cause.message : "Unknown error",
+    );
+
+    return error("Transport pricing is temporarily unavailable.", 503);
+  }
+}
 
   if (action === "errands") {
     const status = text(params.get("status"), 40);
@@ -396,6 +597,29 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object") return error("A valid JSON request is required.");
   const action = text(body.action, 50);
+  const allowedTransportTypes = new Set(["bicycle", "motorbike", "vehicle"]);
+
+  function calculateTransportFare(
+    rule: Record<string, any>,
+    distanceKm: number,
+    priorityMultiplier: number,
+  ) {
+    const baseFare = Number(rule.base_fare);
+    const distanceRate = Number(rule.distance_rate_per_km);
+    const minimumFare = Number(rule.minimum_fare);
+    const rawFare = Math.max(
+      minimumFare,
+      baseFare + distanceKm * distanceRate,
+    );
+
+    return {
+      amount: Math.round(rawFare * priorityMultiplier),
+      baseFare,
+      distanceRate,
+      minimumFare,
+      priorityMultiplier,
+    };
+  }
 
   if (action === "requestOtp") {
     const purpose = body.purpose === "register" ? "register" : body.purpose === "login" ? "login" : "";
@@ -403,10 +627,10 @@ export async function POST(request: Request) {
     if (body.channel !== "email") return error("Email is currently the only available verification method.");
     const channel: OtpChannel = "email";
     if (!(await passwordlessAuthSchemaReady())) {
-      return error("Passwordless authentication database migration is not applied. Apply database/migrations/2026-11-01-sami-passwordless-auth.sql, then redeploy.", 503);
+      return error("Verification is temporarily unavailable. Please try again later.", 503);
     }
     if (!isOtpProviderConfigured(channel)) {
-      return error("Email verification is not configured. Contact SaMi support.", 503);
+      return error("Email verification is temporarily unavailable. Please try again later.", 503);
     }
 
     let email = "";
@@ -487,7 +711,7 @@ export async function POST(request: Request) {
           [challenge.rows[0].id],
         ).catch(() => undefined);
         console.error("[SaMi OTP] Could not start verification.", providerError instanceof Error ? providerError.message : "unknown error");
-        return error("SaMi could not send the code. Check the selected delivery channel and try again.", 503);
+        return error("We could not send your verification code. Please try again.", 503);
       }
 
       await recordAttempt(requestHash, attemptType, false).catch(() => undefined);
@@ -510,7 +734,7 @@ export async function POST(request: Request) {
     if (!/^[0-9a-f-]{36}$/i.test(challengeId)) return error("This verification request is invalid.");
     if (!/^[0-9]{6}$/.test(code)) return error("Enter the six-digit verification code.");
     if (!(await passwordlessAuthSchemaReady())) {
-      return error("Passwordless authentication database migration is not applied. Apply the auth migration, then redeploy.", 503);
+      return error("Verification is temporarily unavailable. Please try again later.", 503);
     }
     try {
       const found = await query<{
@@ -762,8 +986,8 @@ if (dispatchHost && cronSecret) {
         await recordAttempt(identifier, "bootstrap", false).catch(() => undefined);
         console.warn("[SaMi admin bootstrap] Request rejected: token missing, mismatched, or not configured for this Preview deployment.", { tokenConfigured: expected.length >= 32 });
         return error(expected.length < 32
-          ? "Admin setup is not configured for this deployment. Set ADMIN_BOOTSTRAP_TOKEN for the feat/sami-errands-transformation Preview branch, then redeploy."
-          : "The setup token does not match this deployment. Confirm the Preview token and make sure you are using the latest deployment.", 403);
+          ? "Administrator setup is unavailable. Please contact SaMi support."
+          : "The setup request could not be verified. Please try again.", 403);
       }
       const fullName = text(body.fullName, 120);
       const email = emailText(body.email);
@@ -787,7 +1011,7 @@ if (dispatchHost && cronSecret) {
         await client.query("ROLLBACK").catch(() => undefined);
         if (typeof e === "object" && e !== null && "code" in e && (e as { code?: string }).code === "23505") return error("That email is already registered.", 409);
         console.error("[SaMi admin bootstrap] Database operation failed.", e instanceof Error ? e.message : "unknown error");
-        return error("Admin account creation failed because of a database or email constraint. Check the Preview database connection and try again.", 503);
+        return error("Administrator account creation could not be completed. Please try again.", 503);
       } finally { client.release(); }
       await recordAttempt(identifier, "bootstrap", true).catch(() => undefined);
       const sessionToken = await createSession(adminId);
@@ -799,16 +1023,137 @@ if (dispatchHost && cronSecret) {
     } catch (e) {
       await recordAttempt(identifier, "bootstrap", false).catch(() => undefined);
       console.error("[SaMi admin bootstrap] Request failed before account creation.", e instanceof Error ? e.message : "unknown error");
-      return error("Admin setup could not finish. Check the Preview database, then refresh this page and retry.", 503);
+      return error("Administrator setup could not be completed. Please try again.", 503);
     }
   }
 
   const user = await getCurrentUser(request).catch(() => null);
   if (!user) return error("Sign in to continue.", 401);
+  if (action === "updateTransportPricing") {
+  if (user.role !== "admin") {
+    return error("Operations access is required.", 403);
+  }
+
+  const category = text(body.category, 40);
+  const transportType = text(body.transportType, 30);
+
+  const baseFare = Number(body.baseFare);
+  const distanceRate = Number(body.distanceRatePerKm);
+  const minimumFare = Number(body.minimumFare);
+  const enabled = body.enabled === true;
+
+  if (!["pickup_delivery", "shopping"].includes(category)) {
+    return error("Choose a valid errand service.");
+  }
+
+  if (!allowedTransportTypes.has(transportType)) {
+    return error("Choose a valid transport type.");
+  }
+
+  if (
+    !Number.isFinite(baseFare) ||
+    baseFare < 0 ||
+    baseFare > 1000000
+  ) {
+    return error("Enter a valid base fare.");
+  }
+
+  if (
+    !Number.isFinite(distanceRate) ||
+    distanceRate < 0 ||
+    distanceRate > 100000
+  ) {
+    return error("Enter a valid distance rate.");
+  }
+
+  if (
+    !Number.isFinite(minimumFare) ||
+    minimumFare < 0 ||
+    minimumFare > 1000000
+  ) {
+    return error("Enter a valid minimum fare.");
+  }
+
+  if (
+    enabled &&
+    baseFare === 0 &&
+    distanceRate === 0 &&
+    minimumFare === 0
+  ) {
+    return error("Configure at least one fare amount before enabling this option.");
+  }
+
+  const client = await databasePool().connect();
+
+  try {
+    await client.query("BEGIN");
+
+    const previous = await client.query(
+      `SELECT *
+       FROM transport_pricing
+       WHERE category = $1
+         AND transport_type = $2
+       FOR UPDATE`,
+      [category, transportType],
+    );
+
+    if (!previous.rowCount) {
+      await client.query("ROLLBACK");
+      return error("Transport pricing option not found.", 404);
+    }
+
+    const updated = await client.query(
+      `UPDATE transport_pricing
+       SET
+         base_fare = $3,
+         distance_rate_per_km = $4,
+         minimum_fare = $5,
+         enabled = $6,
+         updated_at = now()
+       WHERE category = $1
+         AND transport_type = $2
+       RETURNING
+         category,
+         transport_type,
+         base_fare,
+         distance_rate_per_km,
+         minimum_fare,
+         enabled,
+         updated_at`,
+      [
+        category,
+        transportType,
+        baseFare,
+        distanceRate,
+        minimumFare,
+        enabled,
+      ],
+    );
+
+    await client.query("COMMIT");
+
+    return NextResponse.json({
+      ok: true,
+      message: "Transport pricing saved.",
+      pricing: updated.rows[0],
+    });
+  } catch (cause) {
+    await client.query("ROLLBACK").catch(() => undefined);
+
+    console.error(
+      "[SaMi transport pricing] Admin update failed.",
+      cause instanceof Error ? cause.message : "Unknown error",
+    );
+
+    return error("Transport pricing could not be saved. Please try again.", 503);
+  } finally {
+    client.release();
+  }
+}
   if (["createErrand","errandAction","updateProviderLocation"].includes(action)) {
     try { await ensureErrandLocationSchema(); } catch (e) {
       console.error("[SaMi location migration] Could not prepare location tracking schema.", e instanceof Error ? e.message : "unknown error");
-      return error("SaMi location tracking is not ready. Check the errands database migration.", 503);
+      return error("This service is temporarily unavailable. Please try again.", 503);
     }
   }
 
@@ -920,7 +1265,7 @@ if (dispatchHost && cronSecret) {
   if (["startErrandCall","answerErrandCall","sendErrandCallSignal","endErrandCall","rejectErrandCall"].includes(action)) {
     try { await ensureErrandCallSchema(); } catch (e) {
       console.error("[SaMi call schema] Calling is not ready.", e instanceof Error ? e.message : "unknown error");
-      return error("In-app calling is not enabled yet. The production database call migration must be applied first.", 503);
+      return error("In-app calling is temporarily unavailable. Please try again later.", 503);
     }
 
     if (user.role === "admin") return error("Operations accounts cannot join customer-provider voice calls.", 403);
@@ -1162,7 +1507,7 @@ if (dispatchHost && cronSecret) {
       } catch (e) {
         await client.query("ROLLBACK").catch(()=>undefined);
         console.error("[SaMi pricing] Update failed for category:", category, e instanceof Error ? e.message : "unknown error");
-        return error("Pricing could not be saved. Check that the pricing migration is applied.",503);
+        return error("Pricing could not be saved. Please try again.",503);
       } finally { client.release(); }
       return NextResponse.json({ok:true,message:"Pricing rule saved.",pricing:updated});
     } catch { return error("Pricing could not be saved.",503); }
@@ -1176,6 +1521,13 @@ if (dispatchHost && cronSecret) {
     const serviceArea = text(body.serviceArea, 180);
     const pickup = text(body.pickupLocation, 300);
     const destination = text(body.destinationLocation, 300);
+    const transportType = text(body.transportType, 30);
+    const transportService = ["pickup_delivery", "shopping"].includes(category);
+
+    if (transportService && !allowedTransportTypes.has(transportType)) {
+      return error("Choose a transport option before continuing.");
+    }
+
     const coordinate = (value: unknown, min: number, max: number) => {
       const parsed = num(value);
       return parsed !== null && Number.isFinite(parsed) && parsed >= min && parsed <= max ? parsed : null;
@@ -1194,6 +1546,10 @@ if (dispatchHost && cronSecret) {
     const hasCompletePickupPoint = pickupLatitude !== null && pickupLongitude !== null;
     const hasCompleteDestinationPoint = destinationLatitude !== null && destinationLongitude !== null;
     const hasCompletePoints = hasCompletePickupPoint && hasCompleteDestinationPoint;
+    if (transportService && !hasCompletePoints) {
+      return error("Select both pickup and destination locations.");
+    }
+
     const allowed = new Set(["shopping","clothing_retail","pickup_delivery","documents_admin","personal_errand","queue_appointments","business_support","local_assistance","other"]);
     const itemBudget = num(body.itemBudgetAmount);
     let distanceKm = Number(body.distanceKm ?? 0);
@@ -1211,7 +1567,10 @@ if (dispatchHost && cronSecret) {
         routeDurationSeconds = Math.round(route.durationSeconds);
       } catch (e) {
         console.error("[SaMi route pricing] Road route failed.", e instanceof Error ? e.message : "unknown error");
-        return error("SaMi could not calculate a road route for these locations. Try selecting both points again or configure GOOGLE_ROUTES_API_KEY / MAP_ROUTING_BASE_URL.", 502);
+       return error(
+  "We couldn't calculate a route for those locations. Please select both places again.",
+  502,
+);
       }
     }
     const itemSize = itemSizes.has(text(body.itemSize, 20)) ? text(body.itemSize, 20) : "none";
@@ -1222,27 +1581,268 @@ if (dispatchHost && cronSecret) {
     if (title.length < 3 || description.length < 5 || serviceArea.length < 2 || !allowed.has(category)) return error("Check the task title, details, category and service area.");
     if (!Number.isFinite(distanceKm) || distanceKm < 0 || distanceKm > 500) return error("Enter an estimated end-to-end travel distance between 0 and 500 km.");
     if ((pickup || destination) && distanceKm <= 0) return error("Enter the estimated route distance when a pickup or destination is provided.");
-    if (servicePaymentMethod === "in_app" && ["MPESA_SHORTCODE","MPESA_CONSUMER_KEY","MPESA_CONSUMER_SECRET","MPESA_PASSKEY","MPESA_CALLBACK_TOKEN"].some(key => !process.env[key])) return error("M-PESA in-app checkout is not configured for this Preview yet. Choose cash until Daraja credentials are configured.",503);
+    if (servicePaymentMethod === "in_app" && ["MPESA_SHORTCODE","MPESA_CONSUMER_KEY","MPESA_CONSUMER_SECRET","MPESA_PASSKEY","MPESA_CALLBACK_TOKEN"].some(key => !process.env[key])) return error("M-Pesa payments are temporarily unavailable. Choose an available payment method.",503);
     if (itemBudget !== null && (!Number.isFinite(itemBudget) || itemBudget < 0 || itemBudget > 100000000)) return error("Enter a valid estimated seller/goods budget.");
     if (due && (!Number.isFinite(due.getTime()) || due.getTime() < Date.now() - 86400000)) return error("Choose a valid due date.");
     try {
       const pricingResult = await query("SELECT * FROM service_pricing WHERE category=$1 AND enabled=true", [category]);
       const rule = pricingResult.rows[0];
       if (!rule) return error("This errand category is not currently available.", 409);
-      const price = calculateServicePrice(rule, { distanceKm, itemSize, itemValue:itemBudget ?? 0, priority });
-      const { serviceFee, commissionRate, commission, providerEarning, distanceFee, itemSizeFee, valueSurcharge, multiplier, baseFee } = price;
+let price: ReturnType<typeof calculateServicePrice> & {
+  transportFareAmount: number | null;
+};
+
+let transportFareAmount: number | null = null;
+
+let transportQuoteSnapshot: Record<string, unknown> | null = null;
+
+if (transportService) {
+  const transportResult = await query(
+    `SELECT
+       transport_type,
+       base_fare,
+       distance_rate_per_km,
+       minimum_fare,
+       enabled
+     FROM transport_pricing
+     WHERE category = $1
+       AND transport_type = $2
+       AND enabled = true
+     LIMIT 1`,
+    [category, transportType],
+  );
+
+  const transportRule = transportResult.rows[0];
+
+  if (!transportRule) {
+    return error("This transport option is currently unavailable.", 409);
+  }
+
+  const multiplier = Number(
+    rule[`${priority}_priority_multiplier`] ??
+    rule.standard_priority_multiplier ??
+    1,
+  );
+
+  // Recalculate the transport fare using the current database rates.
+  // Never accept the amount or quote snapshot supplied by the phone.
+  const transportFare = calculateTransportFare(
+    transportRule,
+    distanceKm,
+    multiplier,
+  );
+
+  transportFareAmount = transportFare.amount;
+
+  const sizeKey =
+    itemSize === "none" ? "" : `${itemSize}_item_fee`;
+
+  const sizeFeeRaw = sizeKey
+    ? Number(rule[sizeKey] ?? 0)
+    : 0;
+
+  const threshold = Number(rule.value_surcharge_threshold ?? 10000);
+  const rate = Number(rule.value_surcharge_rate ?? 0.5);
+
+  const valueFeeRaw =
+    Math.max(0, (itemBudget ?? 0) - threshold) * rate / 100;
+
+  const itemSizeFee =
+    Math.round(sizeFeeRaw * multiplier * 100) / 100;
+
+  const valueSurcharge =
+    Math.round(valueFeeRaw * multiplier * 100) / 100;
+
+  const distanceFee =
+    Math.round(
+      distanceKm *
+      Number(transportRule.distance_rate_per_km) *
+      multiplier *
+      100,
+    ) / 100;
+
+  // The transport fare already includes its base, distance
+  // and minimum-fare calculation.
+  // Do not add the old service_pricing base and distance again.
+  const serviceFee = Math.round(
+    transportFareAmount + itemSizeFee + valueSurcharge,
+  );
+
+  const commissionRate = Number(rule.commission_rate);
+
+  const commission =
+    Math.round(serviceFee * commissionRate) / 100;
+
+  const providerEarning =
+    Math.round((serviceFee - commission) * 100) / 100;
+
+  price = {
+    serviceFee,
+    commissionRate,
+    commission,
+    providerEarning,
+    distanceFee,
+    itemSizeFee,
+    valueSurcharge,
+    multiplier,
+    baseFee: Number(transportRule.base_fare),
+    transportFareAmount,
+  };
+
+  transportQuoteSnapshot = {
+    version: 1,
+    category,
+    transportType,
+    currency: "KES",
+    baseFare: Number(transportRule.base_fare),
+    distanceRatePerKm: Number(transportRule.distance_rate_per_km),
+    minimumFare: Number(transportRule.minimum_fare),
+    distanceKm,
+    routeDistanceMeters,
+    routeDurationSeconds,
+    priority,
+    priorityMultiplier: multiplier,
+    transportFareAmount,
+    itemSize,
+    itemSizeFee,
+    itemBudgetAmount: itemBudget,
+    valueSurcharge,
+    serviceFee,
+    commissionRate,
+    quotedAt: new Date().toISOString(),
+  };
+} else {
+  // Retain the existing pricing path for any legacy category
+  // still accepted by the current API.
+  price = {
+    ...calculateServicePrice(rule, {
+      distanceKm,
+      itemSize,
+      itemValue: itemBudget ?? 0,
+      priority,
+    }),
+    transportFareAmount: null,
+  };
+}
+
+const {
+  serviceFee,
+  commissionRate,
+  commission,
+  providerEarning,
+  distanceFee,
+  itemSizeFee,
+  valueSurcharge,
+  multiplier,
+  baseFee,
+} = price;
       const code = randomCode();
       const client = await databasePool().connect();
       let row: any;
       try {
         await client.query("BEGIN");
         const insert = await client.query(
-          "INSERT INTO errands(public_code,customer_id,title,category,description,pickup_location,destination_location,service_area,due_at,distance_km,item_size,distance_fee_amount,item_size_fee_amount,value_surcharge_amount,budget_amount,item_budget_amount,priority,service_fee_amount,commission_rate,commission_amount,provider_earning_amount,service_payment_method,payment_status,app_payment_checkout_status,seller_payment_status,pickup_latitude,pickup_longitude,destination_latitude,destination_longitude,route_distance_meters,route_duration_seconds) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30) RETURNING *",
-          [code,user.id,title,category,description,pickup||null,destination||null,serviceArea,due,distanceKm,itemSize,distanceFee,itemSizeFee,valueSurcharge,itemBudget,priority,serviceFee,commissionRate,commission,providerEarning,servicePaymentMethod,servicePaymentMethod==="in_app"?"pending":"unpaid","not_started",itemBudget === null ? "not_applicable" : "due",pickupLatitude,pickupLongitude,destinationLatitude,destinationLongitude,routeDistanceMeters,routeDurationSeconds]
+          `INSERT INTO errands (
+             public_code,
+             customer_id,
+             title,
+             category,
+             description,
+             pickup_location,
+             destination_location,
+             service_area,
+             due_at,
+             distance_km,
+             item_size,
+             distance_fee_amount,
+             item_size_fee_amount,
+             value_surcharge_amount,
+             budget_amount,
+             item_budget_amount,
+             priority,
+             service_fee_amount,
+             commission_rate,
+             commission_amount,
+             provider_earning_amount,
+             service_payment_method,
+             payment_status,
+             app_payment_checkout_status,
+             seller_payment_status,
+             pickup_latitude,
+             pickup_longitude,
+             destination_latitude,
+             destination_longitude,
+             route_distance_meters,
+             route_duration_seconds,
+             transport_type,
+             transport_fare_amount,
+             transport_quote_snapshot
+           )
+           VALUES (
+             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,
+             $11,$12,$13,$14,$15,$15,$16,$17,$18,$19,
+             $20,$21,$22,$23,$24,$25,$26,$27,$28,$29,
+             $30,$31,$32,$33::jsonb
+           )
+           RETURNING *`,
+          [
+            code,
+            user.id,
+            title,
+            category,
+            description,
+            pickup || null,
+            destination || null,
+            serviceArea,
+            due,
+            distanceKm,
+            itemSize,
+            distanceFee,
+            itemSizeFee,
+            valueSurcharge,
+            itemBudget,
+            priority,
+            serviceFee,
+            commissionRate,
+            commission,
+            providerEarning,
+            servicePaymentMethod,
+            servicePaymentMethod === "in_app" ? "pending" : "unpaid",
+            "not_started",
+            itemBudget === null ? "not_applicable" : "due",
+            pickupLatitude,
+            pickupLongitude,
+            destinationLatitude,
+            destinationLongitude,
+            routeDistanceMeters,
+            routeDurationSeconds,
+            transportService ? transportType : null,
+            transportFareAmount,
+            transportQuoteSnapshot
+              ? JSON.stringify(transportQuoteSnapshot)
+              : null,
+          ]
         );
         row = insert.rows[0];
         await addEvent(client,row.id,user.id,"request_created",null,"requested","Customer submitted an errand request.",{
-          category,priority,baseFee,distanceKm,distanceFee,itemSize,itemSizeFee,itemBudget,valueSurcharge,multiplier,serviceFee,commissionRate,commission,providerEarning,servicePaymentMethod,merchantCostIsSeparate:true
+          category,
+          priority,
+          transportType: transportService ? transportType : null,
+          transportFareAmount,
+          baseFee,
+          distanceKm,
+          distanceFee,
+          itemSize,
+          itemSizeFee,
+          itemBudget,
+          valueSurcharge,
+          multiplier,
+          serviceFee,
+          commissionRate,
+          commission,
+          providerEarning,
+          servicePaymentMethod,
+          merchantCostIsSeparate: true,
         });
         await client.query(
   `INSERT INTO public.customer_runner_dispatch_outbox (
@@ -1274,7 +1874,7 @@ if (dispatchHost && cronSecret) {
       } catch (e) {
         await client.query("ROLLBACK").catch(()=>undefined);
         console.error("[SaMi request] Could not save errand:", e instanceof Error ? e.message : "unknown error");
-        return error("The request could not be saved. The database schema may need its pricing migration applied.",503);
+        return error("The request could not be saved. Please try again.",503);
       } finally { client.release(); }
             // Start dispatch immediately after the customer transaction commits.
       // The outbox remains the durable recovery mechanism if this call fails.
@@ -1334,7 +1934,14 @@ if (dispatchHost && cronSecret) {
       });
       return NextResponse.json({
         errand:row,
-        price:{...price,itemValue:itemBudget,itemSize,distanceKm,servicePaymentMethod},
+        price:{
+          ...price,
+          transportType: transportService ? transportType : null,
+          itemValue: itemBudget,
+          itemSize,
+          distanceKm,
+          servicePaymentMethod,
+        },
         paymentNotice:servicePaymentMethod==="in_app" ? "In-app payment is selected. The request remains unpaid until the configured payment provider confirms a successful transaction." : "Cash is selected for the errand-service fee. Any goods/seller amount is separate and paid to the seller."
       },{status:201});
     } catch (e) {
@@ -1511,37 +2118,6 @@ if (dispatchHost && cronSecret) {
   if (action === "createErrand" || action === "errandAction" || action === "recordPayout" || action === "reconcilePayment" || action === "recordRefund") {
     // These actions are handled below through the same scoped transactional path.
   } else if (action !== "") return error("Unknown operation.", 404);
-
-  if (action === "createErrand") {
-    if (user.role !== "customer") return error("Only customer accounts can submit new errands.", 403);
-    const title = text(body.title, 160);
-    const category = text(body.category, 40);
-    const description = text(body.description, 5000);
-    const serviceArea = text(body.serviceArea, 180);
-    const pickup = text(body.pickupLocation, 300);
-    const destination = text(body.destinationLocation, 300);
-    const allowed = new Set(["shopping", "pickup_delivery", "personal_errand", "business_support", "local_assistance", "other"]);
-    const budget = num(body.budgetAmount);
-    const dueAt = text(body.dueAt, 60);
-    const due = dueAt ? new Date(dueAt) : null;
-    const priority = new Set(["low", "standard", "high", "urgent"]).has(text(body.priority, 20)) ? text(body.priority, 20) : "standard";
-    if (title.length < 3 || description.length < 5 || serviceArea.length < 2 || !allowed.has(category)) return error("Check the task title, detail, category and service area.");
-    if (budget !== null && (!Number.isFinite(budget) || budget < 0 || budget > 100000000)) return error("Enter a valid non-negative budget.");
-    if (due && (!Number.isFinite(due.getTime()) || due.getTime() < Date.now() - 86400000)) return error("Choose a valid due date.");
-    const code = randomCode();
-    const client = await databasePool().connect();
-    try {
-      await client.query("BEGIN");
-      const r = await client.query("INSERT INTO errands(public_code,customer_id,title,category,description,pickup_location,destination_location,service_area,due_at,budget_amount,priority) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *", [code,user.id,title,category,description,pickup||null,destination||null,serviceArea,due,budget,priority]);
-      const e = r.rows[0];
-      await addEvent(client,e.id,user.id,"request_created",null,"requested","Customer submitted an errand request.",{priority,category});
-      const admins = await client.query("SELECT id FROM users WHERE role='admin' AND is_active=true");
-      for (const admin of admins.rows) await client.query("INSERT INTO notifications(user_id,kind,title,body,href,entity_type,entity_id) VALUES($1,'new_errand','New errand request',$2,'/','errand',$3)",[admin.id,e.public_code+" · "+e.title,e.id]);
-      await client.query("COMMIT");
-      return NextResponse.json({errand:e},{status:201});
-    } catch { await client.query("ROLLBACK").catch(()=>undefined); return error("The request could not be saved. Please retry.",503); }
-    finally { client.release(); }
-  }
 
   if (action === "errandAction") {
     const id = text(body.id, 80);
