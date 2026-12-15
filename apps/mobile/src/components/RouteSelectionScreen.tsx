@@ -241,6 +241,7 @@ function routePlaceFromAddress(
   };
 }
 
+
 function isReadableAddress(value: string | null | undefined) {
   const address = value?.trim();
 
@@ -297,6 +298,7 @@ function getTransportLabel(type: TransportType) {
     type
   );
 }
+
 
 export default function RouteSelectionScreen({
   mode,
@@ -1253,6 +1255,30 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
     });
   }
 
+    function swapLocations() {
+    if (!pickup || !delivery) return;
+
+    const previousPickup = pickup;
+    const previousDelivery = delivery;
+
+    setPickup(previousDelivery);
+    setDelivery(previousPickup);
+
+    manuallySelected.current.pickup =
+      previousDelivery.source !== "gps";
+
+    manuallySelected.current.delivery =
+      previousPickup.source !== "gps";
+
+    initialLocationWasGps.current = false;
+
+    setFocusedSlot(null);
+    clearSearchState();
+    setScreenError("");
+
+    Keyboard.dismiss();
+  }
+
   function selectTransport(type: TransportType) {
     const quote = quotes.find(
       (item) => item.transportType === type,
@@ -1374,13 +1400,15 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
       <View
         style={[
           styles.locationRow,
-          {
-            backgroundColor: colors.surfaceElevated,
+            {
+            backgroundColor: isDark
+                ? "rgba(18,31,48,0.82)"
+                : "rgba(255,255,255,0.82)",
             borderColor: active
-              ? colors.blue
-              : colors.border,
-          },
-        ]}
+                ? colors.blue
+                : colors.border,
+            },
+      ]}
       >
         <View
           style={[
@@ -1476,9 +1504,10 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
           accessibilityLabel={`Choose ${
             isPickup ? "pickup" : "drop-off"
           } on map`}
-          onPress={() => {
-            inputRefs.current[slot]?.focus();
-          }}
+            onPress={() => {
+            focusLocationInput(slot);
+            Keyboard.dismiss();
+            }}
           style={[
             styles.mapButton,
             {
@@ -1867,9 +1896,11 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
             </View>
           ) : null}
 
-          {/* Two compact location rows at the top. */}
+          
+          {/* Pickup and drop-off controls */}
           <View style={styles.topControls}>
-            <View style={styles.topBar}>
+            {/* First row: Back button and Pickup */}
+            <View style={styles.topRow}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Go back"
@@ -1880,7 +1911,9 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
                 style={[
                   styles.backButton,
                   {
-                    backgroundColor: colors.surfaceElevated,
+                    backgroundColor: isDark
+                      ? "rgba(18,31,48,0.82)"
+                      : "rgba(255,255,255,0.82)",
                     borderColor: colors.border,
                   },
                 ]}
@@ -1892,55 +1925,37 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
                 />
               </Pressable>
 
-              <View
-                style={[
-                  styles.modePill,
-                  {
-                    backgroundColor: colors.surfaceElevated,
-                    borderColor: colors.border,
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.modeDot,
-                    { backgroundColor: colors.blue },
-                  ]}
-                />
-
-                <Text
-                  style={[
-                    styles.modePillText,
-                    { color: colors.text },
-                  ]}
-                >
-                  {mode === "send"
-                    ? "SEND ITEM"
-                    : "RECEIVE ITEM"}
-                </Text>
+              <View style={styles.pickupTopRow}>
+                {renderLocationField("pickup", pickup)}
               </View>
             </View>
 
-            <View
+            {/* Second row: Drop-off, aligned exactly below Pickup */}
+            <View style={styles.dropoffRow}>
+              {renderLocationField("delivery", delivery)}
+            </View>
+
+            {/* Swap sits at the far-right edge, between both rows */}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Swap pickup and drop-off"
+              onPress={swapLocations}
               style={[
-                styles.routeCard,
+                styles.swapButton,
                 {
-                  backgroundColor: colors.surfaceElevated,
+                  backgroundColor: isDark
+                    ? "rgba(18,31,48,0.95)"
+                    : "rgba(255,255,255,0.95)",
                   borderColor: colors.border,
                 },
               ]}
             >
-              {renderLocationField("pickup", pickup)}
-
-              <View
-                style={[
-                  styles.routeRowDivider,
-                  { backgroundColor: colors.border },
-                ]}
+              <Ionicons
+                name="swap-vertical"
+                size={22}
+                color={colors.blue}
               />
-
-              {renderLocationField("delivery", delivery)}
-            </View>
+            </Pressable>
           </View>
 
           {/* Suggestions appear below the active location rows. */}
@@ -2063,7 +2078,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
             style={[
               styles.recenterButton,
               {
-                bottom: panelHeight + 10,
+                bottom: focusedSlot ? 14 : panelHeight + 10,
                 backgroundColor: colors.surfaceElevated,
                 borderColor: colors.border,
               },
@@ -2089,7 +2104,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
               style={[
                 styles.mapPickerPanel,
                 {
-                  bottom: panelHeight + 10,
+                  bottom: 14,
                   backgroundColor: colors.surfaceElevated,
                   borderColor: colors.border,
                 },
@@ -2165,9 +2180,10 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
           ) : null}
 
           {/* The same rounded panel changes from recents to transport. */}
-          <View
+        {!focusedSlot ? (
+        <View
             style={[
-              styles.bottomPanel,
+            styles.bottomPanel,
               {
                 height: panelHeight,
                 backgroundColor: colors.surfaceElevated,
@@ -2444,7 +2460,8 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
                 ) : null}
               </>
             )}
-          </View>
+                   </View>
+        ) : null}
         </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -2460,15 +2477,48 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
 
-  topControls: {
-    position: "absolute",
-    top: 8,
-    left: 14,
-    right: 14,
-    zIndex: 20,
+topControls: {
+  position: "absolute",
+  top: 8,
+  left: 14,
+  right: 14,
+  zIndex: 20,
+  gap: 0,
+},
+
+   topRow: {
+    height: 47,
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
   },
 
+pickupTopRow: {
+  flex: 1,
+  minWidth: 0,
+  marginRight: 32,
+},
+
+dropoffRow: {
+  marginLeft: 48,
+  paddingRight: 32,
+  marginTop: 0,
+},
+
+swapButton: {
+  position: "absolute",
+  right: 0,
+  top: 31,
+  width: 32,
+  height: 32,
+  borderRadius: 10,
+  borderWidth: 1,
+  alignItems: "center",
+  justifyContent: "center",
+  zIndex: 25,
+  elevation: 5,
+},
+  
   topBar: {
     height: 40,
     flexDirection: "row",
@@ -2589,7 +2639,7 @@ const styles = StyleSheet.create({
 
   suggestionCard: {
     position: "absolute",
-    top: 162,
+    top: 118,
     left: 14,
     right: 14,
     zIndex: 30,
