@@ -371,14 +371,43 @@ type HighlightPart = {
 function getSuggestionTextParts(
   value: string,
   matches?: MatchRange[],
+  query?: string,
 ): HighlightPart[] {
   const characters = Array.from(value);
+  let resolvedMatches = matches ?? [];
 
-  if (!matches?.length) {
+  // Fall back to the customer's actual search text.
+  if (!resolvedMatches.length && query?.trim()) {
+    const queryCharacters = Array.from(
+      query.trim().toLocaleLowerCase(),
+    );
+
+    const valueCharacters = characters.map((character) =>
+      character.toLocaleLowerCase(),
+    );
+
+    const start = valueCharacters.findIndex((_, index) =>
+      queryCharacters.every(
+        (character, offset) =>
+          valueCharacters[index + offset] === character,
+      ),
+    );
+
+    if (start >= 0) {
+      resolvedMatches = [
+        {
+          startOffset: start,
+          endOffset: start + queryCharacters.length,
+        },
+      ];
+    }
+  }
+
+  if (!resolvedMatches.length) {
     return [{ text: value, matched: false }];
   }
 
-  const ranges = [...matches].sort(
+  const ranges = [...resolvedMatches].sort(
     (a, b) => a.startOffset - b.startOffset,
   );
 
@@ -456,7 +485,7 @@ export default function RouteSelectionScreen({
   const [searchText, setSearchText] = useState("");
   const [searchEnabled, setSearchEnabled] = useState(false);
   const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
-  const [searchLoading, setSearchLoading] = useState(false);
+  
   const [resolvingId, setResolvingId] = useState("");
 
   const [history, setHistory] = useState<ErrandHistoryItem[]>([]);
@@ -615,7 +644,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
     setSearchText("");
     setSearchEnabled(false);
     setSuggestions([]);
-    setSearchLoading(false);
+    
     setResolvingId("");
   }
 
@@ -649,8 +678,7 @@ function focusLocationInput(slot: LocationSlot) {
   setSearchEnabled(false);
 
   setSuggestions([]);
-  setSearchLoading(false);
-  setResolvingId("");
+setResolvingId("");
 
   sessionTokens.current[slot] = createPlacesSessionToken();
 }
@@ -692,6 +720,22 @@ function openMapPicker(slot: LocationSlot) {
     animateMapTo(target);
     lastPickerPoint.current = target;
   }
+}
+
+function cancelMapPicker() {
+  Keyboard.dismiss();
+
+  // Invalidate any pending reverse-geocoding response.
+  mapReverseSequence.current += 1;
+
+  if (mapReverseTimer.current) {
+    clearTimeout(mapReverseTimer.current);
+    mapReverseTimer.current = null;
+  }
+
+  setMapPickerSlot(null);
+  setMapAddress("");
+  setMapReverseLoading(false);
 }
 
   function commitLocation(
@@ -821,73 +865,72 @@ function openMapPicker(slot: LocationSlot) {
 
   // Google Places autocomplete.
   // Typing is only a query. It never commits a location by itself.
-  useEffect(() => {
-    const query = searchText.trim();
-    const slot = focusedSlot;
-    const sequence = ++searchSequence.current;
+useEffect(() => {
+  const query = searchText.trim();
+  const slot = focusedSlot;
+  const sequence = ++searchSequence.current;
 
-    let active = true;
+  let active = true;
 
-    if (!slot || !searchEnabled || query.length < 2) {
-      setSuggestions([]);
-      setSearchLoading(false);
-      return;
-    }
+  // Suggestions begin at two characters.
+  // Clear them only when search is closed or below two characters.
+  if (!slot || !searchEnabled || query.length < 2) {
+    setSuggestions([]);
+    return;
+  }
 
-    setSearchLoading(true);
+  const timer = setTimeout(async () => {
+    try {
+      const bias =
+        getSlotPlace(slot)?.point ||
+        searchBiasPoint.current;
 
-    const timer = setTimeout(async () => {
-      try {
-        const bias =
-          getSlotPlace(slot)?.point ||
-          searchBiasPoint.current;
+      const result = await locationGet<{
+        suggestions: PlaceSuggestion[];
+      }>({
+        action: "suggest",
+        q: query,
+        sessionToken: sessionTokens.current[slot],
+        ...(bias
+          ? {
+              lat: String(bias.lat),
+              lng: String(bias.lng),
+            }
+          : {}),
+      });
 
-        const result = await locationGet<{
-          suggestions: PlaceSuggestion[];
-        }>({
-          action: "suggest",
-          q: query,
-          sessionToken: sessionTokens.current[slot],
-          ...(bias
-            ? {
-                lat: String(bias.lat),
-                lng: String(bias.lng),
-              }
-            : {}),
-        });
+      const nextSuggestions = Array.isArray(result.suggestions)
+        ? result.suggestions
+        : [];
 
-        if (
-          active &&
-          sequence === searchSequence.current
-        ) {
-          setSuggestions(result.suggestions || []);
-        }
-      } catch {
-        if (
-          active &&
-          sequence === searchSequence.current
-        ) {
-          setSuggestions([]);
-
-          setScreenError(
-            "Location search is temporarily unavailable. You can choose the point directly on the map.",
-          );
-        }
-      } finally {
-        if (
-          active &&
-          sequence === searchSequence.current
-        ) {
-          setSearchLoading(false);
-        }
+      // Replace the visible list only when a newer search
+      // returns actual suggestions.
+      if (
+        active &&
+        sequence === searchSequence.current &&
+        nextSuggestions.length > 0
+      ) {
+        setSuggestions(nextSuggestions);
       }
-    }, 260);
+    } catch {
+      if (
+        active &&
+        sequence === searchSequence.current
+      ) {
+        // Keep the previous suggestions visible.
+        setScreenError(
+          "Location search is temporarily unavailable. You can choose the point directly on the map.",
+        );
+      }
+    }
+  }, 260);
 
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [searchText, searchEnabled, focusedSlot]);
+  return () => {
+    active = false;
+    clearTimeout(timer);
+  };
+}, [searchText, searchEnabled, focusedSlot]);
+     
 
   async function resolveSuggestion(
     suggestion: PlaceSuggestion,
@@ -946,12 +989,12 @@ function openMapPicker(slot: LocationSlot) {
     }
   }
 
-  function handleSearchChange(value: string) {
-    setSearchText(value);
-    setSearchEnabled(true);
-    setSuggestions([]);
-    setScreenError("");
-  }
+function handleSearchChange(value: string) {
+  setSearchText(value);
+  setSearchEnabled(true);
+  setScreenError("");
+}
+  
 
 function clearLocation(slot: LocationSlot) {
   // Clear the search text without changing the confirmed route.
@@ -1673,15 +1716,17 @@ useEffect(() => {
   function renderSuggestion(item: PlaceSuggestion) {
   const resolving = resolvingId === item.id;
 
-  const titleParts = getSuggestionTextParts(
-    item.label,
-    item.labelMatches,
-  );
+const titleParts = getSuggestionTextParts(
+  item.label,
+  item.labelMatches,
+  searchText,
+);
 
-  const subtitleParts = getSuggestionTextParts(
-    item.subtitle,
-    item.subtitleMatches,
-  );
+const subtitleParts = getSuggestionTextParts(
+  item.subtitle,
+  item.subtitleMatches,
+  searchText,
+);
 
   return (
     <Pressable
@@ -2141,7 +2186,7 @@ useEffect(() => {
 {focusedSlot &&
 searchEnabled &&
 searchText.trim().length >= 2 &&
-(suggestions.length > 0 || searchLoading) ? (
+suggestions.length > 0 ? (
   <View
     style={[
       styles.suggestionCard,
@@ -2151,22 +2196,13 @@ searchText.trim().length >= 2 &&
       },
     ]}
   >
-    {suggestions.length > 0 ? (
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        nestedScrollEnabled
-        style={styles.suggestionList}
-      >
-        {suggestions.slice(0, 5).map(renderSuggestion)}
-      </ScrollView>
-    ) : (
-      <View style={styles.suggestionLoading}>
-        <ActivityIndicator
-          size="small"
-          color={colors.blue}
-        />
-      </View>
-    )}
+    <ScrollView
+      keyboardShouldPersistTaps="handled"
+      nestedScrollEnabled
+      style={styles.suggestionList}
+    >
+      {suggestions.slice(0, 5).map(renderSuggestion)}
+    </ScrollView>
   </View>
 ) : null}
 
@@ -2283,7 +2319,21 @@ searchText.trim().length >= 2 &&
                   </Text>
                 </View>
               </View>
-
+                 <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel map selection"
+                    onPress={cancelMapPicker}
+                    style={styles.cancelMapButton}
+                  >
+                    <Text
+                      style={[
+                        styles.cancelMapButtonText,
+                        { color: colors.textMuted },
+                      ]}
+                    >
+                      Cancel
+                    </Text>
+                  </Pressable>
               <Pressable
                 accessibilityRole="button"
                 disabled={
@@ -2792,11 +2842,6 @@ swapButton: {
     shadowOffset: { width: 0, height: 4 },
   },
 
-  suggestionLoading: {
-  minHeight: 42,
-  alignItems: "center",
-  justifyContent: "center",
-},
 
   suggestionHeader: {
     minHeight: 48,
@@ -2962,6 +3007,19 @@ suggestionIcon: {
     lineHeight: 14,
     fontWeight: "700",
   },
+
+  cancelMapButton: {
+  minHeight: 38,
+  paddingHorizontal: 7,
+  borderRadius: 11,
+  alignItems: "center",
+  justifyContent: "center",
+},
+
+cancelMapButtonText: {
+  fontSize: 10,
+  fontWeight: "800",
+},
 
   confirmMapButton: {
     minHeight: 38,
