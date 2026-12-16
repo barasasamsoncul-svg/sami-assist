@@ -1949,7 +1949,10 @@ useEffect(() => {
                 {renderLocationField("pickup", pickup)}
               </View>
             </View>
-
+                         {/* Drop-off directly below Pickup */}
+            <View style={styles.dropoffRow}>
+              {renderLocationField("delivery", delivery)}
+            </View>
             {/* Swap sits at the far-right edge, between both rows */}
             <Pressable
               accessibilityRole="button"

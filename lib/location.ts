@@ -993,6 +993,15 @@ export type LocationSuggestion = {
   subtitle: string;
   fullAddress: string;
   point?: Coordinates;
+  types?: string[];
+  labelMatches?: {
+    startOffset: number;
+    endOffset: number;
+  }[];
+  subtitleMatches?: {
+    startOffset: number;
+    endOffset: number;
+  }[];
 };
 
 type LocationSearchOptions = {
@@ -1007,7 +1016,7 @@ export async function searchLocationSuggestions(
 ): Promise<LocationSuggestion[]> {
   const input = query.trim().slice(0, 200);
 
-  if (input.length < 3) return [];
+ if (input.length < 2) return [];
 
   const googleKey =
     process.env.GOOGLE_PLACES_API_KEY?.trim() || "";
@@ -1061,10 +1070,13 @@ export async function searchLocationSuggestions(
         "Content-Type": "application/json",
         "X-Goog-Api-Key": googleKey,
         "X-Goog-FieldMask":
-          "suggestions.placePrediction.placeId," +
-          "suggestions.placePrediction.text.text," +
-          "suggestions.placePrediction.structuredFormat.mainText.text," +
-          "suggestions.placePrediction.structuredFormat.secondaryText.text",
+  "suggestions.placePrediction.placeId," +
+  "suggestions.placePrediction.types," +
+  "suggestions.placePrediction.text.text," +
+  "suggestions.placePrediction.structuredFormat.mainText.text," +
+  "suggestions.placePrediction.structuredFormat.mainText.matches," +
+  "suggestions.placePrediction.structuredFormat.secondaryText.text," +
+  "suggestions.placePrediction.structuredFormat.secondaryText.matches",
       },
       body: JSON.stringify(body),
     },
@@ -1085,19 +1097,28 @@ export async function searchLocationSuggestions(
 
   return suggestions.flatMap((item: {
     placePrediction?: {
-      placeId?: string;
-      text?: {
-        text?: string;
-      };
-      structuredFormat?: {
-        mainText?: {
-          text?: string;
-        };
-        secondaryText?: {
-          text?: string;
-        };
-      };
+  placeId?: string;
+  types?: string[];
+  text?: {
+    text?: string;
+  };
+  structuredFormat?: {
+    mainText?: {
+      text?: string;
+      matches?: Array<{
+        startOffset?: number;
+        endOffset?: number;
+      }>;
     };
+    secondaryText?: {
+      text?: string;
+      matches?: Array<{
+        startOffset?: number;
+        endOffset?: number;
+      }>;
+    };
+  };
+};
   }) => {
     const place = item.placePrediction;
 
@@ -1115,6 +1136,41 @@ export async function searchLocationSuggestions(
       subtitle:
         place.structuredFormat?.secondaryText?.text || "",
       fullAddress: place.text.text,
+      types: Array.isArray(place.types) ? place.types : [],
+
+labelMatches: (place.structuredFormat?.mainText?.matches ?? [])
+  .flatMap((match) => {
+    const startOffset = match.startOffset;
+    const endOffset = match.endOffset;
+
+    if (
+      !Number.isInteger(startOffset) ||
+      !Number.isInteger(endOffset) ||
+      startOffset! < 0 ||
+      endOffset! <= startOffset!
+    ) {
+      return [];
+    }
+
+    return [{ startOffset: startOffset!, endOffset: endOffset! }];
+  }),
+
+subtitleMatches: (place.structuredFormat?.secondaryText?.matches ?? [])
+  .flatMap((match) => {
+    const startOffset = match.startOffset;
+    const endOffset = match.endOffset;
+
+    if (
+      !Number.isInteger(startOffset) ||
+      !Number.isInteger(endOffset) ||
+      startOffset! < 0 ||
+      endOffset! <= startOffset!
+    ) {
+      return [];
+    }
+
+    return [{ startOffset: startOffset!, endOffset: endOffset! }];
+  }),
     }];
   });
 }

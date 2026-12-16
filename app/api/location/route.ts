@@ -36,7 +36,7 @@ export async function GET(request: Request) {
       const sessionToken =
         params.get("sessionToken") || "";
 
-      if (q.trim().length < 3) {
+      if (q.trim().length < 2) {
         return NextResponse.json({
           suggestions: [],
         });
