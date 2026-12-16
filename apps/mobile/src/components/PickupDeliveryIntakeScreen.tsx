@@ -125,7 +125,7 @@ export default function PickupDeliveryIntakeScreen({
   const [values, setValues] = useState<
     Record<string, string>
   >({});
-   const routeParams = useLocalSearchParams<{
+const routeParams = useLocalSearchParams<{
   pickupLat?: string;
   pickupLng?: string;
   pickupLabel?: string;
@@ -133,6 +133,7 @@ export default function PickupDeliveryIntakeScreen({
   deliveryLng?: string;
   deliveryLabel?: string;
   currentLocationSlot?: string;
+  transportType?: string;
 }>();
 
 const currentLocationSlot =
@@ -202,10 +203,11 @@ async function continueToLocations() {
   setContinuing(true);
 
   try {
-    const params: Record<string, string> = {
-      category: "pickup_delivery",
-      title,
-      description,
+const params: Record<string, string> = {
+  category: "pickup_delivery",
+  transportType: routeParams.transportType || "",
+  title,
+  description,
 
       pickupLat: routeParams.pickupLat || "",
       pickupLng: routeParams.pickupLng || "",

@@ -5,6 +5,7 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Platform,
+  Image,
   Pressable,
   ScrollView,
   StatusBar,
@@ -14,6 +15,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
+import type { ImageSourcePropType } from "react-native";
 import MapView, {
   Marker,
   Polyline,
@@ -164,26 +166,22 @@ const DARK_MAP_STYLE: any[] = [
 const TRANSPORT_OPTIONS: {
   type: TransportType;
   title: string;
-  description: string;
-  icon: keyof typeof Ionicons.glyphMap;
+  image: ImageSourcePropType;
 }[] = [
   {
     type: "bicycle",
     title: "Bicycle",
-    description: "For smaller, lighter deliveries",
-    icon: "bicycle-outline",
+    image: require("../../assets/transport/sami-bicycle-delivery.png"),
   },
   {
     type: "motorbike",
     title: "Motorbike",
-    description: "A quick option for everyday errands",
-    icon: "speedometer-outline",
+    image: require("../../assets/transport/sami-motorbike-delivery.png"),
   },
   {
     type: "vehicle",
     title: "Vehicle",
-    description: "For larger items and heavier loads",
-    icon: "car-outline",
+    image: require("../../assets/transport/sami-car-delivery.png"),
   },
 ];
 
@@ -508,7 +506,19 @@ export default function RouteSelectionScreen({
 
   const [selectedTransport, setSelectedTransport] =
     useState<TransportType | null>(null);
+  const [accountMode, setAccountMode] =
+  useState<"personal" | "business">("personal");
 
+const [paymentMethod, setPaymentMethod] =
+  useState<"cash" | "in_app">("cash");
+
+const [paymentPickerOpen, setPaymentPickerOpen] =
+  useState(false);
+
+const [paymentAvailability, setPaymentAvailability] = useState({
+  cash: true,
+  mpesaInApp: false,
+});
   const [screenError, setScreenError] = useState("");
   const [continuing, setContinuing] = useState(false);
 
@@ -567,6 +577,44 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
       };
     }, []),
   );
+useEffect(() => {
+  let active = true;
+
+  dispatchGet<{
+    paymentMethods?: {
+      cash?: boolean;
+      mpesaInApp?: boolean;
+    };
+  }>("paymentMethods")
+    .then((result) => {
+      if (!active) return;
+
+      const next = {
+        cash: result.paymentMethods?.cash === true,
+        mpesaInApp: result.paymentMethods?.mpesaInApp === true,
+      };
+
+      setPaymentAvailability(next);
+
+      setPaymentMethod((current) => {
+        if (current === "in_app" && next.mpesaInApp) {
+          return "in_app";
+        }
+
+        if (next.cash) return "cash";
+        if (next.mpesaInApp) return "in_app";
+
+        return "cash";
+      });
+    })
+    .catch(() => {
+      // Keep Cash as the default fallback.
+    });
+
+  return () => {
+    active = false;
+  };
+}, []);
 
   useEffect(() => {
     return () => {
@@ -1867,135 +1915,101 @@ const subtitleParts = getSuggestionTextParts(
     );
   }
 
-  function renderTransportOption(
-    option: (typeof TRANSPORT_OPTIONS)[number],
-  ) {
-    const quote = quotes.find(
-      (item) => item.transportType === option.type,
-    );
+function renderTransportOption(
+  option: (typeof TRANSPORT_OPTIONS)[number],
+) {
+  const quote = quotes.find(
+    (item) => item.transportType === option.type,
+  );
 
-    const available = Boolean(
-      quote?.available &&
-        quote.amount !== null &&
-        Number.isFinite(Number(quote.amount)),
-    );
+  const available = Boolean(
+    quote?.available &&
+      quote.amount !== null &&
+      Number.isFinite(Number(quote.amount)),
+  );
 
-    const selected = selectedTransport === option.type;
+  const selected = selectedTransport === option.type;
 
-    return (
-      <Pressable
-        key={option.type}
-        accessibilityRole="radio"
-        accessibilityState={{
-          checked: selected,
-          disabled: !available || quotesLoading,
-        }}
-        disabled={!available || quotesLoading}
-        onPress={() => selectTransport(option.type)}
-        style={[
-          styles.transportCard,
-          {
-            backgroundColor: selected
-              ? colors.blueSoft
-              : colors.surfaceElevated,
-            borderColor: selected
-              ? colors.blue
-              : colors.border,
-            opacity: available ? 1 : 0.55,
-          },
-        ]}
-      >
-        <View
+  const tripLabel = roadRoute
+    ? `Trip · ${formatDuration(roadRoute.durationSeconds)}`
+    : routeLoading
+      ? "Calculating trip time…"
+      : "Trip duration unavailable";
+
+  return (
+    <Pressable
+      key={option.type}
+      accessibilityRole="radio"
+      accessibilityLabel={`${option.title}, ${
+        available ? formatKes(Number(quote?.amount)) : "Unavailable"
+      }`}
+      accessibilityState={{
+        checked: selected,
+        disabled: !available || quotesLoading,
+      }}
+      disabled={!available || quotesLoading}
+      onPress={() => selectTransport(option.type)}
+      style={[
+        styles.transportCard,
+        {
+          backgroundColor: selected
+            ? colors.blueSoft
+            : colors.surfaceElevated,
+          borderColor: selected
+            ? colors.blue
+            : colors.border,
+          opacity: available ? 1 : 0.55,
+        },
+      ]}
+    >
+      <Image
+        source={option.image}
+        resizeMode="contain"
+        style={styles.transportImage}
+      />
+
+      <View style={styles.transportCopy}>
+        <Text
           style={[
-            styles.transportIcon,
-            {
-              backgroundColor: selected
-                ? colors.blue
-                : colors.surface,
-            },
+            styles.transportPrice,
+            { color: colors.text },
           ]}
         >
-          <Ionicons
-            name={option.icon}
-            size={22}
-            color={selected ? "#FFFFFF" : colors.blue}
-          />
-        </View>
+          {quotesLoading
+            ? "Calculating…"
+            : available
+              ? formatKes(Number(quote?.amount))
+              : "Unavailable"}
+        </Text>
 
-        <View style={styles.transportCopy}>
-          <Text
-            style={[
-              styles.transportTitle,
-              { color: colors.text },
-            ]}
-          >
-            {option.title}
-          </Text>
+        <Text
+          style={[
+            styles.transportSubline,
+            { color: colors.textMuted },
+          ]}
+        >
+          {tripLabel}
+        </Text>
+      </View>
 
-          <Text
-            style={[
-              styles.transportDescription,
-              { color: colors.textMuted },
-            ]}
-          >
-            {option.description}
-          </Text>
-
-          {!available && !quotesLoading ? (
-            <Text
-              style={[
-                styles.unavailableText,
-                { color: colors.textMuted },
-              ]}
-            >
-              Unavailable
-            </Text>
-          ) : null}
-        </View>
-
-        <View style={styles.transportPriceBlock}>
-          {quotesLoading ? (
-            <ActivityIndicator
-              size="small"
-              color={colors.blue}
-            />
-          ) : available ? (
-            <Text
-              style={[
-                styles.transportPrice,
-                { color: colors.text },
-              ]}
-            >
-              {formatKes(Number(quote?.amount))}
-            </Text>
-          ) : (
-            <Text
-              style={[
-                styles.unavailableText,
-                { color: colors.textMuted },
-              ]}
-            >
-              —
-            </Text>
-          )}
-
-          <Ionicons
-            name={
-              selected
-                ? "checkmark-circle"
-                : "ellipse-outline"
-            }
-            size={21}
-            color={
-              selected
-                ? colors.blue
-                : colors.textMuted
-            }
-          />
-        </View>
-      </Pressable>
-    );
-  }
+      <View style={styles.transportSelection}>
+        <Ionicons
+          name={
+            selected
+              ? "checkmark-circle"
+              : "ellipse-outline"
+          }
+          size={23}
+          color={
+            selected
+              ? colors.blue
+              : colors.textMuted
+          }
+        />
+      </View>
+    </Pressable>
+  );
+}
 
   const routeLine =
     roadRoute?.coordinates?.map(
@@ -2521,6 +2535,206 @@ suggestions.length > 0 ? (
                       </Text>
                     </View>
                   ) : null}
+                  <View style={styles.paymentSection}>
+  <View style={styles.paymentControlsRow}>
+    {/* Personal / Business selector */}
+    <View
+      style={[
+        styles.accountModeToggle,
+        { backgroundColor: colors.surface },
+      ]}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Personal account"
+        accessibilityState={{
+          selected: accountMode === "personal",
+        }}
+        onPress={() => setAccountMode("personal")}
+        style={[
+          styles.accountModeButton,
+          {
+            backgroundColor:
+              accountMode === "personal"
+                ? colors.surfaceElevated
+                : "transparent",
+          },
+        ]}
+      >
+        <Ionicons
+          name="person"
+          size={19}
+          color={
+            accountMode === "personal"
+              ? colors.text
+              : colors.textMuted
+          }
+        />
+      </Pressable>
+
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Business account"
+        accessibilityState={{
+          selected: accountMode === "business",
+        }}
+        onPress={() => setAccountMode("business")}
+        style={[
+          styles.accountModeButton,
+          {
+            backgroundColor:
+              accountMode === "business"
+                ? colors.surfaceElevated
+                : "transparent",
+          },
+        ]}
+      >
+        <Ionicons
+          name="briefcase"
+          size={19}
+          color={
+            accountMode === "business"
+              ? colors.text
+              : colors.textMuted
+          }
+        />
+      </Pressable>
+    </View>
+
+    <View
+      style={[
+        styles.paymentDivider,
+        { backgroundColor: colors.border },
+      ]}
+    />
+
+    {/* Payment method dropdown */}
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Choose payment method"
+      accessibilityState={{ expanded: paymentPickerOpen }}
+      onPress={() =>
+        setPaymentPickerOpen((current) => !current)
+      }
+      style={[
+        styles.paymentSelector,
+        {
+          backgroundColor: colors.surface,
+          borderColor: colors.border,
+        },
+      ]}
+    >
+      <Ionicons
+        name={
+          paymentMethod === "cash"
+            ? "cash-outline"
+            : "phone-portrait-outline"
+        }
+        size={21}
+        color={colors.text}
+      />
+
+      <Text
+        style={[
+          styles.paymentSelectorText,
+          { color: colors.text },
+        ]}
+      >
+        {paymentMethod === "cash" ? "Cash" : "M-PESA"}
+      </Text>
+
+      <Ionicons
+        name={
+          paymentPickerOpen
+            ? "chevron-up"
+            : "chevron-down"
+        }
+        size={19}
+        color={colors.textMuted}
+      />
+    </Pressable>
+  </View>
+
+  {paymentPickerOpen ? (
+    <View
+      style={[
+        styles.paymentOptions,
+        {
+          backgroundColor: colors.surface,
+          borderColor: colors.border,
+        },
+      ]}
+    >
+      {paymentAvailability.cash ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            setPaymentMethod("cash");
+            setPaymentPickerOpen(false);
+          }}
+          style={styles.paymentOption}
+        >
+          <Ionicons
+            name="cash-outline"
+            size={20}
+            color={colors.text}
+          />
+
+          <Text
+            style={[
+              styles.paymentOptionText,
+              { color: colors.text },
+            ]}
+          >
+            Cash
+          </Text>
+
+          {paymentMethod === "cash" ? (
+            <Ionicons
+              name="checkmark-circle"
+              size={19}
+              color={colors.blue}
+            />
+          ) : null}
+        </Pressable>
+      ) : null}
+
+      {paymentAvailability.mpesaInApp ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            setPaymentMethod("in_app");
+            setPaymentPickerOpen(false);
+          }}
+          style={styles.paymentOption}
+        >
+          <Ionicons
+            name="phone-portrait-outline"
+            size={20}
+            color={colors.text}
+          />
+
+          <Text
+            style={[
+              styles.paymentOptionText,
+              { color: colors.text },
+            ]}
+          >
+            M-PESA
+          </Text>
+
+          {paymentMethod === "in_app" ? (
+            <Ionicons
+              name="checkmark-circle"
+              size={19}
+              color={colors.blue}
+            />
+          ) : null}
+        </Pressable>
+      ) : null}
+    </View>
+  ) : null}
+</View>
                 </ScrollView>
 
                 <Pressable
@@ -3141,41 +3355,45 @@ cancelMapButtonText: {
     gap: 4,
   },
 
-  transportCard: {
-    minHeight: 45,
-    borderRadius: 13,
-    borderWidth: 1.2,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 9,
-  },
+transportCard: {
+  minHeight: 82,
+  borderRadius: 15,
+  borderWidth: 1.4,
+  paddingHorizontal: 11,
+  paddingVertical: 8,
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 11,
+},
 
-  transportIcon: {
-    width: 30,
-    height: 30,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+transportImage: {
+  width: 96,
+  height: 62,
+},
 
-  transportCopy: {
-    flex: 1,
-    minWidth: 0,
-    gap: 1,
-  },
+transportCopy: {
+  flex: 1,
+  minWidth: 0,
+  justifyContent: "center",
+  gap: 4,
+},
 
-  transportTitle: {
-    fontSize: 12,
-    fontWeight: "900",
-  },
+transportPrice: {
+  fontSize: 17,
+  fontWeight: "900",
+},
 
-  transportDescription: {
-    display: "none",
-    fontSize: 9,
-    lineHeight: 12,
-  },
+transportSubline: {
+  fontSize: 11,
+  lineHeight: 15,
+  fontWeight: "600",
+},
+
+transportSelection: {
+  width: 27,
+  alignItems: "center",
+  justifyContent: "center",
+},
 
   transportPriceBlock: {
     alignItems: "flex-end",
@@ -3183,10 +3401,75 @@ cancelMapButtonText: {
     gap: 2,
   },
 
-  transportPrice: {
-    fontSize: 13,
-    fontWeight: "900",
-  },
+  paymentSection: {
+  marginTop: 8,
+  gap: 10,
+},
+
+paymentControlsRow: {
+  minHeight: 50,
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 10,
+},
+
+accountModeToggle: {
+  flexDirection: "row",
+  alignItems: "center",
+  padding: 4,
+  borderRadius: 25,
+},
+
+accountModeButton: {
+  width: 42,
+  height: 42,
+  borderRadius: 22,
+  alignItems: "center",
+  justifyContent: "center",
+},
+
+paymentDivider: {
+  width: 1,
+  height: 36,
+},
+
+paymentSelector: {
+  flex: 1,
+  minWidth: 0,
+  minHeight: 48,
+  borderWidth: 1,
+  borderRadius: 25,
+  paddingHorizontal: 13,
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 10,
+},
+
+paymentSelectorText: {
+  flex: 1,
+  fontSize: 14,
+  fontWeight: "800",
+},
+
+paymentOptions: {
+  borderWidth: 1,
+  borderRadius: 14,
+  overflow: "hidden",
+},
+
+paymentOption: {
+  minHeight: 46,
+  paddingHorizontal: 14,
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 12,
+},
+
+paymentOptionText: {
+  flex: 1,
+  fontSize: 14,
+  fontWeight: "700",
+},
 
   unavailableText: {
     fontSize: 9,
