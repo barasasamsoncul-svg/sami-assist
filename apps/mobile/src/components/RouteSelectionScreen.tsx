@@ -328,7 +328,8 @@ export default function RouteSelectionScreen({
 
   const [focusedSlot, setFocusedSlot] =
     useState<LocationSlot | null>(null);
-
+  const [mapPickerSlot, setMapPickerSlot] =
+  useState<LocationSlot | null>(null);
   const [searchText, setSearchText] = useState("");
   const [searchEnabled, setSearchEnabled] = useState(false);
   const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
@@ -512,32 +513,63 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
     mapRef.current?.animateToRegion(region, 350);
   }
 
-  function focusLocationInput(slot: LocationSlot) {
-    const place = getSlotPlace(slot);
+function focusLocationInput(slot: LocationSlot) {
+  const place = getSlotPlace(slot);
 
-    setFocusedSlot(slot);
-    setScreenError("");
+  // This is text search, not map picking.
+  setFocusedSlot(slot);
+  setMapPickerSlot(null);
 
-    setSearchText(place?.label || place?.fullAddress || "");
-    setSearchEnabled(false);
+  setScreenError("");
 
-    setSuggestions([]);
-    setSearchLoading(false);
-    setResolvingId("");
+  setSearchText(place?.label || place?.fullAddress || "");
+  setSearchEnabled(false);
 
-    setMapAddress("");
+  setSuggestions([]);
+  setSearchLoading(false);
+  setResolvingId("");
 
-    sessionTokens.current[slot] = createPlacesSessionToken();
+  sessionTokens.current[slot] = createPlacesSessionToken();
+}
 
-    const mapTarget =
-      place?.point ||
-      devicePoint ||
-      getSlotPlace(slot === "pickup" ? "delivery" : "pickup")?.point;
+function openMapPicker(slot: LocationSlot) {
+  Keyboard.dismiss();
 
-    if (mapTarget) {
-      animateMapTo(mapTarget);
-    }
+  // Stop text search.
+  setFocusedSlot(null);
+  clearSearchState();
+
+  // Activate the map picker for only this endpoint.
+  setMapPickerSlot(slot);
+
+  setScreenError("");
+  setMapAddress("");
+  setMapReverseLoading(false);
+
+  mapReverseSequence.current += 1;
+
+  if (mapReverseTimer.current) {
+    clearTimeout(mapReverseTimer.current);
   }
+
+  lastPickerPoint.current = null;
+
+  const selected = getSlotPlace(slot);
+
+  const other = getSlotPlace(
+    slot === "pickup" ? "delivery" : "pickup",
+  );
+
+  const target =
+    selected?.point ||
+    other?.point ||
+    devicePoint;
+
+  if (target) {
+    animateMapTo(target);
+    lastPickerPoint.current = target;
+  }
+}
 
   function commitLocation(
     slot: LocationSlot,
@@ -559,6 +591,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
 
     setSlotPlace(slot, place);
     setFocusedSlot(null);
+    setMapPickerSlot(null);
     setScreenError("");
 
     clearSearchState();
@@ -603,7 +636,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
 
       setSlotPlace(initialLocationSlot, place);
 
-      if (!hasInitialCamera.current && !focusedSlot) {
+      if (!hasInitialCamera.current && !mapPickerSlot) {
         hasInitialCamera.current = true;
 
         const region = toRegion(liveLocation.point);
@@ -612,8 +645,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
         mapRef.current?.animateToRegion(region, 450);
       }
     }
-  }, [liveLocation.point, initialLocationSlot, focusedSlot]);
-
+  }, [liveLocation.point, initialLocationSlot, mapPickerSlot]);
   // Replace the GPS fallback label with the resolved street address.
   // Keep the original GPS coordinates.
   useEffect(() => {
@@ -673,7 +705,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
 
     let active = true;
 
-    if (!slot || !searchEnabled || query.length < 3) {
+    if (!slot || !searchEnabled || query.length < 2) {
       setSuggestions([]);
       setSearchLoading(false);
       return;
@@ -798,32 +830,23 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
     setScreenError("");
   }
 
-  function clearLocation(slot: LocationSlot) {
-    // Clear only the text being edited.
-    // Keep the last confirmed location until a new one is confirmed.
-    setFocusedSlot(slot);
-    setSearchText("");
-    setSearchEnabled(false);
-    setSuggestions([]);
-    setMapAddress("");
-    setScreenError("");
+function clearLocation(slot: LocationSlot) {
+  // Clear the search text without changing the confirmed route.
+  setFocusedSlot(slot);
+  setMapPickerSlot(null);
 
-    const other = getSlotPlace(
-      slot === "pickup" ? "delivery" : "pickup",
-    );
-
-    if (other) {
-      animateMapTo(other.point);
-    }
-  }
-
+  setSearchText("");
+  setSearchEnabled(false);
+  setSuggestions([]);
+  setMapAddress("");
+  setScreenError("");
+}
   // When no location input is focused, map movement is only map movement.
   // When a field is focused, the centre pin selects a point for that field.
   function handleMapRegionChangeComplete(region: Region) {
     setMapRegion(region);
 
-    if (!focusedSlot) return;
-
+    if (!mapPickerSlot) return;
     const point = pointFromRegion(region);
     const previous = lastPickerPoint.current;
 
@@ -876,7 +899,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
   }
 
   async function confirmMapPoint() {
-    const slot = focusedSlot;
+   const slot = mapPickerSlot;
     const point = pointFromRegion(mapRegion);
 
     if (!slot || !isValidPoint(point)) return;
@@ -955,7 +978,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
 
       setDevicePoint(point);
 
-      if (focusedSlot) {
+      if (mapPickerSlot) {
         animateMapTo(point);
         lastPickerPoint.current = point;
         setMapAddress("");
@@ -1139,7 +1162,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
   // Automatically frame confirmed stops and the road route.
   // Panning the overview map does not change either selected location.
   useEffect(() => {
-    if (!mapReady || focusedSlot) return;
+    if (!mapReady || mapPickerSlot) return;
 
     if (roadRoute?.coordinates?.length) {
       const coordinates = roadRoute.coordinates.map(
@@ -1198,7 +1221,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
     }
   }, [
     mapReady,
-    focusedSlot,
+    mapPickerSlot,
     pickup?.point.lat,
     pickup?.point.lng,
     delivery?.point.lat,
@@ -1206,41 +1229,40 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
     roadRoute,
   ]);
 
-  // When a location row is focused, show that location's picker.
-  useEffect(() => {
-    if (!focusedSlot) {
-      lastPickerPoint.current = null;
+// Enter map-picker mode only when the map icon is tapped.
+useEffect(() => {
+  if (!mapPickerSlot) {
+    lastPickerPoint.current = null;
 
-      setMapAddress("");
-      setMapReverseLoading(false);
+    setMapAddress("");
+    setMapReverseLoading(false);
 
-      mapReverseSequence.current += 1;
+    mapReverseSequence.current += 1;
 
-      if (mapReverseTimer.current) {
-        clearTimeout(mapReverseTimer.current);
-      }
-
-      return;
+    if (mapReverseTimer.current) {
+      clearTimeout(mapReverseTimer.current);
     }
 
-    const selected = getSlotPlace(focusedSlot);
+    return;
+  }
 
-    const other = getSlotPlace(
-      focusedSlot === "pickup" ? "delivery" : "pickup",
-    );
+  const selected = getSlotPlace(mapPickerSlot);
 
-    const target =
-      selected?.point ||
-      other?.point ||
-      devicePoint;
+  const other = getSlotPlace(
+    mapPickerSlot === "pickup" ? "delivery" : "pickup",
+  );
 
-    if (target) {
-      animateMapTo(target);
+  const target =
+    selected?.point ||
+    other?.point ||
+    devicePoint;
 
-      lastPickerPoint.current = target;
-      setMapAddress(selected?.fullAddress || "");
-    }
-  }, [focusedSlot]);
+  if (target) {
+    animateMapTo(target);
+    lastPickerPoint.current = target;
+    setMapAddress(selected?.fullAddress || "");
+  }
+}, [mapPickerSlot]);
 
   function selectRecentPlace(place: RoutePlace) {
     const target =
@@ -1273,6 +1295,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
     initialLocationWasGps.current = false;
 
     setFocusedSlot(null);
+    setMapPickerSlot(null);
     clearSearchState();
     setScreenError("");
 
@@ -1504,10 +1527,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
           accessibilityLabel={`Choose ${
             isPickup ? "pickup" : "drop-off"
           } on map`}
-            onPress={() => {
-            focusLocationInput(slot);
-            Keyboard.dismiss();
-            }}
+         onPress={() => openMapPicker(slot)}
           style={[
             styles.mapButton,
             {
@@ -1780,7 +1800,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
     ) ?? [];
 
   const pickerPinColor =
-    focusedSlot === "pickup"
+    mapPickerSlot === "pickup"
       ? colors.blue
       : colors.amber;
 
@@ -1842,7 +1862,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
               handleMapRegionChangeComplete
             }
           >
-            {!focusedSlot && routeLine.length > 1 ? (
+            {!mapPickerSlot && routeLine.length > 1 ? (
               <Polyline
                 coordinates={routeLine}
                 strokeColor={colors.blue}
@@ -1852,7 +1872,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
               />
             ) : null}
 
-            {!focusedSlot && pickup ? (
+            {!mapPickerSlot && pickup ? (
               <Marker
                 coordinate={{
                   latitude: pickup.point.lat,
@@ -1864,7 +1884,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
               />
             ) : null}
 
-            {!focusedSlot && delivery ? (
+            {!mapPickerSlot && delivery ? (
               <Marker
                 coordinate={{
                   latitude: delivery.point.lat,
@@ -1877,7 +1897,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
             ) : null}
           </MapView>
 
-          {focusedSlot ? (
+          {mapPickerSlot ? (
             <View
               pointerEvents="none"
               style={styles.fixedPin}
@@ -1930,11 +1950,6 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
               </View>
             </View>
 
-            {/* Second row: Drop-off, aligned exactly below Pickup */}
-            <View style={styles.dropoffRow}>
-              {renderLocationField("delivery", delivery)}
-            </View>
-
             {/* Swap sits at the far-right edge, between both rows */}
             <Pressable
               accessibilityRole="button"
@@ -1961,7 +1976,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
           {/* Suggestions appear below the active location rows. */}
           {focusedSlot &&
           searchEnabled &&
-          searchText.trim().length >= 3 ? (
+          searchText.trim().length >= 2 ? (
             <View
               style={[
                 styles.suggestionCard,
@@ -2033,7 +2048,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
           ) : null}
 
           {/* Route information and map controls sit above the lower panel. */}
-          {!focusedSlot && canShowRoute ? (
+          {!mapPickerSlot && canShowRoute ? (
             <View
               style={[
                 styles.mapOverviewChip,
@@ -2078,7 +2093,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
             style={[
               styles.recenterButton,
               {
-                bottom: focusedSlot ? 14 : panelHeight + 10,
+                bottom: mapPickerSlot ? 14 : panelHeight + 10,
                 backgroundColor: colors.surfaceElevated,
                 borderColor: colors.border,
               },
@@ -2099,7 +2114,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
           </Pressable>
 
           {/* Explicit confirmation for map-pin selections. */}
-          {focusedSlot ? (
+         {mapPickerSlot ? (
             <View
               style={[
                 styles.mapPickerPanel,
@@ -2125,7 +2140,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
                     ]}
                   >
                     MOVING{" "}
-                    {focusedSlot === "pickup"
+                    {mapPickerSlot === "pickup"
                       ? "PICKUP"
                       : "DROP-OFF"}{" "}
                     PIN
@@ -2165,7 +2180,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
               >
                 <Text style={styles.confirmMapButtonText}>
                   Confirm{" "}
-                  {focusedSlot === "pickup"
+                  {mapPickerSlot === "pickup"
                     ? "pickup"
                     : "drop-off"}
                 </Text>
@@ -2180,7 +2195,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
           ) : null}
 
           {/* The same rounded panel changes from recents to transport. */}
-        {!focusedSlot ? (
+        {!mapPickerSlot ? (
         <View
             style={[
             styles.bottomPanel,
