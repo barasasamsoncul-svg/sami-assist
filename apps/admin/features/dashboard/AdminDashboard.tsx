@@ -62,6 +62,10 @@ export default function AdminDashboard({ user }: AdminDashboardProps) {
             <span className="nav-glyph" aria-hidden="true">◈</span>
             <span>Vehicle changes</span>
           </Link>
+          <Link className="nav-item" href="/admin/transport-pricing">
+            <span className="nav-glyph" aria-hidden="true">🚚</span>
+            <span>Transport pricing</span>
+          </Link>
          <Link
           className="nav-item"
           href="/admin/customer-rating-reasons"

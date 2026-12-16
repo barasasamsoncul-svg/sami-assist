@@ -244,7 +244,10 @@ export default function CustomerRatingReasonsPage() {
             <span className="nav-glyph">◈</span>
             Vehicle changes
           </Link>
-
+            <Link className="nav-item" href="/admin/transport-pricing">
+            <span className="nav-glyph">₤</span>
+            Transport pricing
+          </Link>
           <Link
             className="nav-item current"
             href="/admin/customer-rating-reasons"
