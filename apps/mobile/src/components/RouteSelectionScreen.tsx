@@ -21,7 +21,10 @@ import MapView, {
   type Region,
 } from "react-native-maps";
 import * as Location from "expo-location";
-import { Ionicons } from "@expo/vector-icons";
+import {
+  Ionicons,
+  MaterialCommunityIcons,
+} from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useLiveLocation } from "@/hooks/useLiveLocation";
@@ -50,12 +53,20 @@ type RoutePlace = {
   source?: "gps" | "search" | "map" | "recent";
 };
 
+type MatchRange = {
+  startOffset: number;
+  endOffset: number;
+};
+
 type PlaceSuggestion = {
   id: string;
   placeId?: string;
   label: string;
   subtitle: string;
   fullAddress: string;
+  types?: string[];
+  labelMatches?: MatchRange[];
+  subtitleMatches?: MatchRange[];
 };
 
 type ErrandHistoryItem = {
@@ -299,6 +310,118 @@ function getTransportLabel(type: TransportType) {
   );
 }
 
+type SuggestionIconName =
+  keyof typeof MaterialCommunityIcons.glyphMap;
+
+const PLACE_TYPE_ICON_MAP: Record<string, SuggestionIconName> = {
+  mosque: "mosque",
+  church: "church",
+  hindu_temple: "temple-hindu",
+  buddhist_temple: "temple-buddhist",
+  synagogue: "synagogue",
+
+  school: "school",
+  primary_school: "school",
+  secondary_school: "school",
+  university: "school",
+
+  hospital: "hospital-building",
+  medical_center: "hospital-building",
+  medical_clinic: "hospital-building",
+  pharmacy: "hospital-building",
+  doctor: "hospital-building",
+
+  restaurant: "silverware-fork-knife",
+  cafe: "coffee",
+
+  supermarket: "cart",
+  grocery_store: "cart",
+  shopping_mall: "shopping",
+  store: "store",
+
+  bank: "bank",
+  hotel: "bed",
+  lodging: "bed",
+  airport: "airplane",
+  bus_station: "bus",
+  train_station: "train",
+  gas_station: "gas-station",
+  parking: "parking",
+  park: "pine-tree",
+  office: "office-building",
+};
+
+function getSuggestionIcon(
+  types?: string[],
+): SuggestionIconName {
+  for (const type of types ?? []) {
+    const icon = PLACE_TYPE_ICON_MAP[type];
+
+    if (icon) return icon;
+  }
+
+  return "map-marker-outline";
+}
+
+type HighlightPart = {
+  text: string;
+  matched: boolean;
+};
+
+function getSuggestionTextParts(
+  value: string,
+  matches?: MatchRange[],
+): HighlightPart[] {
+  const characters = Array.from(value);
+
+  if (!matches?.length) {
+    return [{ text: value, matched: false }];
+  }
+
+  const ranges = [...matches].sort(
+    (a, b) => a.startOffset - b.startOffset,
+  );
+
+  const parts: HighlightPart[] = [];
+  let cursor = 0;
+
+  for (const range of ranges) {
+    const start = Math.max(
+      cursor,
+      Math.min(characters.length, range.startOffset),
+    );
+
+    const end = Math.max(
+      start,
+      Math.min(characters.length, range.endOffset),
+    );
+
+    if (start > cursor) {
+      parts.push({
+        text: characters.slice(cursor, start).join(""),
+        matched: false,
+      });
+    }
+
+    if (end > start) {
+      parts.push({
+        text: characters.slice(start, end).join(""),
+        matched: true,
+      });
+    }
+
+    cursor = end;
+  }
+
+  if (cursor < characters.length) {
+    parts.push({
+      text: characters.slice(cursor).join(""),
+      matched: false,
+    });
+  }
+
+  return parts;
+}
 
 export default function RouteSelectionScreen({
   mode,
@@ -1548,71 +1671,109 @@ useEffect(() => {
   }
 
   function renderSuggestion(item: PlaceSuggestion) {
-    const resolving = resolvingId === item.id;
+  const resolving = resolvingId === item.id;
 
-    return (
-      <Pressable
-        key={item.id}
-        accessibilityRole="button"
-        disabled={Boolean(resolvingId)}
-        onPress={() => void resolveSuggestion(item)}
+  const titleParts = getSuggestionTextParts(
+    item.label,
+    item.labelMatches,
+  );
+
+  const subtitleParts = getSuggestionTextParts(
+    item.subtitle,
+    item.subtitleMatches,
+  );
+
+  return (
+    <Pressable
+      key={item.id}
+      accessibilityRole="button"
+      disabled={Boolean(resolvingId)}
+      onPress={() => void resolveSuggestion(item)}
+      style={[
+        styles.suggestionRow,
+        { borderBottomColor: colors.border },
+      ]}
+    >
+      <View
         style={[
-          styles.suggestionRow,
-          { borderBottomColor: colors.border },
+          styles.suggestionIcon,
+          { backgroundColor: colors.blueSoft },
         ]}
       >
-        <View
+        {resolving ? (
+          <ActivityIndicator
+            size="small"
+            color={colors.blue}
+          />
+        ) : (
+          <MaterialCommunityIcons
+            name={getSuggestionIcon(item.types)}
+            size={25}
+            color={colors.blue}
+          />
+        )}
+      </View>
+
+      <View style={styles.suggestionText}>
+        <Text
+          numberOfLines={2}
           style={[
-            styles.suggestionIcon,
-            { backgroundColor: colors.blueSoft },
+            styles.suggestionTitle,
+            { color: colors.text },
           ]}
         >
-          {resolving ? (
-            <ActivityIndicator
-              size="small"
-              color={colors.blue}
-            />
-          ) : (
-            <Ionicons
-              name="location-outline"
-              size={18}
-              color={colors.blue}
-            />
-          )}
-        </View>
+          {titleParts.map((part, index) => (
+            <Text
+              key={`title-${index}`}
+              style={
+                part.matched
+                  ? {
+                      color: colors.blue,
+                      fontWeight: "900",
+                    }
+                  : undefined
+              }
+            >
+              {part.text}
+            </Text>
+          ))}
+        </Text>
 
-        <View style={styles.suggestionText}>
+        {item.subtitle ? (
           <Text
             numberOfLines={2}
             style={[
-              styles.suggestionTitle,
-              { color: colors.text },
+              styles.suggestionSubtitle,
+              { color: colors.textMuted },
             ]}
           >
-            {item.label}
+            {subtitleParts.map((part, index) => (
+              <Text
+                key={`subtitle-${index}`}
+                style={
+                  part.matched
+                    ? {
+                        color: colors.blue,
+                        fontWeight: "900",
+                      }
+                    : undefined
+                }
+              >
+                {part.text}
+              </Text>
+            ))}
           </Text>
+        ) : null}
+      </View>
 
-          {item.subtitle ? (
-            <Text
-              numberOfLines={2}
-              style={[
-                styles.suggestionSubtitle,
-                { color: colors.textMuted },
-              ]}
-            >
-              {item.subtitle}
-            </Text>
-          ) : null}
-        </View>
-
-        <Ionicons
-          name="chevron-forward"
-          size={17}
-          color={colors.textMuted}
-        />
-      </Pressable>
-    );
-  }
+      <Ionicons
+        name="chevron-forward"
+        size={17}
+        color={colors.textMuted}
+      />
+    </Pressable>
+  );
+}
 
   function renderRecentPlace(
     place: RoutePlace,
@@ -1976,79 +2137,38 @@ useEffect(() => {
             </Pressable>
           </View>
 
-          {/* Suggestions appear below the active location rows. */}
-          {focusedSlot &&
-          searchEnabled &&
-          searchText.trim().length >= 2 ? (
-            <View
-              style={[
-                styles.suggestionCard,
-                {
-                  backgroundColor: colors.surfaceElevated,
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.suggestionHeader,
-                  { borderBottomColor: colors.border },
-                ]}
-              >
-                <View style={styles.suggestionHeaderCopy}>
-                  <Text
-                    style={[
-                      styles.suggestionEyebrow,
-                      { color: colors.text },
-                    ]}
-                  >
-                    SUGGESTED PLACES
-                  </Text>
-
-                  <Text
-                    style={[
-                      styles.suggestionHint,
-                      { color: colors.textMuted },
-                    ]}
-                  >
-                    Tap a result to confirm this location
-                  </Text>
-                </View>
-
-                {searchLoading ? (
-                  <ActivityIndicator
-                    size="small"
-                    color={colors.blue}
-                  />
-                ) : null}
-              </View>
-
-              {suggestions.length ? (
-                <ScrollView
-                  keyboardShouldPersistTaps="handled"
-                  nestedScrollEnabled
-                  style={styles.suggestionList}
-                >
-                  {suggestions
-                    .slice(0, 5)
-                    .map(renderSuggestion)}
-                </ScrollView>
-              ) : (
-                <View style={styles.noSuggestions}>
-                  <Text
-                    style={[
-                      styles.noSuggestionsText,
-                      { color: colors.textMuted },
-                    ]}
-                  >
-                    {searchLoading
-                      ? "Searching places…"
-                      : "No matches yet. Try a road, estate, building or landmark."}
-                  </Text>
-                </View>
-              )}
-            </View>
-          ) : null}
+{/* Google Places suggestions */}
+{focusedSlot &&
+searchEnabled &&
+searchText.trim().length >= 2 &&
+(suggestions.length > 0 || searchLoading) ? (
+  <View
+    style={[
+      styles.suggestionCard,
+      {
+        backgroundColor: colors.surfaceElevated,
+        borderColor: colors.border,
+      },
+    ]}
+  >
+    {suggestions.length > 0 ? (
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        nestedScrollEnabled
+        style={styles.suggestionList}
+      >
+        {suggestions.slice(0, 5).map(renderSuggestion)}
+      </ScrollView>
+    ) : (
+      <View style={styles.suggestionLoading}>
+        <ActivityIndicator
+          size="small"
+          color={colors.blue}
+        />
+      </View>
+    )}
+  </View>
+) : null}
 
           {/* Route information and map controls sit above the lower panel. */}
           {!mapPickerSlot && canShowRoute ? (
@@ -2672,6 +2792,12 @@ swapButton: {
     shadowOffset: { width: 0, height: 4 },
   },
 
+  suggestionLoading: {
+  minHeight: 42,
+  alignItems: "center",
+  justifyContent: "center",
+},
+
   suggestionHeader: {
     minHeight: 48,
     paddingHorizontal: 13,
@@ -2711,13 +2837,13 @@ swapButton: {
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
 
-  suggestionIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+suggestionIcon: {
+  width: 42,
+  height: 42,
+  borderRadius: 12,
+  alignItems: "center",
+  justifyContent: "center",
+},
 
   suggestionText: {
     flex: 1,
