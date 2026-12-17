@@ -43,6 +43,12 @@
         }
       ],
       [
+  "expo-contacts",
+  {
+    "contactsPermission": "SaMi uses your contacts only when you tap Add from Contacts to select a sender or receiver."
+  }
+],
+      [
         "expo-status-bar",
         {
           "hidden": false,
@@ -71,7 +77,8 @@
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",
         "RECORD_AUDIO",
-        "MODIFY_AUDIO_SETTINGS"
+        "MODIFY_AUDIO_SETTINGS",
+        "READ_CONTACTS"
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/sami-app-icon-1024.png",

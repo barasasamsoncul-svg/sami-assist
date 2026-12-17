@@ -1,462 +1,2068 @@
-import { useCallback, useState } from "react";
-import {
-  router,
-  useFocusEffect,
-  useLocalSearchParams,
-} from "expo-router";
 
-import { useLiveLocation } from "@/hooks/useLiveLocation";
+import { useEffect, useMemo, useState } from "react";
 import {
+  ActivityIndicator,
+  FlatList,
+  Image,
+  Keyboard,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   Pressable,
   ScrollView,
   Text,
   TextInput,
   View,
+  type ImageSourcePropType,
 } from "react-native";
-
+import {
+  router,
+  useLocalSearchParams,
+} from "expo-router";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { SafeAreaView } from "react-native-safe-area-context";
+import * as Contacts from "expo-contacts/legacy";
+import { StatusBar } from "expo-status-bar";
 
+import {
+  apiRequest,
+  dispatchGet,
+  dispatchPost,
+} from "@/api";
 import { useSaMiTheme } from "@/theme";
 
 type PickupMode = "send" | "receive";
+type TransportType = "bicycle" | "motorbike" | "vehicle";
+type AccountMode = "personal" | "business";
+type PaymentMethod = "cash" | "in_app";
 
-type PickupField = {
-  key: string;
-  label: string;
-  placeholder: string;
-  multiline?: boolean;
-  keyboardType?: "default" | "phone-pad";
+type ContactItem = {
+  id: string;
+  name?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  phoneNumbers?: Array<{
+    number?: string | null;
+  }> | null;
 };
 
-const PICKUP_CONFIG: Record<
-  PickupMode,
+type CreatedErrandResponse = {
+  errand: {
+    id: string;
+    public_code: string;
+    service_fee_amount: number | string;
+  };
+  price: {
+    serviceFee: number;
+    transportFareAmount: number | null;
+  };
+  paymentNotice?: string;
+};
+
+type PaymentMethodsResponse = {
+  paymentMethods?: {
+    cash?: boolean;
+    mpesaInApp?: boolean;
+  };
+};
+
+type CurrentUserResponse = {
+  user?: {
+    phone?: string | null;
+  };
+};
+
+const TRANSPORT_DETAILS: Record<
+  TransportType,
   {
     title: string;
-    subtitle: string;
-    icon: string;
-    description: string;
-    fields: PickupField[];
+    image: ImageSourcePropType;
+    requirements: string[];
   }
 > = {
-  send: {
-    title: "Send an item",
-    subtitle:
-      "Have a Runner collect your item and deliver it to someone.",
-    icon: "paper-plane-outline",
-    description:
-      "Your location will be the pickup point. The recipient's address will be the delivery point.",
-    fields: [
-      {
-        key: "item",
-        label: "What are you sending?",
-        placeholder: "Describe the parcel or item",
-        multiline: true,
-      },
-      {
-        key: "recipient",
-        label: "Recipient's full name",
-        placeholder: "Who should receive the item?",
-      },
-      {
-        key: "recipientPhone",
-        label: "Recipient's phone number",
-        placeholder: "Recipient's contact number",
-        keyboardType: "phone-pad",
-      },
-      {
-        key: "handling",
-        label: "Handling instructions",
-        placeholder: "e.g. fragile, call before delivery",
-        multiline: true,
-      },
+  bicycle: {
+    title: "Bicycle",
+    image: require("../../assets/transport/sami-bicycle-delivery.png"),
+    requirements: [
+      "Parcel must be compact and safe to carry on a bicycle.",
+      "Contents must be securely packed.",
+      "Items must remain within the safe carrying capacity.",
     ],
   },
 
-  receive: {
-    title: "Receive an item",
-    subtitle:
-      "Have a Runner collect an item from someone and deliver it to you.",
-    icon: "cube-outline",
-    description:
-      "The sender's location will be the pickup point. Your address will be the delivery point.",
-    fields: [
-      {
-        key: "item",
-        label: "What are you expecting to receive?",
-        placeholder: "Describe the parcel or item",
-        multiline: true,
-      },
-      {
-        key: "sender",
-        label: "Sender's name or business",
-        placeholder: "Who is sending the item?",
-      },
-      {
-        key: "senderPhone",
-        label: "Sender's phone number",
-        placeholder: "Sender's contact number",
-        keyboardType: "phone-pad",
-      },
-      {
-        key: "reference",
-        label: "Collection reference",
-        placeholder: "Order number or collection reference",
-      },
-      {
-        key: "handling",
-        label: "Handling instructions",
-        placeholder: "Any special collection instructions",
-        multiline: true,
-      },
+  motorbike: {
+    title: "Motorbike",
+    image: require("../../assets/transport/sami-motorbike-delivery.png"),
+    requirements: [
+      "Parcel must fit securely in the delivery box or approved carrier.",
+      "Contents must be properly sealed and protected.",
+      "Items must remain within the safe carrying capacity.",
+    ],
+  },
+
+  vehicle: {
+    title: "Car",
+    image: require("../../assets/transport/sami-car-delivery.png"),
+    requirements: [
+      "Parcel must fit securely in the available cargo space.",
+      "Items must be packaged to prevent damage during transit.",
+      "Oversized or unsafe loads cannot be accepted.",
     ],
   },
 };
+
+function normalizeKenyanPhone(value: string): string | null {
+  const digits = value.replace(/\D/g, "");
+
+  let nationalNumber = digits;
+
+  if (digits.startsWith("254")) {
+    nationalNumber = digits.slice(3);
+  } else if (digits.startsWith("0")) {
+    nationalNumber = digits.slice(1);
+  }
+
+  if (!/^[17]\d{8}$/.test(nationalNumber)) {
+    return null;
+  }
+
+  return `+254${nationalNumber}`;
+}
+
+function toKenyanLocalNumber(value: string): string {
+  const digits = value.replace(/\D/g, "");
+
+  if (digits.startsWith("254")) {
+    return digits.slice(3);
+  }
+
+  if (digits.startsWith("0")) {
+    return digits.slice(1);
+  }
+
+  return digits.slice(-9);
+}
+
+function getContactName(contact: ContactItem): string {
+  return (
+    contact.name?.trim() ||
+    [contact.firstName, contact.lastName]
+      .filter(Boolean)
+      .join(" ")
+      .trim()
+  );
+}
+
+function getContactPhone(contact: ContactItem): string {
+  return (
+    contact.phoneNumbers?.find(
+      (item) => item.number?.trim(),
+    )?.number?.trim() || ""
+  );
+}
+
+function deriveServiceArea(...addresses: string[]): string {
+  for (const address of addresses) {
+    const parts = address
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean);
+
+    if (!parts.length) continue;
+
+    const last = parts[parts.length - 1];
+
+    const area =
+      last.toLowerCase() === "kenya" && parts.length > 1
+        ? parts[parts.length - 2]
+        : last;
+
+    if (area.length >= 2) {
+      return area.slice(0, 180);
+    }
+  }
+
+  return "Nairobi";
+}
+
+function formatKes(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) {
+    return "Calculated on submission";
+  }
+
+  return `KES ${Math.round(value).toLocaleString("en-KE")}`;
+}
 
 export default function PickupDeliveryIntakeScreen({
   mode,
 }: {
   mode: PickupMode;
 }) {
-  const { colors, common } = useSaMiTheme();
+  const {
+    colors,
+    common,
+    spacing,
+    isDark,
+    showOverlay,
+    hideOverlay,
+  } = useSaMiTheme();
 
-  const config = PICKUP_CONFIG[mode];
+  const insets = useSafeAreaInsets();
 
-  const [values, setValues] = useState<
-    Record<string, string>
-  >({});
-const routeParams = useLocalSearchParams<{
-  pickupLat?: string;
-  pickupLng?: string;
-  pickupLabel?: string;
-  deliveryLat?: string;
-  deliveryLng?: string;
-  deliveryLabel?: string;
-  currentLocationSlot?: string;
-  transportType?: string;
-}>();
+  const routeParams = useLocalSearchParams<{
+    pickupLat?: string;
+    pickupLng?: string;
+    pickupLabel?: string;
 
-const currentLocationSlot =
-  routeParams.currentLocationSlot === "pickup" ||
-  routeParams.currentLocationSlot === "destination"
-    ? routeParams.currentLocationSlot
+    deliveryLat?: string;
+    deliveryLng?: string;
+    deliveryLabel?: string;
+
+    transportType?: string;
+    transportFareAmount?: string;
+    routeDistanceKm?: string;
+    routeDurationSeconds?: string;
+
+    accountMode?: string;
+    servicePaymentMethod?: string;
+  }>();
+
+  const pickupLabel = routeParams.pickupLabel || "";
+  const deliveryLabel = routeParams.deliveryLabel || "";
+
+  const pickupLatitude = Number(routeParams.pickupLat);
+  const pickupLongitude = Number(routeParams.pickupLng);
+
+  const deliveryLatitude = Number(routeParams.deliveryLat);
+  const deliveryLongitude = Number(routeParams.deliveryLng);
+
+  const transportType: TransportType | null =
+    routeParams.transportType === "bicycle" ||
+    routeParams.transportType === "motorbike" ||
+    routeParams.transportType === "vehicle"
+      ? routeParams.transportType
+      : null;
+
+  const transport = transportType
+    ? TRANSPORT_DETAILS[transportType]
     : null;
 
-const [screenActive, setScreenActive] = useState(true);
-const [continuing, setContinuing] = useState(false);
+  const routeDistance = Number(routeParams.routeDistanceKm);
+  const routeDurationSeconds = Number(
+    routeParams.routeDurationSeconds,
+  );
 
-useFocusEffect(
-  useCallback(() => {
-    setScreenActive(true);
-    return () => setScreenActive(false);
-  }, []),
-);
+  const routeDurationMinutes =
+    Number.isFinite(routeDurationSeconds) &&
+    routeDurationSeconds > 0
+      ? Math.max(1, Math.round(routeDurationSeconds / 60))
+      : null;
 
-const liveLocation = useLiveLocation(
-  screenActive && currentLocationSlot !== null,
-);
-  const [error, setError] = useState("");
+  const transportEstimate =
+    routeParams.transportFareAmount &&
+    Number.isFinite(Number(routeParams.transportFareAmount))
+      ? Number(routeParams.transportFareAmount)
+      : null;
 
-async function continueToLocations() {
-  if (continuing) return;
+  const contactRole =
+    mode === "send" ? "Receiver" : "Sender";
 
-  setError("");
+  const optionalMessageLabel =
+    mode === "send"
+      ? "Message to receiver (optional)"
+      : "Message to sender (optional)";
 
-  const item = values.item?.trim() || "";
+  // ---------------------------------------------------------
+  // Customer-entered information
+  // ---------------------------------------------------------
 
-  const contactName =
-    values[mode === "send" ? "recipient" : "sender"]?.trim() || "";
+  const [contactName, setContactName] = useState("");
+  const [contactPhone, setContactPhone] = useState("");
+  const [itemDescription, setItemDescription] = useState("");
+  const [optionalMessage, setOptionalMessage] = useState("");
 
-  const contactPhone =
-    values[
-      mode === "send" ? "recipientPhone" : "senderPhone"
-    ]?.trim() || "";
-
-  if (item.length < 5) {
-    setError("Please describe the item you want to send or receive.");
-    return;
-  }
-
-  if (!contactName || !contactPhone) {
-    setError(
-      mode === "send"
-        ? "Enter the recipient's name and phone number."
-        : "Enter the sender's name and phone number.",
+  const [accountMode, setAccountMode] =
+    useState<AccountMode>(
+      routeParams.accountMode === "business"
+        ? "business"
+        : "personal",
     );
-    return;
+
+  const [paymentMethod, setPaymentMethod] =
+    useState<PaymentMethod>(
+      routeParams.servicePaymentMethod === "in_app"
+        ? "in_app"
+        : "cash",
+    );
+
+  const [mpesaPhone, setMpesaPhone] = useState("");
+
+  // ---------------------------------------------------------
+  // Contact selection
+  // ---------------------------------------------------------
+
+  const [contactModalOpen, setContactModalOpen] =
+    useState(false);
+
+  const [contactSearch, setContactSearch] = useState("");
+
+  const [contacts, setContacts] =
+    useState<ContactItem[]>([]);
+
+  const [contactsLoading, setContactsLoading] =
+    useState(false);
+
+  // ---------------------------------------------------------
+  // Submission and payment
+  // ---------------------------------------------------------
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSubmitted, setIsSubmitted] = useState(false);
+
+  const [mpesaAvailable, setMpesaAvailable] =
+    useState(false);
+
+  const [createdErrandId, setCreatedErrandId] =
+    useState("");
+
+  const [createdPublicCode, setCreatedPublicCode] =
+    useState("");
+
+  const [createdFee, setCreatedFee] =
+    useState<number | null>(null);
+
+  const [paymentFeedback, setPaymentFeedback] =
+    useState("");
+
+  const [paymentNeedsAttention, setPaymentNeedsAttention] =
+    useState(false);
+
+  // ---------------------------------------------------------
+  // Load available payment options and customer phone
+  // ---------------------------------------------------------
+
+  useEffect(() => {
+    let active = true;
+
+    dispatchGet<PaymentMethodsResponse>("paymentMethods")
+      .then((result) => {
+        if (!active) return;
+
+        const available =
+          result.paymentMethods?.mpesaInApp === true;
+
+        setMpesaAvailable(available);
+
+        if (!available) {
+          setPaymentMethod("cash");
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+
+        setMpesaAvailable(false);
+        setPaymentMethod("cash");
+      });
+
+    dispatchGet<CurrentUserResponse>("me")
+      .then((result) => {
+        if (!active) return;
+
+        const currentPhone = result.user?.phone || "";
+
+        if (currentPhone) {
+          setMpesaPhone(toKenyanLocalNumber(currentPhone));
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // ---------------------------------------------------------
+  // Derived contact list
+  // ---------------------------------------------------------
+
+  const filteredContacts = useMemo(() => {
+    const query = contactSearch.trim().toLowerCase();
+
+    if (!query) return contacts;
+
+    return contacts.filter((contact) => {
+      const name = getContactName(contact).toLowerCase();
+      const phone = getContactPhone(contact);
+
+      return (
+        name.includes(query) ||
+        phone.toLowerCase().includes(query)
+      );
+    });
+  }, [contacts, contactSearch]);
+
+  // ---------------------------------------------------------
+  // Shared overlay helpers
+  // ---------------------------------------------------------
+
+  function showReviewError(message: string) {
+    showOverlay({
+      type: "error",
+      title: "Review delivery",
+      message,
+      showState: false,
+    });
   }
 
-  const description = [
-    `Request type: ${mode === "send" ? "Send" : "Receive"}`,
-    ...config.fields
-      .map((field) => {
-        const value = values[field.key]?.trim();
-        return value ? `${field.label}: ${value}` : "";
-      })
-      .filter(Boolean),
-  ].join("\n");
+  function showReviewWarning(message: string) {
+    showOverlay({
+      type: "warning",
+      title: "Review delivery",
+      message,
+      showState: false,
+    });
+  }
 
-  const title = (
-    `${config.title} — ${item.replace(/\s+/g, " ")}`
-  ).slice(0, 100);
+  function openPaymentMethodOverlay() {
+    const methods: PaymentMethod[] = [
+      "cash",
+      ...(mpesaAvailable ? ["in_app" as const] : []),
+    ];
 
-  setContinuing(true);
+    showOverlay({
+      type: "info",
+      title: "Payment method",
+      message: "Choose how you would like to pay SaMi.",
+      showState: false,
 
-  try {
-const params: Record<string, string> = {
-  category: "pickup_delivery",
-  transportType: routeParams.transportType || "",
-  title,
-  description,
+      children: (
+        <View style={{ gap: spacing.sm }}>
+          {methods.map((method) => {
+            const selected = paymentMethod === method;
 
-      pickupLat: routeParams.pickupLat || "",
-      pickupLng: routeParams.pickupLng || "",
-      pickupLabel: routeParams.pickupLabel || "",
+            return (
+              <Pressable
+                key={method}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                onPress={() => {
+                  setPaymentMethod(method);
+                  hideOverlay();
+                }}
+                style={{
+                  minHeight: 56,
+                  paddingHorizontal: spacing.md,
+                  paddingVertical: spacing.sm,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: spacing.md,
+                  borderRadius: 14,
+                  borderWidth: 1,
+                  borderColor: selected
+                    ? colors.blue
+                    : colors.border,
+                  backgroundColor: selected
+                    ? colors.blueSoft
+                    : colors.surfaceElevated,
+                }}
+              >
+                <Ionicons
+                  name={
+                    method === "cash"
+                      ? "cash-outline"
+                      : "phone-portrait-outline"
+                  }
+                  size={22}
+                  color={colors.blue}
+                />
 
-      deliveryLat: routeParams.deliveryLat || "",
-      deliveryLng: routeParams.deliveryLng || "",
-      deliveryLabel: routeParams.deliveryLabel || "",
+                <Text
+                  style={{
+                    flex: 1,
+                    color: colors.text,
+                    fontSize: 15,
+                    fontWeight: "800",
+                  }}
+                >
+                  {method === "cash" ? "Cash" : "M-PESA"}
+                </Text>
 
-      currentLocationSlot: currentLocationSlot || "",
-    };
+                <Ionicons
+                  name={
+                    selected
+                      ? "checkmark-circle"
+                      : "ellipse-outline"
+                  }
+                  size={21}
+                  color={
+                    selected
+                      ? colors.blue
+                      : colors.textMuted
+                  }
+                />
+              </Pressable>
+            );
+          })}
+        </View>
+      ),
+    });
+  }
 
-    // Refresh the current position immediately before handing
-    // the customer to the request form.
-    if (currentLocationSlot) {
-      const latest = await liveLocation.refresh();
+  // ---------------------------------------------------------
+  // Load contacts only after the customer taps the button.
+  // ---------------------------------------------------------
 
-      if (currentLocationSlot === "pickup") {
-        params.pickupLat = String(latest.point.lat);
-        params.pickupLng = String(latest.point.lng);
-        params.pickupLabel = latest.label;
-      } else {
-        params.deliveryLat = String(latest.point.lat);
-        params.deliveryLng = String(latest.point.lng);
-        params.deliveryLabel = latest.label;
+  async function openContacts() {
+    if (Platform.OS === "web") {
+      showReviewWarning(
+        "Contact selection is available in the SaMi mobile app.",
+      );
+      return;
+    }
+
+    if (contactsLoading) return;
+
+    setContactsLoading(true);
+    Keyboard.dismiss();
+
+    try {
+      const permission =
+        await Contacts.requestPermissionsAsync();
+
+      if (!permission.granted) {
+        showOverlay({
+          type: "warning",
+          title: "Contacts permission",
+          message:
+            "Allow SaMi to access contacts when requested so you can select a sender or receiver. You can also enter the details manually.",
+          showState: false,
+        });
+        return;
+      }
+
+      const result = await Contacts.getContactsAsync({
+        fields: [
+          Contacts.Fields.Name,
+          Contacts.Fields.PhoneNumbers,
+        ],
+        pageSize: 500,
+      });
+
+      const usableContacts = (
+        result.data as unknown as ContactItem[]
+      )
+        .filter(
+          (contact) =>
+            getContactName(contact).length > 0 &&
+            getContactPhone(contact).length > 0,
+        )
+        .sort((a, b) =>
+          getContactName(a).localeCompare(getContactName(b)),
+        );
+
+      setContacts(usableContacts);
+      setContactSearch("");
+      setContactModalOpen(true);
+
+      if (!usableContacts.length) {
+        showReviewWarning(
+          "No contacts with phone numbers were found. Enter the contact details manually.",
+        );
+      }
+    } catch (cause) {
+      showReviewError(
+        cause instanceof Error
+          ? cause.message
+          : "SaMi could not open your contacts.",
+      );
+    } finally {
+      setContactsLoading(false);
+    }
+  }
+
+  function selectContact(contact: ContactItem) {
+    const name = getContactName(contact);
+    const phone = getContactPhone(contact);
+
+    if (!name || !phone) {
+      showReviewWarning(
+        "This contact does not have a usable name and phone number.",
+      );
+      return;
+    }
+
+    setContactName(name);
+    setContactPhone(toKenyanLocalNumber(phone));
+    setContactModalOpen(false);
+    setContactSearch("");
+  }
+
+  // ---------------------------------------------------------
+  // Payment and request submission
+  // ---------------------------------------------------------
+
+  async function submitDelivery() {
+    if (isSubmitting || isSubmitted) return;
+
+    Keyboard.dismiss();
+
+    if (!transportType) {
+      showReviewError(
+        "Your selected transport option is missing. Return to Route Selection and choose transport again.",
+      );
+      return;
+    }
+
+    const validPickup =
+      Number.isFinite(pickupLatitude) &&
+      Number.isFinite(pickupLongitude) &&
+      pickupLatitude >= -90 &&
+      pickupLatitude <= 90 &&
+      pickupLongitude >= -180 &&
+      pickupLongitude <= 180;
+
+    const validDelivery =
+      Number.isFinite(deliveryLatitude) &&
+      Number.isFinite(deliveryLongitude) &&
+      deliveryLatitude >= -90 &&
+      deliveryLatitude <= 90 &&
+      deliveryLongitude >= -180 &&
+      deliveryLongitude <= 180;
+
+    if (!validPickup || !validDelivery) {
+      showReviewError(
+        "Both pickup and delivery locations are required. Return to Route Selection and verify the route.",
+      );
+      return;
+    }
+
+    if (contactName.trim().length < 2) {
+      showReviewError(
+        `Enter the ${contactRole.toLowerCase()}'s name before confirming delivery.`,
+      );
+      return;
+    }
+
+    const normalizedContactPhone =
+      normalizeKenyanPhone(contactPhone);
+
+    if (!normalizedContactPhone) {
+      showReviewError(
+        `Enter a valid Kenyan mobile number for the ${contactRole.toLowerCase()}.`,
+      );
+      return;
+    }
+
+    if (itemDescription.trim().length < 5) {
+      showReviewError(
+        "Describe the parcel or item you want to send or receive.",
+      );
+      return;
+    }
+
+    let normalizedMpesaPhone: string | null = null;
+
+    if (paymentMethod === "in_app") {
+      if (!mpesaAvailable) {
+        showReviewWarning(
+          "M-PESA in-app payment is currently unavailable. Select Cash to continue.",
+        );
+        return;
+      }
+
+      normalizedMpesaPhone =
+        normalizeKenyanPhone(mpesaPhone);
+
+      if (!normalizedMpesaPhone) {
+        showReviewError(
+          "Enter a valid Kenyan M-PESA phone number.",
+        );
+        return;
       }
     }
 
-    router.push({
-      pathname: "/(app)/request",
-      params,
-    });
-  } catch (cause) {
-    setError(
-      cause instanceof Error
-        ? cause.message
-        : "Could not verify your latest location.",
+    const safePickupLabel =
+      pickupLabel.trim() || "Pickup location";
+
+    const safeDeliveryLabel =
+      deliveryLabel.trim() || "Delivery location";
+
+    const item = itemDescription.trim();
+    const message = optionalMessage.trim();
+
+    const requestTitle = (
+      `${mode === "send" ? "Send" : "Receive"} delivery — ${item}`
+    ).slice(0, 160);
+
+    const descriptionParts = [
+      `Request type: ${mode === "send" ? "Send" : "Receive"}`,
+      `Account type: ${accountMode === "business" ? "Business" : "Personal"}`,
+      `${contactRole} name: ${contactName.trim()}`,
+      `${contactRole} phone: ${normalizedContactPhone}`,
+      `Item description: ${item}`,
+    ];
+
+    if (message) {
+      descriptionParts.push(
+        `Optional message to ${contactRole.toLowerCase()}: ${message}`,
+      );
+    }
+
+    const requestDescription = descriptionParts.join("\n");
+
+    const serviceArea = deriveServiceArea(
+      safePickupLabel,
+      safeDeliveryLabel,
     );
-  } finally {
-    setContinuing(false);
+
+    const distanceKm =
+      Number.isFinite(routeDistance) && routeDistance > 0
+        ? routeDistance
+        : 0;
+
+    setIsSubmitting(true);
+
+    try {
+      // The backend recalculates the road route, transport fare,
+      // service fee and commission using current database rates.
+      // Never treat the phone's displayed fare as authoritative.
+      const created = await dispatchPost<CreatedErrandResponse>(
+        "createErrand",
+        {
+          title: requestTitle,
+          category: "pickup_delivery",
+          description: requestDescription,
+          serviceArea,
+
+          pickupLocation: safePickupLabel,
+          destinationLocation: safeDeliveryLabel,
+
+          pickupLatitude,
+          pickupLongitude,
+          destinationLatitude: deliveryLatitude,
+          destinationLongitude: deliveryLongitude,
+
+          distanceKm,
+          itemSize: "none",
+          itemBudgetAmount: null,
+          priority: "standard",
+
+          transportType,
+          servicePaymentMethod: paymentMethod,
+        },
+      );
+
+      const errandId = created.errand?.id;
+      const publicCode = created.errand?.public_code;
+
+      if (!errandId) {
+        throw new Error(
+          "The request was accepted but its reference could not be read. Check My Errands before submitting again.",
+        );
+      }
+
+      const serverFee = Number(
+        created.price?.serviceFee ??
+          created.errand?.service_fee_amount ??
+          transportEstimate ??
+          0,
+      );
+
+      setCreatedErrandId(errandId);
+      setCreatedPublicCode(publicCode || errandId);
+      setCreatedFee(
+        Number.isFinite(serverFee) ? serverFee : null,
+      );
+
+      let feedback =
+        paymentMethod === "cash"
+          ? "Cash is selected for SaMi's service fee. Seller or goods costs remain separate."
+          : "Your delivery request has been created.";
+
+      let needsAttention = false;
+
+      // Starting an M-PESA prompt happens only after the errand
+      // has been successfully saved by createErrand.
+      if (
+        paymentMethod === "in_app" &&
+        normalizedMpesaPhone
+      ) {
+        try {
+          const checkout = await apiRequest<{
+            message?: string;
+            CustomerMessage?: string;
+          }>(
+            "/api/payments/mpesa/checkout",
+            {
+              method: "POST",
+              body: {
+                errandId,
+                phone: normalizedMpesaPhone,
+              },
+            },
+          );
+
+          feedback =
+            checkout.CustomerMessage ||
+            checkout.message ||
+            "The M-PESA payment prompt was requested. Follow the prompt on your phone. Payment is not confirmed until SaMi receives confirmation.";
+        } catch {
+          needsAttention = true;
+          feedback =
+            "Your delivery request was saved, but the M-PESA prompt could not be started. Open your request to check payment status and retry.";
+        }
+      }
+
+      setPaymentFeedback(feedback);
+      setPaymentNeedsAttention(needsAttention);
+      setIsSubmitted(true);
+
+      showOverlay({
+        type: needsAttention ? "warning" : "success",
+        title: needsAttention
+          ? "Delivery request created"
+          : "Delivery confirmed",
+        message:
+          `Reference: ${publicCode || errandId}\n\n` +
+          `SaMi service fee: ${formatKes(serverFee)}\n\n` +
+          feedback,
+        showState: true,
+
+        primaryAction: {
+          label: "View request",
+          onClick: () => {
+            hideOverlay();
+
+            router.replace({
+              pathname: "/(app)/errand/[id]",
+              params: { id: errandId },
+            } as never);
+          },
+        },
+
+        secondaryAction: {
+          label: "My errands",
+          onClick: () => {
+            hideOverlay();
+            router.replace("/(app)/errands" as never);
+          },
+        },
+      });
+    } catch (cause) {
+      showOverlay({
+        type: "error",
+        title: "Delivery not submitted",
+        message:
+          cause instanceof Error
+            ? cause.message
+            : "SaMi could not submit this delivery. Please review the details and try again.",
+        showState: false,
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
   }
-}
+
+  // ---------------------------------------------------------
+  // Navigation
+  // ---------------------------------------------------------
+
+  function goBackToRoute() {
+    if (isSubmitting) return;
+
+    Keyboard.dismiss();
+    router.back();
+  }
+
+  function openCreatedRequest() {
+    if (!createdErrandId) return;
+
+    router.replace({
+      pathname: "/(app)/errand/[id]",
+      params: { id: createdErrandId },
+    } as never);
+  }
+
+  // ---------------------------------------------------------
+  // Selected transport and price
+  // ---------------------------------------------------------
+
+  const displayPrice = isSubmitted
+    ? createdFee
+    : transportEstimate;
+
+  // ---------------------------------------------------------
+  // Screen
+  // ---------------------------------------------------------
 
   return (
-    <SafeAreaView style={common.screen}>
-      <ScrollView
-        contentContainerStyle={[
-          common.content,
-          { paddingTop: 12 },
-        ]}
-        keyboardShouldPersistTaps="handled"
-      >
-        {/* Header */}
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 12,
-          }}
-        >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-            onPress={() => router.back()}
-            style={{
-              width: 42,
-              height: 42,
-              borderRadius: 14,
-              backgroundColor: colors.white,
-              alignItems: "center",
+    <SafeAreaView
+      edges={["top", "left", "right", "bottom"]}
+      style={[
+        common.screen,
+        { backgroundColor: colors.paper },
+      ]}
+    >
+<StatusBar
+  style={isDark ? "light" : "dark"}
+/>
+
+      {isSubmitted ? (
+        <ScrollView
+          contentContainerStyle={[
+            common.content,
+            {
+              flexGrow: 1,
               justifyContent: "center",
-              borderWidth: 1,
-              borderColor: colors.border,
+              paddingBottom: spacing.xxxl,
+            },
+          ]}
+        >
+          <View
+            style={[
+              common.card,
+              {
+                alignItems: "center",
+                paddingVertical: spacing.xxxl,
+                gap: spacing.lg,
+              },
+            ]}
+          >
+            <View
+              style={{
+                width: 76,
+                height: 76,
+                borderRadius: 38,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: colors.successSoft,
+              }}
+            >
+              <Ionicons
+                name="checkmark-circle"
+                size={48}
+                color={colors.success}
+              />
+            </View>
+
+            <Text
+              style={[
+                common.title,
+                { fontSize: 25, textAlign: "center" },
+              ]}
+            >
+              Delivery request submitted
+            </Text>
+
+            <Text
+              style={[
+                common.subtitle,
+                { textAlign: "center" },
+              ]}
+            >
+              SaMi has received your request and started the runner dispatch process.
+            </Text>
+
+            <View
+              style={{
+                width: "100%",
+                borderRadius: 16,
+                padding: spacing.lg,
+                backgroundColor: colors.blueSoft,
+                gap: spacing.sm,
+              }}
+            >
+              <Text style={common.eyebrow}>
+                REQUEST REFERENCE
+              </Text>
+
+              <Text
+                style={{
+                  fontSize: 21,
+                  lineHeight: 28,
+                  fontWeight: "900",
+                  color: colors.text,
+                }}
+              >
+                {createdPublicCode}
+              </Text>
+
+              <View
+                style={{
+                  height: 1,
+                  backgroundColor: colors.border,
+                }}
+              />
+
+              <Text style={common.label}>
+                SaMi service fee
+              </Text>
+
+              <Text
+                style={{
+                  fontSize: 27,
+                  fontWeight: "900",
+                  color: colors.text,
+                }}
+              >
+                {formatKes(createdFee)}
+              </Text>
+
+              <Text style={common.subtitle}>
+                {paymentFeedback}
+              </Text>
+            </View>
+
+            {paymentNeedsAttention ? (
+              <View style={common.error}>
+                <Text style={{ color: colors.red, lineHeight: 20 }}>
+                  M-PESA needs your attention. Check the payment status in the request before trying again.
+                </Text>
+              </View>
+            ) : null}
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={openCreatedRequest}
+              style={[
+                common.primaryButton,
+                { width: "100%" },
+              ]}
+            >
+              <Text style={common.primaryButtonText}>
+                View delivery request
+              </Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() =>
+                router.replace("/(app)/errands" as never)
+              }
+              style={[
+                common.secondaryButton,
+                { width: "100%" },
+              ]}
+            >
+              <Text style={common.secondaryButtonText}>
+                View my errands
+              </Text>
+            </Pressable>
+          </View>
+        </ScrollView>
+      ) : (
+        <>
+          <ScrollView
+            contentContainerStyle={{
+              paddingHorizontal: spacing.lg,
+              paddingTop: spacing.md,
+              paddingBottom: 220 + insets.bottom,
+              gap: spacing.md,
+            }}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {/* HEADER */}
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: spacing.md,
+                marginBottom: spacing.xs,
+              }}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Back to route selection"
+                onPress={goBackToRoute}
+                style={{
+                  width: 44,
+                  height: 44,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  borderRadius: 14,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                  backgroundColor: colors.surface,
+                }}
+              >
+                <Ionicons
+                  name="arrow-back"
+                  size={23}
+                  color={colors.text}
+                />
+              </Pressable>
+
+              <View style={{ flex: 1, gap: 3 }}>
+                <Text style={common.eyebrow}>
+                  PICK UP & DELIVER
+                </Text>
+
+                <Text
+                  style={[
+                    common.title,
+                    { fontSize: 25, lineHeight: 31 },
+                  ]}
+                >
+                  Review delivery
+                </Text>
+              </View>
+            </View>
+
+            {/* PICKUP */}
+            <Pressable
+              accessibilityRole="button"
+              onPress={goBackToRoute}
+              style={[
+                common.card,
+                {
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: spacing.md,
+                },
+              ]}
+            >
+              <View
+                style={{
+                  width: 42,
+                  height: 42,
+                  borderRadius: 14,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: colors.blueSoft,
+                }}
+              >
+                <Ionicons
+                  name="cube-outline"
+                  size={24}
+                  color={colors.blue}
+                />
+              </View>
+
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={common.subtitle}>
+                  Pickup location
+                </Text>
+
+                <Text
+                  style={{
+                    fontSize: 15,
+                    fontWeight: "800",
+                    lineHeight: 21,
+                    color: colors.text,
+                  }}
+                >
+                  {pickupLabel || "Pickup address not available"}
+                </Text>
+
+                {routeDurationMinutes ? (
+                  <Text
+                    style={{
+                      color: colors.textMuted,
+                      fontSize: 12,
+                      fontWeight: "700",
+                    }}
+                  >
+                    Estimated route: about {routeDurationMinutes} min
+                  </Text>
+                ) : null}
+              </View>
+
+              <Ionicons
+                name="chevron-forward"
+                size={22}
+                color={colors.textMuted}
+              />
+            </Pressable>
+
+            {/* RECEIVER / SENDER */}
+            <View style={common.card}>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: spacing.sm,
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 18,
+                    fontWeight: "900",
+                    color: colors.text,
+                  }}
+                >
+                  {contactRole}
+                </Text>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Add ${contactRole.toLowerCase()} from contacts`}
+                  onPress={openContacts}
+                  disabled={contactsLoading}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
+                  {contactsLoading ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={colors.green}
+                    />
+                  ) : (
+                    <Ionicons
+                      name="person-add-outline"
+                      size={17}
+                      color={colors.green}
+                    />
+                  )}
+
+                  <Text
+                    style={{
+                      fontSize: 13,
+                      fontWeight: "800",
+                      color: colors.green,
+                    }}
+                  >
+                    Add from Contacts
+                  </Text>
+                </Pressable>
+              </View>
+
+              <TextInput
+                value={contactName}
+                onChangeText={setContactName}
+                placeholder="Name"
+                placeholderTextColor={colors.muted}
+                autoCapitalize="words"
+                style={common.input}
+              />
+
+              <View
+                style={{
+                  flexDirection: "row",
+                  gap: spacing.sm,
+                  alignItems: "stretch",
+                }}
+              >
+                <View
+                  style={{
+                    minWidth: 106,
+                    minHeight: 52,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 7,
+                    paddingHorizontal: spacing.sm,
+                    borderRadius: 13,
+                    borderWidth: 1,
+                    borderColor: colors.border,
+                    backgroundColor: colors.surface,
+                  }}
+                >
+                  <Text style={{ fontSize: 19 }}>
+                    🇰🇪
+                  </Text>
+
+                  <Text
+                    style={{
+                      color: colors.text,
+                      fontSize: 15,
+                      fontWeight: "800",
+                    }}
+                  >
+                    +254
+                  </Text>
+
+                  <Ionicons
+                    name="chevron-down"
+                    size={17}
+                    color={colors.textMuted}
+                  />
+                </View>
+
+                <TextInput
+                  value={contactPhone}
+                  onChangeText={(value) =>
+                    setContactPhone(
+                      value.replace(/[^\d]/g, "").slice(0, 10),
+                    )
+                  }
+                  placeholder="Phone number"
+                  placeholderTextColor={colors.muted}
+                  keyboardType="phone-pad"
+                  maxLength={10}
+                  style={[
+                    common.input,
+                    { flex: 1, minWidth: 0 },
+                  ]}
+                />
+              </View>
+
+              <Text
+                style={{
+                  color: colors.textMuted,
+                  fontSize: 12,
+                  lineHeight: 17,
+                }}
+              >
+                {mode === "send"
+                  ? "The person receiving this parcel will be contacted using these details."
+                  : "The person handing over this parcel will be contacted using these details."}
+              </Text>
+            </View>
+
+            {/* DELIVERY */}
+            <Pressable
+              accessibilityRole="button"
+              onPress={goBackToRoute}
+              style={[
+                common.card,
+                {
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: spacing.md,
+                },
+              ]}
+            >
+              <View
+                style={{
+                  width: 42,
+                  height: 42,
+                  borderRadius: 14,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: colors.successSoft,
+                }}
+              >
+                <Ionicons
+                  name="location-outline"
+                  size={25}
+                  color={colors.success}
+                />
+              </View>
+
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={common.subtitle}>
+                  Delivery location
+                </Text>
+
+                <Text
+                  style={{
+                    fontSize: 15,
+                    lineHeight: 21,
+                    fontWeight: "800",
+                    color: colors.text,
+                  }}
+                >
+                  {deliveryLabel || "Delivery address not available"}
+                </Text>
+
+                <Text
+                  style={{
+                    color: colors.textMuted,
+                    fontSize: 12,
+                    fontWeight: "700",
+                  }}
+                >
+                  {routeDistance > 0
+                    ? `${routeDistance.toFixed(2)} km road distance`
+                    : "Route distance confirmed on submission"}
+                </Text>
+              </View>
+
+              <Ionicons
+                name="chevron-forward"
+                size={22}
+                color={colors.textMuted}
+              />
+            </Pressable>
+
+            {/* PACKAGE DESCRIPTION */}
+            <View style={common.card}>
+              <Text
+                style={{
+                  color: colors.text,
+                  fontSize: 17,
+                  fontWeight: "900",
+                }}
+              >
+                Package details
+              </Text>
+
+              <Text style={common.label}>
+                What are you {mode === "send" ? "sending" : "receiving"}?
+              </Text>
+
+              <TextInput
+                value={itemDescription}
+                onChangeText={setItemDescription}
+                placeholder="Describe the parcel or item"
+                placeholderTextColor={colors.muted}
+                multiline
+                maxLength={500}
+                textAlignVertical="top"
+                style={[
+                  common.input,
+                  {
+                    minHeight: 90,
+                    paddingTop: spacing.md,
+                  },
+                ]}
+              />
+
+              <View
+                style={{
+                  alignItems: "flex-end",
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 11,
+                    color: colors.textMuted,
+                  }}
+                >
+                  {itemDescription.length}/500
+                </Text>
+              </View>
+            </View>
+
+            {/* OPTIONAL MESSAGE */}
+            <View style={common.card}>
+              <Text
+                style={{
+                  color: colors.text,
+                  fontSize: 17,
+                  fontWeight: "900",
+                }}
+              >
+                {optionalMessageLabel}
+              </Text>
+
+              <TextInput
+                value={optionalMessage}
+                onChangeText={setOptionalMessage}
+                placeholder="Add a message or additional instructions..."
+                placeholderTextColor={colors.muted}
+                multiline
+                maxLength={500}
+                textAlignVertical="top"
+                style={[
+                  common.input,
+                  {
+                    minHeight: 82,
+                    paddingTop: spacing.md,
+                  },
+                ]}
+              />
+
+              <Text
+                style={{
+                  fontSize: 11,
+                  color: colors.textMuted,
+                  textAlign: "right",
+                }}
+              >
+                Optional · {optionalMessage.length}/500
+              </Text>
+            </View>
+
+            {/* TRANSPORT REQUIREMENTS */}
+            <View
+              style={[
+                common.card,
+                {
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: spacing.md,
+                },
+              ]}
+            >
+              <View style={{ flex: 1, gap: spacing.sm }}>
+                <Text
+                  style={{
+                    color: colors.text,
+                    fontSize: 17,
+                    fontWeight: "900",
+                  }}
+                >
+                  Check requirements
+                </Text>
+
+                <Text
+                  style={{
+                    color: colors.textMuted,
+                    fontSize: 13,
+                    fontWeight: "700",
+                  }}
+                >
+                  {transport?.title || "Selected transport"}
+                </Text>
+
+                {(transport?.requirements || []).map(
+                  (requirement) => (
+                    <View
+                      key={requirement}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "flex-start",
+                        gap: 6,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: colors.textMuted,
+                          fontSize: 13,
+                          lineHeight: 19,
+                        }}
+                      >
+                        •
+                      </Text>
+
+                      <Text
+                        style={{
+                          flex: 1,
+                          color: colors.textMuted,
+                          fontSize: 13,
+                          lineHeight: 19,
+                        }}
+                      >
+                        {requirement}
+                      </Text>
+                    </View>
+                  ),
+                )}
+              </View>
+
+              {transport ? (
+                <Image
+                  source={transport.image}
+                  resizeMode="contain"
+                  style={{
+                    width: 118,
+                    height: 94,
+                  }}
+                />
+              ) : null}
+            </View>
+
+            {/* RESTRICTED ITEMS */}
+            <View style={common.card}>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: spacing.sm,
+                }}
+              >
+                <Ionicons
+                  name="alert-circle-outline"
+                  size={21}
+                  color={colors.red}
+                />
+
+                <Text
+                  style={{
+                    color: colors.text,
+                    fontSize: 17,
+                    fontWeight: "900",
+                  }}
+                >
+                  What cannot be sent
+                </Text>
+              </View>
+
+              <Text
+                style={{
+                  color: colors.textMuted,
+                  fontSize: 13,
+                  lineHeight: 20,
+                }}
+              >
+                Illegal or restricted goods, weapons, explosives,
+                dangerous or hazardous materials, and any other
+                items prohibited by law or SaMi's service terms
+                cannot be transported.
+              </Text>
+
+              <Text
+                style={{
+                  color: colors.textMuted,
+                  fontSize: 12,
+                  lineHeight: 18,
+                }}
+              >
+                The Runner may refuse a parcel that is unsafe,
+                incorrectly described, or exceeds the selected
+                transport's safe carrying capacity.
+              </Text>
+            </View>
+
+            {/* TERMS */}
+            <View
+              style={[
+                common.card,
+                { backgroundColor: colors.surface },
+              ]}
+            >
+              <Text
+                style={{
+                  color: colors.textMuted,
+                  fontSize: 13,
+                  lineHeight: 20,
+                }}
+              >
+                By confirming this delivery, you confirm that
+                the item description and contact details are
+                accurate, and that the parcel is legal and safe
+                to transport. Items are carried subject to
+                SaMi's service terms and applicable laws.
+              </Text>
+            </View>
+
+            {/* M-PESA PHONE */}
+            {paymentMethod === "in_app" ? (
+              <View style={common.card}>
+                <Text
+                  style={{
+                    color: colors.text,
+                    fontSize: 16,
+                    fontWeight: "900",
+                  }}
+                >
+                  M-PESA payment number
+                </Text>
+
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: spacing.sm,
+                  }}
+                >
+                  <View
+                    style={{
+                      minHeight: 50,
+                      paddingHorizontal: spacing.md,
+                      borderRadius: 13,
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: colors.text,
+                        fontWeight: "800",
+                      }}
+                    >
+                      +254
+                    </Text>
+                  </View>
+
+                  <TextInput
+                    value={mpesaPhone}
+                    onChangeText={(value) =>
+                      setMpesaPhone(
+                        value.replace(/[^\d]/g, "").slice(0, 10),
+                      )
+                    }
+                    placeholder="Phone number"
+                    placeholderTextColor={colors.muted}
+                    keyboardType="phone-pad"
+                    maxLength={10}
+                    style={[
+                      common.input,
+                      { flex: 1 },
+                    ]}
+                  />
+                </View>
+
+                <Text style={common.subtitle}>
+                  SaMi will request the service-fee payment
+                  through an M-PESA prompt. Payment is not
+                  confirmed until the payment provider confirms it.
+                </Text>
+              </View>
+            ) : null}
+          </ScrollView>
+
+          {/* FIXED BOTTOM BAR */}
+          <View
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              bottom: 0,
+              paddingHorizontal: spacing.lg,
+              paddingTop: spacing.md,
+              paddingBottom: Math.max(insets.bottom, spacing.sm),
+              backgroundColor: colors.surfaceElevated,
+              borderTopWidth: 1,
+              borderTopColor: colors.border,
+              gap: spacing.md,
             }}
           >
-            <Ionicons
-              name="arrow-back"
-              size={20}
-              color={colors.navy}
-            />
-          </Pressable>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: spacing.sm,
+              }}
+            >
+              {/* PERSONAL / BUSINESS */}
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  padding: 3,
+                  borderRadius: 26,
+                  backgroundColor: colors.blueSoft,
+                  gap: 2,
+                }}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Personal account"
+                  accessibilityState={{
+                    selected: accountMode === "personal",
+                  }}
+                  onPress={() => setAccountMode("personal")}
+                  style={{
+                    width: 41,
+                    height: 41,
+                    borderRadius: 22,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor:
+                      accountMode === "personal"
+                        ? colors.surface
+                        : "transparent",
+                  }}
+                >
+                  <Ionicons
+                    name="person"
+                    size={19}
+                    color={
+                      accountMode === "personal"
+                        ? colors.blue
+                        : colors.textMuted
+                    }
+                  />
+                </Pressable>
 
-          <View style={{ flex: 1, gap: 3 }}>
-            <Text style={common.eyebrow}>
-              PICK UP & DELIVER
-            </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Business account"
+                  accessibilityState={{
+                    selected: accountMode === "business",
+                  }}
+                  onPress={() => setAccountMode("business")}
+                  style={{
+                    width: 41,
+                    height: 41,
+                    borderRadius: 22,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor:
+                      accountMode === "business"
+                        ? colors.surface
+                        : "transparent",
+                  }}
+                >
+                  <Ionicons
+                    name="briefcase"
+                    size={19}
+                    color={
+                      accountMode === "business"
+                        ? colors.blue
+                        : colors.textMuted
+                    }
+                  />
+                </Pressable>
+              </View>
 
-            <Text style={common.title}>
-              {config.title}
-            </Text>
+              {/* PAYMENT */}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Change payment method"
+                onPress={openPaymentMethodOverlay}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  minHeight: 46,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 6,
+                  paddingHorizontal: spacing.sm,
+                  borderRadius: 24,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                  backgroundColor: colors.surface,
+                }}
+              >
+                <Ionicons
+                  name={
+                    paymentMethod === "cash"
+                      ? "cash-outline"
+                      : "phone-portrait-outline"
+                  }
+                  size={19}
+                  color={colors.text}
+                />
+
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    flexShrink: 1,
+                    color: colors.text,
+                    fontSize: 14,
+                    fontWeight: "800",
+                  }}
+                >
+                  {paymentMethod === "cash" ? "Cash" : "M-PESA"}
+                </Text>
+
+                <Ionicons
+                  name="chevron-down"
+                  size={17}
+                  color={colors.textMuted}
+                />
+              </Pressable>
+
+              {/* AMOUNT */}
+              <View
+                style={{
+                  alignItems: "flex-end",
+                  minWidth: 94,
+                }}
+              >
+                <Text
+                  style={{
+                    color: colors.textMuted,
+                    fontSize: 10,
+                    fontWeight: "800",
+                  }}
+                >
+                  SERVICE FEE
+                </Text>
+
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  style={{
+                    color: colors.text,
+                    fontSize: 17,
+                    fontWeight: "900",
+                  }}
+                >
+                  {formatKes(displayPrice)}
+                </Text>
+              </View>
+            </View>
+
+            <Pressable
+              accessibilityRole="button"
+              disabled={isSubmitting}
+              onPress={submitDelivery}
+              style={[
+                common.primaryButton,
+                {
+                  minHeight: 55,
+                  borderRadius: 28,
+                  backgroundColor: colors.green,
+                  opacity: isSubmitting ? 0.7 : 1,
+                },
+              ]}
+            >
+              {isSubmitting ? (
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: spacing.sm,
+                  }}
+                >
+                  <ActivityIndicator
+                    color="#FFFFFF"
+                    size="small"
+                  />
+
+                  <Text style={common.primaryButtonText}>
+                    Submitting delivery...
+                  </Text>
+                </View>
+              ) : (
+                <Text style={common.primaryButtonText}>
+                  Confirm delivery
+                </Text>
+              )}
+            </Pressable>
           </View>
-        </View>
+        </>
+      )}
 
-        {/* Introduction */}
-        <View
+      {/* CONTACT PICKER MODAL */}
+      <Modal
+        visible={contactModalOpen}
+        transparent
+        animationType="slide"
+        statusBarTranslucent
+        onRequestClose={() => setContactModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
           style={{
-            backgroundColor: colors.navy,
-            borderRadius: 23,
-            padding: 20,
-            gap: 10,
+            flex: 1,
+            justifyContent: "flex-end",
+            backgroundColor: "rgba(0,0,0,0.48)",
           }}
         >
           <View
             style={{
-              width: 48,
-              height: 48,
-              borderRadius: 16,
-              backgroundColor: colors.white,
-              alignItems: "center",
-              justifyContent: "center",
+              maxHeight: "82%",
+              minHeight: "48%",
+              paddingTop: spacing.lg,
+              paddingHorizontal: spacing.lg,
+              paddingBottom: Math.max(insets.bottom, spacing.lg),
+              backgroundColor: colors.surfaceElevated,
+              borderTopLeftRadius: 26,
+              borderTopRightRadius: 26,
+              gap: spacing.md,
             }}
           >
-            <Ionicons
-              name={config.icon as never}
-              size={25}
-              color={colors.blue}
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
+              <View style={{ flex: 1, gap: 3 }}>
+                <Text
+                  style={{
+                    color: colors.text,
+                    fontSize: 20,
+                    fontWeight: "900",
+                  }}
+                >
+                  Choose {contactRole.toLowerCase()}
+                </Text>
+
+                <Text style={common.subtitle}>
+                  Select a contact with a phone number.
+                </Text>
+              </View>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close contacts"
+                onPress={() => setContactModalOpen(false)}
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 20,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: colors.blueSoft,
+                }}
+              >
+                <Ionicons
+                  name="close"
+                  size={23}
+                  color={colors.text}
+                />
+              </Pressable>
+            </View>
+
+            <TextInput
+              value={contactSearch}
+              onChangeText={setContactSearch}
+              placeholder="Search contacts"
+              placeholderTextColor={colors.muted}
+              style={common.input}
+            />
+
+            <FlatList
+              data={filteredContacts}
+              keyExtractor={(item) => item.id}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              ListEmptyComponent={
+                <View style={{ paddingVertical: spacing.xl }}>
+                  <Text
+                    style={[
+                      common.subtitle,
+                      { textAlign: "center" },
+                    ]}
+                  >
+                    No matching contacts found.
+                  </Text>
+                </View>
+              }
+              renderItem={({ item }) => (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => selectContact(item)}
+                  style={{
+                    minHeight: 65,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: spacing.md,
+                    borderBottomWidth: 1,
+                    borderBottomColor: colors.border,
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 42,
+                      height: 42,
+                      borderRadius: 22,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: colors.blueSoft,
+                    }}
+                  >
+                    <Ionicons
+                      name="person-outline"
+                      size={20}
+                      color={colors.blue}
+                    />
+                  </View>
+
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <Text
+                      style={{
+                        color: colors.text,
+                        fontSize: 15,
+                        fontWeight: "800",
+                      }}
+                    >
+                      {getContactName(item)}
+                    </Text>
+
+                    <Text style={common.subtitle}>
+                      {getContactPhone(item)}
+                    </Text>
+                  </View>
+
+                  <Ionicons
+                    name="chevron-forward"
+                    size={19}
+                    color={colors.textMuted}
+                  />
+                </Pressable>
+              )}
             />
           </View>
-
-          <Text
-            style={{
-              color: colors.white,
-              fontSize: 21,
-              lineHeight: 28,
-              fontWeight: "900",
-            }}
-          >
-            {config.title}, made easier.
-          </Text>
-
-          <Text
-            style={{
-              color: "#DCE8FA",
-              fontSize: 13,
-              lineHeight: 20,
-            }}
-          >
-            {config.subtitle}
-          </Text>
-        </View>
-
-        {/* Collection details */}
-        <View style={common.card}>
-          <Text
-            style={{
-              color: colors.navy,
-              fontSize: 18,
-              fontWeight: "900",
-            }}
-          >
-            Item and contact details
-          </Text>
-
-          {config.fields.map((field) => (
-            <View
-              key={field.key}
-              style={{ gap: 7 }}
-            >
-              <Text style={common.label}>
-                {field.label}
-              </Text>
-
-              <TextInput
-                value={values[field.key] || ""}
-                onChangeText={(value) =>
-                  setValues((current) => ({
-                    ...current,
-                    [field.key]: value,
-                  }))
-                }
-                placeholder={field.placeholder}
-                placeholderTextColor={colors.muted}
-                keyboardType={
-                  field.keyboardType || "default"
-                }
-                multiline={field.multiline}
-                textAlignVertical={
-                  field.multiline ? "top" : "center"
-                }
-                style={[
-                  common.input,
-                  field.multiline && {
-                    minHeight: 112,
-                    paddingTop: 14,
-                  },
-                ]}
-              />
-            </View>
-          ))}
-        </View>
-
-        {/* Route information */}
-        <View
-          style={{
-            backgroundColor: colors.blueSoft,
-            borderRadius: 16,
-            padding: 15,
-            flexDirection: "row",
-            gap: 10,
-            alignItems: "flex-start",
-          }}
-        >
-          <Ionicons
-            name="information-circle-outline"
-            size={21}
-            color={colors.blue}
-          />
-
-          <Text
-            style={{
-              flex: 1,
-              color: colors.navy,
-              fontSize: 12,
-              lineHeight: 19,
-            }}
-          >
-            {config.description}
-          </Text>
-        </View>
-
-        {error ? (
-          <Text
-            accessibilityRole="alert"
-            style={common.error}
-          >
-            {error}
-          </Text>
-        ) : null}
-
-        {/* Continue */}
-        <Pressable
-          accessibilityRole="button"
-          onPress={continueToLocations}
-          style={common.primaryButton}
-        >
-          <Text style={common.primaryButtonText}>
-            Continue to request
-          </Text>
-        </Pressable>
-
-<Text style={{
-  color: colors.muted,
-  fontSize: 11,
-  lineHeight: 16,
-  textAlign: "center",
-}}>
-  Your route is set. Next, review the request details and service fee before posting.
-</Text>
-      </ScrollView>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 }

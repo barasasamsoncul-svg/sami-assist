@@ -1657,83 +1657,95 @@ useEffect(() => {
    
   }
 
-  async function continueWithRoute() {
-    if (continuing) return;
 
-    if (
-      !pickup ||
-      !delivery ||
-      !isValidPoint(pickup.point) ||
-      !isValidPoint(delivery.point)
-    ) {
-      showRouteError(
-        "Choose both pickup and drop-off locations before continuing.",
-      );
-      return;
-    }
+async function continueWithRoute() {
+  if (continuing) return;
 
-    if (quotesLoading) {
-      showRouteError(
-        "Your transport prices are still being calculated.",
-      );
-      return;
-    }
-
-    if (
-      !selectedTransport ||
-      !selectedQuote ||
-      selectedQuote.amount === null
-    ) {
-      showRouteError(
-        "Select an available transport option before continuing.",
-      );
-      return;
-    }
-
-    setContinuing(true);
-    
-
-    Keyboard.dismiss();
-
-    const currentLocationSlot =
-      initialLocationWasGps.current &&
-      !manuallySelected.current[initialLocationSlot]
-        ? initialLocationSlot === "pickup"
-          ? "pickup"
-          : "destination"
-        : "";
-
-    try {
-      router.push({
-        pathname:
-          mode === "send"
-            ? "/(app)/services/pickup-send"
-            : "/(app)/services/pickup-receive",
-        params: {
-          pickupLat: formatCoordinate(pickup.point.lat),
-          pickupLng: formatCoordinate(pickup.point.lng),
-          pickupLabel: pickup.fullAddress || pickup.label,
-          pickupPlaceId: pickup.placeId || "",
-
-          deliveryLat: formatCoordinate(delivery.point.lat),
-          deliveryLng: formatCoordinate(delivery.point.lng),
-          deliveryLabel: delivery.fullAddress || delivery.label,
-          deliveryPlaceId: delivery.placeId || "",
-
-          currentLocationSlot,
-          transportType: selectedTransport,
-          transportFareAmount: String(selectedQuote.amount),
-          routeDistanceKm: String(roadRoute?.distanceKm ?? ""),
-        },
-      } as never);
-    } catch {
-      showRouteError(
-        "We couldn't continue with this route. Please try again.",
-      );
-
-      setContinuing(false);
-    }
+  if (
+    !pickup ||
+    !delivery ||
+    !isValidPoint(pickup.point) ||
+    !isValidPoint(delivery.point)
+  ) {
+    showRouteError(
+      "Choose both pickup and drop-off locations before continuing.",
+    );
+    return;
   }
+
+  if (quotesLoading) {
+    showRouteError(
+      "Your transport prices are still being calculated.",
+    );
+    return;
+  }
+
+  if (
+    !selectedTransport ||
+    !selectedQuote ||
+    selectedQuote.amount === null
+  ) {
+    showRouteError(
+      "Select an available transport option before continuing.",
+    );
+    return;
+  }
+
+  setContinuing(true);
+  Keyboard.dismiss();
+
+  const currentLocationSlot =
+    initialLocationWasGps.current &&
+    !manuallySelected.current[initialLocationSlot]
+      ? initialLocationSlot === "pickup"
+        ? "pickup"
+        : "destination"
+      : "";
+
+  try {
+    router.push({
+      pathname:
+        mode === "send"
+          ? "/(app)/services/pickup-send"
+          : "/(app)/services/pickup-receive",
+
+      params: {
+        pickupLat: formatCoordinate(pickup.point.lat),
+        pickupLng: formatCoordinate(pickup.point.lng),
+        pickupLabel: pickup.fullAddress || pickup.label,
+        pickupPlaceId: pickup.placeId || "",
+
+        deliveryLat: formatCoordinate(delivery.point.lat),
+        deliveryLng: formatCoordinate(delivery.point.lng),
+        deliveryLabel: delivery.fullAddress || delivery.label,
+        deliveryPlaceId: delivery.placeId || "",
+
+        currentLocationSlot,
+
+        transportType: selectedTransport,
+        transportFareAmount: String(selectedQuote.amount),
+
+        routeDistanceKm: String(
+          roadRoute?.distanceKm ?? "",
+        ),
+
+        routeDurationSeconds: String(
+          roadRoute?.durationSeconds ?? "",
+        ),
+
+        accountMode,
+        servicePaymentMethod: paymentMethod,
+      },
+    } as never);
+  } catch {
+    showRouteError(
+      "We couldn't open the delivery review screen. Please try again.",
+    );
+
+    setContinuing(false);
+  }
+}
+
 
   function renderLocationField(
     slot: LocationSlot,
