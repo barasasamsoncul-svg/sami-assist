@@ -30,7 +30,7 @@ import {
 export type SaMiMode = "light" | "dark";
 export type SaMiSpacing = SaMiOverlayTheme["spacing"];
 
-const spacing: SaMiSpacing = {
+export const spacing: SaMiSpacing = {
   xs: 4,
   sm: 8,
   md: 12,

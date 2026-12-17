@@ -31,7 +31,10 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useLiveLocation } from "@/hooks/useLiveLocation";
 import { dispatchGet, locationGet } from "@/api";
-import { useSaMiTheme } from "@/theme";
+import {
+  spacing as themeSpacing,
+  useSaMiTheme,
+} from "@/theme";
 
 type RouteMode = "send" | "receive";
 type LocationSlot = "pickup" | "delivery";
@@ -572,6 +575,15 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
       )
     : undefined;
    
+    function showRouteError(message: string) {
+  showOverlay({
+    type: "error",
+    title: "Route selection",
+    message,
+    showState: false,
+  });
+}
+
     const openPaymentMethodOverlay = useCallback(() => {
   const methods: {
     value: "cash" | "in_app";
@@ -2911,7 +2923,7 @@ const styles = StyleSheet.create({
 
 topControls: {
   position: "absolute",
-  top: 8,
+  top: themeSpacing.sm,
   left: 14,
   right: 14,
   zIndex: 20,
@@ -2922,7 +2934,7 @@ topControls: {
     height: 47,
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+   gap: themeSpacing.sm,
   },
 
 pickupTopRow: {
@@ -2969,7 +2981,7 @@ swapButton: {
 
   modePill: {
     height: 34,
-    paddingHorizontal: 12,
+    paddingHorizontal: themeSpacing.md,
     borderRadius: 17,
     borderWidth: 1,
     flexDirection: "row",
@@ -3358,7 +3370,7 @@ cancelMapButtonText: {
     minHeight: 78,
     borderWidth: 1,
     borderRadius: 14,
-    padding: 12,
+    padding: themeSpacing.md,
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
@@ -3432,7 +3444,7 @@ transportSelection: {
   },
 
   paymentSection: {
-  marginTop: 8,
+ marginTop: themeSpacing.sm,
   gap: 10,
 },
 
@@ -3446,7 +3458,7 @@ paymentControlsRow: {
 accountModeToggle: {
   flexDirection: "row",
   alignItems: "center",
-  padding: 4,
+  padding: themeSpacing.xs,
   borderRadius: 25,
 },
 
@@ -3520,7 +3532,7 @@ paymentOptionText: {
   },
 
   retryButton: {
-    paddingHorizontal: 8,
+   paddingHorizontal: themeSpacing.sm,
     paddingVertical: 2,
   },
 
@@ -3549,11 +3561,11 @@ paymentOptionText: {
   continueButton: {
     minHeight: 40,
     borderRadius: 13,
-    paddingHorizontal: 16,
+   paddingHorizontal: themeSpacing.lg,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
+   gap: themeSpacing.sm,
   },
 
   continueButtonText: {
