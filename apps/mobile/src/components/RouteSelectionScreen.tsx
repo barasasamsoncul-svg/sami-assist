@@ -1797,10 +1797,7 @@ useEffect(() => {
 
         <View style={styles.locationText}>
           <Text
-            style={[
-              styles.locationLabel,
-              { color: colors.textMuted },
-            ]}
+            style={common.eyebrow}
           >
             {isPickup ? "PICKUP" : "DROP-OFF"}
           </Text>
@@ -2437,10 +2434,7 @@ suggestions.length > 0 ? (
 
                 <View style={styles.mapPickerAddressCopy}>
                   <Text
-                    style={[
-                      styles.mapPickerLabel,
-                      { color: colors.textMuted },
-                    ]}
+                    style={common.eyebrow}
                   >
                     MOVING{" "}
                     {mapPickerSlot === "pickup"
@@ -2497,8 +2491,7 @@ suggestions.length > 0 ? (
               >
                 <Text
   style={[
-    styles.confirmMapButtonText,
-    { color: common.primaryButtonText.color },
+    common.primaryButtonText,
   ]}
 >
                   Confirm{" "}
@@ -2534,18 +2527,15 @@ suggestions.length > 0 ? (
                   <View style={styles.panelHeaderCopy}>
                     <Text
                       style={[
+                        common.title,
                         styles.panelTitle,
-                        { color: colors.text },
                       ]}
                     >
                       Choose transport
                     </Text>
 
                     <Text
-                      style={[
-                        styles.panelSubtitle,
-                        { color: colors.textMuted },
-                      ]}
+                      style={common.subtitle}
                     >
                       Live prices for this route
                     </Text>
@@ -2780,8 +2770,7 @@ suggestions.length > 0 ? (
                     <>
                         <Text
                           style={[
-                            styles.continueButtonText,
-                            { color: common.primaryButtonText.color },
+                            common.primaryButtonText,
                           ]}
                         >
                           Continue
@@ -2802,18 +2791,15 @@ suggestions.length > 0 ? (
                   <View style={styles.panelHeaderCopy}>
                     <Text
                       style={[
+                        common.title,
                         styles.panelTitle,
-                        { color: colors.text },
                       ]}
                     >
                       Recent places
                     </Text>
 
                     <Text
-                      style={[
-                        styles.panelSubtitle,
-                        { color: colors.textMuted },
-                      ]}
+                      style={common.subtitle}
                     >
                       Choose a saved place or set one on the map
                     </Text>
@@ -2999,19 +2985,14 @@ swapButton: {
     gap: 1,
   },
 
-  locationLabel: {
-    fontSize: 8,
-    letterSpacing: 0.8,
-    fontWeight: "900",
-  },
 
   locationInput: {
     minHeight: 19,
     paddingHorizontal: 0,
     paddingVertical: 0,
     margin: 0,
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 15,
+    lineHeight: 20,
     fontWeight: "800",
   },
 
@@ -3115,14 +3096,14 @@ suggestionIcon: {
   },
 
   suggestionTitle: {
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 15,
+    lineHeight: 20,
     fontWeight: "800",
   },
 
   suggestionSubtitle: {
-    fontSize: 10,
-    lineHeight: 14,
+    fontSize: 13,
+    lineHeight: 18,
   },
 
   noSuggestions: {
@@ -3169,7 +3150,7 @@ suggestionIcon: {
   },
 
   mapOverviewText: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: "800",
   },
 
@@ -3214,15 +3195,10 @@ suggestionIcon: {
     gap: themeSpacing.xs,
   },
 
-  mapPickerLabel: {
-    fontSize: 8,
-    fontWeight: "900",
-    letterSpacing: 0.6,
-  },
 
   mapPickerAddress: {
-    fontSize: 10,
-    lineHeight: 14,
+    fontSize: 15,
+    lineHeight: 21,
     fontWeight: "700",
   },
 
@@ -3235,7 +3211,7 @@ suggestionIcon: {
 },
 
 cancelMapButtonText: {
-  fontSize: 10,
+  fontSize: 13,
   fontWeight: "800",
 },
 
@@ -3249,10 +3225,6 @@ cancelMapButtonText: {
     gap: themeSpacing.xs,
   },
 
-confirmMapButtonText: {
-  fontSize: 10,
-  fontWeight: "900",
-},
 
   bottomPanel: {
     position: "absolute",
@@ -3289,16 +3261,11 @@ confirmMapButtonText: {
   },
 
   panelTitle: {
-    fontSize: 15,
-    lineHeight: 19,
+    fontSize: 18,
+    lineHeight: 23,
     fontWeight: "900",
   },
 
-  panelSubtitle: {
-    fontSize: 10,
-    lineHeight: 14,
-    fontWeight: "600",
-  },
 
   recentList: {
     flex: 1,
@@ -3339,8 +3306,8 @@ confirmMapButtonText: {
 
   emptyRecentText: {
     flex: 1,
-    fontSize: 11,
-    lineHeight: 16,
+    fontSize: 13,
+    lineHeight: 19,
     fontWeight: "600",
   },
 
@@ -3382,13 +3349,13 @@ transportCopy: {
 },
 
 transportPrice: {
-  fontSize: 17,
+  fontSize: 18,
   fontWeight: "900",
 },
 
 transportSubline: {
-  fontSize: 11,
-  lineHeight: 15,
+  fontSize: 13,
+  lineHeight: 18,
   fontWeight: "600",
 },
 
@@ -3450,7 +3417,7 @@ paymentSelector: {
 
 paymentSelectorText: {
   flex: 1,
-  fontSize: 14,
+  fontSize: 15,
   fontWeight: "800",
 },
 
@@ -3469,8 +3436,8 @@ paymentSelectorText: {
 
   quoteStatusText: {
     flex: 1,
-    fontSize: 9,
-    lineHeight: 13,
+    fontSize: 12,
+    lineHeight: 17,
   },
 
   retryButton: {
@@ -3479,7 +3446,7 @@ paymentSelectorText: {
   },
 
   retryButtonText: {
-    fontSize: 10,
+    fontSize: 13,
     fontWeight: "900",
   },
 
@@ -3494,8 +3461,4 @@ paymentSelectorText: {
    gap: themeSpacing.sm,
   },
 
-  continueButtonText: {
-  fontSize: 13,
-  fontWeight: "900",
-},
 });
