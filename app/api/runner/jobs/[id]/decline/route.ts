@@ -90,11 +90,10 @@ async function advanceAutomaticDispatch(
     return null;
   }
 }
-function scheduleNextDispatchWake(
-  request: Request,
+async function scheduleNextDispatchWake(
   jobId: string,
   result: AutomaticDispatchResult | null,
-): void {
+): Promise<void> {
   if (!result) {
     return;
   }
@@ -114,14 +113,9 @@ function scheduleNextDispatchWake(
     return;
   }
 
-  const baseUrl =
-    process.env.APP_URL?.trim() ||
-    new URL(request.url).origin;
-
-  scheduleAutomaticDispatchWake(
+  await scheduleAutomaticDispatchWake(
     jobId,
     wakeAt,
-    baseUrl,
   );
 }
 export async function POST(
@@ -226,8 +220,7 @@ export async function POST(
       if (offer.offer_source === "automatic_dispatch") {
         const next = await advanceAutomaticDispatch(id);
 
-        scheduleNextDispatchWake(
-          request,
+        await scheduleNextDispatchWake(
           id,
           next,
         );
@@ -307,8 +300,7 @@ export async function POST(
 
       nextDispatch = next?.status ?? "recovery_pending";
 
-      scheduleNextDispatchWake(
-        request,
+      await scheduleNextDispatchWake(
         id,
         next,
       );

@@ -55,7 +55,7 @@ type CustomerErrandRow = {
   runner_service_area: string | null;
   runner_job_status: string | null;
   runner_errand_stage: string | null;
-  created_at: string;
+  created_at: Date | string;
 };
 
 const STATUS_STAGES: Record<
@@ -286,7 +286,7 @@ export async function GET(
          e.category,
          e.description,
          e.status,
-         e.created_at::text AS created_at,
+         e.created_at AS created_at,
          e.provider_id::text AS provider_id,
           p.runner_ref,
           p.runner_full_name,
@@ -325,13 +325,13 @@ export async function GET(
       job_status: string;
       accepted_runner_id: string | null;
       dispatch_status: string | null;
-      search_deadline_at: string | null;
+      search_deadline_at: Date | string | null;
     }>(
       `SELECT
          j.status AS job_status,
          j.accepted_runner_id::text AS accepted_runner_id,
          d.dispatch_status,
-         d.search_deadline_at::text AS search_deadline_at
+         d.search_deadline_at
        FROM public.runner_jobs AS j
        LEFT JOIN public.runner_dispatch_state AS d ON d.job_id = j.id
        WHERE j.customer_errand_ref = $1
@@ -339,9 +339,42 @@ export async function GET(
       [errand.id],
     );
     const runnerDispatch = runnerDispatchResult.rows[0] ?? null;
-    const inferredDeadline = new Date(Date.parse(errand.created_at) + 5 * 60 * 1000);
-    const searchDeadlineAt = runnerDispatch?.search_deadline_at ?? inferredDeadline.toISOString();
-    const secondsRemaining = Math.max(0, Math.ceil((Date.parse(searchDeadlineAt) - Date.now()) / 1000));
+    const errandCreatedAt =
+      errand.created_at instanceof Date
+        ? errand.created_at
+        : new Date(errand.created_at);
+
+    if (!Number.isFinite(errandCreatedAt.getTime())) {
+      throw new Error("The customer errand creation timestamp is invalid.");
+    }
+
+    const inferredDeadline = new Date(
+      errandCreatedAt.getTime() + 5 * 60 * 1000,
+    );
+    const storedDeadline = runnerDispatch?.search_deadline_at;
+    const parsedStoredDeadline =
+      storedDeadline instanceof Date
+        ? storedDeadline
+        : storedDeadline
+          ? new Date(storedDeadline)
+          : null;
+    const searchDeadlineDate =
+      parsedStoredDeadline &&
+      Number.isFinite(parsedStoredDeadline.getTime())
+        ? parsedStoredDeadline
+        : inferredDeadline;
+
+    if (!Number.isFinite(searchDeadlineDate.getTime())) {
+      throw new Error("The Runner search deadline is invalid.");
+    }
+
+    const searchDeadlineAt = searchDeadlineDate.toISOString();
+    const secondsRemaining = Math.max(
+      0,
+      Math.ceil(
+        (searchDeadlineDate.getTime() - Date.now()) / 1000,
+      ),
+    );
     const dispatchStatus = runnerDispatch?.accepted_runner_id
       ? (runnerDispatch.job_status === "cancelled" ? "cancelled" : "accepted")
       : runnerDispatch?.dispatch_status === "cancelled" ? "cancelled"
