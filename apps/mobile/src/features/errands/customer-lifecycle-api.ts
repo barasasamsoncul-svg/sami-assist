@@ -4,6 +4,7 @@ import { apiRequest } from "@/api";
 import type {
   CustomerErrandLifecycle,
   CustomerErrandLifecycleResponse,
+  CustomerErrandDispatchStatus,
   CustomerErrandStatus,
   CustomerErrandStage,
   CustomerRunnerErrandStage,
@@ -297,6 +298,29 @@ function parseLifecycle(
 
   const parsedRunner = parseRunner(data.runner);
 
+  const rawDispatch =
+    typeof data.dispatch === "object" && data.dispatch !== null && !Array.isArray(data.dispatch)
+      ? data.dispatch as Record<string, unknown>
+      : {};
+  const dispatchStatus = requireNonEmptyString(
+    rawDispatch.status ?? "searching",
+    "Runner dispatch status",
+  ) as CustomerErrandDispatchStatus;
+  if (!["searching", "offering", "accepted", "exhausted", "cancelled"].includes(dispatchStatus)) {
+    throw new Error("The customer lifecycle response has an unsupported dispatch status.");
+  }
+  const searchDeadlineAt = requireNonEmptyString(
+    rawDispatch.searchDeadlineAt,
+    "Runner search deadline",
+  );
+  if (!Number.isFinite(Date.parse(searchDeadlineAt))) {
+    throw new Error("The customer lifecycle response has an invalid Runner search deadline.");
+  }
+  const remainingSeconds = Number(rawDispatch.remainingSeconds ?? 0);
+  if (!Number.isFinite(remainingSeconds) || remainingSeconds < 0) {
+    throw new Error("The customer lifecycle response has an invalid remaining search time.");
+  }
+
   const requestedProfileAccess = optionalPermission(
     accessData.canViewRunnerProfile,
     "profile access permission",
@@ -343,6 +367,11 @@ function parseLifecycle(
       : false;
 
   return {
+    dispatch: {
+      status: dispatchStatus,
+      searchDeadlineAt,
+      remainingSeconds: Math.floor(remainingSeconds),
+    },
     errand: {
       id,
       publicCode: requireNonEmptyString(
@@ -435,6 +464,15 @@ export async function cancelCustomerErrand(
   }
 
   return response;
+}
+
+export async function retryCustomerErrandDispatch(
+  errandId: string,
+): Promise<void> {
+  await apiRequest<{ ok: true; status: "searching" }>(
+    `${errandEndpoint(errandId)}/retry-dispatch`,
+    { method: "POST" },
+  );
 }
 
 export async function refreshCustomerErrandLifecycle(

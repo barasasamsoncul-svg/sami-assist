@@ -178,6 +178,7 @@ function ActionButton({
 export default function ErrandDetailScreen() {
   const params = useLocalSearchParams<{
     id?: string | string[];
+    details?: string;
   }>();
 
   const id = Array.isArray(params.id)
@@ -411,6 +412,17 @@ const customerRunner = customerLifecycle.runner;
   const isCustomer =
     user?.role === "customer" &&
     user.id === errand?.customer_id;
+
+  useEffect(() => {
+    if (
+      params.details === "1" ||
+      !isCustomer ||
+      errand?.category !== "pickup_delivery" ||
+      !["accepted", "in_progress", "completion_submitted"].includes(customerLifecycle.status || "") ||
+      !customerLifecycle.runner
+    ) return;
+    router.replace({ pathname: "/(app)/errand/[id]/tracking", params: { id } } as never);
+  }, [params.details, isCustomer, errand?.category, customerLifecycle.status, customerLifecycle.runner, id]);
 
   const isAssignedProvider =
     user?.role === "provider" &&

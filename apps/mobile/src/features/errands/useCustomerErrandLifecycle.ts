@@ -394,6 +394,8 @@ export function useCustomerErrandLifecycle({
     status: currentStatus,
     stage: lifecycle?.errand.stage ?? null,
 
+    dispatch: lifecycle?.dispatch ?? null,
+
     permissions,
 
     canViewRunnerProfile:

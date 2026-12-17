@@ -345,12 +345,33 @@ async function projectAndDispatch(
 
   // Do not dispatch a cancelled, completed, or legacy-provider
   // assigned errand.
-  if (
-    errand.status !== "requested" ||
-    errand.provider_id !== null
-  ) {
+  if (errand.status !== "requested" || errand.provider_id !== null) {
+    // A cancellation can race with initial projection. Reconcile the
+    // Runner-side job before closing this outbox event.
+    if (errand.status === "cancelled" && errand.provider_id === null) {
+      const cancelClient = await runnerDatabasePool().connect();
+      try {
+        await cancelClient.query("BEGIN");
+        const job = await cancelClient.query<{ id: string; status: string; accepted_runner_id: string | null }>(
+          "SELECT id::text AS id, status, accepted_runner_id::text AS accepted_runner_id FROM public.runner_jobs WHERE customer_errand_ref = $1 FOR UPDATE",
+          [errand.id],
+        );
+        const projectedJob = job.rows[0];
+        if (projectedJob && projectedJob.status === "offered" && !projectedJob.accepted_runner_id) {
+          await cancelClient.query("UPDATE public.runner_jobs SET status = 'cancelled', cancelled_at = now(), updated_at = now() WHERE id = $1::uuid", [projectedJob.id]);
+          await cancelClient.query("UPDATE public.runner_dispatch_state SET dispatch_status = 'cancelled', current_runner_id = NULL, next_attempt_at = NULL, updated_at = now() WHERE job_id = $1::uuid", [projectedJob.id]);
+          await cancelClient.query("UPDATE public.runner_job_offers SET offer_status = 'withdrawn', responded_at = COALESCE(responded_at, now()) WHERE job_id = $1::uuid AND offer_status = 'offered'", [projectedJob.id]);
+          await cancelClient.query("INSERT INTO public.runner_job_events (job_id, event_type, from_status, to_status, note) VALUES ($1::uuid, 'customer_cancelled', 'offered', 'cancelled', 'Customer cancelled before Runner acceptance.')", [projectedJob.id]);
+        }
+        await cancelClient.query("COMMIT");
+      } catch (cancelCause) {
+        await cancelClient.query("ROLLBACK").catch(() => undefined);
+        throw cancelCause;
+      } finally {
+        cancelClient.release();
+      }
+    }
     await markOutboxDelivered(item.id);
-
     return "delivered";
   }
 
@@ -527,6 +548,35 @@ async function projectAndDispatch(
           }),
         ],
       );
+    }
+
+    // Re-read Customer status after projecting the Runner job. Cancellation
+    // can happen while the original outbox event is being processed. Never
+    // send an offer from a stale Customer request.
+    const latestCustomerErrand = await customerDatabasePool().query<{ status: string }>(
+      "SELECT status FROM public.errands WHERE id = $1::uuid LIMIT 1",
+      [errand.id],
+    );
+    if (latestCustomerErrand.rows[0]?.status !== "requested") {
+      await client.query(
+        `UPDATE public.runner_jobs SET status = 'cancelled', cancelled_at = now(), updated_at = now()
+         WHERE id = $1::uuid AND status = 'offered' AND accepted_runner_id IS NULL`,
+        [jobId],
+      );
+      await client.query(
+        `INSERT INTO public.runner_dispatch_state (job_id, dispatch_status, search_deadline_at)
+         VALUES ($1::uuid, 'cancelled', now() + interval '5 minutes')
+         ON CONFLICT (job_id) DO UPDATE SET dispatch_status = 'cancelled', current_runner_id = NULL, next_attempt_at = NULL, exhausted_at = NULL, updated_at = now()`,
+        [jobId],
+      );
+      await client.query(
+        `UPDATE public.runner_job_offers SET offer_status = 'withdrawn', responded_at = COALESCE(responded_at, now())
+         WHERE job_id = $1::uuid AND offer_status = 'offered'`,
+        [jobId],
+      );
+      await client.query("COMMIT");
+      await markOutboxDelivered(item.id);
+      return "delivered";
     }
 
     // The dispatch engine and job projection share this transaction.

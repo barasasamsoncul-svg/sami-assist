@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { getCurrentUser } from "@/lib/auth";
 import { query } from "@/lib/db";
+import { databasePool as runnerDatabasePool } from "@/apps/runner/server/db";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -54,6 +55,7 @@ type CustomerErrandRow = {
   runner_service_area: string | null;
   runner_job_status: string | null;
   runner_errand_stage: string | null;
+  created_at: string;
 };
 
 const STATUS_STAGES: Record<
@@ -284,6 +286,7 @@ export async function GET(
          e.category,
          e.description,
          e.status,
+         e.created_at::text AS created_at,
          e.provider_id::text AS provider_id,
           p.runner_ref,
           p.runner_full_name,
@@ -317,6 +320,34 @@ export async function GET(
         404,
       );
     }
+
+    const runnerDispatchResult = await runnerDatabasePool().query<{
+      job_status: string;
+      accepted_runner_id: string | null;
+      dispatch_status: string | null;
+      search_deadline_at: string | null;
+    }>(
+      `SELECT
+         j.status AS job_status,
+         j.accepted_runner_id::text AS accepted_runner_id,
+         d.dispatch_status,
+         d.search_deadline_at::text AS search_deadline_at
+       FROM public.runner_jobs AS j
+       LEFT JOIN public.runner_dispatch_state AS d ON d.job_id = j.id
+       WHERE j.customer_errand_ref = $1
+       LIMIT 1`,
+      [errand.id],
+    );
+    const runnerDispatch = runnerDispatchResult.rows[0] ?? null;
+    const inferredDeadline = new Date(Date.parse(errand.created_at) + 5 * 60 * 1000);
+    const searchDeadlineAt = runnerDispatch?.search_deadline_at ?? inferredDeadline.toISOString();
+    const secondsRemaining = Math.max(0, Math.ceil((Date.parse(searchDeadlineAt) - Date.now()) / 1000));
+    const dispatchStatus = runnerDispatch?.accepted_runner_id
+      ? (runnerDispatch.job_status === "cancelled" ? "cancelled" : "accepted")
+      : runnerDispatch?.dispatch_status === "cancelled" ? "cancelled"
+      : runnerDispatch?.dispatch_status === "exhausted" ? "exhausted"
+      : runnerDispatch?.job_status === "offered" ? "offering"
+      : "searching";
 
     const status = String(errand.status);
 
@@ -361,6 +392,8 @@ export async function GET(
 
     const canCancel =
       CANCELLABLE_STATUSES.has(typedStatus) &&
+      dispatchStatus !== "accepted" &&
+      dispatchStatus !== "cancelled" &&
       !isAutomaticRunnerAssignment;
 
     const lifecycle = {
@@ -375,6 +408,12 @@ export async function GET(
       },
 
       runner,
+
+      dispatch: {
+        status: dispatchStatus,
+        searchDeadlineAt,
+        remainingSeconds: secondsRemaining,
+      },
 
       access: {
         canViewRunnerProfile,

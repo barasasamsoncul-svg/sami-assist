@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 
 import { getCurrentUser } from "@/lib/auth";
 import { databasePool } from "@/lib/db";
+import { databasePool as runnerDatabasePool } from "@/apps/runner/server/db";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -206,6 +207,59 @@ export async function POST(
       );
     }
 
+    // Stop the Runner-side search before committing the Customer cancellation.
+    // Runner acceptance locks the same job row, so an already accepted job
+    // cannot be cancelled by this pre-assignment action.
+    const runnerClient = await runnerDatabasePool().connect();
+    try {
+      await runnerClient.query("BEGIN");
+      const runnerJobResult = await runnerClient.query<{ id: string; status: string; accepted_runner_id: string | null }>(
+        `SELECT id::text AS id, status, accepted_runner_id::text AS accepted_runner_id
+         FROM public.runner_jobs WHERE customer_errand_ref = $1 FOR UPDATE`,
+        [errand.id],
+      );
+      const runnerJob = runnerJobResult.rows[0];
+      if (runnerJob && (runnerJob.status !== "offered" || runnerJob.accepted_runner_id)) {
+        await runnerClient.query("ROLLBACK");
+        await client.query("ROLLBACK");
+        transactionStarted = false;
+        return respond("A Runner has already accepted this errand. It can no longer be cancelled from the waiting screen.", 409);
+      }
+      if (runnerJob) {
+        await runnerClient.query(
+          `UPDATE public.runner_jobs SET status = 'cancelled', cancelled_at = now(), updated_at = now()
+           WHERE id = $1::uuid AND status = 'offered' AND accepted_runner_id IS NULL`,
+          [runnerJob.id],
+        );
+        await runnerClient.query(
+          `UPDATE public.runner_dispatch_state SET dispatch_status = 'cancelled', current_runner_id = NULL,
+           next_attempt_at = NULL, exhausted_at = NULL, updated_at = now() WHERE job_id = $1::uuid`,
+          [runnerJob.id],
+        );
+        await runnerClient.query(
+          `UPDATE public.runner_job_offers SET offer_status = 'withdrawn', responded_at = COALESCE(responded_at, now())
+           WHERE job_id = $1::uuid AND offer_status = 'offered'`,
+          [runnerJob.id],
+        );
+        await runnerClient.query(
+          `INSERT INTO public.runner_job_events (job_id, event_type, from_status, to_status, note)
+           VALUES ($1::uuid, 'customer_cancelled', 'offered', 'cancelled', 'Customer cancelled while waiting for Runner acceptance.')`,
+          [runnerJob.id],
+        );
+        await runnerClient.query(
+          `INSERT INTO public.runner_job_cancellations (job_id, customer_errand_ref, runner_id, cancelled_by, cancellation_stage, reason_code, reason)
+           VALUES ($1::uuid, $2, NULL, 'customer', 'offered', 'customer_cancelled_before_acceptance', $3)`,
+          [runnerJob.id, errand.id, cancellationReason],
+        );
+      }
+      await runnerClient.query("COMMIT");
+    } catch (runnerCause) {
+      await runnerClient.query("ROLLBACK").catch(() => undefined);
+      throw runnerCause;
+    } finally {
+      runnerClient.release();
+    }
+
     const updated = await client.query<{ id: string }>(
       `UPDATE public.errands
        SET
@@ -265,8 +319,26 @@ export async function POST(
       ],
     );
 
+    await client.query(
+      `UPDATE public.customer_runner_dispatch_outbox
+       SET status = 'pending', available_at = now(), locked_until = NULL, last_error = NULL, updated_at = now()
+       WHERE errand_id = $1::uuid`,
+      [errand.id],
+    );
+
     await client.query("COMMIT");
     transactionStarted = false;
+
+    const dispatchSecret = process.env.CRON_SECRET?.trim();
+    if (dispatchSecret) {
+      const dispatchBaseUrl = process.env.APP_URL?.trim() || new URL(request.url).origin;
+      void fetch(new URL("/api/internal/runner-dispatch", dispatchBaseUrl), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + dispatchSecret },
+        body: JSON.stringify({ errandId: errand.id }),
+        cache: "no-store",
+      }).catch((wakeError) => console.error("[SaMi cancellation] Runner dispatch reconciliation wake failed.", wakeError instanceof Error ? wakeError.message : "Unknown error"));
+    }
 
     return NextResponse.json(
       {

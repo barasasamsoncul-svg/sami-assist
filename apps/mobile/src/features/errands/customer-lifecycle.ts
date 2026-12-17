@@ -45,7 +45,19 @@ export type CustomerRunnerAccess = {
   runnerProfileVisibleUntil: string | null;
 };
 
+export type CustomerErrandDispatchStatus =
+  | "searching"
+  | "offering"
+  | "accepted"
+  | "exhausted"
+  | "cancelled";
+
 export type CustomerErrandLifecycle = {
+  dispatch: {
+    status: CustomerErrandDispatchStatus;
+    searchDeadlineAt: string;
+    remainingSeconds: number;
+  };
   errand: {
     id: string;
     publicCode: string;

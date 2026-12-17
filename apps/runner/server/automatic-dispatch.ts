@@ -345,6 +345,7 @@ async function findNearestEligibleRunner(
          FROM public.runner_job_offers AS previous
          WHERE previous.job_id = j.id
            AND previous.runner_id = a.id
+           AND previous.offer_status IN ('offered', 'accepted')
        )
 
      ORDER BY
@@ -651,6 +652,16 @@ export async function offerNextRunner(
        $6,
        $7
      )
+     ON CONFLICT (job_id, runner_id) DO UPDATE SET
+       offer_status = 'offered',
+       created_at = now(),
+       expires_at = EXCLUDED.expires_at,
+       responded_at = NULL,
+       distance_to_pickup_meters = EXCLUDED.distance_to_pickup_meters,
+       runner_rating_snapshot = EXCLUDED.runner_rating_snapshot,
+       runner_cancellation_rate_snapshot = EXCLUDED.runner_cancellation_rate_snapshot,
+       dispatch_rank = EXCLUDED.dispatch_rank
+     WHERE public.runner_job_offers.offer_status IN ('declined', 'expired', 'withdrawn')
      RETURNING expires_at::text AS expires_at`,
     [
       jobId,

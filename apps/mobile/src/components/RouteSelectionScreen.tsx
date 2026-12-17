@@ -1,4 +1,4 @@
-import { router, useFocusEffect } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -35,6 +35,9 @@ import {
   spacing as themeSpacing,
   useSaMiTheme,
 } from "@/theme";
+import {
+  savePickupDeliveryRouteUpdate,
+} from "@/features/errands/pickup-delivery-route-draft";
 
 type RouteMode = "send" | "receive";
 type LocationSlot = "pickup" | "delivery";
@@ -458,6 +461,16 @@ export default function RouteSelectionScreen({
 }: {
   mode: RouteMode;
 }) {
+  const routeEditParams = useLocalSearchParams<{
+    reviewEdit?: string;
+    pickupLat?: string; pickupLng?: string; pickupLabel?: string;
+    deliveryLat?: string; deliveryLng?: string; deliveryLabel?: string;
+    transportType?: string; transportFareAmount?: string;
+    routeDistanceKm?: string; routeDurationSeconds?: string;
+    accountMode?: string; servicePaymentMethod?: string;
+  }>();
+  const isReviewEdit = routeEditParams.reviewEdit === "1";
+  const reviewEditApplied = useRef(false);
 const {
   colors,
   isDark,
@@ -948,6 +961,29 @@ function cancelMapPicker() {
 
     Keyboard.dismiss();
   }
+
+  // When editing from Review, restore both selected places before GPS seeding.
+  useEffect(() => {
+    if (!isReviewEdit || reviewEditApplied.current) return;
+    const pickupPoint = { lat: Number(routeEditParams.pickupLat), lng: Number(routeEditParams.pickupLng) };
+    const deliveryPoint = { lat: Number(routeEditParams.deliveryLat), lng: Number(routeEditParams.deliveryLng) };
+    if (!isValidPoint(pickupPoint) || !isValidPoint(deliveryPoint)) {
+      showRouteError("The saved route could not be restored. Please select both locations again.");
+      return;
+    }
+    reviewEditApplied.current = true;
+    hasSeededGps.current = true;
+    initialLocationWasGps.current = false;
+    manuallySelected.current.pickup = true;
+    manuallySelected.current.delivery = true;
+    setPickup(routePlaceFromAddress(routeEditParams.pickupLabel || "Pickup location", pickupPoint, "Pickup location", "recent"));
+    setDelivery(routePlaceFromAddress(routeEditParams.deliveryLabel || "Drop-off location", deliveryPoint, "Drop-off location", "recent"));
+    if (["bicycle", "motorbike", "vehicle"].includes(routeEditParams.transportType || "")) {
+      setSelectedTransport(routeEditParams.transportType as TransportType);
+    }
+    setAccountMode(routeEditParams.accountMode === "business" ? "business" : "personal");
+    setPaymentMethod(routeEditParams.servicePaymentMethod === "in_app" ? "in_app" : "cash");
+  }, [isReviewEdit, routeEditParams]);
 
   // GPS seeds only the customer's own endpoint once.
   // Subsequent GPS updates move the blue user dot but never overwrite
@@ -1701,6 +1737,25 @@ async function continueWithRoute() {
         ? "pickup"
         : "destination"
       : "";
+
+  if (isReviewEdit) {
+    savePickupDeliveryRouteUpdate(mode, {
+      pickupLat: formatCoordinate(pickup.point.lat),
+      pickupLng: formatCoordinate(pickup.point.lng),
+      pickupLabel: pickup.fullAddress || pickup.label,
+      deliveryLat: formatCoordinate(delivery.point.lat),
+      deliveryLng: formatCoordinate(delivery.point.lng),
+      deliveryLabel: delivery.fullAddress || delivery.label,
+      transportType: selectedTransport,
+      transportFareAmount: String(selectedQuote.amount),
+      routeDistanceKm: String(roadRoute?.distanceKm ?? ""),
+      routeDurationSeconds: String(roadRoute?.durationSeconds ?? ""),
+      accountMode,
+      servicePaymentMethod: paymentMethod,
+    });
+    router.back();
+    return;
+  }
 
   try {
     router.push({

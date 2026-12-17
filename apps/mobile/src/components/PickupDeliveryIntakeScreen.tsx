@@ -1,5 +1,9 @@
 
-import { useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -14,10 +18,11 @@ import {
   TextInput,
   View,
   type ImageSourcePropType,
-} from "react-native";
+  } from "react-native";
 import {
   router,
   useLocalSearchParams,
+  useFocusEffect,
 } from "expo-router";
 import {
   SafeAreaView,
@@ -33,6 +38,10 @@ import {
   dispatchPost,
 } from "@/api";
 import { useSaMiTheme } from "@/theme";
+import {
+  takePickupDeliveryRouteUpdate,
+  type PickupDeliveryRouteUpdate,
+} from "@/features/errands/pickup-delivery-route-draft";
 
 type PickupMode = "send" | "receive";
 type TransportType = "bicycle" | "motorbike" | "vehicle";
@@ -230,29 +239,40 @@ export default function PickupDeliveryIntakeScreen({
     servicePaymentMethod?: string;
   }>();
 
-  const pickupLabel = routeParams.pickupLabel || "";
-  const deliveryLabel = routeParams.deliveryLabel || "";
+  const [routeOverride, setRouteOverride] =
+    useState<PickupDeliveryRouteUpdate | null>(null);
 
-  const pickupLatitude = Number(routeParams.pickupLat);
-  const pickupLongitude = Number(routeParams.pickupLng);
+  useFocusEffect(
+    useCallback(() => {
+      const updatedRoute = takePickupDeliveryRouteUpdate(mode);
+      if (updatedRoute) setRouteOverride(updatedRoute);
+    }, [mode]),
+  );
 
-  const deliveryLatitude = Number(routeParams.deliveryLat);
-  const deliveryLongitude = Number(routeParams.deliveryLng);
+  const pickupLabel = routeOverride?.pickupLabel ?? routeParams.pickupLabel ?? "";
+  const deliveryLabel = routeOverride?.deliveryLabel ?? routeParams.deliveryLabel ?? "";
 
+  const pickupLatitude = Number(routeOverride?.pickupLat ?? routeParams.pickupLat);
+  const pickupLongitude = Number(routeOverride?.pickupLng ?? routeParams.pickupLng);
+
+  const deliveryLatitude = Number(routeOverride?.deliveryLat ?? routeParams.deliveryLat);
+  const deliveryLongitude = Number(routeOverride?.deliveryLng ?? routeParams.deliveryLng);
+
+  const rawTransportType = routeOverride?.transportType ?? routeParams.transportType;
   const transportType: TransportType | null =
-    routeParams.transportType === "bicycle" ||
-    routeParams.transportType === "motorbike" ||
-    routeParams.transportType === "vehicle"
-      ? routeParams.transportType
+    rawTransportType === "bicycle" ||
+    rawTransportType === "motorbike" ||
+    rawTransportType === "vehicle"
+      ? rawTransportType
       : null;
 
   const transport = transportType
     ? TRANSPORT_DETAILS[transportType]
     : null;
 
-  const routeDistance = Number(routeParams.routeDistanceKm);
+  const routeDistance = Number(routeOverride?.routeDistanceKm ?? routeParams.routeDistanceKm);
   const routeDurationSeconds = Number(
-    routeParams.routeDurationSeconds,
+    routeOverride?.routeDurationSeconds ?? routeParams.routeDurationSeconds,
   );
 
   const routeDurationMinutes =
@@ -261,10 +281,11 @@ export default function PickupDeliveryIntakeScreen({
       ? Math.max(1, Math.round(routeDurationSeconds / 60))
       : null;
 
+  const rawTransportFare = routeOverride?.transportFareAmount ?? routeParams.transportFareAmount;
   const transportEstimate =
-    routeParams.transportFareAmount &&
-    Number.isFinite(Number(routeParams.transportFareAmount))
-      ? Number(routeParams.transportFareAmount)
+    rawTransportFare &&
+    Number.isFinite(Number(rawTransportFare))
+      ? Number(rawTransportFare)
       : null;
 
   const contactRole =
@@ -281,24 +302,29 @@ export default function PickupDeliveryIntakeScreen({
 
   const [contactName, setContactName] = useState("");
   const [contactPhone, setContactPhone] = useState("");
-  const [itemDescription, setItemDescription] = useState("");
   const [optionalMessage, setOptionalMessage] = useState("");
 
   const [accountMode, setAccountMode] =
     useState<AccountMode>(
-      routeParams.accountMode === "business"
+      (routeOverride?.accountMode ?? routeParams.accountMode) === "business"
         ? "business"
         : "personal",
     );
 
   const [paymentMethod, setPaymentMethod] =
     useState<PaymentMethod>(
-      routeParams.servicePaymentMethod === "in_app"
+      (routeOverride?.servicePaymentMethod ?? routeParams.servicePaymentMethod) === "in_app"
         ? "in_app"
         : "cash",
     );
 
   const [mpesaPhone, setMpesaPhone] = useState("");
+
+  useEffect(() => {
+    if (!routeOverride) return;
+    setAccountMode(routeOverride.accountMode);
+    setPaymentMethod(routeOverride.servicePaymentMethod);
+  }, [routeOverride]);
 
   // ---------------------------------------------------------
   // Contact selection
@@ -656,13 +682,6 @@ export default function PickupDeliveryIntakeScreen({
       return;
     }
 
-    if (itemDescription.trim().length < 5) {
-      showReviewError(
-        "Describe the parcel or item you want to send or receive.",
-      );
-      return;
-    }
-
     let normalizedMpesaPhone: string | null = null;
 
     if (paymentMethod === "in_app") {
@@ -690,19 +709,16 @@ export default function PickupDeliveryIntakeScreen({
     const safeDeliveryLabel =
       deliveryLabel.trim() || "Delivery location";
 
-    const item = itemDescription.trim();
     const message = optionalMessage.trim();
 
-    const requestTitle = (
-      `${mode === "send" ? "Send" : "Receive"} delivery — ${item}`
-    ).slice(0, 160);
+    const requestTitle =
+      mode === "send" ? "Send delivery" : "Receive delivery";
 
     const descriptionParts = [
       `Request type: ${mode === "send" ? "Send" : "Receive"}`,
       `Account type: ${accountMode === "business" ? "Business" : "Personal"}`,
       `${contactRole} name: ${contactName.trim()}`,
       `${contactRole} phone: ${normalizedContactPhone}`,
-      `Item description: ${item}`,
     ];
 
     if (message) {
@@ -820,37 +836,16 @@ export default function PickupDeliveryIntakeScreen({
       setPaymentNeedsAttention(needsAttention);
       setIsSubmitted(true);
 
-      showOverlay({
-        type: needsAttention ? "warning" : "success",
-        title: needsAttention
-          ? "Delivery request created"
-          : "Delivery confirmed",
-        message:
-          `Reference: ${publicCode || errandId}\n\n` +
-          `SaMi service fee: ${formatKes(serverFee)}\n\n` +
-          feedback,
-        showState: true,
-
-        primaryAction: {
-          label: "View request",
-          onClick: () => {
-            hideOverlay();
-
-            router.replace({
-              pathname: "/(app)/errand/[id]",
-              params: { id: errandId },
-            } as never);
-          },
+      hideOverlay();
+      router.replace({
+        pathname: "/(app)/errand/[id]/waiting",
+        params: {
+          id: errandId,
+          publicCode: publicCode || errandId,
+          paymentNotice: feedback,
+          paymentNeedsAttention: needsAttention ? "1" : "0",
         },
-
-        secondaryAction: {
-          label: "My errands",
-          onClick: () => {
-            hideOverlay();
-            router.replace("/(app)/errands" as never);
-          },
-        },
-      });
+      } as never);
     } catch (cause) {
       showOverlay({
         type: "error",
@@ -870,11 +865,29 @@ export default function PickupDeliveryIntakeScreen({
   // Navigation
   // ---------------------------------------------------------
 
-  function goBackToRoute() {
-    if (isSubmitting) return;
+  function openRouteEditor() {
+    if (isSubmitting || isSubmitted) return;
 
     Keyboard.dismiss();
-    router.back();
+    router.push({
+      pathname: "/(app)/services/route",
+      params: {
+        mode,
+        reviewEdit: "1",
+        pickupLat: String(pickupLatitude),
+        pickupLng: String(pickupLongitude),
+        pickupLabel,
+        deliveryLat: String(deliveryLatitude),
+        deliveryLng: String(deliveryLongitude),
+        deliveryLabel,
+        transportType: transportType || "",
+        transportFareAmount: String(transportEstimate ?? ""),
+        routeDistanceKm: String(routeDistance || ""),
+        routeDurationSeconds: String(routeDurationSeconds || ""),
+        accountMode,
+        servicePaymentMethod: paymentMethod,
+      },
+    } as never);
   }
 
   function openCreatedRequest() {
@@ -885,6 +898,17 @@ export default function PickupDeliveryIntakeScreen({
       params: { id: createdErrandId },
     } as never);
   }
+
+  // ---------------------------------------------------------
+// Navigation
+// ---------------------------------------------------------
+
+function goBackToRoute() {
+  if (isSubmitting) return;
+
+  Keyboard.dismiss();
+  router.back();
+}
 
   // ---------------------------------------------------------
   // Selected transport and price
@@ -1115,7 +1139,7 @@ export default function PickupDeliveryIntakeScreen({
             {/* PICKUP */}
             <Pressable
               accessibilityRole="button"
-              onPress={goBackToRoute}
+              onPress={openRouteEditor}
               style={[
                 common.card,
                 {
@@ -1320,7 +1344,7 @@ export default function PickupDeliveryIntakeScreen({
             {/* DELIVERY */}
             <Pressable
               accessibilityRole="button"
-              onPress={goBackToRoute}
+              onPress={openRouteEditor}
               style={[
                 common.card,
                 {
@@ -1382,55 +1406,6 @@ export default function PickupDeliveryIntakeScreen({
                 color={colors.textMuted}
               />
             </Pressable>
-
-            {/* PACKAGE DESCRIPTION */}
-            <View style={common.card}>
-              <Text
-                style={{
-                  color: colors.text,
-                  fontSize: 17,
-                  fontWeight: "900",
-                }}
-              >
-                Package details
-              </Text>
-
-              <Text style={common.label}>
-                What are you {mode === "send" ? "sending" : "receiving"}?
-              </Text>
-
-              <TextInput
-                value={itemDescription}
-                onChangeText={setItemDescription}
-                placeholder="Describe the parcel or item"
-                placeholderTextColor={colors.muted}
-                multiline
-                maxLength={500}
-                textAlignVertical="top"
-                style={[
-                  common.input,
-                  {
-                    minHeight: 90,
-                    paddingTop: spacing.md,
-                  },
-                ]}
-              />
-
-              <View
-                style={{
-                  alignItems: "flex-end",
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: colors.textMuted,
-                  }}
-                >
-                  {itemDescription.length}/500
-                </Text>
-              </View>
-            </View>
 
             {/* OPTIONAL MESSAGE */}
             <View style={common.card}>
