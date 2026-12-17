@@ -77,7 +77,9 @@ export type SaMiCommonStyles = {
   label: TextStyle;
   input: TextStyle;
   primaryButton: ViewStyle;
-  primaryButtonText: TextStyle;
+  primaryButtonText: Omit<TextStyle, "color"> & {
+  color: string;
+};
   secondaryButton: ViewStyle;
   secondaryButtonText: TextStyle;
   error: TextStyle;

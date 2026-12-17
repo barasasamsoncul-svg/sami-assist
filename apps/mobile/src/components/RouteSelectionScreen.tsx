@@ -1874,11 +1874,15 @@ useEffect(() => {
             },
           ]}
         >
-          <Ionicons
-            name="map-outline"
-            size={19}
-            color={active ? "#FFFFFF" : colors.blue}
-          />
+<Ionicons
+  name="map-outline"
+  size={19}
+  color={
+    active
+      ? common.primaryButtonText.color
+      : colors.blue
+  }
+/>
         </Pressable>
       </View>
     );
@@ -2350,7 +2354,7 @@ suggestions.length > 0 ? (
               style={[
                 styles.mapOverviewChip,
                 {
-                  bottom: panelHeight + 13,
+                  bottom: panelHeight + themeSpacing.md,
                   backgroundColor: colors.surfaceElevated,
                   borderColor: colors.border,
                 },
@@ -2390,7 +2394,9 @@ suggestions.length > 0 ? (
             style={[
               styles.recenterButton,
               {
-                bottom: mapPickerSlot ? 14 : panelHeight + 10,
+                bottom: mapPickerSlot
+                ? themeSpacing.md
+                : panelHeight + themeSpacing.sm,
                 backgroundColor: colors.surfaceElevated,
                 borderColor: colors.border,
               },
@@ -2416,7 +2422,7 @@ suggestions.length > 0 ? (
               style={[
                 styles.mapPickerPanel,
                 {
-                  bottom: 14,
+                  bottom: themeSpacing.md,
                   backgroundColor: colors.surfaceElevated,
                   borderColor: colors.border,
                 },
@@ -2489,7 +2495,12 @@ suggestions.length > 0 ? (
                   },
                 ]}
               >
-                <Text style={styles.confirmMapButtonText}>
+                <Text
+  style={[
+    styles.confirmMapButtonText,
+    { color: common.primaryButtonText.color },
+  ]}
+>
                   Confirm{" "}
                   {mapPickerSlot === "pickup"
                     ? "pickup"
@@ -2499,7 +2510,7 @@ suggestions.length > 0 ? (
                 <Ionicons
                   name="checkmark"
                   size={18}
-                  color="#FFFFFF"
+                  color={common.primaryButtonText.color}
                 />
               </Pressable>
             </View>
@@ -2764,17 +2775,22 @@ suggestions.length > 0 ? (
                   ]}
                 >
                   {continuing ? (
-                    <ActivityIndicator color="#FFFFFF" />
+                    <ActivityIndicator color={common.primaryButtonText.color} />
                   ) : (
                     <>
-                      <Text style={styles.continueButtonText}>
-                        Continue
-                      </Text>
+                        <Text
+                          style={[
+                            styles.continueButtonText,
+                            { color: common.primaryButtonText.color },
+                          ]}
+                        >
+                          Continue
+                        </Text>
 
                       <Ionicons
                         name="arrow-forward"
                         size={18}
-                        color="#FFFFFF"
+                        color={common.primaryButtonText.color}
                       />
                     </>
                   )}
@@ -2870,8 +2886,8 @@ const styles = StyleSheet.create({
 topControls: {
   position: "absolute",
   top: themeSpacing.sm,
-  left: 14,
-  right: 14,
+  left: themeSpacing.md,
+  right: themeSpacing.md,
   zIndex: 20,
   gap: 0,
 },
@@ -2886,12 +2902,12 @@ topControls: {
 pickupTopRow: {
   flex: 1,
   minWidth: 0,
-  marginRight: 32,
+  marginRight: themeSpacing.xxxl,
 },
 
 dropoffRow: {
   marginLeft: 48,
-  paddingRight: 32,
+ paddingRight: themeSpacing.xxxl,
   marginTop: 0,
 },
 
@@ -2963,10 +2979,10 @@ swapButton: {
     height: 47,
     borderRadius: 12,
     borderWidth: 1.3,
-    paddingHorizontal: 9,
+    paddingHorizontal: themeSpacing.sm,
     flexDirection: "row",
     alignItems: "center",
-    gap: 9,
+   gap: themeSpacing.sm,
   },
 
   locationIcon: {
@@ -3030,8 +3046,8 @@ swapButton: {
   suggestionCard: {
     position: "absolute",
     top: 118,
-    left: 14,
-    right: 14,
+    left: themeSpacing.md,
+    right: themeSpacing.md,
     zIndex: 30,
     borderWidth: 1,
     borderRadius: 16,
@@ -3078,9 +3094,9 @@ swapButton: {
     minHeight: 56,
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    gap: 10,
+   paddingHorizontal: themeSpacing.md,
+    paddingVertical: themeSpacing.sm,
+    gap: themeSpacing.sm,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
 
@@ -3095,7 +3111,7 @@ suggestionIcon: {
   suggestionText: {
     flex: 1,
     minWidth: 0,
-    gap: 2,
+    gap: themeSpacing.xs,
   },
 
   suggestionTitle: {
@@ -3140,14 +3156,14 @@ suggestionIcon: {
 
   mapOverviewChip: {
     position: "absolute",
-    left: 14,
+   left: themeSpacing.md,
     minHeight: 34,
-    paddingHorizontal: 10,
+    paddingHorizontal: themeSpacing.sm,
     borderRadius: 12,
     borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: themeSpacing.sm,
     zIndex: 8,
     elevation: 4,
   },
@@ -3159,7 +3175,7 @@ suggestionIcon: {
 
   recenterButton: {
     position: "absolute",
-    right: 14,
+    right: themeSpacing.md,
     width: 40,
     height: 40,
     borderWidth: 1,
@@ -3172,9 +3188,9 @@ suggestionIcon: {
 
   mapPickerPanel: {
     position: "absolute",
-    left: 13,
-    right: 64,
-    padding: 9,
+    left: themeSpacing.md,
+    right: themeSpacing.sm,
+    padding: themeSpacing.sm,
     borderWidth: 1,
     borderRadius: 15,
     flexDirection: "row",
@@ -3189,13 +3205,13 @@ suggestionIcon: {
     minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
+    gap: themeSpacing.sm,
   },
 
   mapPickerAddressCopy: {
     flex: 1,
     minWidth: 0,
-    gap: 2,
+    gap: themeSpacing.xs,
   },
 
   mapPickerLabel: {
@@ -3212,7 +3228,7 @@ suggestionIcon: {
 
   cancelMapButton: {
   minHeight: 38,
-  paddingHorizontal: 7,
+  paddingHorizontal: themeSpacing.xs,
   borderRadius: 11,
   alignItems: "center",
   justifyContent: "center",
@@ -3225,19 +3241,18 @@ cancelMapButtonText: {
 
   confirmMapButton: {
     minHeight: 38,
-    paddingHorizontal: 10,
+    paddingHorizontal: themeSpacing.sm,
     borderRadius: 11,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 5,
+    gap: themeSpacing.xs,
   },
 
-  confirmMapButtonText: {
-    color: "#FFFFFF",
-    fontSize: 10,
-    fontWeight: "900",
-  },
+confirmMapButtonText: {
+  fontSize: 10,
+  fontWeight: "900",
+},
 
   bottomPanel: {
     position: "absolute",
@@ -3248,10 +3263,10 @@ cancelMapButtonText: {
     borderTopRightRadius: 25,
     borderWidth: 1,
     borderBottomWidth: 0,
-    paddingHorizontal: 15,
-    paddingTop: 13,
-    paddingBottom: 10,
-    gap: 9,
+    paddingHorizontal: themeSpacing.md,
+    paddingTop: themeSpacing.sm,
+    paddingBottom: themeSpacing.sm,
+    gap: themeSpacing.sm,
     zIndex: 15,
     elevation: 12,
     shadowColor: "#000000",
@@ -3265,12 +3280,12 @@ cancelMapButtonText: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 10,
+    gap: themeSpacing.sm,
   },
 
   panelHeaderCopy: {
     flex: 1,
-    gap: 1,
+    gap: themeSpacing.xs,
   },
 
   panelTitle: {
@@ -3319,7 +3334,7 @@ cancelMapButtonText: {
     padding: themeSpacing.md,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: themeSpacing.sm,
   },
 
   emptyRecentText: {
@@ -3335,12 +3350,12 @@ cancelMapButtonText: {
   },
 
   panelBodyContent: {
-    gap: 7,
-    paddingBottom: 2,
+    gap: themeSpacing.sm,
+    paddingBottom: themeSpacing.xs,
   },
 
   transportList: {
-    gap: 4,
+    gap: themeSpacing.xs,
   },
 
 transportCard: {
@@ -3351,7 +3366,7 @@ transportCard: {
   paddingVertical: 8,
   flexDirection: "row",
   alignItems: "center",
-  gap: 11,
+  gap: themeSpacing.md,
 },
 
 transportImage: {
@@ -3363,7 +3378,7 @@ transportCopy: {
   flex: 1,
   minWidth: 0,
   justifyContent: "center",
-  gap: 4,
+  gap: themeSpacing.xs,
 },
 
 transportPrice: {
@@ -3386,19 +3401,19 @@ transportSelection: {
   transportPriceBlock: {
     alignItems: "flex-end",
     justifyContent: "center",
-    gap: 2,
+    gap: themeSpacing.xs,
   },
 
   paymentSection: {
  marginTop: themeSpacing.sm,
-  gap: 10,
+  gap: themeSpacing.sm,
 },
 
 paymentControlsRow: {
   minHeight: 50,
   flexDirection: "row",
   alignItems: "center",
-  gap: 10,
+  gap: themeSpacing.sm,
 },
 
 accountModeToggle: {
@@ -3427,10 +3442,10 @@ paymentSelector: {
   minHeight: 48,
   borderWidth: 1,
   borderRadius: 25,
-  paddingHorizontal: 13,
+  paddingHorizontal: themeSpacing.md,
   flexDirection: "row",
   alignItems: "center",
-  gap: 10,
+  gap: themeSpacing.sm,
 },
 
 paymentSelectorText: {
@@ -3439,25 +3454,6 @@ paymentSelectorText: {
   fontWeight: "800",
 },
 
-paymentOptions: {
-  borderWidth: 1,
-  borderRadius: 14,
-  overflow: "hidden",
-},
-
-paymentOption: {
-  minHeight: 46,
-  paddingHorizontal: 14,
-  flexDirection: "row",
-  alignItems: "center",
-  gap: 12,
-},
-
-paymentOptionText: {
-  flex: 1,
-  fontSize: 14,
-  fontWeight: "700",
-},
 
   unavailableText: {
     fontSize: 9,
@@ -3479,7 +3475,7 @@ paymentOptionText: {
 
   retryButton: {
    paddingHorizontal: themeSpacing.sm,
-    paddingVertical: 2,
+    paddingVertical: themeSpacing.xs,
   },
 
   retryButtonText: {
@@ -3499,8 +3495,7 @@ paymentOptionText: {
   },
 
   continueButtonText: {
-    color: "#FFFFFF",
-    fontSize: 13,
-    fontWeight: "900",
-  },
+  fontSize: 13,
+  fontWeight: "900",
+},
 });
