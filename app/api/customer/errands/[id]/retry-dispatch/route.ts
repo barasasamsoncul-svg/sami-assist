@@ -74,7 +74,10 @@ export async function POST(request: Request, context: Context) {
     const baseUrl = process.env.APP_URL?.trim() || new URL(request.url).origin;
     const dispatchResponse = await fetch(new URL("/api/internal/runner-dispatch", baseUrl), {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: \`Bearer \${secret}\` },
+      headers: {
+  "Content-Type": "application/json",
+  Authorization: "Bearer " + secret,
+},
       body: JSON.stringify({ errandId: id }),
       cache: "no-store",
     });
