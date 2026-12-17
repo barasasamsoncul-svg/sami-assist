@@ -695,6 +695,7 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
   useFocusEffect(
     useCallback(() => {
       setScreenActive(true);
+      setContinuing(false);
 
       return () => {
         setScreenActive(false);
@@ -1871,15 +1872,28 @@ useEffect(() => {
             },
           ]}
         >
-<Ionicons
-  name="map-outline"
-  size={19}
-  color={
-    active
-      ? common.primaryButtonText.color
-      : colors.blue
-  }
-/>
+<View style={styles.mapPickerIcon}>
+  <Ionicons
+    name="map-outline"
+    size={20}
+    color={
+      active
+        ? common.primaryButtonText.color
+        : colors.blue
+    }
+  />
+
+  <MaterialCommunityIcons
+    name="map-marker"
+    size={13}
+    color={
+      active
+        ? common.primaryButtonText.color
+        : colors.amber
+    }
+    style={styles.mapPickerPinOverlay}
+  />
+</View>
         </Pressable>
       </View>
     );
@@ -3016,6 +3030,19 @@ swapButton: {
     borderRadius: 9,
     alignItems: "center",
     justifyContent: "center",
+  },
+
+  mapPickerIcon: {
+    width: 22,
+    height: 22,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  mapPickerPinOverlay: {
+    position: "absolute",
+    top: -5,
+    right: -5,
   },
 
   routeRowDivider: {
