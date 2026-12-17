@@ -526,8 +526,7 @@ const [paymentAvailability, setPaymentAvailability] = useState({
   cash: true,
   mpesaInApp: false,
 });
-  const [screenError, setScreenError] = useState("");
-  const [continuing, setContinuing] = useState(false);
+const [continuing, setContinuing] = useState(false);
 
   const mapRef = useRef<MapView | null>(null);
 
@@ -845,7 +844,7 @@ function focusLocationInput(slot: LocationSlot) {
   setFocusedSlot(slot);
   setMapPickerSlot(null);
 
-  setScreenError("");
+  
 
   setSearchText(place?.label || place?.fullAddress || "");
   setSearchEnabled(false);
@@ -866,7 +865,7 @@ function openMapPicker(slot: LocationSlot) {
   // Activate the map picker for only this endpoint.
   setMapPickerSlot(slot);
 
-  setScreenError("");
+ 
   setMapAddress("");
   setMapReverseLoading(false);
 
@@ -916,7 +915,7 @@ function cancelMapPicker() {
     place: RoutePlace,
   ) {
     if (!isValidPoint(place.point)) {
-      setScreenError("Choose a valid location on the map.");
+      showRouteError("Choose a valid location on the map.");
       return;
     }
 
@@ -932,7 +931,7 @@ function cancelMapPicker() {
     setSlotPlace(slot, place);
     setFocusedSlot(null);
     setMapPickerSlot(null);
-    setScreenError("");
+    
 
     clearSearchState();
 
@@ -1091,7 +1090,7 @@ useEffect(() => {
         sequence === searchSequence.current
       ) {
         // Keep the previous suggestions visible.
-        setScreenError(
+        showRouteError(
           "Location search is temporarily unavailable. You can choose the point directly on the map.",
         );
       }
@@ -1117,8 +1116,7 @@ useEffect(() => {
     if (!placeId) return;
 
     setResolvingId(suggestion.id);
-    setScreenError("");
-
+   
     try {
       const result = await locationGet<{
         point: GeoPoint;
@@ -1154,7 +1152,7 @@ useEffect(() => {
 
       commitLocation(slot, place);
     } catch {
-      setScreenError(
+      showRouteError(
         "That place could not be selected. Try another suggestion or choose it on the map.",
       );
 
@@ -1165,7 +1163,7 @@ useEffect(() => {
 function handleSearchChange(value: string) {
   setSearchText(value);
   setSearchEnabled(true);
-  setScreenError("");
+  
 }
   
 
@@ -1178,7 +1176,7 @@ function clearLocation(slot: LocationSlot) {
   setSearchEnabled(false);
   setSuggestions([]);
   setMapAddress("");
-  setScreenError("");
+  
 }
   // When no location input is focused, map movement is only map movement.
   // When a field is focused, the centre pin selects a point for that field.
@@ -1245,7 +1243,7 @@ function clearLocation(slot: LocationSlot) {
 
     Keyboard.dismiss();
     setMapReverseLoading(true);
-    setScreenError("");
+    
 
     let address = mapAddress.trim();
 
@@ -1293,14 +1291,14 @@ function clearLocation(slot: LocationSlot) {
 
   async function recenterMap() {
     setMapLoading(true);
-    setScreenError("");
+   
 
     try {
       const permission =
         await Location.getForegroundPermissionsAsync();
 
       if (!permission.granted) {
-        setScreenError(
+        showRouteError(
           "Allow location access in your device settings to recenter the map.",
         );
         return;
@@ -1347,7 +1345,7 @@ function clearLocation(slot: LocationSlot) {
         animateMapTo(point, 0.018);
       }
     } catch {
-      setScreenError(
+      showRouteError(
         "Your current location could not be read. You can still choose a point on the map.",
       );
     } finally {
@@ -1636,7 +1634,7 @@ useEffect(() => {
     setFocusedSlot(null);
     setMapPickerSlot(null);
     clearSearchState();
-    setScreenError("");
+  
 
     Keyboard.dismiss();
   }
@@ -1655,7 +1653,7 @@ useEffect(() => {
     }
 
     setSelectedTransport(type);
-    setScreenError("");
+   
   }
 
   async function continueWithRoute() {
@@ -1667,14 +1665,14 @@ useEffect(() => {
       !isValidPoint(pickup.point) ||
       !isValidPoint(delivery.point)
     ) {
-      setScreenError(
+      showRouteError(
         "Choose both pickup and drop-off locations before continuing.",
       );
       return;
     }
 
     if (quotesLoading) {
-      setScreenError(
+      showRouteError(
         "Your transport prices are still being calculated.",
       );
       return;
@@ -1685,14 +1683,14 @@ useEffect(() => {
       !selectedQuote ||
       selectedQuote.amount === null
     ) {
-      setScreenError(
+      showRouteError(
         "Select an available transport option before continuing.",
       );
       return;
     }
 
     setContinuing(true);
-    setScreenError("");
+    
 
     Keyboard.dismiss();
 
@@ -1728,7 +1726,7 @@ useEffect(() => {
         },
       } as never);
     } catch {
-      setScreenError(
+      showRouteError(
         "We couldn't continue with this route. Please try again.",
       );
 
@@ -2634,33 +2632,7 @@ suggestions.length > 0 ? (
                     </View>
                   ) : null}
 
-                  {screenError ? (
-                    <View
-                      style={[
-                        styles.errorCard,
-                        {
-                          backgroundColor: colors.warningSoft,
-                          borderColor: colors.border,
-                        },
-                      ]}
-                    >
-                      <Ionicons
-                        name="alert-circle-outline"
-                        size={16}
-                        color={colors.amber}
-                      />
 
-                      <Text
-                        numberOfLines={2}
-                        style={[
-                          styles.errorText,
-                          { color: colors.text },
-                        ]}
-                      >
-                        {screenError}
-                      </Text>
-                    </View>
-                  ) : null}
                   <View style={styles.paymentSection}>
   <View style={styles.paymentControlsRow}>
     {/* Personal / Business selector */}
@@ -2875,33 +2847,7 @@ suggestions.length > 0 ? (
                   </View>
                 )}
 
-                {screenError ? (
-                  <View
-                    style={[
-                      styles.errorCard,
-                      {
-                        backgroundColor: colors.warningSoft,
-                        borderColor: colors.border,
-                      },
-                    ]}
-                  >
-                    <Ionicons
-                      name="alert-circle-outline"
-                      size={16}
-                      color={colors.amber}
-                    />
 
-                    <Text
-                      numberOfLines={2}
-                      style={[
-                        styles.errorText,
-                        { color: colors.text },
-                      ]}
-                    >
-                      {screenError}
-                    </Text>
-                  </View>
-                ) : null}
               </>
             )}
                    </View>
@@ -3541,22 +3487,6 @@ paymentOptionText: {
     fontWeight: "900",
   },
 
-  errorCard: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-  },
-
-  errorText: {
-    flex: 1,
-    fontSize: 10,
-    lineHeight: 14,
-    fontWeight: "600",
-  },
 
   continueButton: {
     minHeight: 40,
