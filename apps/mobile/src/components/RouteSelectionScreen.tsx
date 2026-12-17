@@ -455,7 +455,13 @@ export default function RouteSelectionScreen({
 }: {
   mode: RouteMode;
 }) {
-  const { colors, isDark } = useSaMiTheme();
+ const {
+  colors,
+  isDark,
+  common,
+  showOverlay,
+  hideOverlay,
+} = useSaMiTheme();
   const { height: windowHeight } = useWindowDimensions();
 
   const panelHeight = Math.max(
@@ -2035,10 +2041,11 @@ function renderTransportOption(
   return (
     <SafeAreaView
       edges={["top", "left", "right", "bottom"]}
-      style={[
-        styles.safeRoot,
-        { backgroundColor: colors.paper },
-      ]}
+style={[
+  common.screen,
+  styles.safeRoot,
+  { backgroundColor: colors.paper },
+]}
     >
       <StatusBar
         barStyle={

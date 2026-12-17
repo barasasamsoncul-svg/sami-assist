@@ -28,7 +28,17 @@ import {
 ========================================================= */
 
 export type SaMiMode = "light" | "dark";
+export type SaMiSpacing = SaMiOverlayTheme["spacing"];
 
+const spacing: SaMiSpacing = {
+  xs: 4,
+  sm: 8,
+  md: 12,
+  lg: 16,
+  xl: 20,
+  xxl: 24,
+  xxxl: 32,
+};
 const THEME_STORAGE_KEY = "sami_customer_theme_mode_v1";
 
 export type SaMiColors = {
@@ -92,6 +102,7 @@ export type SaMiTheme = {
   colors: SaMiColors;
   common: SaMiCommonStyles;
   isDark: boolean;
+  spacing: SaMiSpacing;
 
   setMode: (mode: SaMiMode) => Promise<void>;
   toggleMode: () => Promise<void>;
@@ -419,6 +430,7 @@ export function SaMiThemeProvider({
       dangerSoft: colors.dangerSoft,
       surfaceRaised: colors.surfaceElevated,
       surfaceText: colors.text,
+      spacing,
     }),
     [colors, mode],
   );
@@ -437,6 +449,7 @@ export function SaMiThemeProvider({
       toggleMode,
       showOverlay,
       hideOverlay,
+      spacing,
     }),
     [
       mode,

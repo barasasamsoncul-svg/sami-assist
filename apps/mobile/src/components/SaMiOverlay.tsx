@@ -49,7 +49,17 @@ export type SaMiOverlayTheme = {
   dangerSoft: string;
   surfaceRaised: string;
   surfaceText?: string;
+  spacing: {
+  xs: number;
+  sm: number;
+  md: number;
+  lg: number;
+  xl: number;
+  xxl: number;
+  xxxl: number;
 };
+};
+ 
 
 type SaMiOverlayProps = {
   open: boolean;
@@ -64,7 +74,9 @@ type SaMiOverlayProps = {
   onClose: () => void;
   onDismiss?: () => void;
   dismissOnBackdrop?: boolean;
+  
 };
+
 
 export function SaMiOverlay({
   open,
