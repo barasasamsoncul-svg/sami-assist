@@ -263,29 +263,49 @@ export function SaMiOverlay({
           ]}
         >
           <View
-            style={[
-              styles.handle,
-              { backgroundColor: theme.borderStrong },
-            ]}
+style={[
+  styles.handle,
+  {
+    backgroundColor: theme.borderStrong,
+    marginTop: theme.spacing.md,
+    marginBottom: theme.spacing.sm,
+  },
+]}
           />
 
           <ScrollView
             bounces={false}
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.content}
+            contentContainerStyle={[
+  styles.content,
+  {
+    paddingHorizontal: theme.spacing.xxl,
+    paddingTop: theme.spacing.md,
+    paddingBottom:
+      Platform.OS === "ios"
+        ? theme.spacing.xxxl
+        : theme.spacing.xxl,
+  },
+]}
           >
             <View
-            style={[
-                styles.header,
-                !showState && { justifyContent: "flex-end" },
-            ]}
+style={[
+  styles.header,
+  !showState && { justifyContent: "flex-end" },
+  { marginBottom: theme.spacing.lg },
+]}
 >
             {showState ? (
               <View
-                style={[
-                  styles.stateBadge,
-                  { backgroundColor: state.softColor },
-                ]}
+style={[
+  styles.stateBadge,
+  {
+    backgroundColor: state.softColor,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    gap: theme.spacing.xs,
+  },
+]}
               >
                 <Text
                   style={[
@@ -325,13 +345,26 @@ export function SaMiOverlay({
 ) : null}
 
             {children ? (
-              <View style={styles.children}>
+              <View
+  style={[
+    styles.children,
+    { marginTop: theme.spacing.lg },
+  ]}
+>
                 {children}
               </View>
             ) : null}
 
             {primaryAction || secondaryAction ? (
-              <View style={styles.actions}>
+              <View
+  style={[
+    styles.actions,
+    {
+      marginTop: theme.spacing.xxl,
+      gap: theme.spacing.sm,
+    },
+  ]}
+>
                 {primaryAction
                   ? renderAction(primaryAction, true)
                   : null}

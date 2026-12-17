@@ -455,10 +455,11 @@ export default function RouteSelectionScreen({
 }: {
   mode: RouteMode;
 }) {
- const {
+const {
   colors,
   isDark,
   common,
+  spacing,
   showOverlay,
   hideOverlay,
 } = useSaMiTheme();
@@ -518,9 +519,6 @@ export default function RouteSelectionScreen({
 const [paymentMethod, setPaymentMethod] =
   useState<"cash" | "in_app">("cash");
 
-const [paymentPickerOpen, setPaymentPickerOpen] =
-  useState(false);
-
 const [paymentAvailability, setPaymentAvailability] = useState({
   cash: true,
   mpesaInApp: false,
@@ -573,6 +571,115 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
           quote.amount !== null,
       )
     : undefined;
+   
+    const openPaymentMethodOverlay = useCallback(() => {
+  const methods: {
+    value: "cash" | "in_app";
+    label: string;
+    icon: "cash-outline" | "phone-portrait-outline";
+  }[] = [];
+
+  if (paymentAvailability.cash) {
+    methods.push({
+      value: "cash",
+      label: "Cash",
+      icon: "cash-outline",
+    });
+  }
+
+  if (paymentAvailability.mpesaInApp) {
+    methods.push({
+      value: "in_app",
+      label: "M-PESA",
+      icon: "phone-portrait-outline",
+    });
+  }
+
+  if (methods.length === 0) {
+    showOverlay({
+      type: "warning",
+      title: "Payment unavailable",
+      message: "No payment method is currently available. Please try again later.",
+      showState: false,
+    });
+    return;
+  }
+
+  showOverlay({
+    type: "info",
+    title: "Payment method",
+    message: "Choose how you would like to pay.",
+    showState: false,
+    children: (
+      <View style={{ gap: spacing.sm }}>
+        {methods.map((method) => {
+          const selected = paymentMethod === method.value;
+
+          return (
+            <Pressable
+              key={method.value}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              onPress={() => {
+                setPaymentMethod(method.value);
+                hideOverlay();
+              }}
+              style={({ pressed }) => ({
+                minHeight: 56,
+                borderRadius: 14,
+                borderWidth: 1,
+                borderColor: selected
+                  ? colors.blue
+                  : colors.border,
+                backgroundColor: selected
+                  ? colors.blueSoft
+                  : colors.surfaceElevated,
+                paddingHorizontal: spacing.lg,
+                paddingVertical: spacing.sm,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: spacing.md,
+                opacity: pressed ? 0.8 : 1,
+              })}
+            >
+              <Ionicons
+                name={method.icon}
+                size={21}
+                color={colors.text}
+              />
+
+              <Text
+                style={{
+                  flex: 1,
+                  color: colors.text,
+                  fontSize: 15,
+                  fontWeight: "800",
+                }}
+              >
+                {method.label}
+              </Text>
+
+              {selected ? (
+                <Ionicons
+                  name="checkmark-circle"
+                  size={21}
+                  color={colors.blue}
+                />
+              ) : null}
+            </Pressable>
+          );
+        })}
+      </View>
+    ),
+  });
+}, [
+  paymentAvailability,
+  paymentMethod,
+  spacing,
+  colors,
+  showOverlay,
+  hideOverlay,
+]);
 
   useFocusEffect(
     useCallback(() => {
@@ -2615,132 +2722,48 @@ suggestions.length > 0 ? (
       ]}
     />
 
-    {/* Payment method dropdown */}
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="Choose payment method"
-      accessibilityState={{ expanded: paymentPickerOpen }}
-      onPress={() =>
-        setPaymentPickerOpen((current) => !current)
-      }
-      style={[
-        styles.paymentSelector,
-        {
-          backgroundColor: colors.surface,
-          borderColor: colors.border,
-        },
-      ]}
-    >
-      <Ionicons
-        name={
-          paymentMethod === "cash"
-            ? "cash-outline"
-            : "phone-portrait-outline"
-        }
-        size={21}
-        color={colors.text}
-      />
+{/* Payment selector opens the shared SaMi overlay. */}
+<Pressable
+  accessibilityRole="button"
+  accessibilityLabel="Choose payment method"
+  onPress={openPaymentMethodOverlay}
+  style={[
+    styles.paymentSelector,
+    {
+      backgroundColor: colors.surface,
+      borderColor: colors.border,
+      paddingHorizontal: spacing.md,
+      gap: spacing.sm,
+    },
+  ]}
+>
+  <Ionicons
+    name={
+      paymentMethod === "cash"
+        ? "cash-outline"
+        : "phone-portrait-outline"
+    }
+    size={21}
+    color={colors.text}
+  />
 
-      <Text
-        style={[
-          styles.paymentSelectorText,
-          { color: colors.text },
-        ]}
-      >
-        {paymentMethod === "cash" ? "Cash" : "M-PESA"}
-      </Text>
+  <Text
+    style={[
+      styles.paymentSelectorText,
+      { color: colors.text },
+    ]}
+  >
+    {paymentMethod === "cash" ? "Cash" : "M-PESA"}
+  </Text>
 
-      <Ionicons
-        name={
-          paymentPickerOpen
-            ? "chevron-up"
-            : "chevron-down"
-        }
-        size={19}
-        color={colors.textMuted}
-      />
-    </Pressable>
+  <Ionicons
+    name="chevron-down"
+    size={19}
+    color={colors.textMuted}
+  />
+</Pressable>
   </View>
 
-  {paymentPickerOpen ? (
-    <View
-      style={[
-        styles.paymentOptions,
-        {
-          backgroundColor: colors.surface,
-          borderColor: colors.border,
-        },
-      ]}
-    >
-      {paymentAvailability.cash ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => {
-            setPaymentMethod("cash");
-            setPaymentPickerOpen(false);
-          }}
-          style={styles.paymentOption}
-        >
-          <Ionicons
-            name="cash-outline"
-            size={20}
-            color={colors.text}
-          />
-
-          <Text
-            style={[
-              styles.paymentOptionText,
-              { color: colors.text },
-            ]}
-          >
-            Cash
-          </Text>
-
-          {paymentMethod === "cash" ? (
-            <Ionicons
-              name="checkmark-circle"
-              size={19}
-              color={colors.blue}
-            />
-          ) : null}
-        </Pressable>
-      ) : null}
-
-      {paymentAvailability.mpesaInApp ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => {
-            setPaymentMethod("in_app");
-            setPaymentPickerOpen(false);
-          }}
-          style={styles.paymentOption}
-        >
-          <Ionicons
-            name="phone-portrait-outline"
-            size={20}
-            color={colors.text}
-          />
-
-          <Text
-            style={[
-              styles.paymentOptionText,
-              { color: colors.text },
-            ]}
-          >
-            M-PESA
-          </Text>
-
-          {paymentMethod === "in_app" ? (
-            <Ionicons
-              name="checkmark-circle"
-              size={19}
-              color={colors.blue}
-            />
-          ) : null}
-        </Pressable>
-      ) : null}
-    </View>
-  ) : null}
 </View>
                 </ScrollView>
 
