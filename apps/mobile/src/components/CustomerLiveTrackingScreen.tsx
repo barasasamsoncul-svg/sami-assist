@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
+  Image,
   PanResponder,
   Pressable,
   SafeAreaView,
@@ -30,6 +31,36 @@ type RouteResponse = { route: { coordinates: [number, number][]; distanceKm?: nu
 const asNumber = (value: string | number | null | undefined) => { const n = Number(value); return Number.isFinite(n) ? n : null; };
 const COLLAPSED_SHEET_RATIO = 0.4;
 const EXPANDED_SHEET_RATIO = 0.9;
+const RUNNER_STAGE_LABELS = {
+  accepted: "Runner accepted",
+  pickup_en_route: "Heading to pickup",
+  pickup_arrived: "Arrived at pickup",
+  delivery_in_progress: "Delivering your errand",
+  delivery_arrived: "Arrived at destination",
+} as const;
+
+const RUNNER_STAGE_DESCRIPTIONS = {
+  accepted:
+    "Your Runner has accepted. SaMi is preparing the pickup journey.",
+  pickup_en_route:
+    "Your Runner is travelling to the pickup location.",
+  pickup_arrived:
+    "Your Runner has arrived at pickup.",
+  delivery_in_progress:
+    "Your errand is on its way to the destination.",
+  delivery_arrived:
+    "Your Runner has arrived at the destination.",
+} as const;
+
+function formatRemainingTime(seconds: number | null): string {
+  if (seconds === null) return "--:--";
+
+  const remaining = Math.max(0, Math.floor(seconds));
+  const minutes = Math.floor(remaining / 60);
+  const secondsPart = remaining % 60;
+
+  return `${minutes}:${String(secondsPart).padStart(2, "0")}`;
+}
 export default function CustomerLiveTrackingScreen() {
   const params = useLocalSearchParams<{ id?: string | string[] }>();
   const id = Array.isArray(params.id) ? params.id[0] : params.id || "";
@@ -237,9 +268,97 @@ const sheetPanResponder = useMemo(
   }
   useEffect(() => { if (!framed.current && route.length > 1) { framed.current = true; frameRoute(); } }, [route.length]);
 
-  const stageTitle = lifecycle.runner?.errandStage ? lifecycle.runner.errandStage.replaceAll("_", " ").replace(/\\b\\w/g, (letter) => letter.toUpperCase()) : "Runner accepted";
-  const distanceText = routeMetrics.distanceKm !== null ? `${routeMetrics.distanceKm.toFixed(1)} km route` : "Route confirmed";
-  const etaText = routeMetrics.durationSeconds !== null ? ` · about ${Math.max(1, Math.round(routeMetrics.durationSeconds / 60))} min` : "";
+const dispatchStatus =
+  lifecycle.dispatch?.status ?? "searching";
+
+const runnerStage =
+  lifecycle.runner?.errandStage ?? null;
+
+const stageTitle = runnerStage
+  ? RUNNER_STAGE_LABELS[runnerStage]
+  : null;
+
+const panelTitle =
+  dispatchStatus === "searching"
+    ? "Finding your Runner"
+    : dispatchStatus === "offering"
+      ? "Runner contacted"
+      : dispatchStatus === "accepted" && !lifecycle.runner
+        ? "Connecting your Runner"
+        : dispatchStatus === "accepted"
+          ? stageTitle || "Runner accepted"
+          : dispatchStatus === "exhausted"
+            ? "No Runner available"
+            : "Delivery update";
+
+const panelDescription =
+  dispatchStatus === "searching"
+    ? "SaMi is matching your delivery with an eligible nearby Runner."
+    : dispatchStatus === "offering"
+      ? "SaMi has contacted a Runner and is waiting for their response."
+      : dispatchStatus === "accepted" && !lifecycle.runner
+        ? "A Runner has accepted. SaMi is confirming the Runner's details."
+        : dispatchStatus === "accepted" && runnerStage
+          ? RUNNER_STAGE_DESCRIPTIONS[runnerStage]
+          : dispatchStatus === "exhausted"
+            ? "SaMi could not find an available eligible Runner within the search window."
+            : "Your delivery status is being updated.";
+
+const statusLabel =
+  dispatchStatus === "searching"
+    ? "SEARCHING"
+    : dispatchStatus === "offering"
+      ? "CONTACTING"
+      : dispatchStatus === "accepted"
+        ? "RUNNER FOUND"
+        : dispatchStatus === "exhausted"
+          ? "SEARCH ENDED"
+          : "UPDATING";
+
+const statusBackground =
+  dispatchStatus === "accepted"
+    ? colors.successSoft
+    : dispatchStatus === "exhausted"
+      ? colors.warningSoft
+      : colors.blueSoft;
+
+const statusForeground =
+  dispatchStatus === "accepted"
+    ? colors.success
+    : dispatchStatus === "exhausted"
+      ? colors.warning
+      : colors.blue;
+
+const remainingSeconds =
+  lifecycle.dispatch?.remainingSeconds ?? null;
+
+const showSearchCountdown =
+  dispatchStatus === "searching" ||
+  dispatchStatus === "offering";
+
+const runnerProgressStages = [
+  { key: "accepted", label: "Runner accepted" },
+  { key: "pickup_en_route", label: "Heading to pickup" },
+  { key: "pickup_arrived", label: "Arrived at pickup" },
+  { key: "delivery_in_progress", label: "Delivery in progress" },
+  { key: "delivery_arrived", label: "Arrived at destination" },
+] as const;
+
+const runnerProgressIndex = runnerStage
+  ? runnerProgressStages.findIndex(
+      (stage) => stage.key === runnerStage,
+    )
+  : -1;
+
+const distanceText =
+  routeMetrics.distanceKm !== null
+    ? `${routeMetrics.distanceKm.toFixed(1)} km route`
+    : "Route confirmed";
+
+const etaText =
+  routeMetrics.durationSeconds !== null
+    ? ` · about ${Math.max(1, Math.round(routeMetrics.durationSeconds / 60))} min`
+    : "";
   const mapStyle: any[] = isDark ? [
     { elementType: "geometry", stylers: [{ color: "#18283B" }] },
     { elementType: "labels.text.fill", stylers: [{ color: "#A9B8CC" }] },
@@ -393,9 +512,562 @@ const sheetPanResponder = useMemo(
     showsVerticalScrollIndicator={false}
     nestedScrollEnabled
   >
-    {/* Existing tracking information goes here.
-        We will replace it with the lifecycle-specific
-        Bolt-style content in Step 2. */}
+{/* LIVE DELIVERY STATUS */}
+<View style={{ gap: spacing.md }}>
+
+  {/* STATUS HEADER */}
+  <View style={{ gap: spacing.sm }}>
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: spacing.sm,
+      }}
+    >
+      <Text style={common.eyebrow}>
+        SAMI DELIVERY
+      </Text>
+
+      <View
+        style={[
+          common.pill,
+          {
+            backgroundColor: statusBackground,
+          },
+        ]}
+      >
+        <Text
+          style={{
+            color: statusForeground,
+            fontSize: 10,
+            fontWeight: "900",
+          }}
+        >
+          {statusLabel}
+        </Text>
+      </View>
+    </View>
+
+    <Text
+      style={[
+        common.title,
+        { fontSize: 24 },
+      ]}
+    >
+      {panelTitle}
+    </Text>
+
+    <Text style={common.subtitle}>
+      {panelDescription}
+    </Text>
+  </View>
+
+  {/* RUNNER SEARCH / CONTACTED */}
+  {showSearchCountdown ? (
+    <View
+      style={{
+        backgroundColor: colors.blueSoft,
+        borderRadius: spacing.lg,
+        padding: spacing.lg,
+        gap: spacing.sm,
+      }}
+    >
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: spacing.sm,
+        }}
+      >
+        <View style={{ flex: 1, gap: spacing.xs }}>
+          <Text style={common.label}>
+            RUNNER SEARCH
+          </Text>
+
+          <Text
+            style={{
+              color: colors.textMuted,
+              fontSize: 12,
+            }}
+          >
+            {dispatchStatus === "offering"
+              ? "Waiting for Runner response"
+              : "Searching nearby Runners"}
+          </Text>
+        </View>
+
+        <Text
+          style={{
+            color: colors.navy,
+            fontSize: 25,
+            fontWeight: "900",
+            fontVariant: ["tabular-nums"],
+          }}
+        >
+          {formatRemainingTime(remainingSeconds)}
+        </Text>
+      </View>
+
+      <View
+        style={{
+          height: spacing.xs,
+          borderRadius: spacing.xs,
+          backgroundColor: colors.border,
+          overflow: "hidden",
+        }}
+      >
+        <View
+          style={{
+            height: "100%",
+            width:
+              remainingSeconds === null
+                ? "0%"
+                : `${Math.max(
+                    0,
+                    Math.min(100, (remainingSeconds / 300) * 100),
+                  )}%`,
+            borderRadius: spacing.xs,
+            backgroundColor: colors.blue,
+          }}
+        />
+      </View>
+    </View>
+  ) : null}
+
+  {/* CONNECTING RUNNER */}
+  {dispatchStatus === "accepted" && !lifecycle.runner ? (
+    <View
+      style={[
+        common.card,
+        {
+          alignItems: "center",
+          paddingVertical: spacing.xl,
+        },
+      ]}
+    >
+      <ActivityIndicator
+        size="large"
+        color={colors.blue}
+      />
+
+      <Text style={common.label}>
+        Connecting your Runner
+      </Text>
+
+      <Text
+        style={[
+          common.subtitle,
+          { textAlign: "center" },
+        ]}
+      >
+        Your Runner has accepted. Their profile is being prepared.
+      </Text>
+    </View>
+  ) : null}
+
+  {/* ACCEPTED RUNNER PROFILE */}
+  {lifecycle.runner ? (
+    <View style={common.card}>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: spacing.md,
+        }}
+      >
+        {lifecycle.runner.photoUrl ? (
+          <Image
+            source={{
+              uri: lifecycle.runner.photoUrl,
+            }}
+            style={{
+              width: spacing.xxxl * 2,
+              height: spacing.xxxl * 2,
+              borderRadius: spacing.xxxl,
+              backgroundColor: colors.blueSoft,
+            }}
+            resizeMode="cover"
+          />
+        ) : (
+          <View
+            style={{
+              width: spacing.xxxl * 2,
+              height: spacing.xxxl * 2,
+              borderRadius: spacing.xxxl,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: colors.blueSoft,
+            }}
+          >
+            <Text
+              style={{
+                color: colors.navy,
+                fontSize: 18,
+                fontWeight: "900",
+              }}
+            >
+              {lifecycle.runner.fullName
+                .trim()
+                .split(/\s+/)
+                .slice(0, 2)
+                .map((part) => part[0] || "")
+                .join("")
+                .toUpperCase()}
+            </Text>
+          </View>
+        )}
+
+        <View style={{ flex: 1, gap: spacing.xs }}>
+          <Text
+            style={{
+              color: colors.text,
+              fontSize: 17,
+              fontWeight: "900",
+            }}
+          >
+            {lifecycle.runner.fullName}
+          </Text>
+
+          <Text style={common.subtitle}>
+            {lifecycle.runner.ratingAverage !== null
+              ? `★ ${lifecycle.runner.ratingAverage.toFixed(1)} · ${lifecycle.runner.ratingCount} ratings`
+              : "New Runner"}
+          </Text>
+
+          {lifecycle.runner.serviceArea ? (
+            <Text
+              style={{
+                color: colors.textMuted,
+                fontSize: 11,
+              }}
+            >
+              {lifecycle.runner.serviceArea}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          gap: spacing.sm,
+        }}
+      >
+        {lifecycle.runner.verified ? (
+          <View
+            style={[
+              common.pill,
+              {
+                backgroundColor: colors.successSoft,
+              },
+            ]}
+          >
+            <Text
+              style={{
+                color: colors.success,
+                fontSize: 10,
+                fontWeight: "800",
+              }}
+            >
+              VERIFIED
+            </Text>
+          </View>
+        ) : null}
+
+        {lifecycle.runner.backgroundChecked ? (
+          <View
+            style={[
+              common.pill,
+              {
+                backgroundColor: colors.blueSoft,
+              },
+            ]}
+          >
+            <Text
+              style={{
+                color: colors.blue,
+                fontSize: 10,
+                fontWeight: "800",
+              }}
+            >
+              BACKGROUND CHECKED
+            </Text>
+          </View>
+        ) : null}
+
+        {lifecycle.runner.completedJobs !== null ? (
+          <View style={common.pill}>
+            <Text
+              style={{
+                color: colors.textMuted,
+                fontSize: 10,
+                fontWeight: "800",
+              }}
+            >
+              {lifecycle.runner.completedJobs} COMPLETED
+            </Text>
+          </View>
+        ) : null}
+      </View>
+    </View>
+  ) : null}
+
+  {/* DELIVERY PROGRESS */}
+  {lifecycle.runner && runnerProgressIndex >= 0 ? (
+    <View style={common.card}>
+      <Text style={common.label}>
+        DELIVERY PROGRESS
+      </Text>
+
+      {runnerProgressStages.map((stage, index) => {
+        const completed = index < runnerProgressIndex;
+        const active = index === runnerProgressIndex;
+
+        return (
+          <View
+            key={stage.key}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: spacing.md,
+            }}
+          >
+            <Ionicons
+              name={
+                completed
+                  ? "checkmark-circle"
+                  : active
+                    ? "radio-button-on"
+                    : "ellipse-outline"
+              }
+              size={20}
+              color={
+                completed || active
+                  ? colors.blue
+                  : colors.textMuted
+              }
+            />
+
+            <Text
+              style={{
+                flex: 1,
+                color: active
+                  ? colors.text
+                  : colors.textMuted,
+                fontSize: 13,
+                fontWeight: active ? "900" : "600",
+              }}
+            >
+              {stage.label}
+            </Text>
+
+            {active ? (
+              <Text
+                style={{
+                  color: colors.blue,
+                  fontSize: 10,
+                  fontWeight: "900",
+                }}
+              >
+                CURRENT
+              </Text>
+            ) : null}
+          </View>
+        );
+      })}
+    </View>
+  ) : null}
+
+  {/* PICKUP AND DESTINATION */}
+  <View style={common.card}>
+    <Text style={common.label}>
+      DELIVERY ROUTE
+    </Text>
+
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "flex-start",
+        gap: spacing.md,
+      }}
+    >
+      <Ionicons
+        name="radio-button-on"
+        size={19}
+        color={colors.blue}
+      />
+
+      <View style={{ flex: 1, gap: spacing.xs }}>
+        <Text style={common.eyebrow}>
+          PICKUP
+        </Text>
+
+        <Text
+          style={{
+            color: colors.text,
+            fontSize: 13,
+            fontWeight: "700",
+          }}
+        >
+          {errand.pickup_location || "Pickup location"}
+        </Text>
+      </View>
+    </View>
+
+    <View
+      style={{
+        height: 1,
+        backgroundColor: colors.border,
+      }}
+    />
+
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "flex-start",
+        gap: spacing.md,
+      }}
+    >
+      <Ionicons
+        name="location"
+        size={19}
+        color={colors.amber}
+      />
+
+      <View style={{ flex: 1, gap: spacing.xs }}>
+        <Text style={common.eyebrow}>
+          DESTINATION
+        </Text>
+
+        <Text
+          style={{
+            color: colors.text,
+            fontSize: 13,
+            fontWeight: "700",
+          }}
+        >
+          {errand.destination_location || "Destination"}
+        </Text>
+      </View>
+    </View>
+
+    <Text style={common.subtitle}>
+      {distanceText}{etaText}
+    </Text>
+  </View>
+
+  {/* SEARCH ENDED */}
+  {dispatchStatus === "exhausted" ? (
+    <View
+      style={[
+        common.card,
+        {
+          backgroundColor: colors.warningSoft,
+          borderColor: colors.warning,
+        },
+      ]}
+    >
+      <Text
+        style={{
+          color: colors.warning,
+          fontWeight: "900",
+        }}
+      >
+        SEARCH WINDOW ENDED
+      </Text>
+
+      <Text style={common.subtitle}>
+        No eligible Runner accepted this delivery during the search.
+      </Text>
+    </View>
+  ) : null}
+
+  {/* ACTIONS */}
+  <View
+    style={{
+      flexDirection: "row",
+      gap: spacing.sm,
+    }}
+  >
+    <Pressable
+      accessibilityRole="button"
+      onPress={() =>
+        router.push({
+          pathname: "/(app)/account/support",
+          params: { errandId: id },
+        } as never)
+      }
+      style={[
+        common.secondaryButton,
+        { flex: 1 },
+      ]}
+    >
+      <Text style={common.secondaryButtonText}>
+        Get support
+      </Text>
+    </Pressable>
+
+    <Pressable
+      accessibilityRole="button"
+      onPress={() =>
+        router.replace({
+          pathname: "/(app)/errand/[id]",
+          params: { id, details: "1" },
+        } as never)
+      }
+      style={[
+        common.primaryButton,
+        { flex: 1 },
+      ]}
+    >
+      <Text style={common.primaryButtonText}>
+        Errand details
+      </Text>
+    </Pressable>
+  </View>
+
+  {/* FEEDBACK */}
+  {runnerCapturedAt ? (
+    <Text
+      style={{
+        color: colors.textMuted,
+        fontSize: 11,
+        textAlign: "center",
+      }}
+    >
+      Runner location updated{" "}
+      {new Date(runnerCapturedAt).toLocaleTimeString()}
+    </Text>
+  ) : lifecycle.runner ? (
+    <Text
+      style={{
+        color: colors.textMuted,
+        fontSize: 11,
+        textAlign: "center",
+      }}
+    >
+      {locationLoading
+        ? "Updating Runner location…"
+        : "Waiting for the next fresh Runner location"}
+    </Text>
+  ) : null}
+
+  {error ? (
+    <Text style={common.error}>
+      {error}
+    </Text>
+  ) : null}
+
+  {lifecycle.error ? (
+    <Text style={common.error}>
+      {lifecycle.error}
+    </Text>
+  ) : null}
+
+</View>
   </ScrollView>
 </Animated.View>
       </View>
