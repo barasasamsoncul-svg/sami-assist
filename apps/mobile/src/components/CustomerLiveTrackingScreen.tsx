@@ -67,6 +67,21 @@ const RUNNER_STAGE_DESCRIPTIONS = {
     "Your Runner has arrived at the destination.",
 } as const;
 
+const RUNNER_UI_PREVIEW_PROFILE = {
+  fullName: "Joel",
+  errandStage: "pickup_en_route" as const,
+  photoUrl: null,
+  ratingAverage: 4.9,
+};
+
+const RUNNER_UI_PREVIEW_DETAILS = {
+  pickupEta: "3 min",
+  vehicleRegistration: "KMHE339M",
+  vehicleColour: "Black",
+  vehicleModel: "Spiro Ekon",
+  pickupCode: "9322",
+} as const;
+
 function formatRemainingTime(seconds: number | null): string {
   if (seconds === null) return "--:--";
 
@@ -81,8 +96,11 @@ export default function CustomerLiveTrackingScreen() {
   id?: string | string[];
   publicCode?: string;
   paymentNeedsAttention?: string;
+  previewRunner?: string;
 }>();
   const id = Array.isArray(params.id) ? params.id[0] : params.id || "";
+  const isRunnerUiPreview =
+  __DEV__ && params.previewRunner === "1";
   const publicCode =
   typeof params.publicCode === "string"
     ? params.publicCode
@@ -99,6 +117,11 @@ const paymentNeedsAttention =
   hideOverlay,
 } = useSaMiTheme();
   const lifecycle = useCustomerErrandLifecycle({ errandId: id, pollingInterval: 5000 });
+  const runnerForDisplay =
+  lifecycle.runner ??
+  (isRunnerUiPreview
+    ? RUNNER_UI_PREVIEW_PROFILE
+    : null);
   async function retrySearch() {
   if (retrying || !id) return;
 
@@ -429,11 +452,12 @@ useEffect(() => {
   frameRoute();
 }, [mapReady, viewportHeight, route.length]);;
 
-const dispatchStatus =
-  lifecycle.dispatch?.status ?? "searching";
+const dispatchStatus = isRunnerUiPreview
+  ? "accepted"
+  : lifecycle.dispatch?.status ?? "searching";
 
 const runnerStage =
-  lifecycle.runner?.errandStage ?? null;
+  runnerForDisplay?.errandStage ?? null;
 
 const stageTitle = runnerStage
   ? RUNNER_STAGE_LABELS[runnerStage]
@@ -722,6 +746,7 @@ const paymentStatusText =
 <View style={{ gap: spacing.md }}>
 
   {/* STATUS HEADER */}
+  {!runnerForDisplay ? (
   <View style={{ gap: spacing.sm }}>
     <View
       style={{
@@ -754,6 +779,7 @@ const paymentStatusText =
         </Text>
       </View>
     </View>
+    
 
     <Text
       style={[
@@ -782,6 +808,7 @@ const paymentStatusText =
 </Text>
 ) : null}
   </View>
+  ) : null}
 
   {/* RUNNER SEARCH / CONTACTED */}
   {showSearchCountdown ? (
@@ -855,79 +882,9 @@ const paymentStatusText =
       </View>
     </View>
   ) : null}
-{/* PAYMENT METHOD — DISPLAY ONLY */}
-{sheetExpanded ? (
-  <View style={common.card}>
-    <Text style={common.label}>
-      PAYMENT METHOD
-    </Text>
 
-    <Text style={common.subtitle}>
-      Category: {paymentCategoryLabel}
-    </Text>
-
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: spacing.md,
-      }}
-    >
-      <Ionicons
-        name={paymentIcon}
-        size={23}
-        color={colors.success}
-      />
-
-      <Text
-        style={{
-          flex: 1,
-          color: colors.text,
-          fontSize: 14,
-          fontWeight: "700",
-        }}
-      >
-        {paymentMethodLabel}
-      </Text>
-
-      <Text
-        style={{
-          color: colors.text,
-          fontSize: 14,
-          fontWeight: "900",
-          fontVariant: ["tabular-nums"],
-        }}
-      >
-        {paymentAmountText}
-      </Text>
-
-      <Ionicons
-        name="information-circle-outline"
-        size={19}
-        color={colors.textMuted}
-      />
-    </View>
-
-    <Text style={common.subtitle}>
-      {paymentStatusText}
-    </Text>
-
-{paymentNeedsAttention &&
-    savedPaymentMethod === "in_app" ? (
-      <Text
-        style={{
-          color: colors.warning,
-          fontSize: 12,
-          fontWeight: "600",
-        }}
-      >
-        The M-PESA prompt could not be started. Check your payment status in My Errands.
-      </Text>
-    ) : null}
-  </View>
-) : null}
   {/* CONNECTING RUNNER */}
-  {dispatchStatus === "accepted" && !lifecycle.runner ? (
+  {dispatchStatus === "accepted" && !runnerForDisplay ? (
     <View
       style={[
         common.card,
@@ -957,227 +914,309 @@ const paymentStatusText =
     </View>
   ) : null}
 
-  {/* ACCEPTED RUNNER PROFILE */}
-  {lifecycle.runner && !sheetExpanded ? (
+ {/* ACCEPTED RUNNER — PICKUP SUMMARY */}
+{runnerForDisplay ? (
   <View
     style={[
       common.card,
       {
-        flexDirection: "row",
-        alignItems: "center",
         gap: spacing.md,
-        padding: spacing.md,
       },
     ]}
   >
-    {lifecycle.runner.photoUrl ? (
-      <Image
-        source={{ uri: lifecycle.runner.photoUrl }}
-        style={{
-          width: spacing.xxxl + spacing.lg,
-          height: spacing.xxxl + spacing.lg,
-          borderRadius: (spacing.xxxl + spacing.lg) / 2,
-          backgroundColor: colors.blueSoft,
-        }}
-        resizeMode="cover"
-      />
-    ) : (
-      <View
-        style={{
-          width: spacing.xxxl + spacing.lg,
-          height: spacing.xxxl + spacing.lg,
-          borderRadius: (spacing.xxxl + spacing.lg) / 2,
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: colors.blueSoft,
-        }}
-      >
+    {/* PICKUP ETA AND RUNNER PHOTO */}
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+      }}
+    >
+      <View style={{ gap: spacing.xs }}>
+        <Text style={common.subtitle}>
+          Pickup in
+        </Text>
+
         <Text
           style={{
-            color: colors.navy,
+            color: colors.text,
+            fontSize: 29,
+            fontWeight: "900",
+            fontVariant: ["tabular-nums"],
+          }}
+        >
+          {isRunnerUiPreview
+            ? RUNNER_UI_PREVIEW_DETAILS.pickupEta
+            : runnerStage === "pickup_arrived"
+              ? "Arrived"
+              : runnerStage === "delivery_in_progress"
+                ? "Delivering"
+                : runnerStage === "delivery_arrived"
+                  ? "Arrived"
+                  : "On the way"}
+        </Text>
+      </View>
+
+      {runnerForDisplay.photoUrl ? (
+        <Image
+          source={{ uri: runnerForDisplay.photoUrl }}
+          style={{
+            width: spacing.xxxl * 2,
+            height: spacing.xxxl * 2,
+            borderRadius: spacing.xxxl,
+            backgroundColor: colors.blueSoft,
+          }}
+          resizeMode="cover"
+        />
+      ) : (
+        <View
+          style={{
+            width: spacing.xxxl * 2,
+            height: spacing.xxxl * 2,
+            borderRadius: spacing.xxxl,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: colors.blueSoft,
+          }}
+        >
+          <Text
+            style={{
+              color: colors.navy,
+              fontSize: 18,
+              fontWeight: "900",
+            }}
+          >
+            {runnerForDisplay.fullName
+              .trim()
+              .split(/\s+/)
+              .slice(0, 2)
+              .map((part) => part[0] || "")
+              .join("")
+              .toUpperCase()}
+          </Text>
+        </View>
+      )}
+    </View>
+
+    {/* VEHICLE DETAILS — PREVIEW ONLY UNTIL BACKEND INTEGRATION */}
+    {isRunnerUiPreview ? (
+      <View style={{ gap: spacing.xs }}>
+        <Text
+          style={{
+            color: colors.text,
+            fontSize: 15,
             fontWeight: "900",
           }}
         >
-          {lifecycle.runner.fullName
-            .trim()
-            .split(/\s+/)
-            .slice(0, 2)
-            .map((part) => part[0] || "")
-            .join("")
-            .toUpperCase()}
+          {RUNNER_UI_PREVIEW_DETAILS.vehicleRegistration}
+          {" · "}
+          {RUNNER_UI_PREVIEW_DETAILS.vehicleColour}
+          {" · "}
+          {RUNNER_UI_PREVIEW_DETAILS.vehicleModel}
+        </Text>
+
+        <Text style={common.subtitle}>
+          {runnerForDisplay.fullName}
+        </Text>
+
+        <Text
+          style={{
+            color: colors.textMuted,
+            fontSize: 9,
+            fontWeight: "800",
+          }}
+        >
+          PREVIEW DATA
+        </Text>
+      </View>
+    ) : (
+      <View style={{ gap: spacing.xs }}>
+        <Text
+          style={{
+            color: colors.text,
+            fontSize: 15,
+            fontWeight: "900",
+          }}
+        >
+          {runnerForDisplay.fullName}
+        </Text>
+
+        <Text style={common.subtitle}>
+          {runnerForDisplay.ratingAverage !== null
+            ? `★ ${runnerForDisplay.ratingAverage.toFixed(1)}`
+            : "SaMi Runner"}
         </Text>
       </View>
     )}
 
-    <View style={{ flex: 1, gap: spacing.xs }}>
-      <Text
-        style={{
-          color: colors.text,
-          fontSize: 15,
-          fontWeight: "900",
-        }}
-      >
-        {lifecycle.runner.fullName}
-      </Text>
-
-      <Text style={common.subtitle}>
-        {stageTitle || "Runner assigned"}
-        {lifecycle.runner.ratingAverage !== null
-          ? ` · ★ ${lifecycle.runner.ratingAverage.toFixed(1)}`
-          : ""}
-      </Text>
-    </View>
-  </View>
-) : null}
-  {lifecycle.runner && sheetExpanded ? (
-    <View style={common.card}>
+    {/* PICKUP CODE — PREVIEW ONLY */}
+    {isRunnerUiPreview ? (
       <View
         style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: spacing.md,
-        }}
-      >
-        {lifecycle.runner.photoUrl ? (
-          <Image
-            source={{
-              uri: lifecycle.runner.photoUrl,
-            }}
-            style={{
-              width: spacing.xxxl * 2,
-              height: spacing.xxxl * 2,
-              borderRadius: spacing.xxxl,
-              backgroundColor: colors.blueSoft,
-            }}
-            resizeMode="cover"
-          />
-        ) : (
-          <View
-            style={{
-              width: spacing.xxxl * 2,
-              height: spacing.xxxl * 2,
-              borderRadius: spacing.xxxl,
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: colors.blueSoft,
-            }}
-          >
-            <Text
-              style={{
-                color: colors.navy,
-                fontSize: 18,
-                fontWeight: "900",
-              }}
-            >
-              {lifecycle.runner.fullName
-                .trim()
-                .split(/\s+/)
-                .slice(0, 2)
-                .map((part) => part[0] || "")
-                .join("")
-                .toUpperCase()}
-            </Text>
-          </View>
-        )}
-
-        <View style={{ flex: 1, gap: spacing.xs }}>
-          <Text
-            style={{
-              color: colors.text,
-              fontSize: 17,
-              fontWeight: "900",
-            }}
-          >
-            {lifecycle.runner.fullName}
-          </Text>
-
-          <Text style={common.subtitle}>
-            {lifecycle.runner.ratingAverage !== null
-              ? `★ ${lifecycle.runner.ratingAverage.toFixed(1)} · ${lifecycle.runner.ratingCount} ratings`
-              : "New Runner"}
-          </Text>
-
-          {lifecycle.runner.serviceArea ? (
-            <Text
-              style={{
-                color: colors.textMuted,
-                fontSize: 11,
-              }}
-            >
-              {lifecycle.runner.serviceArea}
-            </Text>
-          ) : null}
-        </View>
-      </View>
-
-      <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
+          backgroundColor: colors.successSoft,
+          borderRadius: spacing.lg,
+          borderWidth: 1,
+          borderColor: colors.success,
+          padding: spacing.md,
           gap: spacing.sm,
         }}
       >
-        {lifecycle.runner.verified ? (
-          <View
-            style={[
-              common.pill,
-              {
-                backgroundColor: colors.successSoft,
-              },
-            ]}
-          >
-            <Text
-              style={{
-                color: colors.success,
-                fontSize: 10,
-                fontWeight: "800",
-              }}
-            >
-              VERIFIED
-            </Text>
-          </View>
-        ) : null}
+        <Text
+          style={{
+            color: colors.success,
+            fontSize: 11,
+            fontWeight: "800",
+            textAlign: "center",
+          }}
+        >
+          PICKUP CODE FOR YOUR RUNNER
+        </Text>
 
-        {lifecycle.runner.backgroundChecked ? (
-          <View
-            style={[
-              common.pill,
-              {
-                backgroundColor: colors.blueSoft,
-              },
-            ]}
-          >
-            <Text
-              style={{
-                color: colors.blue,
-                fontSize: 10,
-                fontWeight: "800",
-              }}
-            >
-              BACKGROUND CHECKED
-            </Text>
-          </View>
-        ) : null}
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: spacing.sm,
+          }}
+        >
+          {RUNNER_UI_PREVIEW_DETAILS.pickupCode
+            .split("")
+            .map((digit, index) => (
+              <View
+                key={`${digit}-${index}`}
+                style={{
+                  minWidth: spacing.xxxl,
+                  height: spacing.xxxl + spacing.sm,
+                  borderRadius: spacing.sm,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: colors.success,
+                }}
+              >
+                <Text
+                  style={{
+                    color: colors.white,
+                    fontSize: 19,
+                    fontWeight: "900",
+                    fontVariant: ["tabular-nums"],
+                  }}
+                >
+                  {digit}
+                </Text>
+              </View>
+            ))}
 
-        {lifecycle.runner.completedJobs !== null ? (
-          <View style={common.pill}>
-            <Text
-              style={{
-                color: colors.textMuted,
-                fontSize: 10,
-                fontWeight: "800",
-              }}
-            >
-              {lifecycle.runner.completedJobs} COMPLETED
-            </Text>
-          </View>
-        ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Preview pickup-code copy action"
+            onPress={() =>
+              showOverlay({
+                type: "warning",
+                title: "Pickup code preview",
+                message:
+                  "The actual pickup code and copy action will be connected after the UI and navigation are complete.",
+                showState: false,
+              })
+            }
+            style={{
+              width: spacing.xxxl,
+              height: spacing.xxxl + spacing.sm,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Ionicons
+              name="copy-outline"
+              size={19}
+              color={colors.success}
+            />
+          </Pressable>
+        </View>
       </View>
+    ) : null}
+
+    {/* RUNNER CONTACT CONTROLS */}
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: spacing.sm,
+      }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Chat with Runner"
+        onPress={() =>
+          showOverlay({
+            type: "warning",
+            title: "Chat preview",
+            message:
+              "Runner messaging will be connected after the UI and navigation are complete.",
+            showState: false,
+          })
+        }
+        style={{
+          flex: 1,
+          minHeight: spacing.xxxl * 1.5,
+          borderRadius: spacing.xxxl,
+          backgroundColor: colors.input,
+          flexDirection: "row",
+          alignItems: "center",
+          paddingHorizontal: spacing.lg,
+          gap: spacing.md,
+        }}
+      >
+        <Ionicons
+          name="chatbubble-ellipses"
+          size={20}
+          color={colors.text}
+        />
+
+        <Text
+          style={{
+            color: colors.text,
+            fontSize: 13,
+            fontWeight: "600",
+          }}
+        >
+          Chat with Runner
+        </Text>
+      </Pressable>
+
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Call Runner"
+        onPress={() =>
+          showOverlay({
+            type: "warning",
+            title: "Call preview",
+            message:
+              "Runner calling will be connected after the UI and navigation are complete.",
+            showState: false,
+          })
+        }
+        style={{
+          width: spacing.xxxl * 1.5,
+          height: spacing.xxxl * 1.5,
+          borderRadius: spacing.xxxl,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: colors.input,
+        }}
+      >
+        <Ionicons
+          name="call"
+          size={20}
+          color={colors.text}
+        />
+      </Pressable>
     </View>
-  ) : null}
+  </View>
+) : null}
 
   {/* DELIVERY PROGRESS */}
-  {sheetExpanded && lifecycle.runner && runnerProgressIndex >= 0 ? (
+  {sheetExpanded && runnerForDisplay && runnerProgressIndex >= 0 ? (
     <View style={common.card}>
       <Text style={common.label}>
         DELIVERY PROGRESS
@@ -1319,6 +1358,78 @@ const paymentStatusText =
 <Text style={common.subtitle}>
   {distanceText}{etaText}
 </Text>
+  </View>
+) : null}
+
+{/* PAYMENT METHOD — DISPLAY ONLY */}
+{sheetExpanded ? (
+  <View style={common.card}>
+    <Text style={common.label}>
+      PAYMENT METHOD
+    </Text>
+
+    <Text style={common.subtitle}>
+      Category: {paymentCategoryLabel}
+    </Text>
+
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: spacing.md,
+      }}
+    >
+      <Ionicons
+        name={paymentIcon}
+        size={23}
+        color={colors.success}
+      />
+
+      <Text
+        style={{
+          flex: 1,
+          color: colors.text,
+          fontSize: 14,
+          fontWeight: "700",
+        }}
+      >
+        {paymentMethodLabel}
+      </Text>
+
+      <Text
+        style={{
+          color: colors.text,
+          fontSize: 14,
+          fontWeight: "900",
+          fontVariant: ["tabular-nums"],
+        }}
+      >
+        {paymentAmountText}
+      </Text>
+
+      <Ionicons
+        name="information-circle-outline"
+        size={19}
+        color={colors.textMuted}
+      />
+    </View>
+
+    <Text style={common.subtitle}>
+      {paymentStatusText}
+    </Text>
+
+{paymentNeedsAttention &&
+    savedPaymentMethod === "in_app" ? (
+      <Text
+        style={{
+          color: colors.warning,
+          fontSize: 12,
+          fontWeight: "600",
+        }}
+      >
+        The M-PESA prompt could not be started. Check your payment status in My Errands.
+      </Text>
+    ) : null}
   </View>
 ) : null}
 
