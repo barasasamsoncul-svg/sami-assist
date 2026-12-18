@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, SafeAreaView, StatusBar, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  Animated,
+  PanResponder,
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  StatusBar,
+  Text,
+  View,
+} from "react-native";
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -18,7 +28,8 @@ type DetailResponse = { errand: ErrandData };
 type LiveLocationResponse = { location: null | { latitude: number; longitude: number; capturedAt: string; accuracyMeters: number | null; headingDegrees: number | null; speedMetersPerSecond: number | null } };
 type RouteResponse = { route: { coordinates: [number, number][]; distanceKm?: number; durationSeconds?: number } };
 const asNumber = (value: string | number | null | undefined) => { const n = Number(value); return Number.isFinite(n) ? n : null; };
-
+const COLLAPSED_SHEET_RATIO = 0.4;
+const EXPANDED_SHEET_RATIO = 0.9;
 export default function CustomerLiveTrackingScreen() {
   const params = useLocalSearchParams<{ id?: string | string[] }>();
   const id = Array.isArray(params.id) ? params.id[0] : params.id || "";
@@ -34,7 +45,123 @@ export default function CustomerLiveTrackingScreen() {
   const [loading, setLoading] = useState(true);
   const [locationLoading, setLocationLoading] = useState(false);
   const [error, setError] = useState("");
+  const [viewportHeight, setViewportHeight] = useState(0);
+const [sheetExpanded, setSheetExpanded] = useState(false);
 
+const sheetHeight = useRef(new Animated.Value(0)).current;
+const sheetHeightRef = useRef(0);
+const sheetStartHeightRef = useRef(0);
+const sheetExpandedRef = useRef(false);
+
+const collapsedSheetHeight =
+  viewportHeight * COLLAPSED_SHEET_RATIO;
+
+const expandedSheetHeight =
+  viewportHeight * EXPANDED_SHEET_RATIO;
+
+// Recalculate the panel when the available screen area changes.
+// This also handles orientation and safe-area layout changes.
+useEffect(() => {
+  if (viewportHeight <= 0) return;
+
+  const targetHeight = viewportHeight * (
+    sheetExpandedRef.current
+      ? EXPANDED_SHEET_RATIO
+      : COLLAPSED_SHEET_RATIO
+  );
+
+  sheetHeight.stopAnimation();
+  sheetHeightRef.current = targetHeight;
+  sheetHeight.setValue(targetHeight);
+}, [viewportHeight, sheetHeight]);
+
+const snapSheet = useCallback(
+  (expand: boolean) => {
+    if (viewportHeight <= 0) return;
+
+    const targetHeight = viewportHeight * (
+      expand
+        ? EXPANDED_SHEET_RATIO
+        : COLLAPSED_SHEET_RATIO
+    );
+
+    sheetExpandedRef.current = expand;
+    sheetHeightRef.current = targetHeight;
+    setSheetExpanded(expand);
+
+    Animated.spring(sheetHeight, {
+      toValue: targetHeight,
+      useNativeDriver: false,
+      damping: 30,
+      stiffness: 240,
+      mass: 0.8,
+    }).start();
+  },
+  [viewportHeight, sheetHeight],
+);
+
+const sheetPanResponder = useMemo(
+  () =>
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+
+      onMoveShouldSetPanResponder: (_, gesture) =>
+        Math.abs(gesture.dy) > 6 &&
+        Math.abs(gesture.dy) > Math.abs(gesture.dx),
+
+      onMoveShouldSetPanResponderCapture: (_, gesture) =>
+        Math.abs(gesture.dy) > 6 &&
+        Math.abs(gesture.dy) > Math.abs(gesture.dx),
+
+      onPanResponderGrant: () => {
+        sheetHeight.stopAnimation();
+        sheetStartHeightRef.current = sheetHeightRef.current;
+      },
+
+      onPanResponderMove: (_, gesture) => {
+        const nextHeight = Math.max(
+          collapsedSheetHeight,
+          Math.min(
+            expandedSheetHeight,
+            sheetStartHeightRef.current - gesture.dy,
+          ),
+        );
+
+        sheetHeightRef.current = nextHeight;
+        sheetHeight.setValue(nextHeight);
+      },
+
+      onPanResponderRelease: (_, gesture) => {
+        const midpoint =
+          viewportHeight *
+          ((COLLAPSED_SHEET_RATIO + EXPANDED_SHEET_RATIO) / 2);
+
+        const expand =
+          gesture.vy < -0.45
+            ? true
+            : gesture.vy > 0.45
+              ? false
+              : sheetHeightRef.current >= midpoint;
+
+        snapSheet(expand);
+      },
+
+      onPanResponderTerminate: () => {
+        const midpoint =
+          viewportHeight *
+          ((COLLAPSED_SHEET_RATIO + EXPANDED_SHEET_RATIO) / 2);
+
+        snapSheet(sheetHeightRef.current >= midpoint);
+      },
+    }),
+  [
+    collapsedSheetHeight,
+    expandedSheetHeight,
+    viewportHeight,
+    sheetHeight,
+    snapSheet,
+  ],
+);
   const pickup = useMemo<Point | null>(() => {
     const latitude = asNumber(errand?.pickup_latitude); const longitude = asNumber(errand?.pickup_longitude);
     return latitude === null || longitude === null ? null : { latitude, longitude };
@@ -132,7 +259,18 @@ export default function CustomerLiveTrackingScreen() {
   return (
     <SafeAreaView style={[common.screen, { backgroundColor: colors.paper }]}>
       <StatusBar barStyle={isDark ? "light-content" : "dark-content"} />
-      <View style={{ flex: 1 }}>
+      <View
+  style={{ flex: 1 }}
+  onLayout={(event) => {
+    const measuredHeight = event.nativeEvent.layout.height;
+
+    setViewportHeight((previous) =>
+      Math.abs(previous - measuredHeight) < 1
+        ? previous
+        : measuredHeight,
+    );
+  }}
+>
         <MapView
           ref={mapRef}
           provider={PROVIDER_GOOGLE}
@@ -159,25 +297,107 @@ export default function CustomerLiveTrackingScreen() {
         <Pressable onPress={() => router.replace({ pathname: "/(app)/errand/[id]", params: { id, details: "1" } } as never)} style={{ position: "absolute", top: spacing.md, left: spacing.md, width: 46, height: 46, borderRadius: 23, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border }}>
           <Ionicons name="arrow-back" size={21} color={colors.text} />
         </Pressable>
-        <Pressable onPress={frameRoute} style={{ position: "absolute", right: spacing.md, bottom: 260, width: 46, height: 46, borderRadius: 23, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border }}>
-          <Ionicons name="locate-outline" size={21} color={colors.blue} />
-        </Pressable>
+<Animated.View
+  style={{
+    position: "absolute",
+    right: spacing.md,
+    bottom: Animated.add(sheetHeight, spacing.md),
+  }}
+>
+  <Pressable
+    accessibilityRole="button"
+    accessibilityLabel="Recenter tracking map"
+    onPress={frameRoute}
+    style={{
+      width: spacing.xxl * 2,
+      height: spacing.xxl * 2,
+      borderRadius: spacing.xxl,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: colors.border,
+    }}
+  >
+    <Ionicons
+      name="locate-outline"
+      size={21}
+      color={colors.blue}
+    />
+  </Pressable>
+</Animated.View>
 
-        <View style={{ position: "absolute", left: spacing.md, right: spacing.md, bottom: spacing.md, backgroundColor: colors.surfaceElevated, borderRadius: 24, padding: spacing.lg, borderWidth: 1, borderColor: colors.border, gap: spacing.md, shadowColor: "#000000", shadowOpacity: 0.12, shadowRadius: 14, elevation: 8 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
-            <View style={{ width: 44, height: 44, borderRadius: 15, backgroundColor: "#000535", alignItems: "center", justifyContent: "center" }}><Text style={{ color: "#FFFFFF", fontWeight: "900" }}>SaMi</Text></View>
-            <View style={{ flex: 1, gap: 2 }}><Text style={common.eyebrow}>LIVE TRACKING</Text><Text style={{ color: colors.text, fontSize: 16, fontWeight: "900" }}>{lifecycle.runner?.fullName || "Your Runner"}</Text></View>
-            <View style={[common.pill, { backgroundColor: colors.successSoft }]}><Text style={{ color: colors.success, fontSize: 11, fontWeight: "900" }}>ACCEPTED</Text></View>
-          </View>
-          <Text style={{ color: colors.text, fontSize: 15, fontWeight: "800" }}>{stageTitle}</Text>
-          <Text style={common.subtitle}>{distanceText}{etaText}</Text>
-          <View style={{ flexDirection: "row", gap: spacing.sm }}>
-            <Pressable onPress={() => router.push({ pathname: "/(app)/account/support", params: { errandId: id } } as never)} style={[common.secondaryButton, { flex: 1 }]}><Text style={common.secondaryButtonText}>Get support</Text></Pressable>
-            <Pressable onPress={() => router.replace({ pathname: "/(app)/errand/[id]", params: { id, details: "1" } } as never)} style={[common.primaryButton, { flex: 1 }]}><Text style={common.primaryButtonText}>Errand details</Text></Pressable>
-          </View>
-          {runnerCapturedAt ? <Text style={{ color: colors.textMuted, fontSize: 10, textAlign: "center" }}>Runner location updated {new Date(runnerCapturedAt).toLocaleTimeString()}</Text> : <Text style={{ color: colors.textMuted, fontSize: 10, textAlign: "center" }}>{locationLoading ? "Updating Runner location…" : "Waiting for the next fresh Runner location"}</Text>}
-          {error ? <Text style={common.error}>{error}</Text> : null}
-        </View>
+     <Animated.View
+  style={{
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: sheetHeight,
+    backgroundColor: colors.surfaceElevated,
+    borderTopLeftRadius: spacing.xxl,
+    borderTopRightRadius: spacing.xxl,
+    borderTopWidth: 1,
+    borderColor: colors.border,
+    paddingBottom: spacing.md,
+    shadowColor: "#000000",
+    shadowOpacity: 0.12,
+    shadowRadius: spacing.md,
+    elevation: 8,
+    overflow: "hidden",
+  }}
+>
+  {/* DRAG HANDLE */}
+  <View
+    {...sheetPanResponder.panHandlers}
+    style={{
+      alignItems: "center",
+      paddingTop: spacing.sm,
+      paddingBottom: spacing.md,
+    }}
+  >
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={
+        sheetExpanded
+          ? "Collapse tracking details"
+          : "Expand tracking details"
+      }
+      accessibilityState={{ expanded: sheetExpanded }}
+      onPress={() => snapSheet(!sheetExpanded)}
+      hitSlop={spacing.md}
+      style={{
+        paddingHorizontal: spacing.xxl,
+        paddingVertical: spacing.xs,
+      }}
+    >
+      <View
+        style={{
+          width: spacing.xxl * 2,
+          height: spacing.xs,
+          borderRadius: spacing.xs,
+          backgroundColor: colors.border,
+        }}
+      />
+    </Pressable>
+  </View>
+
+  {/* SCROLLABLE PANEL CONTENT */}
+  <ScrollView
+    style={{ flex: 1 }}
+    contentContainerStyle={{
+      paddingHorizontal: spacing.lg,
+      paddingBottom: spacing.xxl,
+      gap: spacing.md,
+    }}
+    showsVerticalScrollIndicator={false}
+    nestedScrollEnabled
+  >
+    {/* Existing tracking information goes here.
+        We will replace it with the lifecycle-specific
+        Bolt-style content in Step 2. */}
+  </ScrollView>
+</Animated.View>
       </View>
     </SafeAreaView>
   );
