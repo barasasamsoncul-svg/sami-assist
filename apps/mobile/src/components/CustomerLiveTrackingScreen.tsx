@@ -21,10 +21,24 @@ import { retryCustomerErrandDispatch } from "@/features/errands/customer-lifecyc
 
 type Point = { latitude: number; longitude: number };
 type ErrandData = {
-  id: string; public_code: string; status: string; category: string; title: string;
-  pickup_location?: string | null; destination_location?: string | null;
-  pickup_latitude?: string | number | null; pickup_longitude?: string | number | null;
-  destination_latitude?: string | number | null; destination_longitude?: string | number | null;
+  id: string;
+  public_code: string;
+  status: string;
+  category: string;
+  title: string;
+
+  pickup_location?: string | null;
+  destination_location?: string | null;
+
+  pickup_latitude?: string | number | null;
+  pickup_longitude?: string | number | null;
+  destination_latitude?: string | number | null;
+  destination_longitude?: string | number | null;
+
+  service_payment_method?: string | null;
+  service_fee_amount?: string | number | null;
+  payment_status?: string | null;
+  app_payment_checkout_status?: string | null;
 };
 type DetailResponse = { errand: ErrandData };
 type LiveLocationResponse = { location: null | { latitude: number; longitude: number; capturedAt: string; accuracyMeters: number | null; headingDegrees: number | null; speedMetersPerSecond: number | null } };
@@ -66,18 +80,12 @@ export default function CustomerLiveTrackingScreen() {
   const params = useLocalSearchParams<{
   id?: string | string[];
   publicCode?: string;
-  paymentNotice?: string;
   paymentNeedsAttention?: string;
 }>();
   const id = Array.isArray(params.id) ? params.id[0] : params.id || "";
   const publicCode =
   typeof params.publicCode === "string"
     ? params.publicCode
-    : "";
-
-const paymentNotice =
-  typeof params.paymentNotice === "string"
-    ? params.paymentNotice
     : "";
 
 const paymentNeedsAttention =
@@ -512,6 +520,48 @@ const etaText =
   routeMetrics.durationSeconds !== null
     ? ` · about ${Math.max(1, Math.round(routeMetrics.durationSeconds / 60))} min`
     : "";
+const savedPaymentMethod =
+  errand?.service_payment_method ?? "cash";
+
+const paymentMethodLabel =
+  savedPaymentMethod === "in_app"
+    ? "M-PESA"
+    : "Cash";
+
+const paymentIcon =
+  savedPaymentMethod === "in_app"
+    ? "phone-portrait-outline"
+    : "cash-outline";
+
+const rawServiceFeeAmount = errand?.service_fee_amount;
+
+const serviceFeeAmount =
+  rawServiceFeeAmount === null ||
+  rawServiceFeeAmount === undefined
+    ? null
+    : Number(rawServiceFeeAmount);
+
+const paymentAmountText =
+  serviceFeeAmount !== null &&
+  Number.isFinite(serviceFeeAmount)
+    ? `KES ${serviceFeeAmount.toLocaleString("en-KE", {
+        maximumFractionDigits: 2,
+      })}`
+    : "Amount unavailable";
+
+const paymentCategoryLabel =
+  errand?.category === "shopping"
+    ? "Shop & Deliver"
+    : "Pick Up & Deliver";
+
+const paymentStatusText =
+  errand?.payment_status === "paid"
+    ? "Paid"
+    : errand?.payment_status === "refunded"
+      ? "Refunded"
+      : savedPaymentMethod === "in_app"
+        ? "Awaiting M-PESA confirmation"
+        : "Payable in cash";
   const mapStyle: any[] = isDark ? [
     { elementType: "geometry", stylers: [{ color: "#18283B" }] },
     { elementType: "labels.text.fill", stylers: [{ color: "#A9B8CC" }] },
@@ -731,30 +781,6 @@ const etaText =
     errand.public_code}
 </Text>
 ) : null}
-{paymentNotice && (sheetExpanded || paymentNeedsAttention) ? (
-  <View
-    style={{
-      backgroundColor: paymentNeedsAttention
-        ? colors.warningSoft
-        : colors.blueSoft,
-      borderRadius: spacing.lg,
-      borderWidth: 1,
-      borderColor: paymentNeedsAttention
-        ? colors.warning
-        : colors.border,
-      padding: spacing.md,
-      gap: spacing.xs,
-    }}
-  >
-    <Text style={common.label}>
-      PAYMENT UPDATE
-    </Text>
-
-    <Text style={common.subtitle}>
-      {paymentNotice}
-    </Text>
-  </View>
-) : null}
   </View>
 
   {/* RUNNER SEARCH / CONTACTED */}
@@ -829,7 +855,77 @@ const etaText =
       </View>
     </View>
   ) : null}
+{/* PAYMENT METHOD — DISPLAY ONLY */}
+{sheetExpanded ? (
+  <View style={common.card}>
+    <Text style={common.label}>
+      PAYMENT METHOD
+    </Text>
 
+    <Text style={common.subtitle}>
+      Category: {paymentCategoryLabel}
+    </Text>
+
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: spacing.md,
+      }}
+    >
+      <Ionicons
+        name={paymentIcon}
+        size={23}
+        color={colors.success}
+      />
+
+      <Text
+        style={{
+          flex: 1,
+          color: colors.text,
+          fontSize: 14,
+          fontWeight: "700",
+        }}
+      >
+        {paymentMethodLabel}
+      </Text>
+
+      <Text
+        style={{
+          color: colors.text,
+          fontSize: 14,
+          fontWeight: "900",
+          fontVariant: ["tabular-nums"],
+        }}
+      >
+        {paymentAmountText}
+      </Text>
+
+      <Ionicons
+        name="information-circle-outline"
+        size={19}
+        color={colors.textMuted}
+      />
+    </View>
+
+    <Text style={common.subtitle}>
+      {paymentStatusText}
+    </Text>
+
+{paymentNeedsAttention &&
+    savedPaymentMethod === "in_app" ? (
+      <Text
+        style={{
+          color: colors.warning,
+          fontSize: 12,
+          fontWeight: "600",
+        }}
+      >
+        The M-PESA prompt could not be started. Check your payment status in My Errands.
+      </Text>
+    ) : null}
+  </View>
+) : null}
   {/* CONNECTING RUNNER */}
   {dispatchStatus === "accepted" && !lifecycle.runner ? (
     <View
@@ -1226,52 +1322,50 @@ const etaText =
   </View>
 ) : null}
 
-{/* SEARCH ENDED */}
-  {dispatchStatus === "exhausted" ? (
-    <View
-      style={[
-        common.card,
-        {
-          backgroundColor: colors.warningSoft,
-          borderColor: colors.warning,
-        },
-      ]}
-    >
-      <Text
-        style={{
-          color: colors.warning,
-          fontWeight: "900",
-        }}
-      >
-        SEARCH WINDOW ENDED
-      </Text>
-
-      <Text style={common.subtitle}>
-        No eligible Runner accepted this delivery during the search.
-      </Text>
-    </View>
-  ) : null}
-  
-  {/* RETRY RUNNER SEARCH */}
+{/* COMPACT RETRY ACTION */}
 {dispatchStatus === "exhausted" ? (
   <Pressable
     accessibilityRole="button"
+    accessibilityLabel="Retry Runner search"
     disabled={retrying}
     onPress={retrySearch}
-    style={[
-      common.primaryButton,
-      retrying ? { opacity: 0.6 } : null,
-    ]}
+    style={{
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      alignSelf: "flex-start",
+      gap: spacing.sm,
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.sm,
+      minHeight: spacing.xxxl + spacing.sm,
+      borderRadius: spacing.lg,
+      borderWidth: 1,
+      borderColor: colors.warning,
+      opacity: retrying ? 0.6 : 1,
+    }}
   >
     {retrying ? (
       <ActivityIndicator
-        color={common.primaryButtonText.color}
+        size="small"
+        color={colors.warning}
       />
     ) : (
-      <Text style={common.primaryButtonText}>
-        Retry Runner search
-      </Text>
+      <Ionicons
+        name="refresh-outline"
+        size={17}
+        color={colors.warning}
+      />
     )}
+
+    <Text
+      style={{
+        color: colors.warning,
+        fontSize: 12,
+        fontWeight: "800",
+      }}
+    >
+      {retrying ? "Restarting search…" : "Try again"}
+    </Text>
   </Pressable>
 ) : null}
 
