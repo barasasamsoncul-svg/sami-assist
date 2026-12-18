@@ -330,7 +330,6 @@ async function scheduleErrorRetry(
 
 async function projectAndDispatch(
   item: ClaimedDispatch,
-  dispatchBaseUrl: string,
 ): Promise<"offered" | "waiting" | "delivered" | "failed"> {
   const errand = await loadCustomerErrand(item.errand_id);
 
@@ -616,10 +615,9 @@ const dispatch = await offerNextRunner(
         item.id,
         expiresAt,
       );
-             scheduleAutomaticDispatchWake(
+      await scheduleAutomaticDispatchWake(
         item.errand_id,
         expiresAt,
-        dispatchBaseUrl,
       );
       return "offered";
     }
@@ -629,10 +627,9 @@ const dispatch = await offerNextRunner(
         dispatch.nextAttemptAt,
       );
 
-      scheduleAutomaticDispatchWake(
+      await scheduleAutomaticDispatchWake(
         item.errand_id,
         dispatch.nextAttemptAt,
-        dispatchBaseUrl,
       );
 
       return "waiting";
@@ -731,9 +728,6 @@ async function handleRequest(request: Request) {
 
   try {
     const batch = await claimDispatchBatch(targetErrandId);
-        const dispatchBaseUrl =
-      process.env.APP_URL?.trim() ||
-      new URL(request.url).origin;
     const totals = {
       claimed: batch.length,
       offered: 0,
@@ -745,10 +739,7 @@ async function handleRequest(request: Request) {
 
     for (const item of batch) {
       try {
-        const result = await projectAndDispatch(
-  item,
-  dispatchBaseUrl,
-);
+        const result = await projectAndDispatch(item);
 
         totals[result] += 1;
       } catch (cause) {

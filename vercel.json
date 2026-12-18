@@ -12,5 +12,16 @@
       "requestMethod": "POST",
       "timezone": "Africa/Nairobi"
     }
+  },
+  "functions": {
+    "app/api/queues/runner-dispatch-wake/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "sami-runner-dispatch-wake",
+          "retryAfterSeconds": 5
+        }
+      ]
+    }
   }
 }
