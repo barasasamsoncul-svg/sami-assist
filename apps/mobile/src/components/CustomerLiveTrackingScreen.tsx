@@ -17,6 +17,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { apiRequest, dispatchGet, locationGet } from "@/api";
 import { useSaMiTheme } from "@/theme";
 import { useCustomerErrandLifecycle } from "@/features/errands/useCustomerErrandLifecycle";
+import { retryCustomerErrandDispatch } from "@/features/errands/customer-lifecycle-api";
 
 type Point = { latitude: number; longitude: number };
 type ErrandData = {
@@ -62,10 +63,110 @@ function formatRemainingTime(seconds: number | null): string {
   return `${minutes}:${String(secondsPart).padStart(2, "0")}`;
 }
 export default function CustomerLiveTrackingScreen() {
-  const params = useLocalSearchParams<{ id?: string | string[] }>();
+  const params = useLocalSearchParams<{
+  id?: string | string[];
+  publicCode?: string;
+  paymentNotice?: string;
+  paymentNeedsAttention?: string;
+}>();
   const id = Array.isArray(params.id) ? params.id[0] : params.id || "";
-  const { colors, common, spacing, isDark } = useSaMiTheme();
+  const publicCode =
+  typeof params.publicCode === "string"
+    ? params.publicCode
+    : "";
+
+const paymentNotice =
+  typeof params.paymentNotice === "string"
+    ? params.paymentNotice
+    : "";
+
+const paymentNeedsAttention =
+  params.paymentNeedsAttention === "1";
+ const {
+  colors,
+  common,
+  spacing,
+  isDark,
+  showOverlay,
+  hideOverlay,
+} = useSaMiTheme();
   const lifecycle = useCustomerErrandLifecycle({ errandId: id, pollingInterval: 5000 });
+  async function retrySearch() {
+  if (retrying || !id) return;
+
+  setRetrying(true);
+
+  try {
+    await retryCustomerErrandDispatch(id);
+    await lifecycle.refresh();
+
+    showOverlay({
+      type: "success",
+      title: "Runner search restarted",
+      message: "SaMi is looking for a Runner again.",
+      showState: true,
+      primaryAction: {
+        label: "Continue",
+        onClick: hideOverlay,
+      },
+    });
+  } catch (cause) {
+    showOverlay({
+      type: "error",
+      title: "Could not retry",
+      message:
+        cause instanceof Error
+          ? cause.message
+          : "SaMi could not restart Runner dispatch. Please try again.",
+      showState: false,
+    });
+  } finally {
+    setRetrying(false);
+  }
+}
+
+function cancelSearch() {
+  if (cancelling || !id) return;
+
+  showOverlay({
+    type: "warning",
+    title: "Cancel this delivery?",
+    message:
+      "SaMi will stop the active Runner search and withdraw any outstanding offer. This delivery request will be cancelled.",
+    showState: false,
+
+    primaryAction: {
+      label: "Cancel delivery",
+      onClick: async () => {
+        hideOverlay();
+        setCancelling(true);
+
+        const cancelledSuccessfully = await lifecycle.cancel({
+          reason:
+            "Customer cancelled while waiting for Runner acceptance.",
+        });
+
+        setCancelling(false);
+
+        if (!cancelledSuccessfully) {
+          showOverlay({
+            type: "error",
+            title: "Cancellation failed",
+            message:
+              lifecycle.error ||
+              "SaMi could not cancel this delivery. Refresh and try again.",
+            showState: false,
+          });
+        }
+      },
+    },
+
+    secondaryAction: {
+      label: "Keep delivery",
+      onClick: hideOverlay,
+    },
+  });
+}
   const mapRef = useRef<MapView | null>(null);
   const framed = useRef(false);
   const frameRouteRef = useRef<() => void>(() => {});
@@ -76,6 +177,8 @@ export default function CustomerLiveTrackingScreen() {
   const [routeMetrics, setRouteMetrics] = useState<{ distanceKm: number | null; durationSeconds: number | null }>({ distanceKm: null, durationSeconds: null });
   const [loading, setLoading] = useState(true);
   const [locationLoading, setLocationLoading] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState("");
 const [viewportHeight, setViewportHeight] = useState(0);
 const [mapReady, setMapReady] = useState(false);
@@ -613,6 +716,43 @@ const etaText =
     <Text style={common.subtitle}>
       {panelDescription}
     </Text>
+    <Text
+  style={{
+    color: colors.textMuted,
+    fontSize: 11,
+    fontWeight: "600",
+  }}
+>
+  Reference:{" "}
+  {lifecycle.lifecycle?.errand.publicCode ||
+    publicCode ||
+    errand.public_code}
+</Text>
+
+{paymentNotice ? (
+  <View
+    style={{
+      backgroundColor: paymentNeedsAttention
+        ? colors.warningSoft
+        : colors.blueSoft,
+      borderRadius: spacing.lg,
+      borderWidth: 1,
+      borderColor: paymentNeedsAttention
+        ? colors.warning
+        : colors.border,
+      padding: spacing.md,
+      gap: spacing.xs,
+    }}
+  >
+    <Text style={common.label}>
+      PAYMENT UPDATE
+    </Text>
+
+    <Text style={common.subtitle}>
+      {paymentNotice}
+    </Text>
+  </View>
+) : null}
   </View>
 
   {/* RUNNER SEARCH / CONTACTED */}
@@ -1036,6 +1176,48 @@ const etaText =
       </Text>
     </View>
   ) : null}
+  
+  {/* RETRY RUNNER SEARCH */}
+{dispatchStatus === "exhausted" ? (
+  <Pressable
+    accessibilityRole="button"
+    disabled={retrying}
+    onPress={retrySearch}
+    style={[
+      common.primaryButton,
+      retrying ? { opacity: 0.6 } : null,
+    ]}
+  >
+    {retrying ? (
+      <ActivityIndicator
+        color={common.primaryButtonText.color}
+      />
+    ) : (
+      <Text style={common.primaryButtonText}>
+        Retry Runner search
+      </Text>
+    )}
+  </Pressable>
+) : null}
+
+{/* CANCEL ACTIVE SEARCH */}
+{showSearchCountdown && lifecycle.canCancel ? (
+  <Pressable
+    accessibilityRole="button"
+    disabled={cancelling}
+    onPress={cancelSearch}
+    style={[
+      common.secondaryButton,
+      cancelling ? { opacity: 0.6 } : null,
+    ]}
+  >
+    <Text style={common.secondaryButtonText}>
+      {cancelling
+        ? "Cancelling delivery…"
+        : "Cancel delivery"}
+    </Text>
+  </Pressable>
+) : null}
 
   {/* ACTIONS */}
   <View
