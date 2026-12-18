@@ -68,6 +68,7 @@ export default function CustomerLiveTrackingScreen() {
   const lifecycle = useCustomerErrandLifecycle({ errandId: id, pollingInterval: 5000 });
   const mapRef = useRef<MapView | null>(null);
   const framed = useRef(false);
+  const frameRouteRef = useRef<() => void>(() => {});
   const [errand, setErrand] = useState<ErrandData | null>(null);
   const [route, setRoute] = useState<Point[]>([]);
   const [runner, setRunner] = useState<Point | null>(null);
@@ -76,7 +77,8 @@ export default function CustomerLiveTrackingScreen() {
   const [loading, setLoading] = useState(true);
   const [locationLoading, setLocationLoading] = useState(false);
   const [error, setError] = useState("");
-  const [viewportHeight, setViewportHeight] = useState(0);
+const [viewportHeight, setViewportHeight] = useState(0);
+const [mapReady, setMapReady] = useState(false);
 const [sheetExpanded, setSheetExpanded] = useState(false);
 
 const sheetHeight = useRef(new Animated.Value(0)).current;
@@ -126,7 +128,11 @@ const snapSheet = useCallback(
       damping: 30,
       stiffness: 240,
       mass: 0.8,
-    }).start();
+   }).start(({ finished }) => {
+  if (finished) {
+    frameRouteRef.current();
+  }
+});
   },
   [viewportHeight, sheetHeight],
 );
@@ -256,17 +262,61 @@ const sheetPanResponder = useMemo(
       router.replace({ pathname: "/(app)/errand/[id]", params: { id, details: "1" } } as never);
     }
   }, [id, lifecycle.lifecycle, lifecycle.status]);
+function frameRoute() {
+  const points = [
+    ...(route.length ? route : []),
+    ...(pickup ? [pickup] : []),
+    ...(destination ? [destination] : []),
+  ];
 
-  function frameRoute() {
-    const points = [...(route.length ? route : []), ...(pickup ? [pickup] : []), ...(destination ? [destination] : [])];
-    if (!points.length || !mapRef.current) return;
-    if (points.length === 1) {
-      mapRef.current.animateToRegion({ ...points[0], latitudeDelta: 0.02, longitudeDelta: 0.02 }, 350);
-      return;
-    }
-    mapRef.current.fitToCoordinates(points, { edgePadding: { top: 130, right: 70, bottom: 260, left: 70 }, animated: true });
+  if (!points.length || !mapRef.current) return;
+
+  if (points.length === 1) {
+    mapRef.current.animateToRegion(
+      {
+        ...points[0],
+        latitudeDelta: 0.02,
+        longitudeDelta: 0.02,
+      },
+      350,
+    );
+
+    return;
   }
-  useEffect(() => { if (!framed.current && route.length > 1) { framed.current = true; frameRoute(); } }, [route.length]);
+
+  const sheetObstruction = Math.max(
+    0,
+    sheetHeightRef.current,
+  );
+
+  const edgePadding = {
+    top: spacing.xxxl * 2 + spacing.sm,
+    right: spacing.lg,
+    bottom: sheetObstruction + spacing.lg,
+    left: spacing.lg,
+  };
+
+  mapRef.current.fitToCoordinates(points, {
+    edgePadding,
+    animated: true,
+  });
+}
+useEffect(() => {
+  frameRouteRef.current = frameRoute;
+}, [route, pickup, destination, spacing]);
+useEffect(() => {
+  if (
+    !mapReady ||
+    viewportHeight <= 0 ||
+    route.length <= 1 ||
+    framed.current
+  ) {
+    return;
+  }
+
+  framed.current = true;
+  frameRoute();
+}, [mapReady, viewportHeight, route.length]);;
 
 const dispatchStatus =
   lifecycle.dispatch?.status ?? "searching";
@@ -405,7 +455,9 @@ const etaText =
           showsCompass={false}
           showsMyLocationButton={false}
           toolbarEnabled={false}
-          onMapReady={() => { if (route.length > 1) { framed.current = true; frameRoute(); } }}
+          onMapReady={() => {
+          setMapReady(true);
+        }}
         >
           {pickup ? <Marker coordinate={pickup} title="Pickup" description={errand.pickup_location || "Pickup location"} pinColor={colors.blue} /> : null}
           {destination ? <Marker coordinate={destination} title="Destination" description={errand.destination_location || "Drop-off location"} pinColor={colors.amber} /> : null}
