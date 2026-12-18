@@ -106,6 +106,7 @@ export default function CustomerLiveTrackingScreen() {
   publicCode?: string;
   paymentNeedsAttention?: string;
   previewRunner?: string;
+  paymentNotice?: string;
 }>();
   const id = Array.isArray(params.id) ? params.id[0] : params.id || "";
   const isRunnerUiPreview =
@@ -117,6 +118,10 @@ export default function CustomerLiveTrackingScreen() {
 
 const paymentNeedsAttention =
   params.paymentNeedsAttention === "1";
+  const paymentNotice =
+  typeof params.paymentNotice === "string"
+    ? params.paymentNotice
+    : "";
  const {
   colors,
   common,
@@ -1555,6 +1560,12 @@ const paymentStatusText =
     <Text style={common.subtitle}>
       {paymentStatusText}
     </Text>
+
+        {paymentNotice && !paymentNeedsAttention ? (
+      <Text style={common.subtitle}>
+        {paymentNotice}
+      </Text>
+    ) : null}
 
 {paymentNeedsAttention &&
     savedPaymentMethod === "in_app" ? (

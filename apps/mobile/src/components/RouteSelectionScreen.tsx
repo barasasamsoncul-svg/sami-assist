@@ -1771,7 +1771,7 @@ async function continueWithRoute() {
     return;
   }
 
-  if (isLiveTrackingEdit) {
+   if (isLiveTrackingEdit) {
     const errandId =
       typeof routeEditParams.errandId === "string"
         ? routeEditParams.errandId
@@ -1785,8 +1785,207 @@ async function continueWithRoute() {
       return;
     }
 
-    saveLiveTrackingRouteUpdate(errandId, routeUpdate);
-    router.back();
+    const previousFareRaw =
+      routeEditParams.transportFareAmount?.trim() ?? "";
+
+    const previousFareValue = previousFareRaw
+      ? Number(previousFareRaw)
+      : NaN;
+
+    const previousFare = Number.isFinite(previousFareValue)
+      ? previousFareValue
+      : null;
+
+    const updatedFare = Number(selectedQuote.amount);
+
+    const formatFare = (amount: number) =>
+      `KES ${Math.round(amount).toLocaleString("en-KE")}`;
+
+    const fareDifference =
+      previousFare === null
+        ? null
+        : Math.round(updatedFare - previousFare);
+
+    const previousTransportLabel =
+      TRANSPORT_OPTIONS.find(
+        (option) =>
+          option.type === routeEditParams.transportType,
+      )?.title ?? "Current transport";
+
+    const updatedTransportLabel =
+      TRANSPORT_OPTIONS.find(
+        (option) => option.type === selectedTransport,
+      )?.title ?? "Selected transport";
+
+    showOverlay({
+      type: "confirmation",
+      title: "Review updated price",
+      message:
+        "Your route has changed. Review the recalculated transport fare before applying these changes.",
+
+      showState: false,
+
+      children: (
+        <View
+          style={{
+            gap: spacing.md,
+            padding: spacing.md,
+            backgroundColor: colors.surface,
+            borderWidth: 1,
+            borderColor: colors.border,
+            borderRadius: spacing.lg,
+          }}
+        >
+          {/* TRANSPORT CHANGE */}
+          <View style={{ gap: spacing.xs }}>
+            <Text
+              style={{
+                color: colors.textMuted,
+                fontSize: 11,
+                fontWeight: "800",
+              }}
+            >
+              TRANSPORT
+            </Text>
+
+            <Text
+              style={{
+                color: colors.text,
+                fontSize: 14,
+                fontWeight: "700",
+              }}
+            >
+              {previousTransportLabel}
+              {"  →  "}
+              {updatedTransportLabel}
+            </Text>
+          </View>
+
+          <View
+            style={{
+              height: 1,
+              backgroundColor: colors.border,
+            }}
+          />
+
+          {/* PREVIOUS FARE */}
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+            }}
+          >
+            <Text style={common.subtitle}>
+              Previous fare
+            </Text>
+
+            <Text
+              style={{
+                color: colors.textMuted,
+                fontSize: 15,
+                fontWeight: "700",
+                fontVariant: ["tabular-nums"],
+              }}
+            >
+              {previousFare !== null
+                ? formatFare(previousFare)
+                : "Unavailable"}
+            </Text>
+          </View>
+
+          {/* NEW FARE */}
+          <View
+            style={{
+              gap: spacing.xs,
+            }}
+          >
+            <Text
+              style={{
+                color: colors.textMuted,
+                fontSize: 11,
+                fontWeight: "800",
+              }}
+            >
+              UPDATED TRANSPORT FARE
+            </Text>
+
+            <Text
+              style={{
+                color: colors.text,
+                fontSize: 29,
+                fontWeight: "900",
+                fontVariant: ["tabular-nums"],
+              }}
+            >
+              {formatFare(updatedFare)}
+            </Text>
+          </View>
+
+          {/* PRICE DIFFERENCE */}
+          <View
+            style={{
+              padding: spacing.sm,
+              borderRadius: spacing.md,
+              backgroundColor:
+                fareDifference === null
+                  ? colors.blueSoft
+                  : fareDifference > 0
+                    ? colors.warningSoft
+                    : colors.successSoft,
+            }}
+          >
+            <Text
+              style={{
+                color:
+                  fareDifference === null
+                    ? colors.blue
+                    : fareDifference > 0
+                      ? colors.warning
+                      : colors.success,
+                fontSize: 13,
+                fontWeight: "800",
+              }}
+            >
+              {fareDifference === null
+                ? "Previous fare unavailable"
+                : fareDifference > 0
+                  ? `Fare increases by ${formatFare(fareDifference)}`
+                  : fareDifference < 0
+                    ? `Fare decreases by ${formatFare(Math.abs(fareDifference))}`
+                    : "No change in transport fare"}
+            </Text>
+          </View>
+        </View>
+      ),
+
+      primaryAction: {
+        label: "Accept new price",
+        onClick: () => {
+          hideOverlay();
+
+          saveLiveTrackingRouteUpdate(
+            errandId,
+            routeUpdate,
+          );
+
+          router.back();
+        },
+      },
+
+      secondaryAction: {
+        label: "Keep editing",
+        onClick: () => {
+          hideOverlay();
+          setContinuing(false);
+        },
+      },
+
+      onDismiss: () => {
+        setContinuing(false);
+      },
+    });
+
     return;
   }
 

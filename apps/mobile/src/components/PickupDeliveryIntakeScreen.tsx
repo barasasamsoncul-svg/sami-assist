@@ -837,8 +837,9 @@ export default function PickupDeliveryIntakeScreen({
       setIsSubmitted(true);
 
       hideOverlay();
+
       router.replace({
-        pathname: "/(app)/errand/[id]/waiting",
+        pathname: "/(app)/errand/[id]/tracking",
         params: {
           id: errandId,
           publicCode: publicCode || errandId,
@@ -894,8 +895,13 @@ export default function PickupDeliveryIntakeScreen({
     if (!createdErrandId) return;
 
     router.replace({
-      pathname: "/(app)/errand/[id]",
-      params: { id: createdErrandId },
+      pathname: "/(app)/errand/[id]/tracking",
+      params: {
+        id: createdErrandId,
+        publicCode: createdPublicCode || createdErrandId,
+        paymentNotice: paymentFeedback,
+        paymentNeedsAttention: paymentNeedsAttention ? "1" : "0",
+      },
     } as never);
   }
 
