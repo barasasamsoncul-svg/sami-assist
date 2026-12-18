@@ -214,6 +214,7 @@ const [cancelling, setCancelling] = useState(false);
 const [viewportHeight, setViewportHeight] = useState(0);
 const [mapReady, setMapReady] = useState(false);
 const [sheetExpanded, setSheetExpanded] = useState(false);
+const [moreExpanded, setMoreExpanded] = useState(false);
 
 const sheetHeight = useRef(new Animated.Value(0)).current;
 const sheetHeightRef = useRef(0);
@@ -1499,50 +1500,193 @@ const paymentStatusText =
   </Pressable>
 ) : null}
 
-{/* SECONDARY ACTIONS */}
-{sheetExpanded ? (
+{/* MORE — RUNNER ACCEPTED STATE */}
+{sheetExpanded && runnerForDisplay ? (
   <View
-    style={{
-      flexDirection: "row",
-      gap: spacing.sm,
-    }}
+    style={[
+      common.card,
+      {
+        gap: spacing.sm,
+      },
+    ]}
   >
     <Pressable
       accessibilityRole="button"
-      onPress={() =>
-        router.push({
-          pathname: "/(app)/account/support",
-          params: { errandId: id },
-        } as never)
-      }
-      style={[
-        common.secondaryButton,
-        { flex: 1 },
-      ]}
+      accessibilityState={{ expanded: moreExpanded }}
+      onPress={() => setMoreExpanded((previous) => !previous)}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        minHeight: spacing.xxxl,
+      }}
     >
-      <Text style={common.secondaryButtonText}>
-        Get support
+      <Text
+        style={{
+          color: colors.text,
+          fontSize: 15,
+          fontWeight: "800",
+        }}
+      >
+        More
       </Text>
+
+      <Ionicons
+        name={moreExpanded ? "chevron-up" : "chevron-down"}
+        size={19}
+        color={colors.textMuted}
+      />
     </Pressable>
 
-    <Pressable
-      accessibilityRole="button"
-      onPress={() =>
-        router.replace({
-          pathname: "/(app)/errand/[id]",
-          params: { id, details: "1" },
-        } as never)
-      }
-      style={[
-        common.primaryButton,
-        { flex: 1 },
-      ]}
-    >
-      <Text style={common.primaryButtonText}>
-        Errand details
-      </Text>
-    </Pressable>
-   </View>
+    {moreExpanded ? (
+      <View>
+        {/* SHARE DELIVERY DETAILS */}
+        <Pressable
+          accessibilityRole="button"
+          onPress={() =>
+            showOverlay({
+              type: "warning",
+              title: "Share delivery details",
+              message:
+                "The device sharing action will be connected after the UI and navigation are complete. This preview does not share any errand information.",
+              showState: false,
+              primaryAction: {
+                label: "Got it",
+                onClick: hideOverlay,
+              },
+            })
+          }
+          style={{
+            minHeight: spacing.xxxl * 1.5,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: spacing.md,
+            borderBottomWidth: 1,
+            borderBottomColor: colors.border,
+          }}
+        >
+          <Ionicons
+            name="share-outline"
+            size={20}
+            color={colors.text}
+          />
+
+          <Text
+            style={{
+              flex: 1,
+              color: colors.text,
+              fontSize: 13,
+              fontWeight: "600",
+            }}
+          >
+            Share delivery details
+          </Text>
+
+          <Ionicons
+            name="chevron-forward"
+            size={17}
+            color={colors.textMuted}
+          />
+        </Pressable>
+
+        {/* CONTACT RUNNER */}
+        <Pressable
+          accessibilityRole="button"
+          onPress={() =>
+            showOverlay({
+              type: "warning",
+              title: "Contact Runner",
+              message:
+                "The Runner contact action will be connected after the UI and navigation are complete.",
+              showState: false,
+              primaryAction: {
+                label: "Got it",
+                onClick: hideOverlay,
+              },
+            })
+          }
+          style={{
+            minHeight: spacing.xxxl * 1.5,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: spacing.md,
+            borderBottomWidth: 1,
+            borderBottomColor: colors.border,
+          }}
+        >
+          <Ionicons
+            name="chatbubble-ellipses-outline"
+            size={20}
+            color={colors.text}
+          />
+
+          <Text
+            style={{
+              flex: 1,
+              color: colors.text,
+              fontSize: 13,
+              fontWeight: "600",
+            }}
+          >
+            Contact Runner
+          </Text>
+
+          <Ionicons
+            name="chevron-forward"
+            size={17}
+            color={colors.textMuted}
+          />
+        </Pressable>
+
+        {/* CANCEL DELIVERY */}
+        <Pressable
+          accessibilityRole="button"
+          onPress={() =>
+            showOverlay({
+              type: "warning",
+              title: "Cancel delivery",
+              message:
+                "The cancellation flow will be connected after UI and navigation work. This preview does not cancel your delivery.",
+              showState: false,
+              primaryAction: {
+                label: "Keep delivery",
+                onClick: hideOverlay,
+              },
+            })
+          }
+          style={{
+            minHeight: spacing.xxxl * 1.5,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: spacing.md,
+          }}
+        >
+          <Ionicons
+            name="close-circle-outline"
+            size={20}
+            color={colors.red}
+          />
+
+          <Text
+            style={{
+              flex: 1,
+              color: colors.red,
+              fontSize: 13,
+              fontWeight: "700",
+            }}
+          >
+            Cancel delivery
+          </Text>
+
+          <Ionicons
+            name="chevron-forward"
+            size={17}
+            color={colors.textMuted}
+          />
+        </Pressable>
+      </View>
+    ) : null}
+  </View>
 ) : null}
 
   {/* FEEDBACK */}
