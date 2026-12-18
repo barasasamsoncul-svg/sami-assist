@@ -37,6 +37,7 @@ import {
 } from "@/theme";
 import {
   savePickupDeliveryRouteUpdate,
+  saveLiveTrackingRouteUpdate,
 } from "@/features/errands/pickup-delivery-route-draft";
 
 type RouteMode = "send" | "receive";
@@ -463,13 +464,19 @@ export default function RouteSelectionScreen({
 }) {
   const routeEditParams = useLocalSearchParams<{
     reviewEdit?: string;
+    liveTrackingEdit?: string;
+    errandId?: string;
     pickupLat?: string; pickupLng?: string; pickupLabel?: string;
     deliveryLat?: string; deliveryLng?: string; deliveryLabel?: string;
     transportType?: string; transportFareAmount?: string;
     routeDistanceKm?: string; routeDurationSeconds?: string;
     accountMode?: string; servicePaymentMethod?: string;
   }>();
+
   const isReviewEdit = routeEditParams.reviewEdit === "1";
+  const isLiveTrackingEdit =
+    routeEditParams.liveTrackingEdit === "1";
+
   const reviewEditApplied = useRef(false);
 const {
   colors,
@@ -964,7 +971,12 @@ function cancelMapPicker() {
 
   // When editing from Review, restore both selected places before GPS seeding.
   useEffect(() => {
-    if (!isReviewEdit || reviewEditApplied.current) return;
+    if (
+  (!isReviewEdit && !isLiveTrackingEdit) ||
+  reviewEditApplied.current
+) {
+  return;
+}
     const pickupPoint = { lat: Number(routeEditParams.pickupLat), lng: Number(routeEditParams.pickupLng) };
     const deliveryPoint = { lat: Number(routeEditParams.deliveryLat), lng: Number(routeEditParams.deliveryLng) };
     if (!isValidPoint(pickupPoint) || !isValidPoint(deliveryPoint)) {
@@ -983,7 +995,7 @@ function cancelMapPicker() {
     }
     setAccountMode(routeEditParams.accountMode === "business" ? "business" : "personal");
     setPaymentMethod(routeEditParams.servicePaymentMethod === "in_app" ? "in_app" : "cash");
-  }, [isReviewEdit, routeEditParams]);
+  }, [isReviewEdit, isLiveTrackingEdit, routeEditParams]);
 
   // GPS seeds only the customer's own endpoint once.
   // Subsequent GPS updates move the blue user dot but never overwrite
@@ -1738,21 +1750,42 @@ async function continueWithRoute() {
         : "destination"
       : "";
 
+  const routeUpdate = {
+    pickupLat: formatCoordinate(pickup.point.lat),
+    pickupLng: formatCoordinate(pickup.point.lng),
+    pickupLabel: pickup.fullAddress || pickup.label,
+    deliveryLat: formatCoordinate(delivery.point.lat),
+    deliveryLng: formatCoordinate(delivery.point.lng),
+    deliveryLabel: delivery.fullAddress || delivery.label,
+    transportType: selectedTransport,
+    transportFareAmount: String(selectedQuote.amount),
+    routeDistanceKm: String(roadRoute?.distanceKm ?? ""),
+    routeDurationSeconds: String(roadRoute?.durationSeconds ?? ""),
+    accountMode,
+    servicePaymentMethod: paymentMethod,
+  };
+
   if (isReviewEdit) {
-    savePickupDeliveryRouteUpdate(mode, {
-      pickupLat: formatCoordinate(pickup.point.lat),
-      pickupLng: formatCoordinate(pickup.point.lng),
-      pickupLabel: pickup.fullAddress || pickup.label,
-      deliveryLat: formatCoordinate(delivery.point.lat),
-      deliveryLng: formatCoordinate(delivery.point.lng),
-      deliveryLabel: delivery.fullAddress || delivery.label,
-      transportType: selectedTransport,
-      transportFareAmount: String(selectedQuote.amount),
-      routeDistanceKm: String(roadRoute?.distanceKm ?? ""),
-      routeDurationSeconds: String(roadRoute?.durationSeconds ?? ""),
-      accountMode,
-      servicePaymentMethod: paymentMethod,
-    });
+    savePickupDeliveryRouteUpdate(mode, routeUpdate);
+    router.back();
+    return;
+  }
+
+  if (isLiveTrackingEdit) {
+    const errandId =
+      typeof routeEditParams.errandId === "string"
+        ? routeEditParams.errandId
+        : "";
+
+    if (!errandId) {
+      showRouteError(
+        "The delivery could not be identified. Go back and try again.",
+      );
+      setContinuing(false);
+      return;
+    }
+
+    saveLiveTrackingRouteUpdate(errandId, routeUpdate);
     router.back();
     return;
   }
@@ -2715,7 +2748,9 @@ suggestions.length > 0 ? (
                   ) : null}
 
 
-                  <View style={styles.paymentSection}>
+                  
+                  {!isLiveTrackingEdit ? (
+                    <View style={styles.paymentSection}>
   <View style={styles.paymentControlsRow}>
     {/* Personal / Business selector */}
     <View
@@ -2831,6 +2866,7 @@ suggestions.length > 0 ? (
   </View>
 
 </View>
+ ) : null}
                 </ScrollView>
 
                 <Pressable
@@ -2854,11 +2890,13 @@ suggestions.length > 0 ? (
                             common.primaryButtonText,
                           ]}
                         >
-                          Continue
+                             {isLiveTrackingEdit
+                            ? "Confirm changes"
+                            : "Continue"}
                         </Text>
 
                       <Ionicons
-                        name="arrow-forward"
+                       name={isLiveTrackingEdit ? "checkmark" : "arrow-forward"}
                         size={18}
                         color={common.primaryButtonText.color}
                       />

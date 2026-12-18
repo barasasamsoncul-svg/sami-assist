@@ -32,3 +32,30 @@ export function takePickupDeliveryRouteUpdate(
   else receiveUpdate = null;
   return update;
 }
+let liveTrackingRouteUpdate: {
+  errandId: string;
+  update: PickupDeliveryRouteUpdate;
+} | null = null;
+
+export function saveLiveTrackingRouteUpdate(
+  errandId: string,
+  update: PickupDeliveryRouteUpdate,
+): void {
+  liveTrackingRouteUpdate = { errandId, update };
+}
+
+export function takeLiveTrackingRouteUpdate(
+  errandId: string,
+): PickupDeliveryRouteUpdate | null {
+  if (
+    !liveTrackingRouteUpdate ||
+    liveTrackingRouteUpdate.errandId !== errandId
+  ) {
+    return null;
+  }
+
+  const update = liveTrackingRouteUpdate.update;
+  liveTrackingRouteUpdate = null;
+
+  return update;
+}

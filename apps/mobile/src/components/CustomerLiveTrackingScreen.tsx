@@ -12,12 +12,19 @@ import {
   View,
 } from "react-native";
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
-import { router, useLocalSearchParams } from "expo-router";
+import {
+  router,
+  useFocusEffect,
+  useLocalSearchParams,
+} from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { apiRequest, dispatchGet, locationGet } from "@/api";
 import { useSaMiTheme } from "@/theme";
 import { useCustomerErrandLifecycle } from "@/features/errands/useCustomerErrandLifecycle";
 import { retryCustomerErrandDispatch } from "@/features/errands/customer-lifecycle-api";
+import {
+  takeLiveTrackingRouteUpdate,
+} from "@/features/errands/pickup-delivery-route-draft";
 
 type Point = { latitude: number; longitude: number };
 type ErrandData = {
@@ -34,6 +41,8 @@ type ErrandData = {
   pickup_longitude?: string | number | null;
   destination_latitude?: string | number | null;
   destination_longitude?: string | number | null;
+    transport_type?: "bicycle" | "motorbike" | "vehicle" | null;
+  transport_fare_amount?: string | number | null;
 
   service_payment_method?: string | null;
   service_fee_amount?: string | number | null;
@@ -352,11 +361,50 @@ const sheetPanResponder = useMemo(
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load the delivery route."); }
     finally { setLoading(false); }
   }, [id]);
+  useFocusEffect(
+  useCallback(() => {
+    const update = takeLiveTrackingRouteUpdate(id);
+
+    if (!update) return;
+
+    framed.current = false;
+
+    setErrand((current) => {
+      if (!current) return current;
+
+      return {
+        ...current,
+        pickup_location: update.pickupLabel,
+        pickup_latitude: update.pickupLat,
+        pickup_longitude: update.pickupLng,
+        destination_location: update.deliveryLabel,
+        destination_latitude: update.deliveryLat,
+        destination_longitude: update.deliveryLng,
+        transport_type: update.transportType,
+        transport_fare_amount: update.transportFareAmount,
+      };
+    });
+  }, [id]),
+);
 
   useEffect(() => { void loadErrand(); }, [loadErrand]);
   useEffect(() => {
-    if (!pickup || !destination) { setRoute([]); return; }
+    if (!pickup || !destination) {
+      setRoute([]);
+      setRouteMetrics({
+        distanceKm: null,
+        durationSeconds: null,
+      });
+      return;
+    }
+
     let active = true;
+
+    setRoute([]);
+    setRouteMetrics({
+      distanceKm: null,
+      durationSeconds: null,
+    });
     locationGet<RouteResponse>({ action: "route", fromLat: String(pickup.latitude), fromLng: String(pickup.longitude), toLat: String(destination.latitude), toLng: String(destination.longitude) })
       .then((response) => {
         if (!active) return;
@@ -587,6 +635,54 @@ const paymentStatusText =
       : savedPaymentMethod === "in_app"
         ? "Awaiting M-PESA confirmation"
         : "Payable in cash";
+
+        function openRouteEditor() {
+  if (!id || !errand || !pickup || !destination) {
+    showOverlay({
+      type: "error",
+      title: "Route unavailable",
+      message:
+        "The saved pickup and destination could not be loaded. Please try again.",
+      showState: false,
+    });
+    return;
+  }
+
+  router.push({
+    pathname: "/(app)/services/route",
+    params: {
+      mode: "send",
+      liveTrackingEdit: "1",
+      errandId: id,
+
+      pickupLat: String(pickup.latitude),
+      pickupLng: String(pickup.longitude),
+      pickupLabel: errand.pickup_location || "Pickup location",
+
+      deliveryLat: String(destination.latitude),
+      deliveryLng: String(destination.longitude),
+      deliveryLabel:
+        errand.destination_location || "Drop-off location",
+
+      transportType: errand.transport_type || "",
+      transportFareAmount: String(
+        errand.transport_fare_amount ?? "",
+      ),
+
+      routeDistanceKm: String(
+        routeMetrics.distanceKm ?? "",
+      ),
+      routeDurationSeconds: String(
+        routeMetrics.durationSeconds ?? "",
+      ),
+
+      accountMode: "personal",
+      servicePaymentMethod:
+        savedPaymentMethod === "in_app" ? "in_app" : "cash",
+    },
+  } as never);
+}
+
   const mapStyle: any[] = isDark ? [
     { elementType: "geometry", stylers: [{ color: "#18283B" }] },
     { elementType: "labels.text.fill", stylers: [{ color: "#A9B8CC" }] },
@@ -1285,9 +1381,50 @@ const paymentStatusText =
   {/* PICKUP AND DESTINATION */}
   {sheetExpanded ? (
   <View style={common.card}>
-    <Text style={common.label}>
-      DELIVERY ROUTE
-    </Text>
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+      }}
+    >
+      <Text style={common.label}>
+        DELIVERY ROUTE
+      </Text>
+
+      {errand.category === "pickup_delivery" ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Edit delivery route"
+          disabled={!pickup || !destination}
+          onPress={openRouteEditor}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: spacing.xs,
+            paddingVertical: spacing.xs,
+            paddingHorizontal: spacing.sm,
+            opacity: pickup && destination ? 1 : 0.5,
+          }}
+        >
+          <Ionicons
+            name="create-outline"
+            size={16}
+            color={colors.blue}
+          />
+
+          <Text
+            style={{
+              color: colors.blue,
+              fontSize: 13,
+              fontWeight: "800",
+            }}
+          >
+            Edit
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
 
     <View
       style={{
