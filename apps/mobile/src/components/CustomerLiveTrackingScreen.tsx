@@ -666,6 +666,7 @@ const etaText =
     }}
     showsVerticalScrollIndicator={false}
     nestedScrollEnabled
+    scrollEnabled={sheetExpanded}
   >
 {/* LIVE DELIVERY STATUS */}
 <View style={{ gap: spacing.md }}>
@@ -712,10 +713,11 @@ const etaText =
     >
       {panelTitle}
     </Text>
-
+  
     <Text style={common.subtitle}>
       {panelDescription}
     </Text>
+     {sheetExpanded ? (
     <Text
   style={{
     color: colors.textMuted,
@@ -728,8 +730,8 @@ const etaText =
     publicCode ||
     errand.public_code}
 </Text>
-
-{paymentNotice ? (
+) : null}
+{paymentNotice && (sheetExpanded || paymentNeedsAttention) ? (
   <View
     style={{
       backgroundColor: paymentNeedsAttention
@@ -860,7 +862,78 @@ const etaText =
   ) : null}
 
   {/* ACCEPTED RUNNER PROFILE */}
-  {lifecycle.runner ? (
+  {lifecycle.runner && !sheetExpanded ? (
+  <View
+    style={[
+      common.card,
+      {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: spacing.md,
+        padding: spacing.md,
+      },
+    ]}
+  >
+    {lifecycle.runner.photoUrl ? (
+      <Image
+        source={{ uri: lifecycle.runner.photoUrl }}
+        style={{
+          width: spacing.xxxl + spacing.lg,
+          height: spacing.xxxl + spacing.lg,
+          borderRadius: (spacing.xxxl + spacing.lg) / 2,
+          backgroundColor: colors.blueSoft,
+        }}
+        resizeMode="cover"
+      />
+    ) : (
+      <View
+        style={{
+          width: spacing.xxxl + spacing.lg,
+          height: spacing.xxxl + spacing.lg,
+          borderRadius: (spacing.xxxl + spacing.lg) / 2,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: colors.blueSoft,
+        }}
+      >
+        <Text
+          style={{
+            color: colors.navy,
+            fontWeight: "900",
+          }}
+        >
+          {lifecycle.runner.fullName
+            .trim()
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((part) => part[0] || "")
+            .join("")
+            .toUpperCase()}
+        </Text>
+      </View>
+    )}
+
+    <View style={{ flex: 1, gap: spacing.xs }}>
+      <Text
+        style={{
+          color: colors.text,
+          fontSize: 15,
+          fontWeight: "900",
+        }}
+      >
+        {lifecycle.runner.fullName}
+      </Text>
+
+      <Text style={common.subtitle}>
+        {stageTitle || "Runner assigned"}
+        {lifecycle.runner.ratingAverage !== null
+          ? ` · ★ ${lifecycle.runner.ratingAverage.toFixed(1)}`
+          : ""}
+      </Text>
+    </View>
+  </View>
+) : null}
+  {lifecycle.runner && sheetExpanded ? (
     <View style={common.card}>
       <View
         style={{
@@ -1008,7 +1081,7 @@ const etaText =
   ) : null}
 
   {/* DELIVERY PROGRESS */}
-  {lifecycle.runner && runnerProgressIndex >= 0 ? (
+  {sheetExpanded && lifecycle.runner && runnerProgressIndex >= 0 ? (
     <View style={common.card}>
       <Text style={common.label}>
         DELIVERY PROGRESS
@@ -1074,6 +1147,7 @@ const etaText =
   ) : null}
 
   {/* PICKUP AND DESTINATION */}
+  {sheetExpanded ? (
   <View style={common.card}>
     <Text style={common.label}>
       DELIVERY ROUTE
@@ -1146,12 +1220,13 @@ const etaText =
       </View>
     </View>
 
-    <Text style={common.subtitle}>
-      {distanceText}{etaText}
-    </Text>
+<Text style={common.subtitle}>
+  {distanceText}{etaText}
+</Text>
   </View>
+) : null}
 
-  {/* SEARCH ENDED */}
+{/* SEARCH ENDED */}
   {dispatchStatus === "exhausted" ? (
     <View
       style={[
@@ -1201,7 +1276,7 @@ const etaText =
 ) : null}
 
 {/* CANCEL ACTIVE SEARCH */}
-{showSearchCountdown && lifecycle.canCancel ? (
+{sheetExpanded && showSearchCountdown && lifecycle.canCancel ? (
   <Pressable
     accessibilityRole="button"
     disabled={cancelling}
@@ -1219,7 +1294,8 @@ const etaText =
   </Pressable>
 ) : null}
 
-  {/* ACTIONS */}
+{/* SECONDARY ACTIONS */}
+{sheetExpanded ? (
   <View
     style={{
       flexDirection: "row",
@@ -1261,10 +1337,11 @@ const etaText =
         Errand details
       </Text>
     </Pressable>
-  </View>
+   </View>
+) : null}
 
   {/* FEEDBACK */}
-  {runnerCapturedAt ? (
+  {sheetExpanded && runnerCapturedAt ? (
     <Text
       style={{
         color: colors.textMuted,
@@ -1275,7 +1352,7 @@ const etaText =
       Runner location updated{" "}
       {new Date(runnerCapturedAt).toLocaleTimeString()}
     </Text>
-  ) : lifecycle.runner ? (
+  ) : sheetExpanded && lifecycle.runner ? (
     <Text
       style={{
         color: colors.textMuted,
