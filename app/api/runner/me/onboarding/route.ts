@@ -60,7 +60,7 @@ const VALID_RUNNER_SERVICES = new Set([
 ]);
 
 const MOTORBIKE_REGISTRATION_PATTERN =
-  /^KM[A-HJ-NP-Z]{2}[0-9]{3}$/;
+  /^KM[A-HJ-NP-Z]{2}[0-9]{3}[A-HJ-NP-Z]$/;
 
 const VEHICLE_REGISTRATION_PATTERN =
   /^K[A-HJ-NP-Z]{2}[0-9]{3}[A-HJ-NP-Z]$/;
@@ -180,7 +180,7 @@ function registrationValidationMessage(
   vehicleType: RunnerVehicleType,
 ): string {
   return vehicleType === "motorbike"
-    ? "Enter a valid Kenyan motorcycle registration number, for example KMAB 123."
+    ? "Enter a valid Kenyan motorcycle registration number, for example KMAB 123A."
     : "Enter a valid Kenyan vehicle registration number, for example KDA 123A.";
 }
 
