@@ -7,7 +7,6 @@ import {
   BackHandler,
   Pressable,
   SafeAreaView,
-  ScrollView,
   StatusBar,
   Text,
   View,
@@ -54,8 +53,7 @@ type DetailResponse = { errand: ErrandData };
 type LiveLocationResponse = { location: null | { latitude: number; longitude: number; capturedAt: string; accuracyMeters: number | null; headingDegrees: number | null; speedMetersPerSecond: number | null } };
 type RouteResponse = { route: { coordinates: [number, number][]; distanceKm?: number; durationSeconds?: number } };
 const asNumber = (value: string | number | null | undefined) => { const n = Number(value); return Number.isFinite(n) ? n : null; };
-const COLLAPSED_SHEET_RATIO = 0.4;
-const EXPANDED_SHEET_RATIO = 0.9;
+type SheetLevel = 0 | 1 | 2;
 const RUNNER_STAGE_LABELS = {
   accepted: "Runner accepted",
   pickup_en_route: "Heading to pickup",
@@ -228,73 +226,76 @@ const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState("");
 const [viewportHeight, setViewportHeight] = useState(0);
 const [mapReady, setMapReady] = useState(false);
-const [sheetExpanded, setSheetExpanded] = useState(false);
-const [moreExpanded, setMoreExpanded] = useState(false);
+
+const [sheetLevel, setSheetLevel] = useState<SheetLevel>(0);
+const [sheetContentHeight, setSheetContentHeight] = useState(0);
+const [sheetHandleHeight, setSheetHandleHeight] = useState(0);
 
 const sheetHeight = useRef(new Animated.Value(0)).current;
 const sheetHeightRef = useRef(0);
-const sheetStartHeightRef = useRef(0);
-const sheetExpandedRef = useRef(false);
+const sheetLevelRef = useRef<SheetLevel>(0);
 
-const collapsedSheetHeight =
-  viewportHeight * COLLAPSED_SHEET_RATIO;
+const sheetExpanded = sheetLevel > 0;
 
-const expandedSheetHeight =
-  viewportHeight * EXPANDED_SHEET_RATIO;
+const snapSheet = useCallback((nextLevel: SheetLevel) => {
+  sheetLevelRef.current = nextLevel;
+  setSheetLevel(nextLevel);
+}, []);
 
-// Recalculate the panel when the available screen area changes.
-// This also handles orientation and safe-area layout changes.
 useEffect(() => {
-  if (viewportHeight <= 0) return;
+  if (
+    viewportHeight <= 0 ||
+    sheetContentHeight <= 0 ||
+    sheetHandleHeight <= 0
+  ) {
+    return;
+  }
 
-  const targetHeight = viewportHeight * (
-    sheetExpandedRef.current
-      ? EXPANDED_SHEET_RATIO
-      : COLLAPSED_SHEET_RATIO
+  const requiredHeight =
+    sheetContentHeight +
+    sheetHandleHeight +
+    spacing.md;
+
+  const targetHeight = Math.min(
+    requiredHeight,
+    viewportHeight,
   );
 
-  sheetHeight.stopAnimation();
-  sheetHeightRef.current = targetHeight;
-  sheetHeight.setValue(targetHeight);
-}, [viewportHeight, sheetHeight]);
-
-const snapSheet = useCallback(
-  (expand: boolean) => {
-    if (viewportHeight <= 0) return;
-
-    const targetHeight = viewportHeight * (
-      expand
-        ? EXPANDED_SHEET_RATIO
-        : COLLAPSED_SHEET_RATIO
-    );
-
-    sheetExpandedRef.current = expand;
-    sheetHeightRef.current = targetHeight;
-    setSheetExpanded(expand);
-
-    Animated.spring(sheetHeight, {
-      toValue: targetHeight,
-      useNativeDriver: false,
-      damping: 30,
-      stiffness: 240,
-      mass: 0.8,
-   }).start(({ finished }) => {
-  if (finished) {
-    frameRouteRef.current();
+  if (Math.abs(sheetHeightRef.current - targetHeight) < 1) {
+    return;
   }
-});
-  },
-  [viewportHeight, sheetHeight],
-);
+
+  sheetHeightRef.current = targetHeight;
+
+  Animated.spring(sheetHeight, {
+    toValue: targetHeight,
+    useNativeDriver: false,
+    damping: 30,
+    stiffness: 240,
+    mass: 0.8,
+  }).start(({ finished }) => {
+    if (finished) {
+      frameRouteRef.current();
+    }
+  });
+}, [
+  viewportHeight,
+  sheetContentHeight,
+  sheetHandleHeight,
+  spacing.md,
+  sheetHeight,
+]);
 
 useFocusEffect(
   useCallback(() => {
     const subscription = BackHandler.addEventListener(
       "hardwareBackPress",
       () => {
-        if (sheetExpandedRef.current) {
-          snapSheet(false);
-        }
+if (sheetLevelRef.current > 0) {
+  snapSheet(
+    (sheetLevelRef.current - 1) as SheetLevel,
+  );
+}
 
         // Never navigate away from Live Tracking using Back.
         return true;
@@ -318,74 +319,22 @@ const sheetPanResponder = useMemo(
         Math.abs(gesture.dy) > 6 &&
         Math.abs(gesture.dy) > Math.abs(gesture.dx),
 
-      onPanResponderGrant: () => {
-        sheetHeight.stopAnimation();
-        sheetStartHeightRef.current = sheetHeightRef.current;
-      },
-
-      onPanResponderMove: (_, gesture) => {
-        const nextHeight = Math.max(
-          collapsedSheetHeight,
-          Math.min(
-            expandedSheetHeight,
-            sheetStartHeightRef.current - gesture.dy,
-          ),
-        );
-
-        sheetHeightRef.current = nextHeight;
-        sheetHeight.setValue(nextHeight);
-      },
-
       onPanResponderRelease: (_, gesture) => {
-        const midpoint =
-          viewportHeight *
-          ((COLLAPSED_SHEET_RATIO + EXPANDED_SHEET_RATIO) / 2);
+        const currentLevel = sheetLevelRef.current;
 
-        const expand =
-          gesture.dy < -24 || gesture.vy < -0.45
-            ? true
-            : gesture.dy > 24 || gesture.vy > 0.45
-              ? false
-              : sheetHeightRef.current >= midpoint;
+        const movingUp =
+          gesture.dy < -24 || gesture.vy < -0.45;
 
-        snapSheet(expand);
-      },
+        const movingDown =
+          gesture.dy > 24 || gesture.vy > 0.45;
 
-      onPanResponderTerminate: () => {
-        const midpoint =
-          viewportHeight *
-          ((COLLAPSED_SHEET_RATIO + EXPANDED_SHEET_RATIO) / 2);
+        if (movingUp && currentLevel < 2) {
+          snapSheet((currentLevel + 1) as SheetLevel);
+          return;
+        }
 
-        snapSheet(sheetHeightRef.current >= midpoint);
-      },
-    }),
-  [
-    collapsedSheetHeight,
-    expandedSheetHeight,
-    viewportHeight,
-    sheetHeight,
-    snapSheet,
-  ],
-);
-
-const collapsedExpandPanResponder = useMemo(
-  () =>
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => false,
-
-      onMoveShouldSetPanResponder: (_, gesture) =>
-        !sheetExpandedRef.current &&
-        gesture.dy < -8 &&
-        Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.2,
-
-      onMoveShouldSetPanResponderCapture: (_, gesture) =>
-        !sheetExpandedRef.current &&
-        gesture.dy < -8 &&
-        Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.2,
-
-      onPanResponderRelease: (_, gesture) => {
-        if (gesture.dy < -8) {
-          snapSheet(true);
+        if (movingDown && currentLevel > 0) {
+          snapSheet((currentLevel - 1) as SheetLevel);
         }
       },
     }),
@@ -619,19 +568,6 @@ const showSearchCountdown =
   dispatchStatus === "searching" ||
   dispatchStatus === "offering";
 
-const runnerProgressStages = [
-  { key: "accepted", label: "Runner accepted" },
-  { key: "pickup_en_route", label: "Heading to pickup" },
-  { key: "pickup_arrived", label: "Arrived at pickup" },
-  { key: "delivery_in_progress", label: "Delivery in progress" },
-  { key: "delivery_arrived", label: "Arrived at destination" },
-] as const;
-
-const runnerProgressIndex = runnerStage
-  ? runnerProgressStages.findIndex(
-      (stage) => stage.key === runnerStage,
-    )
-  : -1;
 
 const distanceText =
   routeMetrics.distanceKm !== null
@@ -797,7 +733,7 @@ const paymentStatusText =
   }
   accessibilityState={{ disabled: !sheetExpanded }}
   disabled={!sheetExpanded}
-  onPress={() => snapSheet(false)}
+ onPress={() => snapSheet(0)}
   style={{
     position: "absolute",
     top: spacing.md,
@@ -872,6 +808,9 @@ const paymentStatusText =
 {/* FULL-WIDTH SHEET DRAG AREA */}
 <View
   {...sheetPanResponder.panHandlers}
+  onLayout={(event) => {
+    setSheetHandleHeight(event.nativeEvent.layout.height);
+  }}
   style={{
     width: "100%",
     height: 44,
@@ -887,7 +826,16 @@ const paymentStatusText =
           : "Expand tracking details"
       }
       accessibilityState={{ expanded: sheetExpanded }}
-      onPress={() => snapSheet(!sheetExpanded)}
+     onPress={() => {
+  const nextLevel =
+    sheetLevel === 0
+      ? 1
+      : sheetLevel === 1
+        ? 2
+        : 0;
+
+  snapSheet(nextLevel);
+}}
       hitSlop={spacing.md}
       style={{
         width: "100%",
@@ -907,23 +855,24 @@ const paymentStatusText =
     </Pressable>
   </View>
 
-{/* COLLAPSED-SHEET SWIPE TO EXPAND */}
+{/* CONTENT-SIZED TRACKING PANEL */}
 <View
-  {...collapsedExpandPanResponder.panHandlers}
-  style={{ flex: 1 }}
+  onLayout={(event) => {
+    const measuredHeight = Math.ceil(
+      event.nativeEvent.layout.height,
+    );
+
+    setSheetContentHeight((previous) =>
+      Math.abs(previous - measuredHeight) < 1
+        ? previous
+        : measuredHeight,
+    );
+  }}
+  style={{
+    paddingHorizontal: spacing.lg,
+    gap: spacing.md,
+  }}
 >
-  {/* SCROLLABLE PANEL CONTENT */}
-  <ScrollView
-    style={{ flex: 1 }}
-    contentContainerStyle={{
-      paddingHorizontal: spacing.lg,
-      paddingBottom: spacing.xxl,
-      gap: spacing.md,
-    }}
-    showsVerticalScrollIndicator={false}
-    nestedScrollEnabled
-  scrollEnabled={sheetExpanded}
-  >
 {/* LIVE DELIVERY STATUS */}
 <View style={{ gap: spacing.md }}>
 
@@ -1396,72 +1345,6 @@ const paymentStatusText =
   </View>
 ) : null}
 
-  {/* DELIVERY PROGRESS */}
-  {runnerForDisplay && runnerProgressIndex >= 0 ? (
-    <View style={common.card}>
-      <Text style={common.label}>
-        DELIVERY PROGRESS
-      </Text>
-
-      {runnerProgressStages.map((stage, index) => {
-        const completed = index < runnerProgressIndex;
-        const active = index === runnerProgressIndex;
-
-        return (
-          <View
-            key={stage.key}
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: spacing.md,
-            }}
-          >
-            <Ionicons
-              name={
-                completed
-                  ? "checkmark-circle"
-                  : active
-                    ? "radio-button-on"
-                    : "ellipse-outline"
-              }
-              size={20}
-              color={
-                completed || active
-                  ? colors.blue
-                  : colors.textMuted
-              }
-            />
-
-            <Text
-              style={{
-                flex: 1,
-                color: active
-                  ? colors.text
-                  : colors.textMuted,
-                fontSize: 13,
-                fontWeight: active ? "900" : "600",
-              }}
-            >
-              {stage.label}
-            </Text>
-
-            {active ? (
-              <Text
-                style={{
-                  color: colors.blue,
-                  fontSize: 10,
-                  fontWeight: "900",
-                }}
-              >
-                CURRENT
-              </Text>
-            ) : null}
-          </View>
-        );
-      })}
-    </View>
-  ) : null}
-
   {/* PICKUP AND DESTINATION */}
   <View style={common.card}>
     <View
@@ -1580,8 +1463,9 @@ const paymentStatusText =
   {distanceText}{etaText}
 </Text>
   </View>
-
+  
 {/* PAYMENT METHOD — DISPLAY ONLY */}
+{sheetLevel >= 1 ? (
   <View style={common.card}>
     <Text style={common.label}>
       PAYMENT METHOD
@@ -1656,7 +1540,7 @@ const paymentStatusText =
       </Text>
     ) : null}
   </View>
-
+) : null}
 
 {/* COMPACT RETRY ACTION */}
 {dispatchStatus === "exhausted" ? (
@@ -1724,8 +1608,8 @@ const paymentStatusText =
   </Pressable>
 ) : null}
 
-{/* MORE — RUNNER ACCEPTED STATE */}
-{runnerForDisplay ? (
+{/* THIRD POSITION — MORE */}
+{sheetLevel === 2 ? (
   <View
     style={[
       common.card,
@@ -1734,36 +1618,17 @@ const paymentStatusText =
       },
     ]}
   >
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ expanded: moreExpanded }}
-      onPress={() => setMoreExpanded((previous) => !previous)}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        minHeight: spacing.xxxl,
-      }}
-    >
-      <Text
-        style={{
-          color: colors.text,
-          fontSize: 15,
-          fontWeight: "800",
-        }}
-      >
-        More
-      </Text>
+<Text
+  style={{
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: "800",
+  }}
+>
+  More
+</Text>
 
-      <Ionicons
-        name={moreExpanded ? "chevron-up" : "chevron-down"}
-        size={19}
-        color={colors.textMuted}
-      />
-    </Pressable>
-
-    {moreExpanded ? (
-      <View>
+<View>
         {/* SHARE DELIVERY DETAILS */}
         <Pressable
           accessibilityRole="button"
@@ -1908,8 +1773,7 @@ const paymentStatusText =
             color={colors.textMuted}
           />
         </Pressable>
-      </View>
-    ) : null}
+    </View>
   </View>
 ) : null}
 
@@ -1941,8 +1805,7 @@ const paymentStatusText =
   ) : null}
 
 </View>
-  </ScrollView>
-  </View>
+</View>
 </Animated.View>
       </View>
     </SafeAreaView>
