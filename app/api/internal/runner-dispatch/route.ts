@@ -665,17 +665,31 @@ function isUuid(value: unknown): value is string {
   );
 }
 
-async function readTargetErrandId(
+type DispatchTarget = {
+  errandId: string | null;
+  runnerId: string | null;
+};
+
+async function readDispatchTarget(
   request: Request,
-): Promise<string | null> {
+): Promise<DispatchTarget> {
   const raw = await request.text();
 
-  // Cron requests have no body, so process the normal batch.
+  // Scheduled recovery requests have no body.
   if (!raw.trim()) {
-    return null;
+    return {
+      errandId: null,
+      runnerId: null,
+    };
   }
 
-  const body: unknown = JSON.parse(raw);
+  let body: unknown;
+
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    throw new Error("Invalid dispatch request body.");
+  }
 
   if (
     typeof body !== "object" ||
@@ -685,13 +699,113 @@ async function readTargetErrandId(
     throw new Error("Invalid dispatch request body.");
   }
 
-  const errandId = (body as Record<string, unknown>).errandId;
+  const record = body as Record<string, unknown>;
 
-  if (!isUuid(errandId)) {
-    throw new Error("Invalid errand identifier.");
+  const hasErrandId = Object.prototype.hasOwnProperty.call(
+    record,
+    "errandId",
+  );
+
+  const hasRunnerId = Object.prototype.hasOwnProperty.call(
+    record,
+    "runnerId",
+  );
+
+  if (hasErrandId === hasRunnerId) {
+    throw new Error("Specify exactly one dispatch target.");
   }
 
-  return errandId;
+  if (hasErrandId) {
+    if (!isUuid(record.errandId)) {
+      throw new Error("Invalid errand identifier.");
+    }
+
+    return {
+      errandId: record.errandId,
+      runnerId: null,
+    };
+  }
+
+  if (!isUuid(record.runnerId)) {
+    throw new Error("Invalid Runner identifier.");
+  }
+
+  return {
+    errandId: null,
+    runnerId: record.runnerId,
+  };
+}
+
+async function findActiveSearchErrandsForRunner(
+  runnerId: string,
+): Promise<string[]> {
+  const result = await runnerDatabasePool().query<{
+    customer_errand_ref: string;
+  }>(
+    `SELECT
+       j.customer_errand_ref
+
+     FROM public.runner_jobs AS j
+
+     INNER JOIN public.runner_dispatch_state AS d
+       ON d.job_id = j.id
+
+     WHERE j.source_projection->>'source' = 'automatic_dispatch'
+       AND j.status = 'offered'
+       AND j.accepted_runner_id IS NULL
+       AND j.customer_errand_ref IS NOT NULL
+
+       AND d.dispatch_status IN ('searching', 'offering')
+       AND d.search_deadline_at > now()
+
+       AND (
+         d.dispatch_status = 'searching'
+         OR (
+           d.dispatch_status = 'offering'
+           AND d.next_attempt_at <= now()
+         )
+       )
+
+       AND EXISTS (
+         SELECT 1
+         FROM public.runner_account_service_categories AS sc
+         WHERE sc.runner_id = $1::uuid
+           AND sc.category_key = j.category
+       )
+
+       AND (
+         j.transport_type IS NULL
+         OR EXISTS (
+           SELECT 1
+           FROM public.runner_vehicles AS rv
+           WHERE rv.runner_id = $1::uuid
+             AND rv.is_active = true
+             AND rv.status = 'approved'
+             AND (
+               (
+                 j.transport_type = 'bicycle'
+                 AND rv.vehicle_type = 'bicycle'
+               )
+               OR (
+                 j.transport_type = 'motorbike'
+                 AND rv.vehicle_type = 'motorcycle'
+               )
+               OR (
+                 j.transport_type = 'vehicle'
+                 AND rv.vehicle_type IN ('car', 'van')
+               )
+             )
+         )
+       )
+
+     ORDER BY d.updated_at ASC
+     LIMIT 20`,
+    [runnerId],
+  );
+
+  return result.rows.map(
+    (row) => row.customer_errand_ref,
+  );
 }
 
 async function handleRequest(request: Request) {
@@ -712,22 +826,40 @@ async function handleRequest(request: Request) {
     );
   }
 
-    let targetErrandId: string | null;
+let target: DispatchTarget;
+
+try {
+  target = await readDispatchTarget(request);
+} catch {
+  return NextResponse.json(
+    {
+      ok: false,
+      error: "Invalid targeted dispatch request.",
+    },
+    { status: 400 },
+  );
+}
 
   try {
-    targetErrandId = await readTargetErrandId(request);
-  } catch {
-    return NextResponse.json(
-      {
-        ok: false,
-        error: "Invalid targeted dispatch request.",
-      },
-      { status: 400 },
+    const batch: ClaimedDispatch[] = [];
+
+if (target.runnerId) {
+  const errandIds =
+    await findActiveSearchErrandsForRunner(
+      target.runnerId,
     );
-  }
 
-  try {
-    const batch = await claimDispatchBatch(targetErrandId);
+  for (const errandId of errandIds) {
+    const claimed = await claimDispatchBatch(errandId);
+    batch.push(...claimed);
+  }
+} else {
+  const claimed = await claimDispatchBatch(
+    target.errandId,
+  );
+
+  batch.push(...claimed);
+}
     const totals = {
       claimed: batch.length,
       offered: 0,
@@ -764,7 +896,8 @@ async function handleRequest(request: Request) {
     return NextResponse.json(
       {
         ok: true,
-        targetErrandId,
+        targetErrandId: target.errandId,
+        targetRunnerId: target.runnerId,
         processed: totals,
       },
       {

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import { databasePool } from "@/apps/runner/server/db";
@@ -6,6 +6,7 @@ import { errorResponse, isRecord } from "@/apps/runner/server/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 type RunnerLocation = {
   latitude: number;
@@ -208,7 +209,66 @@ export async function POST(request: Request) {
 
       await client.query("COMMIT");
       transactionOpen = false;
+       if (body.isOnline) {
+  const runnerId = auth.runner.id;
 
+  const baseUrl =
+    process.env.APP_URL?.trim() ||
+    new URL(request.url).origin;
+
+  after(async () => {
+    const cronSecret = process.env.CRON_SECRET?.trim();
+
+    if (!cronSecret) {
+      console.error(
+        "[SaMi runner availability] CRON_SECRET is missing.",
+        { runnerId },
+      );
+      return;
+    }
+
+    try {
+      const dispatchResponse = await fetch(
+        new URL("/api/internal/runner-dispatch", baseUrl),
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${cronSecret}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ runnerId }),
+          cache: "no-store",
+        },
+      );
+
+      if (!dispatchResponse.ok) {
+        const detail = await dispatchResponse.text().catch(
+          () => "",
+        );
+
+        console.error(
+          "[SaMi runner availability] Dispatch wake failed.",
+          {
+            runnerId,
+            status: dispatchResponse.status,
+            message: detail.slice(0, 500),
+          },
+        );
+      }
+    } catch (cause) {
+      console.error(
+        "[SaMi runner availability] Could not trigger dispatch.",
+        {
+          runnerId,
+          message:
+            cause instanceof Error
+              ? cause.message
+              : "Unknown error",
+        },
+      );
+    }
+  });
+}
       return NextResponse.json(
         {
           ok: true,
