@@ -243,18 +243,16 @@ const snapSheet = useCallback((nextLevel: SheetLevel) => {
 }, []);
 
 useEffect(() => {
-  if (
-    viewportHeight <= 0 ||
-    sheetContentHeight <= 0 ||
-    sheetHandleHeight <= 0
-  ) {
-    return;
-  }
+  if (viewportHeight <= 0) return;
 
-  const requiredHeight =
-    sheetContentHeight +
-    sheetHandleHeight +
-    spacing.md;
+  const hasMeasuredContent =
+    sheetContentHeight > 0 &&
+    sheetHandleHeight > 0;
+
+  // Start visibly, then resize to the measured content.
+  const requiredHeight = hasMeasuredContent
+    ? sheetContentHeight + sheetHandleHeight + spacing.md
+    : viewportHeight * 0.4;
 
   const targetHeight = Math.min(
     requiredHeight,
