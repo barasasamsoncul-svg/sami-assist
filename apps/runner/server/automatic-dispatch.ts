@@ -16,6 +16,7 @@ type DispatchJob = {
 
 type DispatchState = {
   dispatch_status: string;
+  dispatch_cycle: number;
   current_runner_id: string | null;
   attempt_count: number;
   next_attempt_at: string | null;
@@ -102,9 +103,10 @@ async function ensureDispatchState(
 
   const result = await client.query<DispatchState>(
     `SELECT
-       dispatch_status,
-       current_runner_id,
-       attempt_count,
+      dispatch_status,
+      dispatch_cycle,
+      current_runner_id,
+      attempt_count,
        next_attempt_at::text AS next_attempt_at,
        search_deadline_at::text AS search_deadline_at
      FROM public.runner_dispatch_state
@@ -127,9 +129,10 @@ async function lockDispatchState(
 ): Promise<DispatchState> {
   const result = await client.query<DispatchState>(
     `SELECT
-       dispatch_status,
-       current_runner_id,
-       attempt_count,
+      dispatch_status,
+      dispatch_cycle,
+      current_runner_id,
+      attempt_count,
        next_attempt_at::text AS next_attempt_at,
        search_deadline_at::text AS search_deadline_at
      FROM public.runner_dispatch_state
@@ -189,6 +192,7 @@ async function expirePreviousOffers(
 async function findNearestEligibleRunner(
   client: PoolClient,
   jobId: string,
+  dispatchCycle: number,
 ): Promise<CandidateRunner | null> {
   const result = await client.query<CandidateRunner>(
     `SELECT
@@ -340,13 +344,13 @@ async function findNearestEligibleRunner(
            AND pending_job.status = 'offered'
            AND pending_job.accepted_runner_id IS NULL
        )
-       AND NOT EXISTS (
-         SELECT 1
-         FROM public.runner_job_offers AS previous
-         WHERE previous.job_id = j.id
-           AND previous.runner_id = a.id
-           AND previous.offer_status IN ('offered', 'accepted')
-       )
+AND NOT EXISTS (
+  SELECT 1
+  FROM public.runner_job_offers AS previous
+  WHERE previous.job_id = j.id
+    AND previous.runner_id = a.id
+    AND previous.dispatch_cycle = $3::integer
+)
 
      ORDER BY
        distance_meters ASC,
@@ -357,10 +361,11 @@ async function findNearestEligibleRunner(
      LIMIT 1
 
      FOR UPDATE OF a, v SKIP LOCKED`,
-    [
-      jobId,
-      LOCATION_FRESHNESS_SECONDS,
-    ],
+[
+  jobId,
+  LOCATION_FRESHNESS_SECONDS,
+  dispatchCycle,
+],
   );
 
   return result.rows[0] ?? null;
@@ -476,9 +481,13 @@ export async function offerNextRunner(
 
   // Find the next nearest eligible Runner only while
   // the customer's discovery window remains open.
-  const candidate = searchWindowStillOpen
-    ? await findNearestEligibleRunner(client, jobId)
-    : null;
+const candidate = searchWindowStillOpen
+  ? await findNearestEligibleRunner(
+      client,
+      jobId,
+      initialState.dispatch_cycle,
+    )
+  : null;
 
   // Lock the job after candidate selection, then recheck it.
   const job = await lockDispatchJob(client, jobId);
@@ -629,52 +638,56 @@ export async function offerNextRunner(
   const offerResult = await client.query<{
     expires_at: string;
   }>(
-    `INSERT INTO public.runner_job_offers (
-       job_id,
-       runner_id,
-       offer_status,
-       expires_at,
-       distance_to_pickup_meters,
-       runner_rating_snapshot,
-       runner_cancellation_rate_snapshot,
-       dispatch_rank
-     )
-     VALUES (
-       $1,
-       $2,
-       'offered',
-       LEAST(
-         clock_timestamp() + ($3::integer * interval '1 second'),
-         $8::timestamptz
-       ),
-       $4,
-       $5,
-       $6,
-       $7
-     )
-     ON CONFLICT (job_id, runner_id) DO UPDATE SET
-       offer_status = 'offered',
-       created_at = now(),
-       expires_at = EXCLUDED.expires_at,
-       responded_at = NULL,
-       distance_to_pickup_meters = EXCLUDED.distance_to_pickup_meters,
-       runner_rating_snapshot = EXCLUDED.runner_rating_snapshot,
-       runner_cancellation_rate_snapshot = EXCLUDED.runner_cancellation_rate_snapshot,
-       dispatch_rank = EXCLUDED.dispatch_rank
-     WHERE public.runner_job_offers.offer_status IN ('declined', 'expired', 'withdrawn')
-     RETURNING expires_at::text AS expires_at`,
-    [
-      jobId,
-      candidate.runner_id,
-      OFFER_TIMEOUT_SECONDS,
-      Number(candidate.distance_meters),
-      candidate.average_rating === null
-        ? null
-        : Number(candidate.average_rating),
-      Number(candidate.cancellation_rate),
-      nextAttempt,
-      state.search_deadline_at,
-    ],
+`INSERT INTO public.runner_job_offers (
+   job_id,
+   runner_id,
+   dispatch_cycle,
+   offer_status,
+   expires_at,
+   distance_to_pickup_meters,
+   runner_rating_snapshot,
+   runner_cancellation_rate_snapshot,
+   dispatch_rank
+ )
+ VALUES (
+   $1,
+   $2,
+   $3,
+   'offered',
+   LEAST(
+     clock_timestamp() + ($4::integer * interval '1 second'),
+     $9::timestamptz
+   ),
+   $5,
+   $6,
+   $7,
+   $8
+ )
+ ON CONFLICT (job_id, runner_id) DO UPDATE SET
+   dispatch_cycle = EXCLUDED.dispatch_cycle,
+   offer_status = 'offered',
+   created_at = now(),
+   expires_at = EXCLUDED.expires_at,
+   responded_at = NULL,
+   distance_to_pickup_meters = EXCLUDED.distance_to_pickup_meters,
+   runner_rating_snapshot = EXCLUDED.runner_rating_snapshot,
+   runner_cancellation_rate_snapshot = EXCLUDED.runner_cancellation_rate_snapshot,
+   dispatch_rank = EXCLUDED.dispatch_rank
+ WHERE public.runner_job_offers.offer_status IN ('declined', 'expired', 'withdrawn')
+RETURNING expires_at::text AS expires_at`,
+[
+  jobId,
+  candidate.runner_id,
+  state.dispatch_cycle,
+  OFFER_TIMEOUT_SECONDS,
+  Number(candidate.distance_meters),
+  candidate.average_rating === null
+    ? null
+    : Number(candidate.average_rating),
+  Number(candidate.cancellation_rate),
+  nextAttempt,
+  state.search_deadline_at,
+],
   );
 
   const expiresAt = offerResult.rows[0].expires_at;

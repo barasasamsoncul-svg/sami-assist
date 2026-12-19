@@ -52,9 +52,16 @@ export async function POST(request: Request, context: Context) {
     );
     await runnerClient.query(
       `UPDATE public.runner_dispatch_state
-       SET dispatch_status = 'searching', current_runner_id = NULL,
-           next_attempt_at = now(), search_deadline_at = now() + interval '5 minutes',
-           exhausted_at = NULL, updated_at = now()
+      SET
+    dispatch_status = 'searching',
+    dispatch_cycle = dispatch_cycle + 1,
+    attempt_count = 0,
+    current_runner_id = NULL,
+    last_offer_at = NULL,
+    next_attempt_at = now(),
+    search_deadline_at = now() + interval '5 minutes',
+    exhausted_at = NULL,
+    updated_at = now()
        WHERE job_id = $1::uuid`,
       [job.id],
     );
