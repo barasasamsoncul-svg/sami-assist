@@ -323,9 +323,9 @@ const sheetPanResponder = useMemo(
           ((COLLAPSED_SHEET_RATIO + EXPANDED_SHEET_RATIO) / 2);
 
         const expand =
-          gesture.vy < -0.45
+          gesture.dy < -24 || gesture.vy < -0.45
             ? true
-            : gesture.vy > 0.45
+            : gesture.dy > 24 || gesture.vy > 0.45
               ? false
               : sheetHeightRef.current >= midpoint;
 
@@ -348,6 +348,31 @@ const sheetPanResponder = useMemo(
     snapSheet,
   ],
 );
+
+const collapsedExpandPanResponder = useMemo(
+  () =>
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+
+      onMoveShouldSetPanResponder: (_, gesture) =>
+        !sheetExpandedRef.current &&
+        gesture.dy < -8 &&
+        Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.2,
+
+      onMoveShouldSetPanResponderCapture: (_, gesture) =>
+        !sheetExpandedRef.current &&
+        gesture.dy < -8 &&
+        Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.2,
+
+      onPanResponderRelease: (_, gesture) => {
+        if (gesture.dy < -8) {
+          snapSheet(true);
+        }
+      },
+    }),
+  [snapSheet],
+);
+
   const pickup = useMemo<Point | null>(() => {
     const latitude = asNumber(errand?.pickup_latitude); const longitude = asNumber(errand?.pickup_longitude);
     return latitude === null || longitude === null ? null : { latitude, longitude };
@@ -797,15 +822,16 @@ const paymentStatusText =
     overflow: "hidden",
   }}
 >
-  {/* DRAG HANDLE */}
-  <View
-    {...sheetPanResponder.panHandlers}
-    style={{
-      alignItems: "center",
-      paddingTop: spacing.sm,
-      paddingBottom: spacing.md,
-    }}
-  >
+{/* FULL-WIDTH SHEET DRAG AREA */}
+<View
+  {...sheetPanResponder.panHandlers}
+  style={{
+    width: "100%",
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  }}
+>
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={
@@ -817,8 +843,10 @@ const paymentStatusText =
       onPress={() => snapSheet(!sheetExpanded)}
       hitSlop={spacing.md}
       style={{
-        paddingHorizontal: spacing.xxl,
-        paddingVertical: spacing.xs,
+        width: "100%",
+        height: "100%",
+        alignItems: "center",
+        justifyContent: "center",
       }}
     >
       <View
@@ -832,6 +860,11 @@ const paymentStatusText =
     </Pressable>
   </View>
 
+{/* COLLAPSED-SHEET SWIPE TO EXPAND */}
+<View
+  {...collapsedExpandPanResponder.panHandlers}
+  style={{ flex: 1 }}
+>
   {/* SCROLLABLE PANEL CONTENT */}
   <ScrollView
     style={{ flex: 1 }}
@@ -842,7 +875,7 @@ const paymentStatusText =
     }}
     showsVerticalScrollIndicator={false}
     nestedScrollEnabled
-    scrollEnabled={sheetExpanded}
+  scrollEnabled={sheetExpanded}
   >
 {/* LIVE DELIVERY STATUS */}
 <View style={{ gap: spacing.md }}>
@@ -895,7 +928,7 @@ const paymentStatusText =
     <Text style={common.subtitle}>
       {panelDescription}
     </Text>
-     {sheetExpanded ? (
+
     <Text
   style={{
     color: colors.textMuted,
@@ -908,7 +941,6 @@ const paymentStatusText =
     publicCode ||
     errand.public_code}
 </Text>
-) : null}
   </View>
   ) : null}
 
@@ -1318,7 +1350,7 @@ const paymentStatusText =
 ) : null}
 
   {/* DELIVERY PROGRESS */}
-  {sheetExpanded && runnerForDisplay && runnerProgressIndex >= 0 ? (
+  {runnerForDisplay && runnerProgressIndex >= 0 ? (
     <View style={common.card}>
       <Text style={common.label}>
         DELIVERY PROGRESS
@@ -1384,7 +1416,6 @@ const paymentStatusText =
   ) : null}
 
   {/* PICKUP AND DESTINATION */}
-  {sheetExpanded ? (
   <View style={common.card}>
     <View
       style={{
@@ -1502,10 +1533,8 @@ const paymentStatusText =
   {distanceText}{etaText}
 </Text>
   </View>
-) : null}
 
 {/* PAYMENT METHOD — DISPLAY ONLY */}
-{sheetExpanded ? (
   <View style={common.card}>
     <Text style={common.label}>
       PAYMENT METHOD
@@ -1580,7 +1609,7 @@ const paymentStatusText =
       </Text>
     ) : null}
   </View>
-) : null}
+
 
 {/* COMPACT RETRY ACTION */}
 {dispatchStatus === "exhausted" ? (
@@ -1630,7 +1659,7 @@ const paymentStatusText =
 ) : null}
 
 {/* CANCEL ACTIVE SEARCH */}
-{sheetExpanded && showSearchCountdown && lifecycle.canCancel ? (
+{showSearchCountdown && lifecycle.canCancel ? (
   <Pressable
     accessibilityRole="button"
     disabled={cancelling}
@@ -1649,7 +1678,7 @@ const paymentStatusText =
 ) : null}
 
 {/* MORE — RUNNER ACCEPTED STATE */}
-{sheetExpanded && runnerForDisplay ? (
+{runnerForDisplay ? (
   <View
     style={[
       common.card,
@@ -1837,8 +1866,9 @@ const paymentStatusText =
   </View>
 ) : null}
 
-  {/* FEEDBACK */}
-  {sheetExpanded && runnerCapturedAt ? (
+
+  {/* RUNNER LOCATION FEEDBACK */}
+  {runnerCapturedAt ? (
     <Text
       style={{
         color: colors.textMuted,
@@ -1849,7 +1879,7 @@ const paymentStatusText =
       Runner location updated{" "}
       {new Date(runnerCapturedAt).toLocaleTimeString()}
     </Text>
-  ) : sheetExpanded && lifecycle.runner ? (
+  ) : lifecycle.runner ? (
     <Text
       style={{
         color: colors.textMuted,
@@ -1863,20 +1893,9 @@ const paymentStatusText =
     </Text>
   ) : null}
 
-  {error ? (
-    <Text style={common.error}>
-      {error}
-    </Text>
-  ) : null}
-
-  {lifecycle.error ? (
-    <Text style={common.error}>
-      {lifecycle.error}
-    </Text>
-  ) : null}
-
 </View>
   </ScrollView>
+  </View>
 </Animated.View>
       </View>
     </SafeAreaView>
