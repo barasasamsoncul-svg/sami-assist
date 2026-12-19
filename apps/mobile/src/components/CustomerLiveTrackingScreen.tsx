@@ -4,6 +4,7 @@ import {
   Animated,
   Image,
   PanResponder,
+  BackHandler,
   Pressable,
   SafeAreaView,
   ScrollView,
@@ -284,6 +285,24 @@ const snapSheet = useCallback(
 });
   },
   [viewportHeight, sheetHeight],
+);
+
+useFocusEffect(
+  useCallback(() => {
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        if (sheetExpandedRef.current) {
+          snapSheet(false);
+        }
+
+        // Never navigate away from Live Tracking using Back.
+        return true;
+      },
+    );
+
+    return () => subscription.remove();
+  }, [snapSheet]),
 );
 
 const sheetPanResponder = useMemo(
@@ -769,9 +788,37 @@ const paymentStatusText =
           {route.length > 1 ? <Polyline coordinates={route} strokeColor={colors.blue} strokeWidth={5} lineCap="round" lineJoin="round" /> : null}
         </MapView>
 
-        <Pressable onPress={() => router.replace({ pathname: "/(app)/errand/[id]", params: { id, details: "1" } } as never)} style={{ position: "absolute", top: spacing.md, left: spacing.md, width: 46, height: 46, borderRadius: 23, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border }}>
-          <Ionicons name="arrow-back" size={21} color={colors.text} />
-        </Pressable>
+<Pressable
+  accessibilityRole="button"
+  accessibilityLabel={
+    sheetExpanded
+      ? "Collapse tracking panel"
+      : "Tracking is locked"
+  }
+  accessibilityState={{ disabled: !sheetExpanded }}
+  disabled={!sheetExpanded}
+  onPress={() => snapSheet(false)}
+  style={{
+    position: "absolute",
+    top: spacing.md,
+    left: spacing.md,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+    opacity: sheetExpanded ? 1 : 0.65,
+  }}
+>
+  <Ionicons
+    name={sheetExpanded ? "chevron-down" : "lock-closed"}
+    size={21}
+    color={colors.text}
+  />
+</Pressable>
 <Animated.View
   style={{
     position: "absolute",
