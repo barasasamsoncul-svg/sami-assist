@@ -53,6 +53,219 @@ class ReviewError extends Error {
   }
 }
 
+
+async function ensureApprovedRunnerVehicle(
+  client: import("pg").PoolClient,
+  runnerId: string,
+): Promise<void> {
+  const profileResult = await client.query<{
+    vehicle_type: string | null;
+    vehicle_model: string | null;
+    vehicle_registration: string | null;
+  }>(
+    `SELECT
+       vehicle_type,
+       vehicle_model,
+       vehicle_registration
+     FROM public.runner_profiles
+     WHERE runner_id = $1
+     LIMIT 1
+     FOR UPDATE`,
+    [runnerId],
+  );
+
+  const profile = profileResult.rows[0];
+
+  const allowedVehicleTypes = new Set([
+    "bicycle",
+    "motorcycle",
+    "car",
+    "van",
+    "other",
+  ]);
+
+  if (
+    !profile?.vehicle_type ||
+    !allowedVehicleTypes.has(profile.vehicle_type)
+  ) {
+    throw new ReviewError(
+      "The Runner has no valid saved vehicle type. Correct the transport details before approving the application.",
+      409,
+    );
+  }
+
+  const vehicleType = profile.vehicle_type;
+  const vehicleModel = profile.vehicle_model?.trim() || null;
+  const vehicleRegistration =
+    profile.vehicle_registration?.trim() || null;
+
+  const compactRegistration =
+    (vehicleRegistration ?? "")
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "");
+
+  const isBicycle = vehicleType === "bicycle";
+
+  if (!isBicycle) {
+    const registrationPattern =
+      vehicleType === "motorcycle"
+        ? /^KM[A-HJ-NP-Z]{2}[0-9]{3}[A-HJ-NP-Z]$/
+        : /^K[A-HJ-NP-Z]{2}[0-9]{3}[A-HJ-NP-Z]$/;
+
+    if (
+      (vehicleModel?.length ?? 0) < 2 ||
+      !registrationPattern.test(compactRegistration)
+    ) {
+      throw new ReviewError(
+        "The Runner's saved vehicle details are incomplete or the registration format is invalid.",
+        409,
+      );
+    }
+  }
+
+  // Never create a second active vehicle.
+  const activeResult = await client.query<{
+    id: string;
+    vehicle_type: string;
+    vehicle_registration: string | null;
+  }>(
+    `SELECT
+       id,
+       vehicle_type,
+       vehicle_registration
+     FROM public.runner_vehicles
+     WHERE runner_id = $1
+       AND is_active = true
+     LIMIT 1
+     FOR UPDATE`,
+    [runnerId],
+  );
+
+  const activeVehicle = activeResult.rows[0];
+
+  if (activeVehicle) {
+    const activeRegistration =
+      (activeVehicle.vehicle_registration ?? "")
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, "");
+
+    if (
+      activeVehicle.vehicle_type !== vehicleType ||
+      activeRegistration !== compactRegistration
+    ) {
+      throw new ReviewError(
+        "The Runner's active vehicle does not match the approved onboarding profile. Resolve the vehicle details before approval.",
+        409,
+      );
+    }
+
+    return;
+  }
+
+  // Reuse a matching vehicle created by an earlier migration.
+  const existingResult = await client.query<{
+    id: string;
+  }>(
+    `SELECT id
+     FROM public.runner_vehicles
+     WHERE runner_id = $1
+       AND vehicle_type = $2
+       AND status IN ('pending_review', 'approved')
+       AND regexp_replace(
+         upper(btrim(COALESCE(vehicle_registration, ''))),
+         '[^A-Z0-9]',
+         '',
+         'g'
+       ) = $3
+     ORDER BY
+       CASE WHEN status = 'approved' THEN 0 ELSE 1 END,
+       created_at DESC
+     LIMIT 1
+     FOR UPDATE`,
+    [
+      runnerId,
+      vehicleType,
+      compactRegistration,
+    ],
+  );
+
+  const existingVehicle = existingResult.rows[0];
+
+  if (existingVehicle) {
+    await client.query(
+      `UPDATE public.runner_vehicles
+       SET
+         status = 'approved',
+         is_active = true,
+         approved_at = COALESCE(approved_at, now()),
+         updated_at = now()
+       WHERE id = $1
+         AND runner_id = $2`,
+      [existingVehicle.id, runnerId],
+    );
+
+    return;
+  }
+
+  // Prevent assigning a registration already owned by another Runner.
+  if (compactRegistration) {
+    const duplicateResult = await client.query(
+      `SELECT runner_id
+       FROM public.runner_vehicles
+       WHERE runner_id <> $1
+         AND status IN ('pending_review', 'approved')
+         AND regexp_replace(
+           upper(btrim(COALESCE(vehicle_registration, ''))),
+           '[^A-Z0-9]',
+           '',
+           'g'
+         ) = $2
+       LIMIT 1`,
+      [runnerId, compactRegistration],
+    );
+
+    if (duplicateResult.rows.length > 0) {
+      throw new ReviewError(
+        "This vehicle registration is already assigned to another Runner. Resolve the duplicate before approving this application.",
+        409,
+      );
+    }
+  }
+
+  // Create the initial approved and active vehicle.
+  await client.query(
+    `INSERT INTO public.runner_vehicles (
+       runner_id,
+       vehicle_type,
+       vehicle_model,
+       vehicle_registration,
+       status,
+       is_active,
+       approved_at,
+       created_at,
+       updated_at
+     )
+     VALUES (
+       $1,
+       $2,
+       $3,
+       $4,
+       'approved',
+       true,
+       now(),
+       now(),
+       now()
+     )`,
+    [
+      runnerId,
+      vehicleType,
+      isBicycle ? null : vehicleModel,
+      isBicycle ? null : vehicleRegistration,
+    ],
+  );
+}
+
+
 function errorResponse(
   message: string,
   status = 400,
@@ -490,9 +703,11 @@ export async function reviewRunnerApplication(
       ],
     );
 
-    if (decision === "approved") {
-      // Approved files stay in R2.
-      // Rejected or resubmission-required files are removed.
+if (decision === "approved") {
+  await ensureApprovedRunnerVehicle(client, runnerId);
+
+  // Approved files stay in R2.
+  // Rejected or resubmission-required files are removed.
       const documentResult =
         await client.query<RunnerDocumentRow>(
           `SELECT
