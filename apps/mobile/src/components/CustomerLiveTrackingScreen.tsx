@@ -873,143 +873,63 @@ const paymentStatusText =
     gap: spacing.md,
   }}
 >
-{/* LIVE DELIVERY STATUS */}
+{/* COLLAPSED RUNNER CONTACT SECTION */}
 <View style={{ gap: spacing.md }}>
-
-  {/* STATUS HEADER */}
   {!runnerForDisplay ? (
-  <View style={{ gap: spacing.sm }}>
     <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: spacing.sm,
-      }}
-    >
-      <Text style={common.eyebrow}>
-        SAMI DELIVERY
-      </Text>
-
-      <View
-        style={[
-          common.pill,
-          {
-            backgroundColor: statusBackground,
-          },
-        ]}
-      >
-        <Text
-          style={{
-            color: statusForeground,
-            fontSize: 10,
-            fontWeight: "900",
-          }}
-        >
-          {statusLabel}
-        </Text>
-      </View>
-    </View>
-    
-
-    <Text
       style={[
-        common.title,
-        { fontSize: 24 },
+        common.card,
+        {
+          gap: spacing.md,
+        },
       ]}
     >
-      {panelTitle}
-    </Text>
-  
-    <Text style={common.subtitle}>
-      {panelDescription}
-    </Text>
-
-    <Text
-  style={{
-    color: colors.textMuted,
-    fontSize: 11,
-    fontWeight: "600",
-  }}
->
-  Reference:{" "}
-  {lifecycle.lifecycle?.errand.publicCode ||
-    publicCode ||
-    errand.public_code}
-</Text>
-  </View>
-  ) : null}
-
-  {/* RUNNER SEARCH / CONTACTED */}
-  {showSearchCountdown ? (
-    <View
-      style={{
-        backgroundColor: colors.blueSoft,
-        borderRadius: spacing.lg,
-        padding: spacing.lg,
-        gap: spacing.sm,
-      }}
-    >
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: spacing.sm,
-        }}
-      >
-        <View style={{ flex: 1, gap: spacing.xs }}>
-          <Text style={common.label}>
-            RUNNER SEARCH
-          </Text>
-
-          <Text
-            style={{
-              color: colors.textMuted,
-              fontSize: 12,
-            }}
-          >
-            {dispatchStatus === "offering"
-              ? "Waiting for Runner response"
-              : "Searching nearby Runners"}
-          </Text>
-        </View>
-
+      <View style={{ gap: spacing.xs }}>
         <Text
-          style={{
-            color: colors.navy,
-            fontSize: 25,
-            fontWeight: "900",
-            fontVariant: ["tabular-nums"],
-          }}
+          style={[
+            common.title,
+            { fontSize: 23 },
+          ]}
         >
-          {formatRemainingTime(remainingSeconds)}
+          {dispatchStatus === "offering"
+            ? "Runner contacted"
+            : dispatchStatus === "searching"
+              ? "Finding your Runner"
+              : panelTitle}
+        </Text>
+
+        <Text style={common.subtitle}>
+          {dispatchStatus === "offering"
+            ? "Waiting for runner to confirm"
+            : panelDescription}
         </Text>
       </View>
 
-      <View
-        style={{
-          height: spacing.xs,
-          borderRadius: spacing.xs,
-          backgroundColor: colors.border,
-          overflow: "hidden",
-        }}
-      >
-        <View
+      {showSearchCountdown && lifecycle.canCancel ? (
+        <Pressable
+          accessibilityRole="button"
+          disabled={cancelling}
+          onPress={cancelSearch}
           style={{
-            height: "100%",
-            width:
-              remainingSeconds === null
-                ? "0%"
-                : `${Math.max(
-                    0,
-                    Math.min(100, (remainingSeconds / 300) * 100),
-                  )}%`,
-            borderRadius: spacing.xs,
-            backgroundColor: colors.blue,
+            alignSelf: "center",
+            paddingVertical: spacing.sm,
+            paddingHorizontal: spacing.xl,
           }}
-        />
-      </View>
+        >
+          <Text
+            style={{
+              color: colors.red,
+              fontSize: 14,
+              fontWeight: "800",
+              textAlign: "center",
+            }}
+          >
+            {cancelling
+              ? "Cancelling delivery…"
+              : "Cancel delivery"}
+          </Text>
+        </Pressable>
+      ) : null}
     </View>
   ) : null}
 
@@ -1589,24 +1509,6 @@ const paymentStatusText =
   </Pressable>
 ) : null}
 
-{/* CANCEL ACTIVE SEARCH */}
-{showSearchCountdown && lifecycle.canCancel ? (
-  <Pressable
-    accessibilityRole="button"
-    disabled={cancelling}
-    onPress={cancelSearch}
-    style={[
-      common.secondaryButton,
-      cancelling ? { opacity: 0.6 } : null,
-    ]}
-  >
-    <Text style={common.secondaryButtonText}>
-      {cancelling
-        ? "Cancelling delivery…"
-        : "Cancel delivery"}
-    </Text>
-  </Pressable>
-) : null}
 
 {/* THIRD POSITION — MORE */}
 {sheetLevel === 2 ? (
