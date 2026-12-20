@@ -55,6 +55,15 @@ type RunnerPhotoResponse = {
   photoUrl: string | null;
   expiresAt: string | null;
 };
+
+type RunnerVehicleResponse = {
+  vehicle: {
+    vehicleType: string;
+    model: string | null;
+    registration: string | null;
+  } | null;
+};
+
 type RouteResponse = { route: { coordinates: [number, number][]; distanceKm?: number; durationSeconds?: number } };
 const asNumber = (value: string | number | null | undefined) => { const n = Number(value); return Number.isFinite(n) ? n : null; };
 type SheetLevel = 0 | 1 | 2;
@@ -93,6 +102,25 @@ const RUNNER_UI_PREVIEW_DETAILS = {
   vehicleModel: "Spiro Ekon",
   pickupCode: "9322",
 } as const;
+
+function getRunnerVehicleTypeLabel(vehicleType: string): string {
+  switch (vehicleType) {
+    case "bicycle":
+      return "Bicycle";
+
+    case "motorcycle":
+      return "Motorbike";
+
+    case "car":
+      return "Vehicle";
+
+    case "van":
+      return "Van";
+
+    default:
+      return "Vehicle";
+  }
+}
 
 function formatRemainingTime(seconds: number | null): string {
   if (seconds === null) return "--:--";
@@ -215,6 +243,55 @@ useFocusEffect(
   ]),
 );
 
+useFocusEffect(
+  useCallback(() => {
+    let active = true;
+
+    if (!id || !assignedRunnerRef || isRunnerUiPreview) {
+      setCustomerRunnerVehicle(null);
+      setCustomerRunnerVehicleLoading(false);
+
+      return () => {
+        active = false;
+      };
+    }
+
+    setCustomerRunnerVehicle(null);
+    setCustomerRunnerVehicleLoading(true);
+
+    async function loadRunnerVehicle() {
+      try {
+        const response =
+          await apiRequest<RunnerVehicleResponse>(
+            `/api/customer/errands/${encodeURIComponent(id)}/runner-vehicle`,
+          );
+
+        if (!active) return;
+
+        setCustomerRunnerVehicle(response.vehicle);
+      } catch {
+        if (active) {
+          setCustomerRunnerVehicle(null);
+        }
+      } finally {
+        if (active) {
+          setCustomerRunnerVehicleLoading(false);
+        }
+      }
+    }
+
+    void loadRunnerVehicle();
+
+    return () => {
+      active = false;
+    };
+  }, [
+    id,
+    assignedRunnerRef,
+    isRunnerUiPreview,
+  ]),
+);
+
   async function retrySearch() {
   if (retrying || !id) return;
 
@@ -300,6 +377,11 @@ function cancelSearch() {
   const [runnerCapturedAt, setRunnerCapturedAt] = useState<string | null>(null);
   const [customerRunnerPhotoUrl, setCustomerRunnerPhotoUrl] =
   useState<string | null>(null);
+  const [customerRunnerVehicle, setCustomerRunnerVehicle] =
+  useState<RunnerVehicleResponse["vehicle"]>(null);
+
+const [customerRunnerVehicleLoading, setCustomerRunnerVehicleLoading] =
+  useState(false);
   const [routeMetrics, setRouteMetrics] = useState<{ distanceKm: number | null; durationSeconds: number | null }>({ distanceKm: null, durationSeconds: null });
   const [loading, setLoading] = useState(true);
   const [locationLoading, setLocationLoading] = useState(false);
@@ -1171,7 +1253,7 @@ const paymentStatusText =
               
     </View>
 
-    {/* VEHICLE DETAILS — PREVIEW ONLY UNTIL BACKEND INTEGRATION */}
+          {/* VEHICLE DETAILS */}
     {isRunnerUiPreview ? (
       <View style={{ gap: spacing.xs }}>
         <Text
@@ -1181,11 +1263,11 @@ const paymentStatusText =
             fontWeight: "900",
           }}
         >
-          {RUNNER_UI_PREVIEW_DETAILS.vehicleRegistration}
-          {" · "}
-          {RUNNER_UI_PREVIEW_DETAILS.vehicleColour}
-          {" · "}
-          {RUNNER_UI_PREVIEW_DETAILS.vehicleModel}
+          {[
+            RUNNER_UI_PREVIEW_DETAILS.vehicleRegistration,
+            RUNNER_UI_PREVIEW_DETAILS.vehicleColour,
+            RUNNER_UI_PREVIEW_DETAILS.vehicleModel,
+          ].join(" · ")}
         </Text>
 
         <Text style={common.subtitle}>
@@ -1195,8 +1277,9 @@ const paymentStatusText =
         <Text
           style={{
             color: colors.textMuted,
-            fontSize: 9,
+            fontSize: 10,
             fontWeight: "800",
+            letterSpacing: 0.8,
           }}
         >
           PREVIEW DATA
@@ -1206,18 +1289,35 @@ const paymentStatusText =
       <View style={{ gap: spacing.xs }}>
         <Text
           style={{
-            color: colors.text,
+            color: customerRunnerVehicle
+              ? colors.text
+              : colors.textMuted,
             fontSize: 15,
             fontWeight: "900",
           }}
         >
-          {runnerForDisplay.fullName}
+          {customerRunnerVehicleLoading
+            ? "Loading vehicle details…"
+            : customerRunnerVehicle
+              ? [
+                  customerRunnerVehicle.registration,
+                  customerRunnerVehicle.model,
+                ]
+                  .filter(
+                    (value): value is string =>
+                      typeof value === "string" &&
+                      value.trim().length > 0,
+                  )
+                  .map((value) => value.trim())
+                  .join(" · ") ||
+                getRunnerVehicleTypeLabel(
+                  customerRunnerVehicle.vehicleType,
+                )
+              : "Vehicle details unavailable"}
         </Text>
 
         <Text style={common.subtitle}>
-          {runnerForDisplay.ratingAverage !== null
-            ? `★ ${runnerForDisplay.ratingAverage.toFixed(1)}`
-            : "SaMi Runner"}
+          {runnerForDisplay.fullName}
         </Text>
       </View>
     )}
