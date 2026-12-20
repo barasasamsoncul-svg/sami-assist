@@ -51,9 +51,9 @@ function createOneCode(
   encryptionKey: Buffer,
   hashKey: Buffer,
 ) {
-  const code = randomInt(0, 1_000_000)
-    .toString()
-    .padStart(6, "0");
+const code = randomInt(0, 10_000)
+  .toString()
+  .padStart(4, "0");
 
   const iv = randomBytes(12);
 
@@ -141,7 +141,7 @@ export function verifyErrandVerificationCode(
   storedHash: string,
 ): boolean {
   if (
-    !/^\d{6}$/.test(submittedCode) ||
+    !/^\\d{4}$/.test(submittedCode) ||
     !/^[a-fA-F0-9]{64}$/.test(storedHash)
   ) {
     return false;

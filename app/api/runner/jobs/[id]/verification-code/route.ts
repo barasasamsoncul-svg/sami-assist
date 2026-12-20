@@ -97,10 +97,10 @@ export async function POST(
     !isRecord(body) ||
     !["pickup", "dropoff"].includes(String(body.phase)) ||
     typeof body.code !== "string" ||
-    !/^\d{6}$/.test(body.code.trim())
+    !/^\\d{4}$/.test(body.code.trim())
   ) {
     return errorResponse(
-      "Enter the six-digit verification code.",
+     "Enter the four-digit verification code.",
     );
   }
 
