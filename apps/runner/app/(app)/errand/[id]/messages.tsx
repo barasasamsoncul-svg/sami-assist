@@ -228,7 +228,7 @@ export default function RunnerErrandMessagesScreen() {
     setCallOptionsOpen(false);
 
     router.push({
-      pathname: "/(app)/errand/[id]/call",
+      pathname: "/(app)/errand/[id]/voice-call",
       params: {
         id: jobId ?? "",
         customerName: conversation?.customer.name ?? "Customer",
