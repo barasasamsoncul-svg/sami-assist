@@ -461,7 +461,12 @@ useFocusEffect(
             typeof next.code === "string" &&
             /^\d{4}$/.test(next.code)
           ) {
-            setCustomerVerification(next);
+            setCustomerVerification((current) =>
+  current?.phase === next.phase &&
+  current.code === next.code
+    ? current
+    : next
+);
           } else {
             setCustomerVerification(null);
           }
@@ -475,12 +480,12 @@ useFocusEffect(
           phase: next.phase,
           code: null,
         });
-      } catch {
-        // Fail closed: do not retain an outdated code.
-        if (active) {
-          setCustomerVerification(null);
-        }
-      } finally {
+} catch {
+  // Keep the last confirmed code during temporary
+  // network failures. Only a successful server response
+  // can change or remove the displayed code.
+}
+ finally {
         requestInFlight = false;
       }
     }
