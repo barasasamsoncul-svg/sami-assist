@@ -35,6 +35,13 @@ type RunnerLocationRow = {
   captured_at: string;
 };
 
+type RunnerNavigationProgressRow = {
+  navigation_stage: "pickup" | "delivery";
+  eta_seconds: number | string;
+  distance_remaining_meters: number | string;
+  updated_at: string;
+};
+
 const LOCATION_FRESHNESS_SECONDS = 90;
 
 function respond(
@@ -200,6 +207,64 @@ export async function GET(
       );
     }
 
+        // Retrieve the Runner's authoritative Mapbox navigation progress.
+    // This query is independent of GPS freshness, so the last saved
+    // ETA remains available if the Runner app disconnects.
+    const navigationResult =
+      await runnerDatabasePool().query<RunnerNavigationProgressRow>(
+        `SELECT
+           p.navigation_stage,
+           p.eta_seconds,
+           p.distance_remaining_meters,
+           p.updated_at::text AS updated_at
+
+         FROM public.runner_job_navigation_progress AS p
+
+         INNER JOIN public.runner_jobs AS j
+           ON j.id = p.job_id
+
+         WHERE j.customer_errand_ref = $1
+           AND j.accepted_runner_id = $2::uuid
+           AND p.runner_id = $2::uuid
+
+           AND j.source_projection->>'source'
+             = 'automatic_dispatch'
+
+           AND j.status IN ('accepted', 'in_progress')
+
+           AND (
+             (
+               p.navigation_stage = 'pickup'
+               AND j.errand_stage IN ('accepted', 'pickup_en_route')
+             )
+             OR
+             (
+               p.navigation_stage = 'delivery'
+               AND j.errand_stage = 'delivery_in_progress'
+             )
+           )
+
+         ORDER BY p.updated_at DESC
+         LIMIT 1`,
+        [
+          errand.id,
+          errand.runner_ref,
+        ],
+      );
+
+    const navigationRow = navigationResult.rows[0] ?? null;
+
+    const navigationProgress = navigationRow
+      ? {
+          stage: navigationRow.navigation_stage,
+          etaSeconds: Number(navigationRow.eta_seconds),
+          distanceRemainingMeters: Number(
+            navigationRow.distance_remaining_meters,
+          ),
+          updatedAt: navigationRow.updated_at,
+        }
+      : null;
+
     // Retrieve the location from the Runner database.
     // Require the job, Runner identity and Customer errand reference
     // to match the trusted Customer assignment projection.
@@ -251,6 +316,7 @@ export async function GET(
       return NextResponse.json(
         {
           location: null,
+          navigationProgress,
           source: "runner",
           serverTime: new Date().toISOString(),
         },
@@ -321,7 +387,7 @@ export async function GET(
 
           capturedAt: row.captured_at,
         },
-
+        navigationProgress,
         source: "runner",
 
         serverTime: new Date().toISOString(),

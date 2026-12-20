@@ -61,7 +61,24 @@ type ErrandData = {
   app_payment_checkout_status?: string | null;
 };
 type DetailResponse = { errand: ErrandData };
-type LiveLocationResponse = { location: null | { latitude: number; longitude: number; capturedAt: string; accuracyMeters: number | null; headingDegrees: number | null; speedMetersPerSecond: number | null } };
+type RunnerNavigationProgress = {
+  stage: "pickup" | "delivery";
+  etaSeconds: number;
+  distanceRemainingMeters: number;
+  updatedAt: string;
+};
+
+type LiveLocationResponse = {
+  location: null | {
+    latitude: number;
+    longitude: number;
+    capturedAt: string;
+    accuracyMeters: number | null;
+    headingDegrees: number | null;
+    speedMetersPerSecond: number | null;
+  };
+  navigationProgress?: RunnerNavigationProgress | null;
+};
 type RunnerPhotoResponse = {
   photoUrl: string | null;
   expiresAt: string | null;
@@ -412,8 +429,8 @@ const [runnerChatSending, setRunnerChatSending] = useState(false);
 const [runnerChatUnreadCount, setRunnerChatUnreadCount] = useState(0);
 const [runnerContactActionsVisible, setRunnerContactActionsVisible] =
   useState(false);
-  const [runnerLegEtaSeconds, setRunnerLegEtaSeconds] =
-  useState<number | null>(null);
+const [runnerNavigationProgress, setRunnerNavigationProgress] =
+  useState<RunnerNavigationProgress | null>(null);
   const [loading, setLoading] = useState(true);
   const [locationLoading, setLocationLoading] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -867,12 +884,21 @@ const sheetPanResponder = useMemo(
     try {
       const response = await apiRequest<LiveLocationResponse>(`/api/customer/errands/${encodeURIComponent(id)}/runner-location`);
       if (response.location) {
-        setRunner({ latitude: response.location.latitude, longitude: response.location.longitude });
+        setRunner({
+          latitude: response.location.latitude,
+          longitude: response.location.longitude,
+        });
         setRunnerCapturedAt(response.location.capturedAt);
       } else {
         setRunner(null);
         setRunnerCapturedAt(null);
       }
+
+      // Keep the Runner's saved Mapbox ETA even when GPS is unavailable.
+      // The API returns the last persisted navigation snapshot.
+      setRunnerNavigationProgress(
+        response.navigationProgress ?? null,
+      );
     } catch { /* retain last known fresh marker; endpoint enforces freshness */ }
     finally { setLocationLoading(false); }
   }, [id, lifecycle.status]);
@@ -952,59 +978,22 @@ const dispatchStatus = isRunnerUiPreview
 
 const runnerStage =
   runnerForDisplay?.errandStage ?? null;
-    useEffect(() => {
-  const hasRunnerLocation = runner !== null;
-  const isAtPickup = runnerStage === "pickup_arrived";
-  const isAtDropoff = runnerStage === "delivery_arrived";
 
-  if (
-    !hasRunnerLocation ||
-    !pickup ||
-    !destination ||
-    isAtPickup ||
-    isAtDropoff
-  ) {
-    setRunnerLegEtaSeconds(null);
-    return;
-  }
+  const runnerNavigationEtaSeconds =
+  runnerNavigationProgress &&
+  (
+    (
+      runnerStage === "accepted" ||
+      runnerStage === "pickup_en_route"
+    ) &&
+    runnerNavigationProgress.stage === "pickup"
+    ||
+    runnerStage === "delivery_in_progress" &&
+    runnerNavigationProgress.stage === "delivery"
+  )
+    ? runnerNavigationProgress.etaSeconds
+    : null;
 
-  const target =
-    runnerStage === "delivery_in_progress"
-      ? destination
-      : pickup;
-
-  let active = true;
-
-  locationGet<RouteResponse>({
-    action: "route",
-    fromLat: String(runner.latitude),
-    fromLng: String(runner.longitude),
-    toLat: String(target.latitude),
-    toLng: String(target.longitude),
-  })
-    .then((response) => {
-      if (!active) return;
-
-      setRunnerLegEtaSeconds(
-        response.route.durationSeconds ?? null,
-      );
-    })
-    .catch(() => {
-      if (active) setRunnerLegEtaSeconds(null);
-    });
-
-  return () => {
-    active = false;
-  };
-}, [
-  runner?.latitude,
-  runner?.longitude,
-  runnerStage,
-  pickup?.latitude,
-  pickup?.longitude,
-  destination?.latitude,
-  destination?.longitude,
-]);
   const verificationForDisplay =
   isRunnerUiPreview
     ? {
@@ -1526,9 +1515,15 @@ const paymentStatusText =
       }}
     >
       <View style={{ gap: spacing.xs }}>
-        <Text style={common.subtitle}>
-          Pickup in
-        </Text>
+<Text style={common.subtitle}>
+  {runnerStage === "delivery_in_progress"
+    ? "Delivery ETA"
+    : runnerStage === "delivery_arrived"
+      ? "Delivery status"
+      : runnerStage === "pickup_arrived"
+        ? "Pickup status"
+        : "Pickup ETA"}
+</Text>
 
 <Text
   style={{
@@ -1541,10 +1536,22 @@ const paymentStatusText =
   {runnerStage === "pickup_arrived" ||
   runnerStage === "delivery_arrived"
     ? "Arrived"
-    : runnerLegEtaSeconds !== null
-      ? `${Math.max(1, Math.round(runnerLegEtaSeconds / 60))} mins`
-      : "Calculating…"}
+    : runnerNavigationEtaSeconds !== null
+      ? `${Math.max(1, Math.round(runnerNavigationEtaSeconds / 60))} mins`
+      : "Waiting for Runner ETA…"}
 </Text>
+{runnerNavigationProgress &&
+runnerNavigationEtaSeconds !== null ? (
+  <Text style={common.subtitle}>
+    Last updated{" "}
+    {new Date(
+      runnerNavigationProgress.updatedAt,
+    ).toLocaleTimeString("en-KE", {
+      hour: "numeric",
+      minute: "2-digit",
+    })}
+  </Text>
+) : null}
       </View>
 
 <View

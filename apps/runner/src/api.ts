@@ -1540,6 +1540,41 @@ export async function getRunnerNavigationReports(input: {
   return Array.isArray(result.reports) ? result.reports : [];
 }
 
+export async function saveRunnerNavigationProgress(
+  jobId: string,
+  input: {
+    stage: "pickup" | "delivery";
+    etaSeconds: number;
+    distanceRemainingMeters: number;
+  },
+): Promise<void> {
+  const normalizedId = jobId.trim();
+
+  if (!normalizedId) {
+    throw new Error("A valid Runner errand is required.");
+  }
+
+  if (
+    !["pickup", "delivery"].includes(input.stage) ||
+    !Number.isInteger(input.etaSeconds) ||
+    input.etaSeconds < 0 ||
+    input.etaSeconds > 86400 ||
+    !Number.isInteger(input.distanceRemainingMeters) ||
+    input.distanceRemainingMeters < 0 ||
+    input.distanceRemainingMeters > 1000000
+  ) {
+    throw new Error("Invalid navigation progress values.");
+  }
+
+  await apiRequest(
+    `/api/runner/jobs/${encodeURIComponent(normalizedId)}/navigation-progress`,
+    {
+      method: "POST",
+      body: input,
+    },
+  );
+}
+
 /* -------------------------------------------------------------------------- */
 /* RUNNER LIVE LOCATION                                                       */
 /* -------------------------------------------------------------------------- */

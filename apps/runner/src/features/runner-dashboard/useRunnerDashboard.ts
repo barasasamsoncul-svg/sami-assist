@@ -26,6 +26,7 @@ import {
   getRunnerJobs,
   getRunnerMe,
   setRunnerAvailability,
+  saveRunnerNavigationProgress,
   updateRunnerJobStatus,
   type RunnerJob,
   type RunnerMe,
@@ -171,6 +172,17 @@ const syncIncomingErrand = useCallback(
     useState<SaMiRouteChangedEvent>({
       status: "idle",
     });
+
+      const lastNavigationProgressSentRef = useRef<{
+    key: string;
+    at: number;
+  }>({
+    key: "",
+    at: 0,
+  });
+
+  const navigationProgressInFlightRef =
+    useRef<string | null>(null);
 
   const [voiceInstruction, setVoiceInstruction] =
     useState<SaMiVoiceInstructionChangedEvent | null>(null);
@@ -390,6 +402,103 @@ useEffect(() => {
   activeJob?.id,
   activeRouteTarget?.stage,
   incomingErrand?.id,
+]);
+
+useEffect(() => {
+  if (
+    !activeJob?.id ||
+    !activeRouteTarget ||
+    routeState.status !== "active"
+  ) {
+    return;
+  }
+
+  const stage = activeRouteTarget.stage;
+  const currentStage = activeJob.errandStage;
+
+  // Only publish ETA for the Runner's current journey.
+  const stageMatches =
+    (stage === "pickup" &&
+      (currentStage === "accepted" ||
+        currentStage === "pickup_en_route")) ||
+    (stage === "delivery" &&
+      currentStage === "delivery_in_progress");
+
+  if (!stageMatches) {
+    return;
+  }
+
+  // Use the same remaining-time and distance values
+  // displayed by the Runner navigation interface.
+  const etaSeconds =
+    routeState.durationRemainingSeconds ??
+    routeState.routeDurationSeconds;
+
+  const distanceMeters =
+    routeState.routeProjectionRemainingMeters ??
+    routeState.distanceRemainingMeters;
+
+  if (
+    typeof etaSeconds !== "number" ||
+    !Number.isFinite(etaSeconds) ||
+    etaSeconds < 0 ||
+    typeof distanceMeters !== "number" ||
+    !Number.isFinite(distanceMeters) ||
+    distanceMeters < 0
+  ) {
+    return;
+  }
+
+  const key = `${activeJob.id}:${stage}`;
+  const now = Date.now();
+
+  const previous = lastNavigationProgressSentRef.current;
+
+  // A new errand or a change from pickup to delivery
+  // can publish immediately. Otherwise, wait five seconds.
+  if (
+    previous.key === key &&
+    now - previous.at < 5000
+  ) {
+    return;
+  }
+
+  if (navigationProgressInFlightRef.current === key) {
+    return;
+  }
+
+  lastNavigationProgressSentRef.current = {
+    key,
+    at: now,
+  };
+
+  navigationProgressInFlightRef.current = key;
+
+  void saveRunnerNavigationProgress(activeJob.id, {
+    stage,
+    etaSeconds: Math.round(etaSeconds),
+    distanceRemainingMeters: Math.round(distanceMeters),
+  })
+    .catch((cause) => {
+      console.warn(
+        "[SaMi Runner] Navigation progress could not be synchronized.",
+        cause instanceof Error ? cause.message : "Unknown error",
+      );
+    })
+    .finally(() => {
+      if (navigationProgressInFlightRef.current === key) {
+        navigationProgressInFlightRef.current = null;
+      }
+    });
+}, [
+  activeJob?.id,
+  activeJob?.errandStage,
+  activeRouteTarget?.stage,
+  routeState.status,
+  routeState.durationRemainingSeconds,
+  routeState.routeDurationSeconds,
+  routeState.routeProjectionRemainingMeters,
+  routeState.distanceRemainingMeters,
 ]);
 
   /*
