@@ -291,6 +291,76 @@ export async function POST(
       }
     }
 
+        // Pickup cannot transition to delivery until the
+    // assigned Runner has verified the Customer's pickup code.
+    if (action === "start_delivery") {
+      const pickupVerification =
+        await customerQuery<{
+          pickup_verified_at: string | null;
+          pickup_verified_runner_ref: string | null;
+        }>(
+          `SELECT
+             pickup_verified_at::text,
+             pickup_verified_runner_ref
+           FROM public.customer_errand_verification_codes
+           WHERE errand_id = $1::uuid
+           LIMIT 1`,
+          [job.customer_errand_ref],
+        );
+
+      const pickup = pickupVerification.rows[0];
+
+      if (
+        !pickup?.pickup_verified_at ||
+        pickup.pickup_verified_runner_ref !== auth.runner.id
+      ) {
+        await client.query("ROLLBACK");
+
+        return errorResponse(
+          "Verify the Customer pickup code before starting delivery.",
+          409,
+        );
+      }
+    }
+
+    // Completion cannot be submitted until the same
+    // assigned Runner has verified the drop-off code.
+    if (action === "submit_completion") {
+      const dropoffVerification =
+        await customerQuery<{
+          pickup_verified_at: string | null;
+          pickup_verified_runner_ref: string | null;
+          dropoff_verified_at: string | null;
+          dropoff_verified_runner_ref: string | null;
+        }>(
+          `SELECT
+             pickup_verified_at::text,
+             pickup_verified_runner_ref,
+             dropoff_verified_at::text,
+             dropoff_verified_runner_ref
+           FROM public.customer_errand_verification_codes
+           WHERE errand_id = $1::uuid
+           LIMIT 1`,
+          [job.customer_errand_ref],
+        );
+
+      const verification = dropoffVerification.rows[0];
+
+      if (
+        !verification?.pickup_verified_at ||
+        verification.pickup_verified_runner_ref !== auth.runner.id ||
+        !verification.dropoff_verified_at ||
+        verification.dropoff_verified_runner_ref !== auth.runner.id
+      ) {
+        await client.query("ROLLBACK");
+
+        return errorResponse(
+          "Verify the Customer drop-off code before completing the errand.",
+          409,
+        );
+      }
+    }
+    
     /*
      * Resolve rating reason from the live Admin catalogue.
      * Never trust a reason label supplied by the mobile app.
