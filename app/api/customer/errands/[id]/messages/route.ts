@@ -22,6 +22,7 @@ type RunnerJobRow = {
 type RunnerProfileRow = {
   id: string;
   full_name: string | null;
+  phone_e164: string | null;
   avatar_storage_key: string | null;
 };
 
@@ -126,13 +127,41 @@ export async function GET(
         409,
       );
     }
+ 
+    if (new URL(request.url).searchParams.get("view") === "unread") {
+  const unreadResult = await runnerQuery<{
+    unread_count: number | string;
+  }>(
+    `SELECT COUNT(*)::int AS unread_count
+     FROM public.runner_job_messages
+     WHERE job_id = $1::uuid
+       AND sender_type = 'runner'
+       AND customer_read_at IS NULL`,
+    [job.id],
+  );
 
-    const [runnerResult, customerResult, messageResult] = await Promise.all([
+  return NextResponse.json(
+    {
+      unreadCount: Number(
+        unreadResult.rows[0]?.unread_count ?? 0,
+      ),
+    },
+    { headers: { "Cache-Control": "no-store, private" } },
+  );
+}
+
+    const [
+  runnerResult,
+  customerResult,
+  messageResult,
+  unreadResult,
+] = await Promise.all([
       runnerQuery<RunnerProfileRow>(
         `SELECT
-           a.id,
-           a.full_name,
-           p.avatar_storage_key
+          a.id,
+          a.full_name,
+          a.phone_e164,
+          p.avatar_storage_key
          FROM public.runner_accounts AS a
          LEFT JOIN public.runner_profiles AS p
            ON p.runner_id = a.id
@@ -162,6 +191,14 @@ export async function GET(
          LIMIT 300`,
         [job.id],
       ),
+      runnerQuery<{ unread_count: number | string }>(
+  `SELECT COUNT(*)::int AS unread_count
+   FROM public.runner_job_messages
+   WHERE job_id = $1::uuid
+     AND sender_type = 'runner'
+     AND customer_read_at IS NULL`,
+  [job.id],
+),
     ]);
 
     const runner = runnerResult.rows[0];
@@ -184,11 +221,12 @@ export async function GET(
             name: customer?.full_name || "You",
             avatarUrl: customerAvatarUrl,
           },
-          runner: {
-            id: runner?.id ?? job.runner_id,
-            name: runner?.full_name || "SaMi Runner",
-            avatarUrl: runnerAvatarUrl,
-          },
+runner: {
+  id: runner?.id ?? job.runner_id,
+  name: runner?.full_name || "SaMi Runner",
+  phone: runner?.phone_e164 ?? null,
+  avatarUrl: runnerAvatarUrl,
+},
         },
         messages: messageResult.rows.map((row) => ({
           id: row.id,
@@ -198,6 +236,9 @@ export async function GET(
           message: row.message,
           createdAt: row.created_at,
         })),
+        unreadCount: Number(
+          unreadResult.rows[0]?.unread_count ?? 0,
+        ),
       },
       { headers: { "Cache-Control": "no-store, private" } },
     );
@@ -233,10 +274,34 @@ export async function POST(
     }
 
     const payload: unknown = await request.json().catch(() => null);
+
     if (!isRecord(payload)) {
       return error("Enter a message before sending.", 400);
     }
 
+    // Mark incoming Runner messages as read.
+    if (payload.action === "mark_read") {
+      const marked = await runnerQuery<{ id: string }>(
+        `UPDATE public.runner_job_messages
+         SET customer_read_at = NOW()
+         WHERE job_id = $1::uuid
+           AND sender_type = 'runner'
+           AND customer_read_at IS NULL
+         RETURNING id`,
+        [job.id],
+      );
+
+      return NextResponse.json(
+        {
+          success: true,
+          markedCount: marked.rows.length,
+          unreadCount: 0,
+        },
+        { headers: { "Cache-Control": "no-store, private" } },
+      );
+    }
+
+    // Normal Customer message sending continues below.
     const message = safeText(payload.message, 4000);
     if (!message) return error("Enter a message before sending.", 4000);
 

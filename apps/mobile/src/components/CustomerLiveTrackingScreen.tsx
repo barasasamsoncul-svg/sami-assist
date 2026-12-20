@@ -9,7 +9,12 @@ import {
   SafeAreaView,
   StatusBar,
   Text,
+  TextInput,
   View,
+  KeyboardAvoidingView,
+  Platform,
+  Modal,
+  Linking,
 } from "react-native";
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
 import {
@@ -18,7 +23,13 @@ import {
   useLocalSearchParams,
 } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import * as Clipboard from "expo-clipboard";
 import { apiRequest, dispatchGet, locationGet } from "@/api";
+import {
+  getCustomerRunnerConversation,
+  getCustomerRunnerUnreadCount,
+  sendCustomerRunnerMessage,
+} from "@/features/errands/customer-runner-messaging";
 import { useSaMiTheme } from "@/theme";
 import { useCustomerErrandLifecycle } from "@/features/errands/useCustomerErrandLifecycle";
 import { retryCustomerErrandDispatch } from "@/features/errands/customer-lifecycle-api";
@@ -375,6 +386,7 @@ function cancelSearch() {
     },
   });
 }
+
   const mapRef = useRef<MapView | null>(null);
   const framed = useRef(false);
   const frameRouteRef = useRef<() => void>(() => {});
@@ -388,10 +400,20 @@ function cancelSearch() {
   useState<RunnerVehicleResponse["vehicle"]>(null);
   const [customerVerification, setCustomerVerification] =
   useState<CustomerErrandVerification | null>(null);
+  const [copiedVerificationKey, setCopiedVerificationKey] =
+  useState<string | null>(null);
 
 const [customerRunnerVehicleLoading, setCustomerRunnerVehicleLoading] =
   useState(false);
   const [routeMetrics, setRouteMetrics] = useState<{ distanceKm: number | null; durationSeconds: number | null }>({ distanceKm: null, durationSeconds: null });
+  // Customer-to-Runner quick chat
+const [runnerChatDraft, setRunnerChatDraft] = useState("");
+const [runnerChatSending, setRunnerChatSending] = useState(false);
+const [runnerChatUnreadCount, setRunnerChatUnreadCount] = useState(0);
+const [runnerContactActionsVisible, setRunnerContactActionsVisible] =
+  useState(false);
+  const [runnerLegEtaSeconds, setRunnerLegEtaSeconds] =
+  useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [locationLoading, setLocationLoading] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -409,6 +431,161 @@ const sheetHeightRef = useRef(0);
 const sheetLevelRef = useRef<SheetLevel>(0);
 
 const sheetExpanded = sheetLevel > 0;
+const canMessageRunner =
+  Boolean(
+    id &&
+    lifecycle.canMessage &&
+    runnerForDisplay &&
+    !isRunnerUiPreview
+  );
+
+useEffect(() => {
+  let active = true;
+  let requestInFlight = false;
+
+  if (!canMessageRunner) {
+    setRunnerChatUnreadCount(0);
+
+    return () => {
+      active = false;
+    };
+  }
+
+  const refreshUnreadCount = async () => {
+    if (!active || requestInFlight) return;
+
+    requestInFlight = true;
+
+    try {
+      const count =
+        await getCustomerRunnerUnreadCount(id);
+
+      if (active) {
+        setRunnerChatUnreadCount(count);
+      }
+    } catch {
+      // Preserve the last confirmed unread count.
+    } finally {
+      requestInFlight = false;
+    }
+  };
+
+  void refreshUnreadCount();
+
+  const timer = setInterval(() => {
+    void refreshUnreadCount();
+  }, 4000);
+
+  return () => {
+    active = false;
+    clearInterval(timer);
+  };
+}, [id, canMessageRunner]);
+const sendRunnerQuickMessage = useCallback(async () => {
+  const message = runnerChatDraft.trim();
+
+  if (
+    !message ||
+    runnerChatSending ||
+    !canMessageRunner
+  ) {
+    return;
+  }
+
+  setRunnerChatSending(true);
+
+  try {
+    await sendCustomerRunnerMessage(id, message);
+
+    // Clear the input only after successful server confirmation.
+    setRunnerChatDraft("");
+  } catch (cause) {
+    showOverlay({
+      type: "error",
+      title: "Message not sent",
+      message:
+        cause instanceof Error
+          ? cause.message
+          : "Your message could not be sent. Please try again.",
+      showState: false,
+    });
+  } finally {
+    setRunnerChatSending(false);
+  }
+}, [
+  id,
+  runnerChatDraft,
+  runnerChatSending,
+  canMessageRunner,
+  showOverlay,
+]);
+const openRunnerContactActions = useCallback(() => {
+  if (!id || !canMessageRunner) {
+    showOverlay({
+      type: "warning",
+      title: "Runner unavailable",
+      message:
+        "You can contact your Runner once a Runner has been assigned to your delivery.",
+      showState: false,
+    });
+    return;
+  }
+
+  setRunnerContactActionsVisible(true);
+}, [id, canMessageRunner, showOverlay]);
+
+const openRunnerMessages = useCallback(() => {
+  setRunnerContactActionsVisible(false);
+
+  router.push({
+    pathname: "/(app)/errand/[id]/messages",
+    params: { id },
+  } as never);
+}, [id]);
+
+const openRunnerDataCall = useCallback(() => {
+  setRunnerContactActionsVisible(false);
+
+  router.push({
+    pathname: "/(app)/errand/[id]/runner-call",
+    params: { id },
+  } as never);
+}, [id]);
+
+const callRunnerCellular = useCallback(async () => {
+  setRunnerContactActionsVisible(false);
+
+  if (!id || !canMessageRunner) return;
+
+  try {
+    const response = await getCustomerRunnerConversation(id);
+    const phone = response.conversation.runner.phone?.trim() ?? "";
+    const dialNumber = phone.replace(/[^\d+]/g, "");
+
+    if (!dialNumber || dialNumber === "+") {
+      showOverlay({
+        type: "warning",
+        title: "Phone number unavailable",
+        message:
+          "SaMi could not retrieve your Runner's phone number. Please use the messaging option.",
+        showState: false,
+      });
+      return;
+    }
+
+    await Linking.openURL(`tel:${dialNumber}`);
+  } catch (cause) {
+    showOverlay({
+      type: "error",
+      title: "Could not start call",
+      message:
+        cause instanceof Error
+          ? cause.message
+          : "SaMi could not open your phone dialler. Please try again.",
+      showState: false,
+    });
+  }
+}, [id, canMessageRunner, showOverlay]);
 useFocusEffect(
   useCallback(() => {
     let active = true;
@@ -683,6 +860,7 @@ const sheetPanResponder = useMemo(
     return () => { active = false; };
   }, [pickup?.latitude, pickup?.longitude, destination?.latitude, destination?.longitude]);
 
+
   const refreshRunnerLocation = useCallback(async () => {
     if (!id || !["accepted", "in_progress", "completion_submitted"].includes(lifecycle.status || "")) return;
     setLocationLoading(true);
@@ -774,6 +952,59 @@ const dispatchStatus = isRunnerUiPreview
 
 const runnerStage =
   runnerForDisplay?.errandStage ?? null;
+    useEffect(() => {
+  const hasRunnerLocation = runner !== null;
+  const isAtPickup = runnerStage === "pickup_arrived";
+  const isAtDropoff = runnerStage === "delivery_arrived";
+
+  if (
+    !hasRunnerLocation ||
+    !pickup ||
+    !destination ||
+    isAtPickup ||
+    isAtDropoff
+  ) {
+    setRunnerLegEtaSeconds(null);
+    return;
+  }
+
+  const target =
+    runnerStage === "delivery_in_progress"
+      ? destination
+      : pickup;
+
+  let active = true;
+
+  locationGet<RouteResponse>({
+    action: "route",
+    fromLat: String(runner.latitude),
+    fromLng: String(runner.longitude),
+    toLat: String(target.latitude),
+    toLng: String(target.longitude),
+  })
+    .then((response) => {
+      if (!active) return;
+
+      setRunnerLegEtaSeconds(
+        response.route.durationSeconds ?? null,
+      );
+    })
+    .catch(() => {
+      if (active) setRunnerLegEtaSeconds(null);
+    });
+
+  return () => {
+    active = false;
+  };
+}, [
+  runner?.latitude,
+  runner?.longitude,
+  runnerStage,
+  pickup?.latitude,
+  pickup?.longitude,
+  destination?.latitude,
+  destination?.longitude,
+]);
   const verificationForDisplay =
   isRunnerUiPreview
     ? {
@@ -781,6 +1012,37 @@ const runnerStage =
         code: RUNNER_UI_PREVIEW_DETAILS.pickupCode,
       }
     : customerVerification;
+
+    const currentDropoffCopyKey =
+  verificationForDisplay?.phase === "dropoff" &&
+  typeof verificationForDisplay.code === "string"
+    ? `${id}:dropoff:${verificationForDisplay.code}`
+    : null;
+
+const copyDropoffCode = async () => {
+  if (
+    verificationForDisplay?.phase !== "dropoff" ||
+    typeof verificationForDisplay.code !== "string" ||
+    !/^\d{4}$/.test(verificationForDisplay.code)
+  ) {
+    return;
+  }
+
+  try {
+    await Clipboard.setStringAsync(verificationForDisplay.code);
+
+    setCopiedVerificationKey(
+      `${id}:dropoff:${verificationForDisplay.code}`,
+    );
+  } catch {
+    showOverlay({
+      type: "error",
+      title: "Could not copy code",
+      message: "SaMi could not copy the verification code. Please try again.",
+      showState: false,
+    });
+  }
+};
 
 const stageTitle = runnerStage
   ? RUNNER_STAGE_LABELS[runnerStage]
@@ -963,6 +1225,11 @@ const paymentStatusText =
   return (
     <SafeAreaView style={[common.screen, { backgroundColor: colors.paper }]}>
       <StatusBar barStyle={isDark ? "light-content" : "dark-content"} />
+<KeyboardAvoidingView
+  style={{ flex: 1 }}
+  behavior={Platform.OS === "ios" ? "padding" : "height"}
+  keyboardVerticalOffset={0}
+>
       <View
   style={{ flex: 1 }}
   onLayout={(event) => {
@@ -1263,24 +1530,21 @@ const paymentStatusText =
           Pickup in
         </Text>
 
-        <Text
-          style={{
-            color: colors.text,
-            fontSize: 29,
-            fontWeight: "900",
-            fontVariant: ["tabular-nums"],
-          }}
-        >
-          {isRunnerUiPreview
-            ? RUNNER_UI_PREVIEW_DETAILS.pickupEta
-            : runnerStage === "pickup_arrived"
-              ? "Arrived"
-              : runnerStage === "delivery_in_progress"
-                ? "Delivering"
-                : runnerStage === "delivery_arrived"
-                  ? "Arrived"
-                  : "On the way"}
-        </Text>
+<Text
+  style={{
+    color: colors.text,
+    fontSize: 29,
+    fontWeight: "900",
+    fontVariant: ["tabular-nums"],
+  }}
+>
+  {runnerStage === "pickup_arrived" ||
+  runnerStage === "delivery_arrived"
+    ? "Arrived"
+    : runnerLegEtaSeconds !== null
+      ? `${Math.max(1, Math.round(runnerLegEtaSeconds / 60))} mins`
+      : "Calculating…"}
+</Text>
       </View>
 
 <View
@@ -1446,17 +1710,17 @@ const paymentStatusText =
   /^\d{4}$/.test(verificationForDisplay.code) ? (
     <View
       style={{
-        backgroundColor: colors.successSoft,
+        backgroundColor: colors.blueSoft,
         borderRadius: spacing.lg,
         borderWidth: 1,
-        borderColor: colors.success,
+        borderColor: colors.blue,
         padding: spacing.md,
         gap: spacing.sm,
       }}
     >
       <Text
         style={{
-          color: colors.success,
+          color: colors.navy,
           fontSize: 11,
           fontWeight: "800",
           textAlign: "center",
@@ -1475,32 +1739,80 @@ const paymentStatusText =
           gap: spacing.sm,
         }}
       >
-        {verificationForDisplay.code
-          .split("")
-          .map((digit, index) => (
-            <View
-              key={`${index}-${digit}`}
-              style={{
-                minWidth: spacing.xxxl,
-                height: spacing.xxxl + spacing.sm,
-                borderRadius: spacing.sm,
-                alignItems: "center",
-                justifyContent: "center",
-                backgroundColor: colors.success,
-              }}
-            >
-              <Text
-                style={{
-                  color: colors.white,
-                  fontSize: 19,
-                  fontWeight: "900",
-                  fontVariant: ["tabular-nums"],
-                }}
-              >
-                {digit}
-              </Text>
-            </View>
-          ))}
+<View
+  style={{
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.md,
+  }}
+>
+  {/* FOUR-DIGIT VERIFICATION CODE */}
+  <View
+    style={{
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: spacing.sm,
+    }}
+  >
+    {verificationForDisplay.code
+      .split("")
+      .map((digit, index) => (
+        <View
+          key={`${index}-${digit}`}
+          style={{
+            minWidth: spacing.xxxl,
+            height: spacing.xxxl + spacing.sm,
+            borderRadius: spacing.sm,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: colors.blue,
+          }}
+        >
+          <Text
+            style={{
+              color: colors.white,
+              fontSize: 19,
+              fontWeight: "900",
+              fontVariant: ["tabular-nums"],
+            }}
+          >
+            {digit}
+          </Text>
+        </View>
+      ))}
+  </View>
+
+  {/* COPY ICON — DROP-OFF ONLY */}
+  {verificationForDisplay.phase === "dropoff" ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Copy drop-off verification code"
+      onPress={copyDropoffCode}
+      style={{
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        backgroundColor: colors.blueSoft,
+        borderWidth: 1,
+        borderColor: colors.blue,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Ionicons
+        name={
+          copiedVerificationKey === currentDropoffCopyKey
+            ? "checkmark"
+            : "copy-outline"
+        }
+        size={19}
+        color={colors.navy}
+      />
+    </Pressable>
+  ) : null}
+</View>
       </View>
 
       <Text
@@ -1512,88 +1824,158 @@ const paymentStatusText =
         }}
       >
         {verificationForDisplay.phase === "pickup"
-          ? "Show this code to your Runner at pickup."
-          : "Show this code to your Runner at drop-off."}
+          ? "Tell this code to your Runner at pickup."
+          : "Tell this code to your Runner or Send this code to the receiver. They must give it to your Runner when delivery arrives."}
       </Text>
     </View>
   ) : null}
 
-    {/* RUNNER CONTACT CONTROLS */}
-    <View
+{/* SINGLE-ROW RUNNER CHAT, UNREAD BADGE AND CALL */}
+<View
+  style={{
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  }}
+>
+  {/* MESSAGE INPUT WITH SEND ICON */}
+  <View
+    style={{
+      flex: 1,
+      minWidth: 0,
+      height: 48,
+      flexDirection: "row",
+      alignItems: "center",
+      borderRadius: spacing.xxxl,
+      backgroundColor: colors.input,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingLeft: spacing.lg,
+      paddingRight: spacing.xs,
+    }}
+  >
+    <TextInput
+      value={runnerChatDraft}
+      onChangeText={setRunnerChatDraft}
+      placeholder="Chat with Runner…"
+      placeholderTextColor={colors.textMuted}
+      editable={canMessageRunner && !runnerChatSending}
+      maxLength={4000}
+      returnKeyType="send"
+      blurOnSubmit={false}
+      onSubmitEditing={() => {
+        void sendRunnerQuickMessage();
+      }}
       style={{
-        flexDirection: "row",
+        flex: 1,
+        minWidth: 0,
+        color: colors.text,
+        fontSize: 13,
+        paddingVertical: 0,
+      }}
+    />
+
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Send message to Runner"
+      disabled={
+        !runnerChatDraft.trim() ||
+        runnerChatSending ||
+        !canMessageRunner
+      }
+      onPress={() => {
+        void sendRunnerQuickMessage();
+      }}
+      style={{
+        width: 38,
+        height: 38,
+        borderRadius: 19,
         alignItems: "center",
-        gap: spacing.sm,
+        justifyContent: "center",
+        backgroundColor: colors.blue,
+        opacity:
+          !runnerChatDraft.trim() ||
+          runnerChatSending ||
+          !canMessageRunner
+            ? 0.45
+            : 1,
       }}
     >
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Chat with Runner"
-        onPress={() =>
-          showOverlay({
-            type: "warning",
-            title: "Chat preview",
-            message:
-              "Runner messaging will be connected after the UI and navigation are complete.",
-            showState: false,
-          })
-        }
+      {runnerChatSending ? (
+        <ActivityIndicator
+          size="small"
+          color="#FFFFFF"
+        />
+      ) : (
+        <Ionicons
+          name="send"
+          size={17}
+          color="#FFFFFF"
+        />
+      )}
+    </Pressable>
+  </View>
+
+  {/* RED UNREAD BADGE — OPENS FULL CHAT */}
+  {runnerChatUnreadCount > 0 ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${runnerChatUnreadCount} unread Runner messages. Open conversation`}
+      onPress={() =>
+        router.push({
+          pathname: "/(app)/errand/[id]/messages",
+          params: { id },
+        } as never)
+      }
+      style={{
+        minWidth: 30,
+        height: 30,
+        paddingHorizontal:
+          runnerChatUnreadCount > 9 ? 7 : 0,
+        borderRadius: 15,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: colors.red,
+      }}
+    >
+      <Text
         style={{
-          flex: 1,
-          minHeight: spacing.xxxl * 1.5,
-          borderRadius: spacing.xxxl,
-          backgroundColor: colors.input,
-          flexDirection: "row",
-          alignItems: "center",
-          paddingHorizontal: spacing.lg,
-          gap: spacing.md,
+          color: "#FFFFFF",
+          fontSize: 12,
+          fontWeight: "900",
+          fontVariant: ["tabular-nums"],
         }}
       >
-        <Ionicons
-          name="chatbubble-ellipses"
-          size={20}
-          color={colors.text}
-        />
+        {runnerChatUnreadCount > 99
+          ? "99+"
+          : runnerChatUnreadCount}
+      </Text>
+    </Pressable>
+  ) : null}
 
-        <Text
-          style={{
-            color: colors.text,
-            fontSize: 13,
-            fontWeight: "600",
-          }}
-        >
-          Chat with Runner
-        </Text>
-      </Pressable>
-
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Call Runner"
-        onPress={() =>
-          showOverlay({
-            type: "warning",
-            title: "Call preview",
-            message:
-              "Runner calling will be connected after the UI and navigation are complete.",
-            showState: false,
-          })
-        }
-        style={{
-          width: spacing.xxxl * 1.5,
-          height: spacing.xxxl * 1.5,
-          borderRadius: spacing.xxxl,
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: colors.input,
-        }}
-      >
-        <Ionicons
-          name="call"
-          size={20}
-          color={colors.text}
-        />
-      </Pressable>
-    </View>
+  {/* CALL BUTTON */}
+  <Pressable
+    accessibilityRole="button"
+    accessibilityLabel="Call Runner"
+onPress={openRunnerContactActions}
+    style={{
+      width: 48,
+      height: 48,
+      borderRadius: 24,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: colors.input,
+      borderWidth: 1,
+      borderColor: colors.border,
+    }}
+  >
+    <Ionicons
+      name="call"
+      size={20}
+      color={colors.text}
+    />
+  </Pressable>
+</View>
   </View>
 ) : null}
 
@@ -1915,19 +2297,7 @@ const paymentStatusText =
         {/* CONTACT RUNNER */}
         <Pressable
           accessibilityRole="button"
-          onPress={() =>
-            showOverlay({
-              type: "warning",
-              title: "Contact Runner",
-              message:
-                "The Runner contact action will be connected after the UI and navigation are complete.",
-              showState: false,
-              primaryAction: {
-                label: "Got it",
-                onClick: hideOverlay,
-              },
-            })
-          }
+          onPress={openRunnerContactActions}
           style={{
             minHeight: spacing.xxxl * 1.5,
             flexDirection: "row",
@@ -2042,6 +2412,272 @@ const paymentStatusText =
 </View>
 </Animated.View>
       </View>
+    </KeyboardAvoidingView>
+    <Modal
+  visible={runnerContactActionsVisible}
+  transparent
+  animationType="fade"
+  statusBarTranslucent
+  onRequestClose={() => setRunnerContactActionsVisible(false)}
+>
+  <View
+    style={{
+      flex: 1,
+      justifyContent: "flex-end",
+      backgroundColor: "rgba(0,0,0,0.48)",
+    }}
+  >
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Close contact options"
+      onPress={() => setRunnerContactActionsVisible(false)}
+      style={{
+        position: "absolute",
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+      }}
+    />
+
+    <View
+      style={{
+        backgroundColor: colors.surfaceElevated,
+        borderTopLeftRadius: 24,
+        borderTopRightRadius: 24,
+        paddingHorizontal: spacing.lg,
+        paddingTop: spacing.lg,
+        paddingBottom: spacing.xl,
+        borderWidth: 1,
+        borderColor: colors.border,
+      }}
+    >
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          marginBottom: spacing.xs,
+        }}
+      >
+        <Text
+          style={{
+            color: colors.text,
+            fontSize: 17,
+            fontWeight: "800",
+          }}
+        >
+          Contact Runner
+        </Text>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close contact options"
+          onPress={() => setRunnerContactActionsVisible(false)}
+          hitSlop={10}
+          style={{
+            width: 34,
+            height: 34,
+            borderRadius: 17,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: colors.input,
+          }}
+        >
+          <Ionicons
+            name="close"
+            size={19}
+            color={colors.text}
+          />
+        </Pressable>
+      </View>
+
+      <Text
+        style={{
+          color: colors.textMuted,
+          fontSize: 12,
+          marginBottom: spacing.md,
+        }}
+      >
+        Choose how you would like to contact your Runner.
+      </Text>
+
+      {/* MESSAGE */}
+      <Pressable
+        accessibilityRole="button"
+        onPress={openRunnerMessages}
+        style={{
+          minHeight: 66,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: spacing.md,
+          borderBottomWidth: 1,
+          borderBottomColor: colors.border,
+        }}
+      >
+        <View
+          style={{
+            width: 42,
+            height: 42,
+            borderRadius: 21,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: colors.blueSoft,
+          }}
+        >
+          <Ionicons
+            name="chatbubble-ellipses-outline"
+            size={20}
+            color={colors.blue}
+          />
+        </View>
+
+        <View style={{ flex: 1 }}>
+          <Text
+            style={{
+              color: colors.text,
+              fontSize: 14,
+              fontWeight: "700",
+            }}
+          >
+            Message
+          </Text>
+          <Text
+            style={{
+              color: colors.textMuted,
+              fontSize: 12,
+              marginTop: 3,
+            }}
+          >
+            Open your conversation
+          </Text>
+        </View>
+
+        <Ionicons
+          name="chevron-forward"
+          size={18}
+          color={colors.textMuted}
+        />
+      </Pressable>
+
+      {/* IN-APP CALL */}
+      <Pressable
+        accessibilityRole="button"
+        onPress={openRunnerDataCall}
+        style={{
+          minHeight: 66,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: spacing.md,
+          borderBottomWidth: 1,
+          borderBottomColor: colors.border,
+        }}
+      >
+        <View
+          style={{
+            width: 42,
+            height: 42,
+            borderRadius: 21,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: colors.blueSoft,
+          }}
+        >
+          <Ionicons
+            name="call-outline"
+            size={20}
+            color={colors.blue}
+          />
+        </View>
+
+        <View style={{ flex: 1 }}>
+          <Text
+            style={{
+              color: colors.text,
+              fontSize: 14,
+              fontWeight: "700",
+            }}
+          >
+            Call in app
+          </Text>
+          <Text
+            style={{
+              color: colors.textMuted,
+              fontSize: 12,
+              marginTop: 3,
+            }}
+          >
+            Use an internet connection
+          </Text>
+        </View>
+
+        <Ionicons
+          name="chevron-forward"
+          size={18}
+          color={colors.textMuted}
+        />
+      </Pressable>
+
+      {/* CELLULAR CALL */}
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => {
+          void callRunnerCellular();
+        }}
+        style={{
+          minHeight: 66,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: spacing.md,
+        }}
+      >
+        <View
+          style={{
+            width: 42,
+            height: 42,
+            borderRadius: 21,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: colors.blueSoft,
+          }}
+        >
+          <Ionicons
+            name="phone-portrait-outline"
+            size={20}
+            color={colors.blue}
+          />
+        </View>
+
+        <View style={{ flex: 1 }}>
+          <Text
+            style={{
+              color: colors.text,
+              fontSize: 14,
+              fontWeight: "700",
+            }}
+          >
+            Cellular
+          </Text>
+          <Text
+            style={{
+              color: colors.textMuted,
+              fontSize: 12,
+              marginTop: 3,
+            }}
+          >
+            Call using your phone network
+          </Text>
+        </View>
+
+        <Ionicons
+          name="chevron-forward"
+          size={18}
+          color={colors.textMuted}
+        />
+      </Pressable>
+    </View>
+  </View>
+</Modal>
     </SafeAreaView>
   );
 }
