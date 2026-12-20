@@ -2,6 +2,7 @@ import { Stack } from "expo-router";
 import { View } from "react-native";
 
 import CustomerFooter from "../../components/navigation/CustomerFooter";
+import CustomerIncomingVoiceCallListener from "@/features/errands/CustomerIncomingVoiceCallListener";
 import { useSaMiTheme } from "@/theme";
 
 export default function CustomerAppLayout() {
@@ -25,6 +26,7 @@ export default function CustomerAppLayout() {
       />
 
       <CustomerFooter />
+            <CustomerIncomingVoiceCallListener />
     </View>
   );
 }
