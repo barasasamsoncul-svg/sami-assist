@@ -3,6 +3,10 @@ import {
   Alert,
   Animated,
   BackHandler,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  TextInput,
   PanResponder,
   Pressable,
   StyleSheet,
@@ -17,7 +21,11 @@ import { router, useFocusEffect } from "expo-router";
 
 import type { RunnerJob } from "@/api";
 import type { useRunnerDashboard } from "../useRunnerDashboard";
-import { updateRunnerErrandStage } from "../errand-actions";
+import {
+  updateRunnerErrandStage,
+  verifyRunnerErrandCode,
+  type RunnerVerificationPhase,
+} from "../errand-actions";
 
 type Dashboard = ReturnType<typeof useRunnerDashboard>;
 
@@ -184,6 +192,22 @@ export function RunnerErrandExperience({
     useState<string | null>(null);
 
   const [actionBusy, setActionBusy] = useState(false);
+  const [verificationPhase, setVerificationPhase] =
+  useState<RunnerVerificationPhase | null>(null);
+
+const [verificationCode, setVerificationCode] =
+  useState("");
+
+const [verificationBusy, setVerificationBusy] =
+  useState(false);
+
+const [verificationError, setVerificationError] =
+  useState("");
+  useEffect(() => {
+  setVerificationPhase(null);
+  setVerificationCode("");
+  setVerificationError("");
+}, [job?.id]);
   const [now, setNow] = useState(Date.now());
   const [panelExpanded, setPanelExpanded] = useState(false);
 
@@ -664,32 +688,88 @@ setVoiceInstruction(null);
       setActionBusy(false);
     }
   }
- function handleStageButtonPress() {
+function closeVerificationModal() {
+  if (verificationBusy) return;
+
+  setVerificationPhase(null);
+  setVerificationCode("");
+  setVerificationError("");
+}
+
+async function submitVerificationCode() {
   const currentJob = job;
+  const phase = verificationPhase;
 
-  if (!currentJob || !action || isBusy) return;
-
-  if (action.actionType !== "submit_completion") {
-    void runStageAction(action.actionType);
+  if (
+    !currentJob ||
+    !phase ||
+    verificationBusy ||
+    isBusy ||
+    !/^\d{4}$/.test(verificationCode)
+  ) {
     return;
   }
 
+  setVerificationBusy(true);
+  setVerificationError("");
+
+  try {
+    const result = await verifyRunnerErrandCode(
+      currentJob.id,
+      phase,
+      verificationCode,
+    );
+
+    if (
+      !result.verified ||
+      result.phase !== phase
+    ) {
+      throw new Error(
+        "The verification could not be confirmed. Try again.",
+      );
+    }
+
+    setVerificationPhase(null);
+    setVerificationCode("");
+
+    if (phase === "pickup") {
+      // Only start delivery after pickup verification.
+      await runStageAction("start_delivery");
+      return;
+    }
+
+    // Drop-off is verified. Continue the existing
+    // payment and Customer-rating process.
+    continueCompletionFlow(currentJob);
+  } catch (cause) {
+    setVerificationError(
+      cause instanceof Error
+        ? cause.message
+        : "The verification code could not be checked.",
+    );
+  } finally {
+    setVerificationBusy(false);
+  }
+}
+
+function continueCompletionFlow(
+  currentJob: RunnerErrandJob,
+) {
   const paymentStatus = currentJob.servicePaymentStatus;
   const paymentMethod = currentJob.servicePaymentMethod;
 
-  // Already paid: do not open the payment page.
-  // The separate customer-rating screen will be the next step.
- if (paymentStatus === "paid") {
-  router.push({
-    pathname: "/(app)/customer-rating/[id]",
-    params: {
-      id: currentJob.id,
-      source: "already_paid",
-    },
-  } as never);
+  // Already paid: proceed to Customer rating.
+  if (paymentStatus === "paid") {
+    router.push({
+      pathname: "/(app)/customer-rating/[id]",
+      params: {
+        id: currentJob.id,
+        source: "already_paid",
+      },
+    } as never);
 
-  return;
-}
+    return;
+  }
 
   // Only unpaid cash payments can open cash collection.
   if (
@@ -706,7 +786,7 @@ setVoiceInstruction(null);
     return;
   }
 
-  // Do not allow pending in-app payment to be recorded as cash.
+  // Never treat pending in-app payment as cash.
   if (
     paymentStatus === "pending" ||
     paymentMethod === "in_app"
@@ -715,6 +795,7 @@ setVoiceInstruction(null);
       "Payment not confirmed",
       "The customer's M-Pesa payment has not been confirmed. Wait for payment confirmation before continuing.",
     );
+
     return;
   }
 
@@ -722,6 +803,38 @@ setVoiceInstruction(null);
     "Payment details unavailable",
     "The customer's payment status could not be verified. Refresh the errand and try again.",
   );
+}
+
+function handleStageButtonPress() {
+  const currentJob = job;
+
+  if (
+    !currentJob ||
+    !action ||
+    isBusy ||
+    verificationBusy
+  ) {
+    return;
+  }
+
+  // START DELIVERY requires the pickup code.
+  if (action.actionType === "start_delivery") {
+    setVerificationCode("");
+    setVerificationError("");
+    setVerificationPhase("pickup");
+    return;
+  }
+
+  // COMPLETE requires the drop-off code first.
+  if (action.actionType === "submit_completion") {
+    setVerificationCode("");
+    setVerificationError("");
+    setVerificationPhase("dropoff");
+    return;
+  }
+
+  // ARRIVED continues to work as before.
+  void runStageAction(action.actionType);
 }
 
   const collapsedContent = (
@@ -978,6 +1091,225 @@ setVoiceInstruction(null);
         {collapsedContent}
         {panelExpanded ? expandedDetails : null}
       </Animated.View>
+            <Modal
+        visible={verificationPhase !== null}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={closeVerificationModal}
+      >
+        <KeyboardAvoidingView
+          behavior={
+            Platform.OS === "ios"
+              ? "padding"
+              : undefined
+          }
+          style={{
+            flex: 1,
+            justifyContent: "center",
+            padding: 24,
+            backgroundColor: colors.overlay,
+          }}
+        >
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 420,
+              alignSelf: "center",
+              padding: 24,
+              borderRadius: 22,
+              borderWidth: 1,
+              borderColor: colors.border,
+              backgroundColor: colors.surface,
+              gap: 16,
+            }}
+          >
+            <View
+              style={{
+                alignItems: "center",
+                gap: 8,
+              }}
+            >
+              <View
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: 24,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: colors.blueSoft,
+                }}
+              >
+                <Ionicons
+                  name="shield-checkmark-outline"
+                  size={25}
+                  color={colors.blue}
+                />
+              </View>
+
+              <Text
+                style={{
+                  color: colors.textMuted,
+                  fontSize: 11,
+                  fontWeight: "800",
+                  letterSpacing: 1,
+                }}
+              >
+                CUSTOMER VERIFICATION
+              </Text>
+
+              <Text
+                style={{
+                  color: colors.text,
+                  fontSize: 22,
+                  fontWeight: "900",
+                  textAlign: "center",
+                }}
+              >
+                {verificationPhase === "pickup"
+                  ? "Verify pickup code"
+                  : "Verify drop-off code"}
+              </Text>
+
+              <Text
+                style={{
+                  color: colors.textMuted,
+                  fontSize: 14,
+                  lineHeight: 21,
+                  textAlign: "center",
+                }}
+              >
+                Ask the Customer to show you the
+                four-digit code displayed in their
+                SaMi app.
+              </Text>
+            </View>
+
+            <TextInput
+              value={verificationCode}
+              onChangeText={(value) => {
+                setVerificationCode(
+                  value.replace(/\D/g, "").slice(0, 4),
+                );
+
+                if (verificationError) {
+                  setVerificationError("");
+                }
+              }}
+              keyboardType="number-pad"
+              maxLength={4}
+              autoFocus
+              selectTextOnFocus
+              returnKeyType="done"
+              onSubmitEditing={() =>
+                void submitVerificationCode()
+              }
+              placeholder="0000"
+              placeholderTextColor={colors.textSubtle}
+              accessibilityLabel="Four-digit verification code"
+              style={{
+                height: 64,
+                width: "100%",
+                borderRadius: 14,
+                borderWidth: 1.5,
+                borderColor: verificationError
+                  ? colors.danger
+                  : colors.borderStrong,
+                backgroundColor: colors.surfaceSunken,
+                color: colors.text,
+                fontSize: 30,
+                fontWeight: "900",
+                letterSpacing: 12,
+                textAlign: "center",
+                fontVariant: ["tabular-nums"],
+              }}
+            />
+
+            {verificationError ? (
+              <Text
+                style={{
+                  color: colors.danger,
+                  fontSize: 13,
+                  fontWeight: "700",
+                  textAlign: "center",
+                }}
+              >
+                {verificationError}
+              </Text>
+            ) : null}
+
+            <View
+              style={{
+                flexDirection: "row",
+                gap: 10,
+              }}
+            >
+              <Pressable
+                disabled={verificationBusy}
+                onPress={closeVerificationModal}
+                style={{
+                  flex: 1,
+                  minHeight: 52,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  borderRadius: 14,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                  backgroundColor: colors.surfaceSunken,
+                  opacity: verificationBusy ? 0.6 : 1,
+                }}
+              >
+                <Text
+                  style={{
+                    color: colors.text,
+                    fontSize: 14,
+                    fontWeight: "800",
+                  }}
+                >
+                  CANCEL
+                </Text>
+              </Pressable>
+
+              <Pressable
+                disabled={
+                  verificationBusy ||
+                  verificationCode.length !== 4
+                }
+                onPress={() =>
+                  void submitVerificationCode()
+                }
+                style={{
+                  flex: 1,
+                  minHeight: 52,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  borderRadius: 14,
+                  backgroundColor: colors.blueAction,
+                  opacity:
+                    verificationBusy ||
+                    verificationCode.length !== 4
+                      ? 0.55
+                      : 1,
+                }}
+              >
+                {verificationBusy ? (
+                  <ActivityIndicator color={colors.onBlue} />
+                ) : (
+                  <Text
+                    style={{
+                      color: colors.onBlue,
+                      fontSize: 14,
+                      fontWeight: "900",
+                    }}
+                  >
+                    VERIFY CODE
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </View>
   );
 }
