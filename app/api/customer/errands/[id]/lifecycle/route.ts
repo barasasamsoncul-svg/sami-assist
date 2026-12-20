@@ -450,12 +450,8 @@ export async function GET(
 
       access: {
         canViewRunnerProfile,
-
-        // Secure cross-app messaging and calling have
-        // not yet been integrated. Keep both disabled.
-        canMessage: false,
-        canCall: false,
-
+        canMessage: canViewRunnerProfile,
+        canCall: canViewRunnerProfile,
         canCancel,
 
         runnerProfileVisibleUntil: null,
