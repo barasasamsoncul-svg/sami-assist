@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 
 import { getCurrentUser } from "@/lib/auth";
 import { query as customerQuery } from "@/lib/db";
+import { getCloudflareIceServers } from "@/lib/voice-call-turn";
 import {
   databasePool as runnerDatabasePool,
   query as runnerQuery,
@@ -183,41 +184,6 @@ function serializeCall(call: VoiceCallRow) {
   };
 }
 
-function buildIceServers(identity: string) {
-  const servers: Array<Record<string, unknown>> = [
-    {
-      urls: [
-        "stun:stun.l.google.com:19302",
-        "stun:stun1.l.google.com:19302",
-      ],
-    },
-  ];
-
-  const turnUrls = (process.env.TURN_SERVER_URL || "")
-    .split(",")
-    .map((value) => value.trim())
-    .filter(Boolean);
-
-  const turnSecret = process.env.TURN_SHARED_SECRET || "";
-
-  if (turnUrls.length > 0 && turnSecret.length >= 32) {
-    const { createHmac } = require("node:crypto") as typeof import("node:crypto");
-
-    const expiry = Math.floor(Date.now() / 1000) + 3600;
-    const username = `${expiry}:${identity}`;
-    const credential = createHmac("sha1", turnSecret)
-      .update(username)
-      .digest("base64");
-
-    servers.push({
-      urls: turnUrls,
-      username,
-      credential,
-    });
-  }
-
-  return servers;
-}
 
 function validSessionDescription(value: unknown): boolean {
   if (!isRecord(value)) return false;
@@ -322,16 +288,23 @@ export async function GET(
       );
     }
 
-    const call = callResult.rows[0] ?? null;
+ const call = callResult.rows[0] ?? null;
 
-    if (!call) {
-      return success({
-        call: null,
-        signals: [],
-        nextAfter: after,
-        iceServers: buildIceServers(auth.user!.id),
-      });
-    }
+const includeIceServers =
+  params.get("includeIceServers") === "1";
+
+const iceServers = includeIceServers
+  ? await getCloudflareIceServers()
+  : undefined;
+
+if (!call) {
+  return success({
+    call: null,
+    signals: [],
+    nextAfter: after,
+    ...(iceServers ? { iceServers } : {}),
+  });
+}
 
     const signalResult = await runnerQuery<VoiceSignalRow>(
       `SELECT
@@ -365,12 +338,12 @@ export async function GET(
         ? signals[signals.length - 1].id
         : after;
 
-    return success({
-      call: serializeCall(call),
-      signals,
-      nextAfter,
-      iceServers: buildIceServers(auth.user!.id),
-    });
+return success({
+  call: serializeCall(call),
+  signals,
+  nextAfter,
+  ...(iceServers ? { iceServers } : {}),
+});
   } catch (cause) {
     console.error(
       "[SaMi Customer voice call] Read failed.",
@@ -489,14 +462,13 @@ export async function POST(
 
         await client.query("COMMIT");
 
-        return success(
-          {
-            call: serializeCall(call),
-            offerSignalId: Number(signal.rows[0].id),
-            iceServers: buildIceServers(auth.user!.id),
-          },
-          201,
-        );
+return success(
+  {
+    call: serializeCall(call),
+    offerSignalId: Number(signal.rows[0].id),
+  },
+  201,
+);
       } catch (cause) {
         await client.query("ROLLBACK").catch(() => undefined);
 
