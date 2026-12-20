@@ -1,6 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
+  BackHandler,
   Image,
   Pressable,
   StatusBar,
@@ -13,24 +19,42 @@ import { router, useLocalSearchParams } from "expo-router";
 
 import { useSaMiTheme } from "@/theme";
 import { getCustomerRunnerConversation } from "@/features/errands/customer-runner-messaging";
+import { useCustomerVoiceCall } from "@/features/errands/customer-voice-call";
 
 function paramValue(value: string | string[] | undefined): string {
   return Array.isArray(value) ? value[0] ?? "" : value ?? "";
 }
+function formatCallDuration(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  const remaining = seconds % 60;
+
+  return (
+    String(minutes).padStart(2, "0") +
+    ":" +
+    String(remaining).padStart(2, "0")
+  );
+}
 
 export default function CustomerRunnerCallScreen() {
-  const params = useLocalSearchParams<{
-    id?: string | string[];
-    runnerName?: string | string[];
-    runnerAvatarUrl?: string | string[];
-  }>();
+const params = useLocalSearchParams<{
+  id?: string | string[];
+  callId?: string | string[];
+  runnerName?: string | string[];
+  runnerAvatarUrl?: string | string[];
+}>();
 
   const errandId = paramValue(params.id).trim();
+  const incomingCallId = paramValue(params.callId).trim();
   const fallbackName = paramValue(params.runnerName).trim();
   const fallbackAvatar = paramValue(params.runnerAvatarUrl).trim();
 
   const { colors, mode, spacing } = useSaMiTheme();
   const isDark = mode === "dark";
+
+  const voiceCall = useCustomerVoiceCall(
+  errandId,
+  incomingCallId,
+);
 
   const [runnerName, setRunnerName] = useState(
     fallbackName || "Your Runner",
@@ -95,19 +119,65 @@ export default function CustomerRunnerCallScreen() {
         .join(""),
     [runnerName],
   );
+  const callStatusLabel = voiceCall.connected
+  ? formatCallDuration(voiceCall.elapsed)
+  : voiceCall.call?.status === "rejected"
+    ? "Call declined"
+    : voiceCall.call?.status === "missed"
+      ? "Call not answered"
+      : voiceCall.call?.status === "ended"
+        ? "Call ended"
+        : voiceCall.call?.status === "failed"
+          ? "Call failed"
+          : voiceCall.peerState === "failed"
+            ? "Connection failed"
+            : voiceCall.call?.status === "active"
+              ? "Connecting audio…"
+              : voiceCall.call?.status === "ringing"
+                ? "Calling Runner…"
+                : voiceCall.working
+                  ? "Preparing call…"
+                  : "Waiting for Runner…";
 
-  const openMessages = () => {
-    if (!errandId) return;
+const callStatusColor = voiceCall.connected
+  ? colors.success
+  : voiceCall.error
+    ? colors.red
+    : colors.warning;
 
-    router.push({
-      pathname: "/(app)/errand/[id]/messages",
-      params: { id: errandId },
-    } as never);
-  };
+const callStatusBackground = voiceCall.connected
+  ? colors.successSoft
+  : voiceCall.error
+    ? colors.dangerSoft
+    : colors.warningSoft;
 
-  const closeScreen = () => {
-    router.back();
-  };
+const openMessages = useCallback(async () => {
+  if (!errandId) return;
+
+  await voiceCall.finishCall();
+
+  router.push({
+    pathname: "/(app)/errand/[id]/messages",
+    params: { id: errandId },
+  } as never);
+}, [errandId, voiceCall.finishCall]);
+
+const closeScreen = useCallback(async () => {
+  await voiceCall.finishCall();
+  router.back();
+}, [voiceCall.finishCall]);
+
+useEffect(() => {
+  const subscription = BackHandler.addEventListener(
+    "hardwareBackPress",
+    () => {
+      void closeScreen();
+      return true;
+    },
+  );
+
+  return () => subscription.remove();
+}, [closeScreen]);
 
   return (
     <SafeAreaView
@@ -262,7 +332,7 @@ export default function CustomerRunnerCallScreen() {
               gap: 8,
               borderWidth: 1,
               borderColor: colors.border,
-              backgroundColor: colors.warningSoft,
+              backgroundColor: callStatusBackground,
               borderRadius: 30,
               paddingHorizontal: 15,
               paddingVertical: 9,
@@ -274,24 +344,24 @@ export default function CustomerRunnerCallScreen() {
                 width: 8,
                 height: 8,
                 borderRadius: 4,
-                backgroundColor: colors.warning,
+                backgroundColor: callStatusColor,
               }}
             />
 
             <Text
               style={{
-                color: colors.warning,
+                color: callStatusColor,
                 fontSize: 12,
                 fontWeight: "800",
               }}
             >
-              Voice connection pending
+              {callStatusLabel}
             </Text>
           </View>
 
           <Text
             style={{
-              color: colors.textMuted,
+              color: voiceCall.error ? colors.red : colors.textMuted,
               fontSize: 13,
               lineHeight: 21,
               textAlign: "center",
@@ -299,11 +369,13 @@ export default function CustomerRunnerCallScreen() {
               maxWidth: 290,
             }}
           >
-            Internet calling for Customer and Runner accounts is not connected
-            yet. No audio call has been started.
+            {voiceCall.error ||
+  (voiceCall.remoteAudioReady && voiceCall.connected
+    ? "Runner audio received. Your voice connection is active."
+    : "Keep SaMi open while your voice connection is being established.")}
           </Text>
 
-          {loading ? (
+          {loading || voiceCall.working ? (
             <ActivityIndicator
               size="small"
               color={colors.blue}
@@ -342,43 +414,62 @@ export default function CustomerRunnerCallScreen() {
               gap: spacing.xxl,
             }}
           >
-            <View style={{ alignItems: "center", gap: spacing.sm }}>
-              <View
-                style={{
-                  width: 58,
-                  height: 58,
-                  borderRadius: 29,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  backgroundColor: colors.surfaceElevated,
-                  borderWidth: 1,
-                  borderColor: colors.border,
-                  opacity: 0.55,
-                }}
-              >
-                <Ionicons
-                  name="mic-off"
-                  size={23}
-                  color={colors.textMuted}
-                />
-              </View>
+<View style={{ alignItems: "center", gap: spacing.sm }}>
+  <Pressable
+    accessibilityRole="button"
+    accessibilityLabel={
+      voiceCall.muted
+        ? "Unmute microphone"
+        : "Mute microphone"
+    }
+    disabled={voiceCall.finishing}
+    onPress={() =>
+      voiceCall.setMuted((value) => !value)
+    }
+    style={{
+      width: 58,
+      height: 58,
+      borderRadius: 29,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: voiceCall.muted
+        ? colors.blueSoft
+        : colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: voiceCall.muted
+        ? colors.blue
+        : colors.border,
+      opacity: voiceCall.finishing ? 0.5 : 1,
+    }}
+  >
+    <Ionicons
+      name={voiceCall.muted ? "mic-off" : "mic"}
+      size={23}
+      color={
+        voiceCall.muted
+          ? colors.blue
+          : colors.text
+      }
+    />
+  </Pressable>
 
-              <Text
-                style={{
-                  color: colors.textMuted,
-                  fontSize: 11,
-                  fontWeight: "700",
-                }}
-              >
-                Mute
-              </Text>
-            </View>
+  <Text
+    style={{
+      color: colors.textMuted,
+      fontSize: 11,
+      fontWeight: "700",
+    }}
+  >
+    {voiceCall.muted ? "Unmute" : "Mute"}
+  </Text>
+</View>
 
             <View style={{ alignItems: "center", gap: spacing.sm }}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Close call screen"
-                onPress={closeScreen}
+               disabled={voiceCall.finishing}
+               onPress={() => void closeScreen()}
                 style={{
                   width: 66,
                   height: 66,
@@ -386,6 +477,7 @@ export default function CustomerRunnerCallScreen() {
                   alignItems: "center",
                   justifyContent: "center",
                   backgroundColor: colors.red,
+                  opacity: voiceCall.finishing ? 0.6 : 1,
                 }}
               >
                 <Ionicons
@@ -403,7 +495,7 @@ export default function CustomerRunnerCallScreen() {
                   fontWeight: "800",
                 }}
               >
-                Close
+               End call
               </Text>
             </View>
 

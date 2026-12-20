@@ -1,0 +1,728 @@
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  PermissionsAndroid,
+  Platform,
+} from "react-native";
+import {
+  mediaDevices,
+  RTCPeerConnection,
+  RTCIceCandidate,
+  RTCSessionDescription,
+  type MediaStream,
+} from "react-native-webrtc";
+
+import { apiRequest } from "@/api";
+
+type CallStatus =
+  | "ringing"
+  | "active"
+  | "rejected"
+  | "ended"
+  | "missed"
+  | "failed";
+
+type VoiceCall = {
+  id: string;
+  jobId: string;
+  customerId: string;
+  runnerId: string;
+  callerType: "customer" | "runner";
+  callerRef: string;
+  calleeType: "customer" | "runner";
+  calleeRef: string;
+  status: CallStatus;
+  createdAt: string;
+};
+
+type IceServerConfig = {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+};
+
+type IceCandidatePayload = {
+  candidate: string;
+  sdpMid?: string | null;
+  sdpMLineIndex?: number | null;
+  usernameFragment?: string | null;
+};
+
+type VoiceSignal = {
+  id: number;
+  signalType: "offer" | "answer" | "ice_candidate";
+  payload: Record<string, unknown>;
+  fromType: "customer" | "runner";
+  fromRef: string;
+};
+
+type VoiceCallSync = {
+  call: VoiceCall | null;
+  signals: VoiceSignal[];
+  nextAfter: number;
+  iceServers?: IceServerConfig[];
+};
+
+type StartCallResponse = {
+  call: VoiceCall;
+  offerSignalId: number;
+};
+
+function isTerminal(status: CallStatus | null | undefined) {
+  return (
+    status === "rejected" ||
+    status === "ended" ||
+    status === "missed" ||
+    status === "failed"
+  );
+}
+
+export function useCustomerVoiceCall(
+  errandId: string,
+  incomingCallId = "",
+) {
+  const endpoint = errandId
+    ? `/api/customer/errands/${encodeURIComponent(errandId)}/voice-call`
+    : "";
+
+  const [call, setCall] = useState<VoiceCall | null>(null);
+  const [working, setWorking] = useState(true);
+  const [muted, setMuted] = useState(false);
+  const [peerState, setPeerState] = useState("new");
+  const [error, setError] = useState("");
+  const [remoteAudioReady, setRemoteAudioReady] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [finishing, setFinishing] = useState(false);
+
+  const peerRef = useRef<RTCPeerConnection | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  const callIdRef = useRef("");
+  const afterRef = useRef(0);
+
+  const pendingLocalCandidatesRef =
+    useRef<IceCandidatePayload[]>([]);
+
+  const pendingRemoteCandidatesRef =
+    useRef<IceCandidatePayload[]>([]);
+
+  const remoteDescriptionSetRef = useRef(false);
+  const startedRef = useRef(false);
+  const finishingRef = useRef(false);
+  const mutedRef = useRef(false);
+
+  const connectedAtRef = useRef<number | null>(null);
+  const callStatusRef = useRef<CallStatus | null>(null);
+
+  const updateCall = useCallback((nextCall: VoiceCall) => {
+    callStatusRef.current = nextCall.status;
+    setCall(nextCall);
+  }, []);
+
+  useEffect(() => {
+    mutedRef.current = muted;
+
+    streamRef.current?.getAudioTracks().forEach((track) => {
+      track.enabled = !muted;
+    });
+  }, [muted]);
+
+  useEffect(() => {
+    if (!connectedAtRef.current) return;
+
+    const timer = setInterval(() => {
+      if (connectedAtRef.current) {
+        setElapsed(
+          Math.max(
+            0,
+            Math.floor(
+              (Date.now() - connectedAtRef.current) / 1000,
+            ),
+          ),
+        );
+      }
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [peerState]);
+
+  const finishCall = useCallback(async () => {
+    if (finishingRef.current) return;
+
+    finishingRef.current = true;
+    setFinishing(true);
+
+    const activeCallId = callIdRef.current;
+    const currentStatus = callStatusRef.current;
+
+    try {
+      if (
+        activeCallId &&
+        currentStatus &&
+        !isTerminal(currentStatus)
+      ) {
+        await apiRequest(endpoint, {
+          method: "POST",
+          body: {
+            action: "end",
+            callId: activeCallId,
+          },
+        });
+      }
+    } catch (cause) {
+      console.warn(
+        "[SaMi Customer Voice] Call termination failed.",
+        cause instanceof Error ? cause.message : "Unknown error",
+      );
+    } finally {
+      peerRef.current?.close();
+      peerRef.current = null;
+
+      streamRef.current?.getTracks().forEach((track) => {
+        track.stop();
+      });
+      streamRef.current = null;
+
+      setRemoteAudioReady(false);
+      setFinishing(false);
+    }
+  }, [endpoint]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let pollBusy = false;
+
+    let localPeer: RTCPeerConnection | null = null;
+    let localStream: MediaStream | null = null;
+
+    let isIncomingCall = false;
+    let activeIncomingCallId = "";
+
+    async function requestMicrophonePermission() {
+      if (Platform.OS !== "android") return;
+
+      const granted = await PermissionsAndroid.request(
+        PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+        {
+          title: "SaMi voice call",
+          message:
+            "Allow SaMi to use your microphone during this errand call.",
+          buttonPositive: "Allow",
+          buttonNegative: "Not now",
+        },
+      );
+
+      if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+        throw new Error(
+          "Microphone permission is required for a SaMi voice call.",
+        );
+      }
+    }
+
+    async function flushRemoteCandidates(
+      peer: RTCPeerConnection,
+    ) {
+      for (
+        const candidate of
+        pendingRemoteCandidatesRef.current.splice(0)
+      ) {
+        try {
+          await peer.addIceCandidate(
+            new RTCIceCandidate(candidate),
+          );
+        } catch {
+          // Ignore stale or duplicate candidates.
+        }
+      }
+    }
+
+    async function sendLocalCandidate(
+      candidate: IceCandidatePayload,
+    ) {
+      if (cancelled || finishingRef.current) return;
+
+      const activeCallId = callIdRef.current;
+
+      if (!activeCallId) {
+        pendingLocalCandidatesRef.current.push(candidate);
+        return;
+      }
+
+      await apiRequest(endpoint, {
+        method: "POST",
+        body: {
+          action: "signal",
+          callId: activeCallId,
+          signalType: "ice_candidate",
+          payload: candidate,
+        },
+      });
+    }
+
+    async function flushLocalCandidates() {
+      if (!callIdRef.current) return;
+
+      const pending =
+        pendingLocalCandidatesRef.current.splice(0);
+
+      for (const candidate of pending) {
+        await sendLocalCandidate(candidate);
+      }
+    }
+
+    async function handleSignal(
+      signal: VoiceSignal,
+      peer: RTCPeerConnection,
+    ) {
+      if (
+        (signal.signalType === "offer" ||
+          signal.signalType === "answer") &&
+        !remoteDescriptionSetRef.current
+      ) {
+        await peer.setRemoteDescription(
+          new RTCSessionDescription(signal.payload as never),
+        );
+
+        remoteDescriptionSetRef.current = true;
+
+        await flushRemoteCandidates(peer);
+        return;
+      }
+
+      if (signal.signalType === "ice_candidate") {
+        const candidate =
+          signal.payload as unknown as IceCandidatePayload;
+
+        if (!candidate.candidate) return;
+
+        if (!remoteDescriptionSetRef.current) {
+          pendingRemoteCandidatesRef.current.push(candidate);
+        } else {
+          try {
+            await peer.addIceCandidate(
+              new RTCIceCandidate(candidate),
+            );
+          } catch {
+            // Ignore candidates that are no longer relevant.
+          }
+        }
+      }
+    }
+
+    async function pollCallState() {
+      const activeCallId = callIdRef.current;
+
+      if (
+        !activeCallId ||
+        !localPeer ||
+        pollBusy ||
+        cancelled
+      ) {
+        return;
+      }
+
+      pollBusy = true;
+
+      try {
+        const sync = await apiRequest<VoiceCallSync>(
+          `${endpoint}?callId=${encodeURIComponent(activeCallId)}&after=${afterRef.current}`,
+        );
+
+        if (cancelled) return;
+
+        if (sync.call) {
+          updateCall(sync.call);
+
+          if (isTerminal(sync.call.status)) {
+            setPeerState(sync.call.status);
+
+            localPeer.close();
+            localPeer = null;
+
+            peerRef.current = null;
+
+            localStream?.getTracks().forEach((track) => {
+              track.stop();
+            });
+
+            localStream = null;
+            streamRef.current = null;
+            setRemoteAudioReady(false);
+
+            return;
+          }
+        }
+
+        for (const signal of sync.signals ?? []) {
+          if (cancelled || !localPeer) return;
+
+          await handleSignal(signal, localPeer);
+
+          afterRef.current = Math.max(
+            afterRef.current,
+            Number(signal.id) || 0,
+          );
+        }
+
+        afterRef.current = Math.max(
+          afterRef.current,
+          Number(sync.nextAfter) || 0,
+        );
+      } catch (cause) {
+        if (!cancelled) {
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : "Call status could not be refreshed.",
+          );
+        }
+      } finally {
+        pollBusy = false;
+      }
+    }
+
+    async function start() {
+      if (startedRef.current) return;
+
+      startedRef.current = true;
+      setWorking(true);
+      setError("");
+
+      callIdRef.current = "";
+      afterRef.current = 0;
+      remoteDescriptionSetRef.current = false;
+      pendingLocalCandidatesRef.current = [];
+      pendingRemoteCandidatesRef.current = [];
+
+      if (!errandId || !endpoint) {
+        setError("The errand could not be identified.");
+        setWorking(false);
+        return;
+      }
+
+      try {
+        // Retrieve the existing call, if any, and Cloudflare ICE servers.
+        const initialUrl = incomingCallId
+          ? `${endpoint}?callId=${encodeURIComponent(incomingCallId)}&after=0&includeIceServers=1`
+          : `${endpoint}?includeIceServers=1`;
+
+        const initialSync = await apiRequest<VoiceCallSync>(
+          initialUrl,
+        );
+
+        if (cancelled) return;
+
+        const existingCall = initialSync.call;
+
+        if (incomingCallId) {
+          if (
+            !existingCall ||
+            existingCall.id !== incomingCallId ||
+            existingCall.status !== "ringing" ||
+            existingCall.callerType !== "runner" ||
+            existingCall.calleeType !== "customer"
+          ) {
+            throw new Error(
+              "This incoming Runner call is no longer available.",
+            );
+          }
+
+          isIncomingCall = true;
+          activeIncomingCallId = incomingCallId;
+          callIdRef.current = incomingCallId;
+
+          updateCall(existingCall);
+        } else if (
+          existingCall &&
+          existingCall.status === "ringing" &&
+          existingCall.callerType === "runner" &&
+          existingCall.calleeType === "customer"
+        ) {
+          // The Runner has already initiated a call.
+          isIncomingCall = true;
+          activeIncomingCallId = existingCall.id;
+          callIdRef.current = existingCall.id;
+
+          updateCall(existingCall);
+        } else if (
+          existingCall &&
+          !isTerminal(existingCall.status)
+        ) {
+          throw new Error(
+            "A voice call is already ringing or active for this errand.",
+          );
+        }
+
+        const iceServers = initialSync.iceServers ?? [];
+
+        if (iceServers.length === 0) {
+          throw new Error(
+            "SaMi could not load the voice-call network configuration.",
+          );
+        }
+
+        if (cancelled) return;
+
+        await requestMicrophonePermission();
+
+        localStream = await mediaDevices.getUserMedia({
+          audio: true,
+          video: false,
+        });
+
+        if (cancelled || finishingRef.current) {
+          localStream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+
+        streamRef.current = localStream;
+
+        localStream.getAudioTracks().forEach((track) => {
+          track.enabled = !mutedRef.current;
+        });
+
+        const peer = new RTCPeerConnection({
+          iceServers: iceServers as never,
+        });
+
+        localPeer = peer;
+        peerRef.current = peer;
+
+        localStream.getTracks().forEach((track) => {
+          peer.addTrack(track, localStream!);
+        });
+
+        peer.ontrack = (event: { streams: MediaStream[] }) => {
+          const remoteStream = event.streams?.[0];
+
+          if (remoteStream) {
+            setRemoteAudioReady(
+              remoteStream.getAudioTracks().length > 0,
+            );
+          }
+        };
+
+        peer.onconnectionstatechange = () => {
+          const state =
+            peer.connectionState ||
+            peer.iceConnectionState ||
+            "new";
+
+          if (cancelled) return;
+
+          setPeerState(state);
+
+          if (state === "connected") {
+            if (!connectedAtRef.current) {
+              connectedAtRef.current = Date.now();
+            }
+
+            setError("");
+          } else if (state === "failed") {
+            setError(
+              "The voice connection failed. Check your network and try again.",
+            );
+          } else if (state === "disconnected") {
+            setError(
+              "The voice connection was interrupted. SaMi is attempting to reconnect.",
+            );
+          }
+        };
+
+        peer.onicecandidate = (
+          event: { candidate: RTCIceCandidate | null },
+        ) => {
+          const candidate = event.candidate?.toJSON();
+
+          if (!candidate) return;
+
+          void sendLocalCandidate(
+            candidate as IceCandidatePayload,
+          ).catch((cause) => {
+            if (!cancelled) {
+              setError(
+                cause instanceof Error
+                  ? cause.message
+                  : "A connection candidate could not be sent.",
+              );
+            }
+          });
+        };
+
+        if (isIncomingCall) {
+          // Process the Runner's offer and initial ICE candidates.
+          for (const signal of initialSync.signals ?? []) {
+            if (cancelled) return;
+
+            await handleSignal(signal, peer);
+
+            afterRef.current = Math.max(
+              afterRef.current,
+              Number(signal.id) || 0,
+            );
+          }
+
+          afterRef.current = Math.max(
+            afterRef.current,
+            Number(initialSync.nextAfter) || 0,
+          );
+
+          if (!remoteDescriptionSetRef.current) {
+            throw new Error(
+              "The Runner's call offer could not be loaded.",
+            );
+          }
+
+          const answer = await peer.createAnswer();
+
+          await peer.setLocalDescription(answer);
+
+          await apiRequest(endpoint, {
+            method: "POST",
+            body: {
+              action: "answer",
+              callId: activeIncomingCallId,
+              answer:
+                peer.localDescription?.toJSON() ||
+                answer.toJSON(),
+            },
+          });
+
+          if (cancelled) return;
+
+          callStatusRef.current = "active";
+
+          setCall((current) =>
+            current ? { ...current, status: "active" } : current,
+          );
+
+          setPeerState("connecting");
+
+          await flushLocalCandidates();
+        } else {
+          // Customer initiates a new call to the assigned Runner.
+          const offer = await peer.createOffer();
+
+          await peer.setLocalDescription(offer);
+
+          const created = await apiRequest<StartCallResponse>(
+            endpoint,
+            {
+              method: "POST",
+              body: {
+                action: "start",
+                offer:
+                  peer.localDescription?.toJSON() ||
+                  offer.toJSON(),
+              },
+            },
+          );
+
+          callIdRef.current = created.call.id;
+          afterRef.current =
+            Number(created.offerSignalId) || 0;
+
+          updateCall(created.call);
+
+          if (cancelled || finishingRef.current) {
+            await apiRequest(endpoint, {
+              method: "POST",
+              body: {
+                action: "end",
+                callId: created.call.id,
+              },
+            }).catch(() => undefined);
+
+            return;
+          }
+
+          setPeerState("connecting");
+
+          await flushLocalCandidates();
+        }
+
+        if (cancelled || !callIdRef.current) return;
+
+        pollTimer = setInterval(() => {
+          void pollCallState();
+        }, 1000);
+
+        void pollCallState();
+      } catch (cause) {
+        if (!cancelled) {
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : "SaMi could not establish the voice call.",
+          );
+
+          if (
+            activeIncomingCallId &&
+            callStatusRef.current === "ringing"
+          ) {
+            await apiRequest(endpoint, {
+              method: "POST",
+              body: {
+                action: "reject",
+                callId: activeIncomingCallId,
+              },
+            }).catch(() => undefined);
+
+            callStatusRef.current = "rejected";
+
+            setCall((current) =>
+              current
+                ? { ...current, status: "rejected" }
+                : current,
+            );
+          }
+        }
+      } finally {
+        if (!cancelled) setWorking(false);
+      }
+    }
+
+    void start();
+
+    return () => {
+      cancelled = true;
+      startedRef.current = false;
+
+      if (pollTimer) clearInterval(pollTimer);
+
+      if (localPeer) {
+        localPeer.onicecandidate = null;
+        localPeer.ontrack = null;
+        localPeer.onconnectionstatechange = null;
+        localPeer.close();
+      }
+
+      if (localStream) {
+        localStream.getTracks().forEach((track) => track.stop());
+      }
+
+      if (peerRef.current === localPeer) {
+        peerRef.current = null;
+      }
+
+      if (streamRef.current === localStream) {
+        streamRef.current = null;
+      }
+    };
+  }, [endpoint, errandId, incomingCallId, updateCall]);
+
+  return {
+    call,
+    working,
+    muted,
+    setMuted,
+    peerState,
+    error,
+    remoteAudioReady,
+    elapsed,
+    finishing,
+    connected: peerState === "connected",
+    finishCall,
+  };
+}
