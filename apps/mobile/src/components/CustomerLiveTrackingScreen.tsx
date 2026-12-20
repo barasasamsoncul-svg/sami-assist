@@ -51,6 +51,10 @@ type ErrandData = {
 };
 type DetailResponse = { errand: ErrandData };
 type LiveLocationResponse = { location: null | { latitude: number; longitude: number; capturedAt: string; accuracyMeters: number | null; headingDegrees: number | null; speedMetersPerSecond: number | null } };
+type RunnerPhotoResponse = {
+  photoUrl: string | null;
+  expiresAt: string | null;
+};
 type RouteResponse = { route: { coordinates: [number, number][]; distanceKm?: number; durationSeconds?: number } };
 const asNumber = (value: string | number | null | undefined) => { const n = Number(value); return Number.isFinite(n) ? n : null; };
 type SheetLevel = 0 | 1 | 2;
@@ -135,6 +139,82 @@ const paymentNeedsAttention =
   (isRunnerUiPreview
     ? RUNNER_UI_PREVIEW_PROFILE
     : null);
+
+    const assignedRunnerRef =
+  lifecycle.runner?.runnerRef ?? null;
+
+useFocusEffect(
+  useCallback(() => {
+    let active = true;
+
+    let refreshTimer:
+      ReturnType<typeof setTimeout> | null = null;
+
+    if (!id || !assignedRunnerRef || isRunnerUiPreview) {
+      setCustomerRunnerPhotoUrl(null);
+
+      return () => {
+        active = false;
+      };
+    }
+
+    setCustomerRunnerPhotoUrl(null);
+
+    async function loadRunnerPhoto() {
+      try {
+        const response =
+          await apiRequest<RunnerPhotoResponse>(
+            `/api/customer/errands/${encodeURIComponent(id)}/runner-photo`,
+          );
+
+        if (!active) return;
+
+        setCustomerRunnerPhotoUrl(response.photoUrl);
+
+        if (response.photoUrl) {
+          const expiryTime = response.expiresAt
+            ? Date.parse(response.expiresAt)
+            : NaN;
+
+          const refreshDelay =
+            Number.isFinite(expiryTime)
+              ? Math.max(
+                  60_000,
+                  expiryTime - Date.now() - 5 * 60_000,
+                )
+              : 50 * 60 * 1000;
+
+          refreshTimer = setTimeout(
+            () => {
+              void loadRunnerPhoto();
+            },
+            refreshDelay,
+          );
+        }
+      } catch {
+        // Keep the initials fallback when photo loading fails.
+        if (active) {
+          setCustomerRunnerPhotoUrl(null);
+        }
+      }
+    }
+
+    void loadRunnerPhoto();
+
+    return () => {
+      active = false;
+
+      if (refreshTimer) {
+        clearTimeout(refreshTimer);
+      }
+    };
+  }, [
+    id,
+    assignedRunnerRef,
+    isRunnerUiPreview,
+  ]),
+);
+
   async function retrySearch() {
   if (retrying || !id) return;
 
@@ -218,6 +298,8 @@ function cancelSearch() {
   const [route, setRoute] = useState<Point[]>([]);
   const [runner, setRunner] = useState<Point | null>(null);
   const [runnerCapturedAt, setRunnerCapturedAt] = useState<string | null>(null);
+  const [customerRunnerPhotoUrl, setCustomerRunnerPhotoUrl] =
+  useState<string | null>(null);
   const [routeMetrics, setRouteMetrics] = useState<{ distanceKm: number | null; durationSeconds: number | null }>({ distanceKm: null, durationSeconds: null });
   const [loading, setLoading] = useState(true);
   const [locationLoading, setLocationLoading] = useState(false);
@@ -1005,45 +1087,88 @@ const paymentStatusText =
         </Text>
       </View>
 
-      {runnerForDisplay.photoUrl ? (
-        <Image
-          source={{ uri: runnerForDisplay.photoUrl }}
-          style={{
-            width: spacing.xxxl * 2,
-            height: spacing.xxxl * 2,
-            borderRadius: spacing.xxxl,
-            backgroundColor: colors.blueSoft,
-          }}
-          resizeMode="cover"
-        />
-      ) : (
-        <View
-          style={{
-            width: spacing.xxxl * 2,
-            height: spacing.xxxl * 2,
-            borderRadius: spacing.xxxl,
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: colors.blueSoft,
-          }}
-        >
-          <Text
-            style={{
-              color: colors.navy,
-              fontSize: 18,
-              fontWeight: "900",
-            }}
-          >
-            {runnerForDisplay.fullName
-              .trim()
-              .split(/\s+/)
-              .slice(0, 2)
-              .map((part) => part[0] || "")
-              .join("")
-              .toUpperCase()}
-          </Text>
-        </View>
-      )}
+<View
+  style={{
+    position: "relative",
+  }}
+>
+  {(
+    isRunnerUiPreview
+      ? runnerForDisplay.photoUrl
+      : customerRunnerPhotoUrl
+  ) ? (
+    <Image
+      source={{
+        uri: isRunnerUiPreview
+          ? runnerForDisplay.photoUrl!
+          : customerRunnerPhotoUrl!,
+      }}
+      style={{
+        width: spacing.xxxl * 2,
+        height: spacing.xxxl * 2,
+        borderRadius: spacing.xxxl,
+        backgroundColor: colors.blueSoft,
+        borderWidth: lifecycle.runner?.verified ? 2 : 0,
+        borderColor: colors.success,
+      }}
+      resizeMode="cover"
+    />
+  ) : (
+    <View
+      style={{
+        width: spacing.xxxl * 2,
+        height: spacing.xxxl * 2,
+        borderRadius: spacing.xxxl,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: colors.blueSoft,
+        borderWidth: lifecycle.runner?.verified ? 2 : 0,
+        borderColor: colors.success,
+      }}
+    >
+      <Text
+        style={{
+          color: colors.navy,
+          fontSize: 18,
+          fontWeight: "900",
+        }}
+      >
+        {runnerForDisplay.fullName
+          .trim()
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((part) => part[0] || "")
+          .join("")
+          .toUpperCase()}
+      </Text>
+    </View>
+  )}
+
+  {lifecycle.runner?.verified ? (
+    <View
+      style={{
+        position: "absolute",
+        right: -3,
+        bottom: -3,
+        width: 25,
+        height: 25,
+        borderRadius: 13,
+        backgroundColor: colors.success,
+        borderWidth: 2,
+        borderColor: colors.surfaceElevated,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Ionicons
+        name="checkmark"
+        size={14}
+        color={colors.white}
+      />
+    </View>
+  ) : null}
+</View>
+              
     </View>
 
     {/* VEHICLE DETAILS — PREVIEW ONLY UNTIL BACKEND INTEGRATION */}
