@@ -71,13 +71,12 @@ type VoiceCallSync = {
   call: VoiceCall | null;
   signals: VoiceSignal[];
   nextAfter: number;
-  iceServers: IceServerConfig[];
+  iceServers?: IceServerConfig[];
 };
 
 type StartCallResponse = {
   call: VoiceCall;
   offerSignalId: number;
-  iceServers: IceServerConfig[];
 };
 
 function parameterValue(
@@ -489,11 +488,13 @@ export default function RunnerErrandVoiceCallScreen() {
 
       try {
         // Retrieve the call invitation or ICE configuration.
-        const initialSync = await apiRequest<VoiceCallSync>(
-          incomingCallId
-            ? `${endpoint}?callId=${encodeURIComponent(incomingCallId)}&after=0`
-            : endpoint,
-        );
+const initialUrl = incomingCallId
+  ? `${endpoint}?callId=${encodeURIComponent(incomingCallId)}&after=0&includeIceServers=1`
+  : `${endpoint}?includeIceServers=1`;
+
+const initialSync = await apiRequest<VoiceCallSync>(
+  initialUrl,
+);
 
         if (cancelled) return;
 
@@ -521,9 +522,15 @@ export default function RunnerErrandVoiceCallScreen() {
           );
         }
 
-        const iceServers = initialSync.iceServers ?? [];
+const iceServers = initialSync.iceServers ?? [];
 
-        if (cancelled) return;
+if (iceServers.length === 0) {
+  throw new Error(
+    "SaMi could not load the voice-call network configuration. Please try again.",
+  );
+}
+
+if (cancelled) return;
 
         await requestMicrophonePermission();
 

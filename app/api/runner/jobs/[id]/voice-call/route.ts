@@ -1,5 +1,4 @@
 
-import { createHmac } from "node:crypto";
 import { NextResponse } from "next/server";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
@@ -8,6 +7,7 @@ import {
   query as runnerQuery,
 } from "@/apps/runner/server/db";
 import { query as customerQuery } from "@/lib/db";
+import { getCloudflareIceServers } from "@/lib/voice-call-turn";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -112,40 +112,6 @@ function serializeCall(call: VoiceCallRow) {
   };
 }
 
-function buildIceServers(identity: string) {
-  const servers: Array<Record<string, unknown>> = [
-    {
-      urls: [
-        "stun:stun.l.google.com:19302",
-        "stun:stun1.l.google.com:19302",
-      ],
-    },
-  ];
-
-  const turnUrls = (process.env.TURN_SERVER_URL || "")
-    .split(",")
-    .map((value) => value.trim())
-    .filter(Boolean);
-
-  const turnSecret = process.env.TURN_SHARED_SECRET || "";
-
-  if (turnUrls.length > 0 && turnSecret.length >= 32) {
-    const expiry = Math.floor(Date.now() / 1000) + 3600;
-    const username = `${expiry}:${identity}`;
-
-    const credential = createHmac("sha1", turnSecret)
-      .update(username)
-      .digest("base64");
-
-    servers.push({
-      urls: turnUrls,
-      username,
-      credential,
-    });
-  }
-
-  return servers;
-}
 
 function validSessionDescription(
   value: unknown,
@@ -281,16 +247,23 @@ export async function GET(
       );
     }
 
-    const call = callResult.rows[0] ?? null;
+const call = callResult.rows[0] ?? null;
 
-    if (!call) {
-      return success({
-        call: null,
-        signals: [],
-        nextAfter: after,
-        iceServers: buildIceServers(auth.runner.id),
-      });
-    }
+const includeIceServers =
+  params.get("includeIceServers") === "1";
+
+const iceServers = includeIceServers
+  ? await getCloudflareIceServers()
+  : undefined;
+
+if (!call) {
+  return success({
+    call: null,
+    signals: [],
+    nextAfter: after,
+    ...(iceServers ? { iceServers } : {}),
+  });
+}
 
     const signalResult = await runnerQuery<SignalRow>(
       `SELECT
@@ -324,12 +297,12 @@ export async function GET(
         ? signals[signals.length - 1].id
         : after;
 
-    return success({
-      call: serializeCall(call),
-      signals,
-      nextAfter,
-      iceServers: buildIceServers(auth.runner.id),
-    });
+return success({
+  call: serializeCall(call),
+  signals,
+  nextAfter,
+  ...(iceServers ? { iceServers } : {}),
+});
   } catch (cause) {
     console.error(
       "[SaMi Runner voice call] Read failed.",
@@ -461,14 +434,13 @@ export async function POST(
 
         await client.query("COMMIT");
 
-        return success(
-          {
-            call: serializeCall(call),
-            offerSignalId: Number(signal.rows[0].id),
-            iceServers: buildIceServers(auth.runner.id),
-          },
-          201,
-        );
+return success(
+  {
+    call: serializeCall(call),
+    offerSignalId: Number(signal.rows[0].id),
+  },
+  201,
+);
       } catch (cause) {
         await client.query("ROLLBACK").catch(() => undefined);
 
