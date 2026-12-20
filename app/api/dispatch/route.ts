@@ -3,6 +3,9 @@ import bcrypt from "bcryptjs";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { databasePool, query } from "@/lib/db";
 import { createSession, destroySession, getCurrentUser } from "@/lib/auth";
+import {
+  createErrandVerificationCodes,
+} from "@/lib/errand-verification";
 import { getRoadRoute } from "@/lib/location";
 import { ensureErrandLocationSchema } from "@/lib/errand-location-schema";
 import { ensureErrandCallSchema } from "@/lib/errand-call-schema";
@@ -1824,6 +1827,44 @@ const {
           ]
         );
         row = insert.rows[0];
+                // Generate independent pickup and drop-off codes
+        // for this Customer errand.
+        const verificationCodes =
+          createErrandVerificationCodes(row.id);
+
+        await client.query(
+          `INSERT INTO public.customer_errand_verification_codes (
+             errand_id,
+
+             pickup_code_hash,
+             pickup_code_encrypted,
+             pickup_code_iv,
+             pickup_code_auth_tag,
+
+             dropoff_code_hash,
+             dropoff_code_encrypted,
+             dropoff_code_iv,
+             dropoff_code_auth_tag
+           )
+           VALUES (
+             $1,
+             $2, $3, $4, $5,
+             $6, $7, $8, $9
+           )`,
+          [
+            row.id,
+
+            verificationCodes.pickup.hash,
+            verificationCodes.pickup.encrypted,
+            verificationCodes.pickup.iv,
+            verificationCodes.pickup.authTag,
+
+            verificationCodes.dropoff.hash,
+            verificationCodes.dropoff.encrypted,
+            verificationCodes.dropoff.iv,
+            verificationCodes.dropoff.authTag,
+          ],
+        );
         await addEvent(client,row.id,user.id,"request_created",null,"requested","Customer submitted an errand request.",{
           category,
           priority,
