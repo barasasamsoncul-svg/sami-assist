@@ -55,7 +55,14 @@ type RunnerPhotoResponse = {
   photoUrl: string | null;
   expiresAt: string | null;
 };
+type CustomerErrandVerification = {
+  phase: "pickup" | "dropoff" | "verified" | "unavailable";
+  code: string | null;
+};
 
+type CustomerErrandVerificationResponse = {
+  verification: CustomerErrandVerification;
+};
 type RunnerVehicleResponse = {
   vehicle: {
     vehicleType: string;
@@ -379,6 +386,8 @@ function cancelSearch() {
   useState<string | null>(null);
   const [customerRunnerVehicle, setCustomerRunnerVehicle] =
   useState<RunnerVehicleResponse["vehicle"]>(null);
+  const [customerVerification, setCustomerVerification] =
+  useState<CustomerErrandVerification | null>(null);
 
 const [customerRunnerVehicleLoading, setCustomerRunnerVehicleLoading] =
   useState(false);
@@ -400,6 +409,99 @@ const sheetHeightRef = useRef(0);
 const sheetLevelRef = useRef<SheetLevel>(0);
 
 const sheetExpanded = sheetLevel > 0;
+useFocusEffect(
+  useCallback(() => {
+    let active = true;
+    let requestInFlight = false;
+
+    const activeStatuses = [
+      "accepted",
+      "in_progress",
+      "completion_submitted",
+    ];
+
+    if (
+      !id ||
+      !assignedRunnerRef ||
+      isRunnerUiPreview ||
+      !activeStatuses.includes(lifecycle.status ?? "")
+    ) {
+      setCustomerVerification(null);
+
+      return () => {
+        active = false;
+      };
+    }
+
+    async function loadCustomerVerification() {
+      if (!active || requestInFlight) return;
+
+      requestInFlight = true;
+
+      try {
+        const response =
+          await apiRequest<CustomerErrandVerificationResponse>(
+            `/api/customer/errands/${encodeURIComponent(id)}/verification-code`,
+          );
+
+        if (!active) return;
+
+        const next = response.verification;
+
+        if (!next) {
+          setCustomerVerification(null);
+          return;
+        }
+
+        if (
+          next.phase === "pickup" ||
+          next.phase === "dropoff"
+        ) {
+          if (
+            typeof next.code === "string" &&
+            /^\d{4}$/.test(next.code)
+          ) {
+            setCustomerVerification(next);
+          } else {
+            setCustomerVerification(null);
+          }
+
+          return;
+        }
+
+        // Both verification stages are complete,
+        // or verification codes are unavailable.
+        setCustomerVerification({
+          phase: next.phase,
+          code: null,
+        });
+      } catch {
+        // Fail closed: do not retain an outdated code.
+        if (active) {
+          setCustomerVerification(null);
+        }
+      } finally {
+        requestInFlight = false;
+      }
+    }
+
+    void loadCustomerVerification();
+
+    const timer = setInterval(() => {
+      void loadCustomerVerification();
+    }, 5000);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [
+    id,
+    assignedRunnerRef,
+    isRunnerUiPreview,
+    lifecycle.status,
+  ]),
+);
 
 const snapSheet = useCallback((nextLevel: SheetLevel) => {
   sheetLevelRef.current = nextLevel;
@@ -667,6 +769,13 @@ const dispatchStatus = isRunnerUiPreview
 
 const runnerStage =
   runnerForDisplay?.errandStage ?? null;
+  const verificationForDisplay =
+  isRunnerUiPreview
+    ? {
+        phase: "pickup" as const,
+        code: RUNNER_UI_PREVIEW_DETAILS.pickupCode,
+      }
+    : customerVerification;
 
 const stageTitle = runnerStage
   ? RUNNER_STAGE_LABELS[runnerStage]
@@ -1322,92 +1431,87 @@ const paymentStatusText =
       </View>
     )}
 
-    {/* PICKUP CODE — PREVIEW ONLY */}
-    {isRunnerUiPreview ? (
+{/* CUSTOMER PICKUP / DROP-OFF VERIFICATION CODE */}
+{verificationForDisplay &&
+  (
+    verificationForDisplay.phase === "pickup" ||
+    verificationForDisplay.phase === "dropoff"
+  ) &&
+  typeof verificationForDisplay.code === "string" &&
+  /^\d{4}$/.test(verificationForDisplay.code) ? (
+    <View
+      style={{
+        backgroundColor: colors.successSoft,
+        borderRadius: spacing.lg,
+        borderWidth: 1,
+        borderColor: colors.success,
+        padding: spacing.md,
+        gap: spacing.sm,
+      }}
+    >
+      <Text
+        style={{
+          color: colors.success,
+          fontSize: 11,
+          fontWeight: "800",
+          textAlign: "center",
+        }}
+      >
+        {verificationForDisplay.phase === "pickup"
+          ? "PICKUP CODE FOR YOUR RUNNER"
+          : "DROP-OFF CODE FOR YOUR RUNNER"}
+      </Text>
+
       <View
         style={{
-          backgroundColor: colors.successSoft,
-          borderRadius: spacing.lg,
-          borderWidth: 1,
-          borderColor: colors.success,
-          padding: spacing.md,
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
           gap: spacing.sm,
         }}
       >
-        <Text
-          style={{
-            color: colors.success,
-            fontSize: 11,
-            fontWeight: "800",
-            textAlign: "center",
-          }}
-        >
-          PICKUP CODE FOR YOUR RUNNER
-        </Text>
-
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: spacing.sm,
-          }}
-        >
-          {RUNNER_UI_PREVIEW_DETAILS.pickupCode
-            .split("")
-            .map((digit, index) => (
-              <View
-                key={`${digit}-${index}`}
+        {verificationForDisplay.code
+          .split("")
+          .map((digit, index) => (
+            <View
+              key={`${index}-${digit}`}
+              style={{
+                minWidth: spacing.xxxl,
+                height: spacing.xxxl + spacing.sm,
+                borderRadius: spacing.sm,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: colors.success,
+              }}
+            >
+              <Text
                 style={{
-                  minWidth: spacing.xxxl,
-                  height: spacing.xxxl + spacing.sm,
-                  borderRadius: spacing.sm,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  backgroundColor: colors.success,
+                  color: colors.white,
+                  fontSize: 19,
+                  fontWeight: "900",
+                  fontVariant: ["tabular-nums"],
                 }}
               >
-                <Text
-                  style={{
-                    color: colors.white,
-                    fontSize: 19,
-                    fontWeight: "900",
-                    fontVariant: ["tabular-nums"],
-                  }}
-                >
-                  {digit}
-                </Text>
-              </View>
-            ))}
-
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Preview pickup-code copy action"
-            onPress={() =>
-              showOverlay({
-                type: "warning",
-                title: "Pickup code preview",
-                message:
-                  "The actual pickup code and copy action will be connected after the UI and navigation are complete.",
-                showState: false,
-              })
-            }
-            style={{
-              width: spacing.xxxl,
-              height: spacing.xxxl + spacing.sm,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Ionicons
-              name="copy-outline"
-              size={19}
-              color={colors.success}
-            />
-          </Pressable>
-        </View>
+                {digit}
+              </Text>
+            </View>
+          ))}
       </View>
-    ) : null}
+
+      <Text
+        style={{
+          color: colors.textMuted,
+          fontSize: 12,
+          fontWeight: "600",
+          textAlign: "center",
+        }}
+      >
+        {verificationForDisplay.phase === "pickup"
+          ? "Show this code to your Runner at pickup."
+          : "Show this code to your Runner at drop-off."}
+      </Text>
+    </View>
+  ) : null}
 
     {/* RUNNER CONTACT CONTROLS */}
     <View
