@@ -33,6 +33,7 @@ type RunnerLocationRow = {
   heading_degrees: number | string | null;
   speed_meters_per_second: number | string | null;
   captured_at: string;
+  age_seconds: number | string;
 };
 
 type RunnerNavigationProgressRow = {
@@ -276,7 +277,11 @@ export async function GET(
            l.accuracy_meters,
            l.heading_degrees,
            l.speed_meters_per_second,
-           l.captured_at::text AS captured_at
+           l.captured_at::text AS captured_at,
+           GREATEST(
+             0,
+             FLOOR(EXTRACT(EPOCH FROM (now() - l.captured_at)))
+           )::integer AS age_seconds
 
          FROM public.runner_live_locations AS l
 
@@ -294,10 +299,6 @@ export async function GET(
              'accepted',
              'in_progress'
            )
-
-           AND l.captured_at >=
-             now() - ($3::integer * interval '1 second')
-
            AND l.captured_at <= now()
 
          ORDER BY l.captured_at DESC
@@ -306,11 +307,13 @@ export async function GET(
         [
           errand.id,
           errand.runner_ref,
-          LOCATION_FRESHNESS_SECONDS,
         ],
       );
 
     const row = runnerResult.rows[0];
+        const locationAgeSeconds = row
+      ? Math.max(0, Math.floor(Number(row.age_seconds)))
+      : null;
 
     if (!row) {
       return NextResponse.json(
@@ -386,6 +389,10 @@ export async function GET(
               : null,
 
           capturedAt: row.captured_at,
+          isFresh:
+            locationAgeSeconds !== null &&
+            locationAgeSeconds <= LOCATION_FRESHNESS_SECONDS,
+          ageSeconds: locationAgeSeconds,
         },
         navigationProgress,
         source: "runner",

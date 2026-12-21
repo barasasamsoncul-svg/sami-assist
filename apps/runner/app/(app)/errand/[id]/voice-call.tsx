@@ -23,6 +23,7 @@ import {
 } from "react-native-webrtc";
 
 import { apiRequest } from "@/api";
+import InCallManager from "react-native-incall-manager";
 import { useRunnerTheme } from "@/theme";
 
 type CallStatus =
@@ -160,9 +161,10 @@ export default function RunnerErrandVoiceCallScreen() {
 
   const remoteDescriptionSetRef = useRef(false);
   const startedRef = useRef(false);
-  const finishingRef = useRef(false);
-  const mutedRef = useRef(false);
-  const connectedAtRef = useRef<number | null>(null);
+const finishingRef = useRef(false);
+const mutedRef = useRef(false);
+const audioSessionStartedRef = useRef(false);
+const connectedAtRef = useRef<number | null>(null);
   const callStatusRef = useRef<CallStatus | null>(null);
 
   const initials = useMemo(
@@ -180,6 +182,34 @@ export default function RunnerErrandVoiceCallScreen() {
     callStatusRef.current = nextCall.status;
     setCall(nextCall);
   }, []);
+
+  const startAudioSession = useCallback(() => {
+  if (audioSessionStartedRef.current) return;
+
+  InCallManager.start({ media: "audio" });
+
+  audioSessionStartedRef.current = true;
+
+  // Use the earpiece as the initial audio route.
+  InCallManager.setForceSpeakerphoneOn(false);
+}, []);
+
+const stopAudioSession = useCallback(() => {
+  const wasStarted = audioSessionStartedRef.current;
+
+  audioSessionStartedRef.current = false;
+
+  if (!wasStarted) return;
+
+  try {
+    InCallManager.stop();
+  } catch (cause) {
+    console.warn(
+      "[SaMi Runner Voice] Audio session cleanup failed.",
+      cause instanceof Error ? cause.message : "Unknown error",
+    );
+  }
+}, []);
 
   // Keep the native microphone tracks in sync with the Mute control.
   useEffect(() => {
@@ -241,8 +271,10 @@ export default function RunnerErrandVoiceCallScreen() {
         "[SaMi Runner Voice] Server call termination failed.",
         cause instanceof Error ? cause.message : "Unknown error",
       );
-    } finally {
-      peerRef.current?.close();
+   } finally {
+  stopAudioSession();
+
+  peerRef.current?.close();
       peerRef.current = null;
 
       streamRef.current?.getTracks().forEach((track) => {
@@ -253,7 +285,7 @@ export default function RunnerErrandVoiceCallScreen() {
       setFinishing(false);
       router.back();
     }
-  }, [endpoint]);
+  }, [endpoint, stopAudioSession]);
 
   // Hardware back must terminate the call rather than leave audio running.
   useEffect(() => {
@@ -408,6 +440,7 @@ export default function RunnerErrandVoiceCallScreen() {
 
           if (isTerminal(sync.call.status)) {
             setPeerState(sync.call.status);
+            stopAudioSession();
 
             localPeer.close();
             localPeer = null;
@@ -545,7 +578,7 @@ if (cancelled) return;
         }
 
         streamRef.current = localStream;
-
+        startAudioSession();
         localStream.getAudioTracks().forEach((track) => {
           track.enabled = !mutedRef.current;
         });
@@ -705,9 +738,11 @@ if (cancelled) return;
         }, 1000);
 
         void pollCallState();
-      } catch (cause) {
-        if (!cancelled) {
-          setError(
+} catch (cause) {
+  if (!cancelled) {
+    stopAudioSession();
+
+    setError(
             cause instanceof Error
               ? cause.message
               : "SaMi could not establish the voice call.",
@@ -746,10 +781,12 @@ if (cancelled) return;
 
     void start();
 
-    return () => {
-      cancelled = true;
+   return () => {
+  cancelled = true;
 
-      if (pollTimer) clearInterval(pollTimer);
+  stopAudioSession();
+
+  if (pollTimer) clearInterval(pollTimer);
 
       if (localPeer) {
         localPeer.onicecandidate = null;
@@ -772,7 +809,14 @@ if (cancelled) return;
     };
     // This connection is recreated only when the job or invitation changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [endpoint, jobId, incomingCallId, updateCall]);
+  }, [
+  endpoint,
+  jobId,
+  incomingCallId,
+  updateCall,
+  startAudioSession,
+  stopAudioSession,
+]);
 
   const connected = peerState === "connected";
   const terminal = isTerminal(call?.status);

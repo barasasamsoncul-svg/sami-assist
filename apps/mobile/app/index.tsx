@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentRef,
+} from "react";
+import { Image as ExpoImage } from "expo-image";
 import * as SecureStore from "expo-secure-store";
 import * as SplashScreen from "expo-splash-screen";
 import { router } from "expo-router";
@@ -76,6 +82,54 @@ export default function WelcomeScreen() {
   const insets = useSafeAreaInsets();
 
   const [welcomeReady, setWelcomeReady] = useState(false);
+  const [splashFinished, setSplashFinished] = useState(false);
+
+const [startupDestination, setStartupDestination] = useState<
+  "welcome" | "app" | null
+>(null);
+
+const splashImageRef = useRef<ComponentRef<typeof ExpoImage>>(null);
+
+const splashStartedRef = useRef(false);
+const splashFinishedRef = useRef(false);
+const startupNavigationStartedRef = useRef(false);
+
+const splashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+  null,
+);
+
+function finishSplash() {
+  if (splashFinishedRef.current) return;
+
+  splashFinishedRef.current = true;
+
+  if (splashTimerRef.current !== null) {
+    clearTimeout(splashTimerRef.current);
+    splashTimerRef.current = null;
+  }
+
+  void splashImageRef.current
+    ?.stopAnimating()
+    .catch(() => undefined);
+
+  void SplashScreen.hideAsync().catch(() => undefined);
+
+  setSplashFinished(true);
+}
+
+function handleSplashDisplay() {
+  if (splashStartedRef.current || splashFinishedRef.current) {
+    return;
+  }
+
+  splashStartedRef.current = true;
+
+  void SplashScreen.hideAsync().catch(() => undefined);
+
+  // GIF duration is 4,800 ms.
+  // The additional 200 ms protects the final frame from being cut short.
+  splashTimerRef.current = setTimeout(finishSplash, 5000);
+}
 
   const wordmarkOpacity = useRef(new Animated.Value(0)).current;
   const actionsOpacity = useRef(new Animated.Value(0)).current;
@@ -84,13 +138,11 @@ export default function WelcomeScreen() {
   useEffect(() => {
     let active = true;
 
-    function openCustomerApp() {
-      if (!active) return;
-      router.replace("/(app)");
-      requestAnimationFrame(() => {
-        void SplashScreen.hideAsync().catch(() => undefined);
-      });
-    }
+function openCustomerApp() {
+  if (!active) return;
+
+  setStartupDestination("app");
+}
 
     async function checkSession() {
       const savedToken = await SecureStore.getItemAsync(SESSION_KEY).catch(
@@ -100,7 +152,7 @@ export default function WelcomeScreen() {
       if (!active) return;
 
       if (!savedToken) {
-        setWelcomeReady(true);
+        setStartupDestination("welcome");
         return;
       }
 
@@ -114,7 +166,7 @@ export default function WelcomeScreen() {
           // Stale token — clear it so the next open starts clean.
           await SecureStore.deleteItemAsync(SESSION_KEY).catch(() => undefined);
           if (!active) return;
-          setWelcomeReady(true);
+          setStartupDestination("welcome");
         } else {
           // Network or server glitch — don't strand a signed-in user.
           openCustomerApp();
@@ -123,13 +175,42 @@ export default function WelcomeScreen() {
     }
 
     void checkSession().catch(() => {
-      if (active) setWelcomeReady(true);
+      if (active) setStartupDestination("welcome");
     });
 
     return () => {
       active = false;
     };
   }, []);
+ // Clean up the splash timer when the startup screen unmounts.
+useEffect(() => {
+  return () => {
+    if (splashTimerRef.current !== null) {
+      clearTimeout(splashTimerRef.current);
+      splashTimerRef.current = null;
+    }
+  };
+}, []);
+
+// Navigate only after the logo animation has completed.
+useEffect(() => {
+  if (
+    !splashFinished ||
+    startupDestination === null ||
+    startupNavigationStartedRef.current
+  ) {
+    return;
+  }
+
+  startupNavigationStartedRef.current = true;
+
+  if (startupDestination === "app") {
+    router.replace("/(app)");
+    return;
+  }
+
+  setWelcomeReady(true);
+}, [splashFinished, startupDestination]);
 
   // Entrance motion — runs after the page is actually mounted.
   useEffect(() => {
@@ -163,10 +244,61 @@ export default function WelcomeScreen() {
     void SplashScreen.hideAsync().catch(() => undefined);
   }
 
-  if (!welcomeReady) {
-    // Native splash is still covering this — show solid navy so there is no flash.
-    return <View style={{ flex: 1, backgroundColor: NAVY }} />;
-  }
+// 1. Play the animated splash.
+if (!splashFinished) {
+  return (
+    <View
+      style={{
+        flex: 1,
+        backgroundColor: NAVY,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <ExpoImage
+        ref={splashImageRef}
+        source={require("../assets/sami-splash-animation.gif")}
+        style={{
+          width: "100%",
+          height: "100%",
+        }}
+        contentFit="contain"
+        contentPosition="center"
+        autoplay
+        transition={0}
+        onDisplay={handleSplashDisplay}
+        onError={finishSplash}
+        accessibilityLabel="SaMi startup animation"
+      />
+    </View>
+  );
+}
+
+// 2. Hold the final static logo while session resolution completes
+// or while the customer dashboard is opening.
+if (startupDestination !== "welcome" || !welcomeReady) {
+  return (
+    <View
+      style={{
+        flex: 1,
+        backgroundColor: NAVY,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <ExpoImage
+        source={require("../assets/sami-splash-logo-1024.png")}
+        style={{
+          width: "86%",
+          height: "86%",
+        }}
+        contentFit="contain"
+        contentPosition="center"
+        accessibilityLabel="SaMi"
+      />
+    </View>
+  );
+}
 
   const primaryBackground = isDark ? "#FFFFFF" : NAVY;
   const primaryText = isDark ? NAVY : "#FFFFFF";

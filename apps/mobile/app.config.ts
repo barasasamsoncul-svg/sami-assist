@@ -53,6 +53,16 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     ] as [string, Record<string, unknown>];
   });
 
+    // Register Expo Image without duplicating an existing plugin entry.
+  const hasExpoImagePlugin = plugins.some((plugin) => {
+    const entry = Array.isArray(plugin) ? plugin : [plugin, {}];
+    return entry[0] === "expo-image";
+  });
+
+  if (!hasExpoImagePlugin) {
+    plugins.push("expo-image");
+  }
+  
   // Register Expo Sharing without duplicating an existing plugin entry.
   const hasSharingPlugin = plugins.some((plugin) => {
     const entry = Array.isArray(plugin) ? plugin : [plugin, {}];

@@ -57,11 +57,29 @@ export default function RunnerIncomingVoiceCallListener() {
   const handledCallIdsRef = useRef<Set<string>>(new Set());
 
   const pollIncomingCalls = useCallback(async () => {
-    if (pollBusyRef.current || incomingCall) return;
+    if (pollBusyRef.current) return;
 
     pollBusyRef.current = true;
 
     try {
+      // Check an already displayed incoming call before searching
+      // for another call. This allows the modal to dismiss when
+      // the Customer rejects, ends or misses the call.
+      if (incomingCall) {
+        const sync = await apiRequest<VoiceCallSyncResponse>(
+          `/api/runner/jobs/${encodeURIComponent(incomingCall.jobId)}/voice-call?callId=${encodeURIComponent(incomingCall.callId)}`,
+        );
+
+        if (
+          !sync.call ||
+          sync.call.status !== "ringing"
+        ) {
+          setIncomingCall(null);
+        }
+
+        return;
+      }
+
       const jobsResponse =
         await apiRequest<RunnerJobsResponse>("/api/runner/jobs");
 

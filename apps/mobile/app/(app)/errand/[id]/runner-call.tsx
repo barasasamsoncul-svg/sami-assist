@@ -64,7 +64,6 @@ const params = useLocalSearchParams<{
   );
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [profileError, setProfileError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -72,7 +71,6 @@ const params = useLocalSearchParams<{
     async function loadRunner() {
       if (!errandId) {
         setLoading(false);
-        setProfileError("The errand could not be identified.");
         return;
       }
 
@@ -88,14 +86,15 @@ const params = useLocalSearchParams<{
           result.conversation.runner.avatarUrl || fallbackAvatar || null,
         );
         setAvatarFailed(false);
-        setProfileError("");
+        
       } catch (cause) {
         if (!active) return;
 
-        setProfileError(
+        console.warn(
+          "[SaMi Customer Voice] Runner profile could not be loaded.",
           cause instanceof Error
             ? cause.message
-            : "Runner details could not be loaded.",
+            : "Unknown error",
         );
       } finally {
         if (active) setLoading(false);
@@ -119,25 +118,28 @@ const params = useLocalSearchParams<{
         .join(""),
     [runnerName],
   );
-  const callStatusLabel = voiceCall.connected
+const callStatusLabel = voiceCall.connected
   ? formatCallDuration(voiceCall.elapsed)
   : voiceCall.call?.status === "rejected"
     ? "Call declined"
     : voiceCall.call?.status === "missed"
-      ? "Call not answered"
+      ? "No answer"
       : voiceCall.call?.status === "ended"
         ? "Call ended"
-        : voiceCall.call?.status === "failed"
+        : voiceCall.call?.status === "failed" ||
+            voiceCall.peerState === "failed"
           ? "Call failed"
-          : voiceCall.peerState === "failed"
-            ? "Connection failed"
+          : voiceCall.error
+            ? "Call unavailable"
             : voiceCall.call?.status === "active"
-              ? "Connecting audio…"
+              ? "Connecting…"
               : voiceCall.call?.status === "ringing"
-                ? "Calling Runner…"
-                : voiceCall.working
-                  ? "Preparing call…"
-                  : "Waiting for Runner…";
+                ? voiceCall.call.callerType === "runner"
+                  ? "Connecting…"
+                  : "Calling…"
+                : incomingCallId
+                  ? "Connecting…"
+                  : "Calling…";
 
 const callStatusColor = voiceCall.connected
   ? colors.success
@@ -240,23 +242,13 @@ useEffect(() => {
             >
               SaMi voice call
             </Text>
-
-            <Text
-              style={{
-                color: colors.textMuted,
-                fontSize: 10,
-                fontWeight: "700",
-                letterSpacing: 1,
-              }}
-            >
-              RUNNER CONTACT
-            </Text>
           </View>
 
           <View style={{ width: 44 }} />
         </View>
 
-        {/* RUNNER PROFILE */}
+        
+        {/* CALL IDENTITY */}
         <View
           style={{
             flex: 1,
@@ -265,78 +257,114 @@ useEffect(() => {
             paddingHorizontal: spacing.md,
           }}
         >
+          {/* RUNNER AVATAR */}
           <View
             style={{
-              width: 190,
-              height: 190,
-              borderRadius: 95,
-              borderWidth: 8,
-              borderColor: colors.border,
-              backgroundColor: colors.blueSoft,
+              width: 196,
+              height: 196,
               alignItems: "center",
               justifyContent: "center",
               marginBottom: spacing.xxl,
             }}
           >
+            {/* OUTER HALO */}
             <View
               style={{
-                width: 158,
-                height: 158,
-                borderRadius: 79,
+                position: "absolute",
+                width: 196,
+                height: 196,
+                borderRadius: 98,
+                backgroundColor: colors.blueSoft,
+                opacity: 0.65,
+              }}
+            />
+
+            {/* INNER RING */}
+            <View
+              style={{
+                width: 172,
+                height: 172,
+                borderRadius: 86,
+                borderWidth: 1.5,
+                borderColor: colors.blue,
                 backgroundColor: colors.surfaceElevated,
                 alignItems: "center",
                 justifyContent: "center",
-                overflow: "hidden",
+                padding: 9,
               }}
             >
-              {runnerAvatarUrl && !avatarFailed ? (
-                <Image
-                  source={{ uri: runnerAvatarUrl }}
-                  style={{
-                    width: "100%",
-                    height: "100%",
-                    borderRadius: 79,
-                  }}
-                  resizeMode="cover"
-                  onError={() => setAvatarFailed(true)}
-                />
-              ) : (
-                <Text
-                  style={{
-                    color: colors.blue,
-                    fontSize: 46,
-                    fontWeight: "900",
-                  }}
-                >
-                  {runnerInitials || "R"}
-                </Text>
-              )}
+              <View
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  borderRadius: 76,
+                  backgroundColor: colors.blueSoft,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  overflow: "hidden",
+                }}
+              >
+                {runnerAvatarUrl && !avatarFailed ? (
+                  <Image
+                    source={{ uri: runnerAvatarUrl }}
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                    }}
+                    resizeMode="cover"
+                    onError={() => setAvatarFailed(true)}
+                  />
+                ) : (
+                  <Text
+                    style={{
+                      color: colors.blue,
+                      fontSize: 44,
+                      fontWeight: "900",
+                      letterSpacing: 1,
+                    }}
+                  >
+                    {runnerInitials || "R"}
+                  </Text>
+                )}
+              </View>
             </View>
           </View>
 
+          {/* RUNNER NAME */}
           <Text
             style={{
               color: colors.text,
-              fontSize: 25,
+              fontSize: 28,
               fontWeight: "900",
+              letterSpacing: -0.6,
               textAlign: "center",
             }}
           >
             {runnerName}
           </Text>
 
+          <Text
+            style={{
+              color: colors.textMuted,
+              fontSize: 12,
+              fontWeight: "700",
+              letterSpacing: 1.1,
+              marginTop: spacing.sm,
+              textTransform: "uppercase",
+            }}
+          >
+            SaMi voice call
+          </Text>
+
+          {/* CALL STATUS */}
           <View
             style={{
               flexDirection: "row",
               alignItems: "center",
-              gap: 8,
-              borderWidth: 1,
-              borderColor: colors.border,
-              backgroundColor: callStatusBackground,
-              borderRadius: 30,
-              paddingHorizontal: 15,
-              paddingVertical: 9,
-              marginTop: spacing.lg,
+              justifyContent: "center",
+              gap: spacing.sm,
+              marginTop: spacing.xl,
+              minHeight: 32,
             }}
           >
             <View
@@ -351,29 +379,14 @@ useEffect(() => {
             <Text
               style={{
                 color: callStatusColor,
-                fontSize: 12,
+                fontSize: 16,
                 fontWeight: "800",
+                letterSpacing: 0.2,
               }}
             >
               {callStatusLabel}
             </Text>
           </View>
-
-          <Text
-            style={{
-              color: voiceCall.error ? colors.red : colors.textMuted,
-              fontSize: 13,
-              lineHeight: 21,
-              textAlign: "center",
-              marginTop: spacing.lg,
-              maxWidth: 290,
-            }}
-          >
-            {voiceCall.error ||
-  (voiceCall.remoteAudioReady && voiceCall.connected
-    ? "Runner audio received. Your voice connection is active."
-    : "Keep SaMi open while your voice connection is being established.")}
-          </Text>
 
           {loading || voiceCall.working ? (
             <ActivityIndicator
@@ -381,19 +394,6 @@ useEffect(() => {
               color={colors.blue}
               style={{ marginTop: spacing.lg }}
             />
-          ) : null}
-
-          {profileError ? (
-            <Text
-              style={{
-                color: colors.textMuted,
-                fontSize: 11,
-                textAlign: "center",
-                marginTop: spacing.md,
-              }}
-            >
-              {profileError}
-            </Text>
           ) : null}
         </View>
 
@@ -410,70 +410,69 @@ useEffect(() => {
             style={{
               flexDirection: "row",
               alignItems: "center",
-              justifyContent: "center",
-              gap: spacing.xxl,
+              justifyContent: "space-evenly",
             }}
           >
-<View style={{ alignItems: "center", gap: spacing.sm }}>
-  <Pressable
-    accessibilityRole="button"
-    accessibilityLabel={
-      voiceCall.muted
-        ? "Unmute microphone"
-        : "Mute microphone"
-    }
-    disabled={voiceCall.finishing}
-    onPress={() =>
-      voiceCall.setMuted((value) => !value)
-    }
-    style={{
-      width: 58,
-      height: 58,
-      borderRadius: 29,
-      alignItems: "center",
-      justifyContent: "center",
-      backgroundColor: voiceCall.muted
-        ? colors.blueSoft
-        : colors.surfaceElevated,
-      borderWidth: 1,
-      borderColor: voiceCall.muted
-        ? colors.blue
-        : colors.border,
-      opacity: voiceCall.finishing ? 0.5 : 1,
-    }}
-  >
-    <Ionicons
-      name={voiceCall.muted ? "mic-off" : "mic"}
-      size={23}
-      color={
-        voiceCall.muted
-          ? colors.blue
-          : colors.text
-      }
-    />
-  </Pressable>
-
-  <Text
-    style={{
-      color: colors.textMuted,
-      fontSize: 11,
-      fontWeight: "700",
-    }}
-  >
-    {voiceCall.muted ? "Unmute" : "Mute"}
-  </Text>
-</View>
-
+            {/* MUTE */}
             <View style={{ alignItems: "center", gap: spacing.sm }}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Close call screen"
-               disabled={voiceCall.finishing}
-               onPress={() => void closeScreen()}
+                accessibilityLabel={
+                  voiceCall.muted
+                    ? "Unmute microphone"
+                    : "Mute microphone"
+                }
+                disabled={voiceCall.finishing}
+                onPress={() =>
+                  voiceCall.setMuted((value) => !value)
+                }
                 style={{
-                  width: 66,
-                  height: 66,
-                  borderRadius: 33,
+                  width: 62,
+                  height: 62,
+                  borderRadius: 31,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: voiceCall.muted
+                    ? colors.blueSoft
+                    : colors.surfaceElevated,
+                  borderWidth: 1,
+                  borderColor: voiceCall.muted
+                    ? colors.blue
+                    : colors.border,
+                  opacity: voiceCall.finishing ? 0.5 : 1,
+                }}
+              >
+                <Ionicons
+                  name={voiceCall.muted ? "mic-off" : "mic"}
+                  size={24}
+                  color={
+                    voiceCall.muted ? colors.blue : colors.text
+                  }
+                />
+              </Pressable>
+
+              <Text
+                style={{
+                  color: colors.textMuted,
+                  fontSize: 12,
+                  fontWeight: "700",
+                }}
+              >
+                {voiceCall.muted ? "Unmute" : "Mute"}
+              </Text>
+            </View>
+
+            {/* END CALL */}
+            <View style={{ alignItems: "center", gap: spacing.sm }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="End call"
+                disabled={voiceCall.finishing}
+                onPress={() => void closeScreen()}
+                style={{
+                  width: 70,
+                  height: 70,
+                  borderRadius: 35,
                   alignItems: "center",
                   justifyContent: "center",
                   backgroundColor: colors.red,
@@ -482,7 +481,7 @@ useEffect(() => {
               >
                 <Ionicons
                   name="call"
-                  size={27}
+                  size={29}
                   color="#FFFFFF"
                   style={{ transform: [{ rotate: "135deg" }] }}
                 />
@@ -491,82 +490,54 @@ useEffect(() => {
               <Text
                 style={{
                   color: colors.text,
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: "800",
                 }}
               >
-               End call
+                End call
               </Text>
             </View>
 
+            {/* MESSAGES */}
             <View style={{ alignItems: "center", gap: spacing.sm }}>
-              <View
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open Runner messages"
+                disabled={!errandId || voiceCall.finishing}
+                onPress={() => void openMessages()}
                 style={{
-                  width: 58,
-                  height: 58,
-                  borderRadius: 29,
+                  width: 62,
+                  height: 62,
+                  borderRadius: 31,
                   alignItems: "center",
                   justifyContent: "center",
-                  backgroundColor: colors.surfaceElevated,
+                  backgroundColor: colors.blueSoft,
                   borderWidth: 1,
                   borderColor: colors.border,
-                  opacity: 0.55,
+                  opacity:
+                    !errandId || voiceCall.finishing ? 0.5 : 1,
                 }}
               >
                 <Ionicons
-                  name="volume-high"
+                  name="chatbubble-ellipses-outline"
                   size={23}
-                  color={colors.textMuted}
+                  color={colors.blue}
                 />
-              </View>
+              </Pressable>
 
               <Text
                 style={{
                   color: colors.textMuted,
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: "700",
                 }}
               >
-                Speaker
+                Messages
               </Text>
             </View>
           </View>
-
-          <Pressable
-            accessibilityRole="button"
-            onPress={openMessages}
-            disabled={!errandId}
-            style={{
-              minHeight: 50,
-              borderRadius: 14,
-              backgroundColor: colors.blueSoft,
-              borderWidth: 1,
-              borderColor: colors.border,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: spacing.sm,
-              opacity: errandId ? 1 : 0.5,
-            }}
-          >
-            <Ionicons
-              name="chatbubble-ellipses-outline"
-              size={19}
-              color={colors.blue}
-            />
-
-            <Text
-              style={{
-                color: colors.blue,
-                fontSize: 13,
-                fontWeight: "800",
-              }}
-            >
-              Open Runner messages
-            </Text>
-          </Pressable>
         </View>
-      </View>
+    </View>
     </SafeAreaView>
   );
 }

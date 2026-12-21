@@ -13,6 +13,7 @@ import {
 } from "react-native-webrtc";
 
 import { apiRequest } from "@/api";
+import InCallManager from "react-native-incall-manager";
 
 type CallStatus =
   | "ringing"
@@ -93,6 +94,7 @@ export function useCustomerVoiceCall(
   const [remoteAudioReady, setRemoteAudioReady] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [finishing, setFinishing] = useState(false);
+  const [speakerEnabled, setSpeakerEnabled] = useState(false);
 
   const peerRef = useRef<RTCPeerConnection | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -108,8 +110,10 @@ export function useCustomerVoiceCall(
 
   const remoteDescriptionSetRef = useRef(false);
   const startedRef = useRef(false);
-  const finishingRef = useRef(false);
-  const mutedRef = useRef(false);
+const finishingRef = useRef(false);
+const mutedRef = useRef(false);
+const audioSessionStartedRef = useRef(false);
+const speakerEnabledRef = useRef(false);
 
   const connectedAtRef = useRef<number | null>(null);
   const callStatusRef = useRef<CallStatus | null>(null);
@@ -118,6 +122,54 @@ export function useCustomerVoiceCall(
     callStatusRef.current = nextCall.status;
     setCall(nextCall);
   }, []);
+
+  const startAudioSession = useCallback(() => {
+  if (audioSessionStartedRef.current) return;
+
+  InCallManager.start({ media: "audio" });
+
+  audioSessionStartedRef.current = true;
+  speakerEnabledRef.current = false;
+
+  InCallManager.setForceSpeakerphoneOn(false);
+  setSpeakerEnabled(false);
+}, []);
+
+const stopAudioSession = useCallback(() => {
+  const wasStarted = audioSessionStartedRef.current;
+
+  audioSessionStartedRef.current = false;
+  speakerEnabledRef.current = false;
+  setSpeakerEnabled(false);
+
+  if (!wasStarted) return;
+
+  try {
+    InCallManager.stop();
+  } catch (cause) {
+    console.warn(
+      "[SaMi Customer Voice] Audio session cleanup failed.",
+      cause instanceof Error ? cause.message : "Unknown error",
+    );
+  }
+}, []);
+
+const toggleSpeaker = useCallback(() => {
+  if (!audioSessionStartedRef.current) return;
+
+  const next = !speakerEnabledRef.current;
+
+  try {
+    InCallManager.setForceSpeakerphoneOn(next);
+    speakerEnabledRef.current = next;
+    setSpeakerEnabled(next);
+  } catch (cause) {
+    console.warn(
+      "[SaMi Customer Voice] Audio route change failed.",
+      cause instanceof Error ? cause.message : "Unknown error",
+    );
+  }
+}, []);
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -175,6 +227,7 @@ export function useCustomerVoiceCall(
         cause instanceof Error ? cause.message : "Unknown error",
       );
     } finally {
+      stopAudioSession();
       peerRef.current?.close();
       peerRef.current = null;
 
@@ -186,7 +239,7 @@ export function useCustomerVoiceCall(
       setRemoteAudioReady(false);
       setFinishing(false);
     }
-  }, [endpoint]);
+ }, [endpoint, stopAudioSession]);
 
   useEffect(() => {
     let cancelled = false;
@@ -336,6 +389,7 @@ export function useCustomerVoiceCall(
 
           if (isTerminal(sync.call.status)) {
             setPeerState(sync.call.status);
+            stopAudioSession();
 
             localPeer.close();
             localPeer = null;
@@ -371,10 +425,11 @@ export function useCustomerVoiceCall(
         );
       } catch (cause) {
         if (!cancelled) {
-          setError(
+          console.warn(
+            "[SaMi Customer Voice] Call status synchronization failed.",
             cause instanceof Error
               ? cause.message
-              : "Call status could not be refreshed.",
+              : "Unknown error",
           );
         }
       } finally {
@@ -477,7 +532,7 @@ export function useCustomerVoiceCall(
         }
 
         streamRef.current = localStream;
-
+        startAudioSession();
         localStream.getAudioTracks().forEach((track) => {
           track.enabled = !mutedRef.current;
         });
@@ -519,13 +574,12 @@ export function useCustomerVoiceCall(
             }
 
             setError("");
-          } else if (state === "failed") {
-            setError(
-              "The voice connection failed. Check your network and try again.",
-            );
-          } else if (state === "disconnected") {
-            setError(
-              "The voice connection was interrupted. SaMi is attempting to reconnect.",
+          } else if (
+            state === "failed" ||
+            state === "disconnected"
+          ) {
+            console.warn(
+              `[SaMi Customer Voice] WebRTC connection state: ${state}.`,
             );
           }
         };
@@ -541,10 +595,11 @@ export function useCustomerVoiceCall(
             candidate as IceCandidatePayload,
           ).catch((cause) => {
             if (!cancelled) {
-              setError(
+              console.warn(
+                "[SaMi Customer Voice] ICE candidate signaling failed.",
                 cause instanceof Error
                   ? cause.message
-                  : "A connection candidate could not be sent.",
+                  : "Unknown error",
               );
             }
           });
@@ -651,10 +706,23 @@ export function useCustomerVoiceCall(
         void pollCallState();
       } catch (cause) {
         if (!cancelled) {
+            stopAudioSession();
+          const technicalMessage =
+            cause instanceof Error ? cause.message : "Unknown error";
+
+          console.warn(
+            "[SaMi Customer Voice] Call setup failed.",
+            technicalMessage,
+          );
+
+          const normalizedMessage = technicalMessage.toLowerCase();
+
           setError(
-            cause instanceof Error
-              ? cause.message
-              : "SaMi could not establish the voice call.",
+            normalizedMessage.includes("microphone")
+              ? "Allow microphone access to make a call."
+              : normalizedMessage.includes("no longer available")
+                ? "This call is no longer available."
+                : "Call unavailable.",
           );
 
           if (
@@ -688,6 +756,7 @@ export function useCustomerVoiceCall(
     return () => {
       cancelled = true;
       startedRef.current = false;
+      stopAudioSession();
 
       if (pollTimer) clearInterval(pollTimer);
 
@@ -710,12 +779,21 @@ export function useCustomerVoiceCall(
         streamRef.current = null;
       }
     };
-  }, [endpoint, errandId, incomingCallId, updateCall]);
+ }, [
+  endpoint,
+  errandId,
+  incomingCallId,
+  updateCall,
+  startAudioSession,
+  stopAudioSession,
+]);
 
-  return {
-    call,
-    working,
-    muted,
+return {
+  call,
+  working,
+  muted,
+  speakerEnabled,
+  toggleSpeaker,
     setMuted,
     peerState,
     error,

@@ -65,7 +65,6 @@ export default function CustomerIncomingVoiceCallListener() {
   const pollIncomingCalls = useCallback(async () => {
     if (
       pollBusyRef.current ||
-      incomingCall ||
       appStateRef.current !== "active"
     ) {
       return;
@@ -74,6 +73,21 @@ export default function CustomerIncomingVoiceCallListener() {
     pollBusyRef.current = true;
 
     try {
+      // If the incoming-call modal is already open,
+      // check whether the Runner is still calling.
+      if (incomingCall) {
+        const sync = await apiRequest<VoiceCallSyncResponse>(
+          `/api/customer/errands/${encodeURIComponent(incomingCall.errandId)}/voice-call?callId=${encodeURIComponent(incomingCall.callId)}`,
+        );
+
+        if (!sync.call || sync.call.status !== "ringing") {
+          setIncomingCall(null);
+          setActionError("");
+        }
+
+        return;
+      }
+
       const result = await dispatchGet<CustomerErrandsResponse>(
         "errands",
       );

@@ -76,6 +76,8 @@ type LiveLocationResponse = {
     accuracyMeters: number | null;
     headingDegrees: number | null;
     speedMetersPerSecond: number | null;
+    isFresh: boolean;
+    ageSeconds: number | null;
   };
   navigationProgress?: RunnerNavigationProgress | null;
 };
@@ -411,6 +413,8 @@ function cancelSearch() {
   const [route, setRoute] = useState<Point[]>([]);
   const [runner, setRunner] = useState<Point | null>(null);
   const [runnerCapturedAt, setRunnerCapturedAt] = useState<string | null>(null);
+    const [runnerLocationIsFresh, setRunnerLocationIsFresh] =
+    useState(false);
   const [customerRunnerPhotoUrl, setCustomerRunnerPhotoUrl] =
   useState<string | null>(null);
   const [customerRunnerVehicle, setCustomerRunnerVehicle] =
@@ -888,10 +892,13 @@ const sheetPanResponder = useMemo(
           latitude: response.location.latitude,
           longitude: response.location.longitude,
         });
+
         setRunnerCapturedAt(response.location.capturedAt);
+        setRunnerLocationIsFresh(response.location.isFresh);
       } else {
         setRunner(null);
         setRunnerCapturedAt(null);
+        setRunnerLocationIsFresh(false);
       }
 
       // Keep the Runner's saved Mapbox ETA even when GPS is unavailable.
@@ -1252,7 +1259,22 @@ const paymentStatusText =
         >
           {pickup ? <Marker coordinate={pickup} title="Pickup" description={errand.pickup_location || "Pickup location"} pinColor={colors.blue} /> : null}
           {destination ? <Marker coordinate={destination} title="Destination" description={errand.destination_location || "Drop-off location"} pinColor={colors.amber} /> : null}
-          {runner ? <Marker coordinate={runner} title={lifecycle.runner?.fullName || "SaMi Runner"} description="Live Runner location" pinColor={colors.green} /> : null}
+{runner ? (
+  <Marker
+    coordinate={runner}
+    title={lifecycle.runner?.fullName || "SaMi Runner"}
+    description={
+      runnerLocationIsFresh
+        ? "Runner location"
+        : "Last known Runner location"
+    }
+    pinColor={
+      runnerLocationIsFresh
+        ? colors.green
+        : colors.textMuted
+    }
+  />
+) : null}
           {route.length > 1 ? <Polyline coordinates={route} strokeColor={colors.blue} strokeWidth={5} lineCap="round" lineJoin="round" /> : null}
         </MapView>
 
@@ -1525,31 +1547,28 @@ const paymentStatusText =
         : "Pickup ETA"}
 </Text>
 
-<Text
-  style={{
-    color: colors.text,
-    fontSize: 29,
-    fontWeight: "900",
-    fontVariant: ["tabular-nums"],
-  }}
->
-  {runnerStage === "pickup_arrived" ||
-  runnerStage === "delivery_arrived"
-    ? "Arrived"
-    : runnerNavigationEtaSeconds !== null
-      ? `${Math.max(1, Math.round(runnerNavigationEtaSeconds / 60))} mins`
-      : "Waiting for Runner ETA…"}
-</Text>
-{runnerNavigationProgress &&
-runnerNavigationEtaSeconds !== null ? (
-  <Text style={common.subtitle}>
-    Last updated{" "}
-    {new Date(
-      runnerNavigationProgress.updatedAt,
-    ).toLocaleTimeString("en-KE", {
-      hour: "numeric",
-      minute: "2-digit",
-    })}
+{runnerStage === "pickup_arrived" ||
+runnerStage === "delivery_arrived" ? (
+  <Text
+    style={{
+      color: colors.text,
+      fontSize: 29,
+      fontWeight: "900",
+      fontVariant: ["tabular-nums"],
+    }}
+  >
+    Arrived
+  </Text>
+) : runnerNavigationEtaSeconds !== null ? (
+  <Text
+    style={{
+      color: colors.text,
+      fontSize: 29,
+      fontWeight: "900",
+      fontVariant: ["tabular-nums"],
+    }}
+  >
+    {`${Math.max(1, Math.round(runnerNavigationEtaSeconds / 60))} mins`}
   </Text>
 ) : null}
       </View>
@@ -2398,7 +2417,9 @@ onPress={openRunnerContactActions}
         textAlign: "center",
       }}
     >
-      Runner location updated{" "}
+      {runnerLocationIsFresh
+        ? "Runner location updated "
+        : "Runner last seen "}
       {new Date(runnerCapturedAt).toLocaleTimeString()}
     </Text>
   ) : lifecycle.runner ? (
