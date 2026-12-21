@@ -18,6 +18,7 @@
     "eas-build-pre-install": "node ./scripts/configure-mapbox-credentials.js"
   },
   "dependencies": {
+    "@ably/pubsub-device": "^3.4.1",
     "@config-plugins/react-native-webrtc": "15.0.2",
     "@expo/vector-icons": "^15.0.2",
     "expo": "~58.1.4",

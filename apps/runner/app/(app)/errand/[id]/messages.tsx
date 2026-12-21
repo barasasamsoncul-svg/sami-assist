@@ -351,6 +351,7 @@ export default function RunnerErrandMessagesScreen() {
 
   const customer = conversation?.customer;
   const customerName = customer?.name?.trim() || "Customer";
+  const customerPhone = customer?.phone?.trim() ?? "";
   const customerRating =
     typeof customer?.rating === "number" &&
     Number.isFinite(customer.rating)
@@ -586,6 +587,45 @@ return (
               )}
             </View>
           </View>
+                      {customerPhone ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Copy Customer phone number ${customerPhone}`}
+                onPress={() =>
+                  void copyMessagePhoneNumber(customerPhone)
+                }
+                style={{
+                  minHeight: 24,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                }}
+              >
+                <Ionicons
+                  name="call-outline"
+                  size={14}
+                  color={colors.blue}
+                />
+
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    flex: 1,
+                    color: colors.blue,
+                    fontSize: 12,
+                    fontWeight: "700",
+                  }}
+                >
+                  {customerPhone}
+                </Text>
+
+                <Ionicons
+                  name="copy-outline"
+                  size={14}
+                  color={colors.iconMuted}
+                />
+              </Pressable>
+            ) : null}
 
           <Pressable
             accessibilityRole="button"
@@ -786,7 +826,7 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1 },
   screen: { flex: 1 },
   header: {
-    minHeight: 76,
+    minHeight: 90,
     paddingHorizontal: 14,
     paddingVertical: 10,
     flexDirection: "row",

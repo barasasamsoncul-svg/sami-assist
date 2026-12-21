@@ -372,6 +372,7 @@ export default function CustomerRunnerMessagesScreen() {
 
   const runner = conversation?.runner;
   const runnerName = runner?.name?.trim() || "SaMi Runner";
+  const runnerPhone = runner?.phone?.trim() ?? "";
 
     const openMessagePhoneNumber = useCallback(
     async (phoneNumber: string) => {
@@ -568,7 +569,7 @@ return (
         {/* HEADER */}
         <View
           style={{
-            minHeight: 76,
+            minHeight: 88,
             paddingHorizontal: 14,
             paddingVertical: 10,
             flexDirection: "row",
@@ -646,15 +647,55 @@ return (
               {runnerName}
             </Text>
 
-            <Text
-              style={{
-                color: colors.textMuted,
-                fontSize: 11,
-                fontWeight: "600",
-              }}
-            >
-              Your assigned Runner
-            </Text>
+            {runnerPhone ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Copy Runner phone number ${runnerPhone}`}
+                onPress={() =>
+                  void copyMessagePhoneNumber(runnerPhone)
+                }
+                style={{
+                  minHeight: 24,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                }}
+              >
+                <Ionicons
+                  name="call-outline"
+                  size={13}
+                  color={colors.blue}
+                />
+
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    flex: 1,
+                    color: colors.blue,
+                    fontSize: 12,
+                    fontWeight: "700",
+                  }}
+                >
+                  {runnerPhone}
+                </Text>
+
+                <Ionicons
+                  name="copy-outline"
+                  size={14}
+                  color={colors.textMuted}
+                />
+              </Pressable>
+            ) : (
+              <Text
+                style={{
+                  color: colors.textMuted,
+                  fontSize: 11,
+                  fontWeight: "600",
+                }}
+              >
+                Your assigned Runner
+              </Text>
+            )}
           </View>
 
           <Pressable
