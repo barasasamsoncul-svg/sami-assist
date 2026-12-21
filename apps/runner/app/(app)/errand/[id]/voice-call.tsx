@@ -140,7 +140,9 @@ export default function RunnerErrandVoiceCallScreen() {
 
   const [call, setCall] = useState<VoiceCall | null>(null);
   const [working, setWorking] = useState(true);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [speakerEnabled, setSpeakerEnabled] = useState(false);
   const [peerState, setPeerState] = useState("new");
   const [error, setError] = useState("");
   const [remoteAudioReady, setRemoteAudioReady] = useState(false);
@@ -164,6 +166,7 @@ export default function RunnerErrandVoiceCallScreen() {
 const finishingRef = useRef(false);
 const mutedRef = useRef(false);
 const audioSessionStartedRef = useRef(false);
+const speakerEnabledRef = useRef(false);
 const connectedAtRef = useRef<number | null>(null);
   const callStatusRef = useRef<CallStatus | null>(null);
 
@@ -198,6 +201,8 @@ const stopAudioSession = useCallback(() => {
   const wasStarted = audioSessionStartedRef.current;
 
   audioSessionStartedRef.current = false;
+  speakerEnabledRef.current = false;
+  setSpeakerEnabled(false);
 
   if (!wasStarted) return;
 
@@ -206,6 +211,23 @@ const stopAudioSession = useCallback(() => {
   } catch (cause) {
     console.warn(
       "[SaMi Runner Voice] Audio session cleanup failed.",
+      cause instanceof Error ? cause.message : "Unknown error",
+    );
+  }
+}, []);
+
+const toggleSpeaker = useCallback(() => {
+  if (!audioSessionStartedRef.current) return;
+
+  const next = !speakerEnabledRef.current;
+
+  try {
+    InCallManager.setForceSpeakerphoneOn(next);
+    speakerEnabledRef.current = next;
+    setSpeakerEnabled(next);
+  } catch (cause) {
+    console.warn(
+      "[SaMi Runner Voice] Audio route change failed.",
       cause instanceof Error ? cause.message : "Unknown error",
     );
   }
@@ -474,10 +496,11 @@ const stopAudioSession = useCallback(() => {
         );
       } catch (cause) {
         if (!cancelled) {
-          setError(
+          console.warn(
+            "[SaMi Runner Voice] Call status synchronization failed.",
             cause instanceof Error
               ? cause.message
-              : "Call status could not be refreshed.",
+              : "Unknown error",
           );
         }
       } finally {
@@ -620,13 +643,12 @@ if (cancelled) return;
             }
 
             setError("");
-          } else if (state === "failed") {
-            setError(
-              "The audio connection failed. Check your network and try again.",
-            );
-          } else if (state === "disconnected") {
-            setError(
-              "The audio connection was interrupted. SaMi is attempting to reconnect.",
+          } else if (
+            state === "failed" ||
+            state === "disconnected"
+          ) {
+            console.warn(
+              `[SaMi Runner Voice] WebRTC connection state: ${state}.`,
             );
           }
         };
@@ -642,10 +664,11 @@ if (cancelled) return;
             candidate as IceCandidatePayload,
           ).catch((cause) => {
             if (!cancelled) {
-              setError(
+              console.warn(
+                "[SaMi Runner Voice] ICE candidate signaling failed.",
                 cause instanceof Error
                   ? cause.message
-                  : "A connection candidate could not be sent.",
+                  : "Unknown error",
               );
             }
           });
@@ -738,18 +761,30 @@ if (cancelled) return;
         }, 1000);
 
         void pollCallState();
-} catch (cause) {
-  if (!cancelled) {
-    stopAudioSession();
+      } catch (cause) {
+        if (!cancelled) {
+          stopAudioSession();
 
-    setError(
-            cause instanceof Error
-              ? cause.message
-              : "SaMi could not establish the voice call.",
+          const technicalMessage =
+            cause instanceof Error ? cause.message : "Unknown error";
+
+          console.warn(
+            "[SaMi Runner Voice] Call setup failed.",
+            technicalMessage,
           );
 
-          // If this was an accepted incoming invitation but audio
-          // setup failed, reject it rather than leave it ringing.
+          const normalizedMessage = technicalMessage.toLowerCase();
+
+          setError(
+            normalizedMessage.includes("microphone")
+              ? "Allow microphone access to make a call."
+              : normalizedMessage.includes("no longer available") ||
+                  normalizedMessage.includes("has ended")
+                ? "This call is no longer available."
+                : "Call unavailable.",
+          );
+
+          // Reject an incoming invitation if audio setup failed.
           if (
             incomingCallId &&
             callIdRef.current &&
@@ -767,6 +802,7 @@ if (cancelled) return;
             ).catch(() => undefined);
 
             callStatusRef.current = "rejected";
+
             setCall((current) =>
               current
                 ? { ...current, status: "rejected" }
@@ -774,7 +810,7 @@ if (cancelled) return;
             );
           }
         }
-      } finally {
+      }finally {
         if (!cancelled) setWorking(false);
       }
     }
@@ -823,25 +859,28 @@ if (cancelled) return;
 
   const duration = formatDuration(elapsed);
 
-  const statusLabel = connected
-    ? duration
-    : call?.status === "rejected"
-      ? "Call declined"
-      : call?.status === "missed"
-        ? "Call not answered"
-        : call?.status === "failed"
-          ? "Call failed"
-          : call?.status === "ended"
-            ? "Call ended"
-            : peerState === "failed"
-              ? "Connection failed"
-              : call?.status === "active"
-                ? "Connecting audio…"
+const statusLabel = connected
+  ? duration
+  : call?.status === "rejected"
+    ? "Call declined"
+    : call?.status === "missed"
+      ? "No answer"
+      : call?.status === "failed" ||
+          peerState === "failed"
+        ? "Call failed"
+        : call?.status === "ended"
+          ? "Call ended"
+          : error
+            ? "Call unavailable"
+            : call?.status === "active"
+              ? "Connecting…"
+              : call?.status === "ringing"
+                ? call.callerType === "runner"
+                  ? "Calling…"
+                  : "Connecting…"
                 : incomingCallId
-                  ? "Connecting to Customer…"
-                  : call
-                    ? "Calling Customer…"
-                    : "Preparing call…";
+                  ? "Connecting…"
+                  : "Calling…";
 
   return (
     <SafeAreaView
@@ -905,23 +944,12 @@ if (cancelled) return;
             >
               SaMi voice call
             </Text>
-
-            <Text
-              style={{
-                color: colors.textSubtle,
-                fontSize: 10,
-                fontWeight: "800",
-                letterSpacing: 1.2,
-              }}
-            >
-              RUNNER CONTACT
-            </Text>
           </View>
 
           <View style={{ width: 44 }} />
         </View>
 
-        {/* CUSTOMER IDENTITY AND CALL STATUS */}
+        {/* CUSTOMER CALL IDENTITY */}
         <View
           style={{
             flex: 1,
@@ -931,70 +959,104 @@ if (cancelled) return;
             gap: 12,
           }}
         >
+          {/* CUSTOMER AVATAR */}
           <View
             style={{
-              width: 166,
-              height: 166,
-              borderRadius: 83,
-              backgroundColor: colors.blueSoft,
-              borderWidth: 7,
-              borderColor: colors.border,
+              width: 196,
+              height: 196,
               alignItems: "center",
               justifyContent: "center",
-              overflow: "hidden",
-              marginBottom: 14,
+              marginBottom: 18,
             }}
           >
-            {customerAvatarUrl ? (
-              <Image
-                source={{ uri: customerAvatarUrl }}
-                style={{
-                  width: 152,
-                  height: 152,
-                  borderRadius: 76,
-                }}
-              />
-            ) : (
+            <View
+              style={{
+                position: "absolute",
+                width: 196,
+                height: 196,
+                borderRadius: 98,
+                backgroundColor: colors.blueSoft,
+                opacity: 0.7,
+              }}
+            />
+
+            <View
+              style={{
+                width: 172,
+                height: 172,
+                borderRadius: 86,
+                borderWidth: 1.5,
+                borderColor: colors.blue,
+                backgroundColor: colors.surfaceRaised,
+                alignItems: "center",
+                justifyContent: "center",
+                padding: 9,
+              }}
+            >
               <View
                 style={{
-                  width: 152,
-                  height: 152,
+                  width: "100%",
+                  height: "100%",
                   borderRadius: 76,
-                  backgroundColor: colors.surfaceRaised,
+                  backgroundColor: colors.blueSoft,
                   alignItems: "center",
                   justifyContent: "center",
+                  overflow: "hidden",
                 }}
               >
-                <Text
-                  style={{
-                    color: colors.blue,
-                    fontSize: 45,
-                    fontWeight: "900",
-                  }}
-                >
-                  {initials || "C"}
-                </Text>
+                {customerAvatarUrl && !avatarFailed ? (
+                  <Image
+                    source={{ uri: customerAvatarUrl }}
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                    }}
+                    resizeMode="cover"
+                    onError={() => setAvatarFailed(true)}
+                  />
+                ) : (
+                  <Text
+                    style={{
+                      color: colors.blue,
+                      fontSize: 44,
+                      fontWeight: "900",
+                      letterSpacing: 1,
+                    }}
+                  >
+                    {initials || "C"}
+                  </Text>
+                )}
               </View>
-            )}
+            </View>
           </View>
 
+          {/* CUSTOMER NAME */}
           <Text
             style={{
               color: colors.text,
-              fontSize: 26,
+              fontSize: 28,
               fontWeight: "900",
+              letterSpacing: -0.6,
               textAlign: "center",
             }}
           >
             {customerName}
           </Text>
 
+          {/* CUSTOMER RATING */}
           {customerRating ? (
             <View
               style={{
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 5,
+                gap: 7,
+                paddingHorizontal: 13,
+                paddingVertical: 7,
+                borderRadius: 20,
+                backgroundColor: colors.surfaceRaised,
+                borderWidth: 1,
+                borderColor: colors.border,
+                marginTop: 3,
               }}
             >
               <Ionicons
@@ -1002,9 +1064,10 @@ if (cancelled) return;
                 size={15}
                 color={colors.amber}
               />
+
               <Text
                 style={{
-                  color: colors.textMuted,
+                  color: colors.text,
                   fontSize: 13,
                   fontWeight: "800",
                 }}
@@ -1014,22 +1077,15 @@ if (cancelled) return;
             </View>
           ) : null}
 
+          {/* CALL STATUS */}
           <View
             style={{
               flexDirection: "row",
               alignItems: "center",
-              gap: 8,
-              paddingHorizontal: 15,
-              paddingVertical: 9,
-              borderRadius: 30,
-              borderWidth: 1,
-              borderColor: colors.border,
-              backgroundColor: connected
-                ? colors.successSoft
-                : terminal
-                  ? colors.dangerSoft
-                  : colors.warningSoft,
-              marginTop: 10,
+              justifyContent: "center",
+              gap: 9,
+              minHeight: 34,
+              marginTop: 13,
             }}
           >
             <View
@@ -1052,49 +1108,19 @@ if (cancelled) return;
                   : terminal
                     ? colors.red
                     : colors.warning,
-                fontSize: 12,
-                fontWeight: "900",
+                fontSize: 16,
+                fontWeight: "800",
               }}
             >
               {statusLabel}
             </Text>
           </View>
 
-          {remoteAudioReady && connected ? (
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 7,
-                paddingHorizontal: 13,
-                paddingVertical: 8,
-                borderRadius: 30,
-                backgroundColor: colors.successSoft,
-              }}
-            >
-              <Ionicons
-                name="volume-medium"
-                size={17}
-                color={colors.success}
-              />
-
-              <Text
-                style={{
-                  color: colors.success,
-                  fontSize: 11,
-                  fontWeight: "800",
-                }}
-              >
-                Customer audio received
-              </Text>
-            </View>
-          ) : null}
-
           {working ? (
             <ActivityIndicator
               size="small"
               color={colors.blue}
-              style={{ marginTop: 8 }}
+              style={{ marginTop: 12 }}
             />
           ) : null}
 
@@ -1180,6 +1206,52 @@ if (cancelled) return;
                 }}
               >
                 {muted ? "Unmute" : "Mute"}
+              </Text>
+            </View>
+                        {/* SPEAKER */}
+            <View style={{ alignItems: "center", gap: 9 }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  speakerEnabled
+                    ? "Turn speaker off"
+                    : "Turn speaker on"
+                }
+                disabled={terminal || working || finishing}
+                onPress={toggleSpeaker}
+                style={{
+                  width: 60,
+                  height: 60,
+                  borderRadius: 30,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: speakerEnabled
+                    ? colors.blueSoft
+                    : colors.surfaceRaised,
+                  borderWidth: 1,
+                  borderColor: speakerEnabled
+                    ? colors.blue
+                    : colors.border,
+                  opacity: terminal || working || finishing ? 0.5 : 1,
+                }}
+              >
+                <Ionicons
+                  name={speakerEnabled ? "volume-high" : "volume-low"}
+                  size={24}
+                  color={speakerEnabled ? colors.blue : colors.icon}
+                />
+              </Pressable>
+
+              <Text
+                style={{
+                  color: speakerEnabled
+                    ? colors.blue
+                    : colors.textMuted,
+                  fontSize: 12,
+                  fontWeight: "800",
+                }}
+              >
+                {speakerEnabled ? "Speaker on" : "Speaker"}
               </Text>
             </View>
 

@@ -461,7 +461,74 @@ useEffect(() => {
                 {voiceCall.muted ? "Unmute" : "Mute"}
               </Text>
             </View>
+            
+                        {/* SPEAKER */}
+            <View style={{ alignItems: "center", gap: spacing.sm }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  voiceCall.speakerEnabled
+                    ? "Turn speaker off"
+                    : "Turn speaker on"
+                }
+                disabled={
+                  !voiceCall.call ||
+                  voiceCall.working ||
+                  voiceCall.finishing ||
+                  ["ended", "rejected", "missed", "failed"].includes(
+                    voiceCall.call.status,
+                  )
+                }
+                onPress={voiceCall.toggleSpeaker}
+                style={{
+                  width: 62,
+                  height: 62,
+                  borderRadius: 31,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: voiceCall.speakerEnabled
+                    ? colors.blueSoft
+                    : colors.surfaceElevated,
+                  borderWidth: 1,
+                  borderColor: voiceCall.speakerEnabled
+                    ? colors.blue
+                    : colors.border,
+                  opacity:
+                    !voiceCall.call ||
+                    voiceCall.working ||
+                    voiceCall.finishing
+                      ? 0.5
+                      : 1,
+                }}
+              >
+                <Ionicons
+                  name={
+                    voiceCall.speakerEnabled
+                      ? "volume-high"
+                      : "volume-low"
+                  }
+                  size={24}
+                  color={
+                    voiceCall.speakerEnabled
+                      ? colors.blue
+                      : colors.text
+                  }
+                />
+              </Pressable>
 
+              <Text
+                style={{
+                  color: voiceCall.speakerEnabled
+                    ? colors.blue
+                    : colors.textMuted,
+                  fontSize: 12,
+                  fontWeight: "700",
+                }}
+              >
+                {voiceCall.speakerEnabled ? "Speaker on" : "Speaker"}
+              </Text>
+            </View>
+            
             {/* END CALL */}
             <View style={{ alignItems: "center", gap: spacing.sm }}>
               <Pressable
