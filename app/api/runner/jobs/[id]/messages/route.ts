@@ -195,6 +195,15 @@ export async function GET(
       );
     }
 
+        if (new URL(request.url).searchParams.get("view") === "messages") {
+      const messages = await getMessages(id);
+
+      return NextResponse.json(
+        { messages },
+        { headers: { "Cache-Control": "no-store, private" } },
+      );
+    }
+
     const [profiles, messages] = await Promise.all([
       getConversationProfiles(job, auth.runner.id),
       getMessages(id),

@@ -1294,19 +1294,6 @@ const statusLabel = connected
               </Text>
             </View>
           </View>
-
-          <Text
-            style={{
-              color: colors.textSubtle,
-              fontSize: 11,
-              lineHeight: 17,
-              textAlign: "center",
-              paddingHorizontal: 10,
-            }}
-          >
-            Calls are linked to this errand. Use messages if the voice
-            connection cannot be established.
-          </Text>
         </View>
       </View>
     </SafeAreaView>

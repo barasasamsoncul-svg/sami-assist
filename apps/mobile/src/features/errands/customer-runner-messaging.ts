@@ -31,6 +31,11 @@ export type CustomerRunnerConversationResponse = {
   unreadCount: number;
 };
 
+export type CustomerRunnerMessagesResponse = {
+  messages: CustomerRunnerMessage[];
+  unreadCount: number;
+};
+
 export type CustomerRunnerUnreadResponse = {
   unreadCount: number;
 };
@@ -69,6 +74,21 @@ export async function getCustomerRunnerConversation(
     !Array.isArray(response.messages)
   ) {
     throw new Error("The Runner conversation response is invalid.");
+  }
+
+  return response;
+}
+
+export async function getCustomerRunnerMessages(
+  errandId: string,
+): Promise<CustomerRunnerMessagesResponse> {
+  const response =
+    await apiRequest<CustomerRunnerMessagesResponse>(
+      `${messagesEndpoint(errandId)}?view=messages`,
+    );
+
+  if (!response || !Array.isArray(response.messages)) {
+    throw new Error("The conversation messages response is invalid.");
   }
 
   return response;

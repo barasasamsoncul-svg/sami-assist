@@ -150,6 +150,50 @@ export async function GET(
   );
 }
 
+    if (new URL(request.url).searchParams.get("view") === "messages") {
+      const [messageResult, unreadResult] = await Promise.all([
+        runnerQuery<MessageRow>(
+          `SELECT
+             id,
+             sender_type,
+             sender_ref,
+             sender_name,
+             message,
+             created_at
+           FROM public.runner_job_messages
+           WHERE job_id = $1::uuid
+           ORDER BY created_at ASC, id ASC
+           LIMIT 300`,
+          [job.id],
+        ),
+        runnerQuery<{ unread_count: number | string }>(
+          `SELECT COUNT(*)::int AS unread_count
+           FROM public.runner_job_messages
+           WHERE job_id = $1::uuid
+             AND sender_type = 'runner'
+             AND customer_read_at IS NULL`,
+          [job.id],
+        ),
+      ]);
+
+      return NextResponse.json(
+        {
+          messages: messageResult.rows.map((row) => ({
+            id: row.id,
+            senderType: row.sender_type,
+            senderRef: row.sender_ref,
+            senderName: row.sender_name,
+            message: row.message,
+            createdAt: row.created_at,
+          })),
+          unreadCount: Number(
+            unreadResult.rows[0]?.unread_count ?? 0,
+          ),
+        },
+        { headers: { "Cache-Control": "no-store, private" } },
+      );
+    }
+
     const [
   runnerResult,
   customerResult,

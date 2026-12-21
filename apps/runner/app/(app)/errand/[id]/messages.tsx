@@ -19,6 +19,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { apiRequest } from "@/api";
+import * as Clipboard from "expo-clipboard";
 import { useRunnerTheme } from "@/theme";
 
 type SenderType = "customer" | "runner";
@@ -61,6 +62,95 @@ function formatMessageTime(value: string) {
   return date.toLocaleTimeString("en-KE", {
     hour: "numeric",
     minute: "2-digit",
+  });
+}
+
+type MessageTextPart = {
+  text: string;
+  phoneNumber?: string;
+};
+
+function splitMessageText(message: string): MessageTextPart[] {
+  const phonePattern =
+    /(^|[^\d])(\+?254[\s().-]*(?:7\d{2}|1\d{2})[\s().-]*\d{3}[\s().-]*\d{3}|0(?:7\d{2}|1\d{2})[\s().-]*\d{3}[\s().-]*\d{3})(?!\d)/g;
+
+  const parts: MessageTextPart[] = [];
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = phonePattern.exec(message)) !== null) {
+    const prefix = match[1] ?? "";
+    const rawPhone = match[2] ?? "";
+    const phoneStart = match.index + prefix.length;
+    const phoneEnd = phoneStart + rawPhone.length;
+
+    if (phoneStart > cursor) {
+      parts.push({ text: message.slice(cursor, phoneStart) });
+    }
+
+    const digits = rawPhone.replace(/\D/g, "");
+
+    const phoneNumber = digits.startsWith("0")
+      ? `+254${digits.slice(1)}`
+      : digits.startsWith("254")
+        ? `+${digits}`
+        : "";
+
+    parts.push({ text: rawPhone, phoneNumber });
+    cursor = phoneEnd;
+  }
+
+  if (cursor < message.length) {
+    parts.push({ text: message.slice(cursor) });
+  }
+
+  return parts.length > 0 ? parts : [{ text: message }];
+}
+
+function getMessageDayKey(value: string): string | null {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) return null;
+
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+function isSameMessageDay(first: string, second: string): boolean {
+  const firstKey = getMessageDayKey(first);
+  const secondKey = getMessageDayKey(second);
+
+  return firstKey !== null && firstKey === secondKey;
+}
+
+function formatMessageDate(value: string): string {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) return "";
+
+  const today = new Date();
+  const todayDate = new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate(),
+  );
+  const messageDate = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+  );
+
+  const difference = Math.round(
+    (todayDate.getTime() - messageDate.getTime()) / 86400000,
+  );
+
+  if (difference === 0) return "Today";
+  if (difference === 1) return "Yesterday";
+
+  return date.toLocaleDateString("en-KE", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
   });
 }
 
@@ -107,9 +197,27 @@ export default function RunnerErrandMessagesScreen() {
       if (!silent) setLoading(true);
 
       try {
-        const result = await apiRequest<ConversationResponse>(endpoint);
-        setConversation(result.conversation);
-        setMessages(Array.isArray(result.messages) ? result.messages : []);
+        if (silent) {
+          const result = await apiRequest<{
+            messages: ConversationMessage[];
+          }>(`${endpoint}?view=messages`);
+
+          setMessages(
+            Array.isArray(result.messages)
+              ? result.messages
+              : [],
+          );
+        } else {
+          const result =
+            await apiRequest<ConversationResponse>(endpoint);
+
+          setConversation(result.conversation);
+          setMessages(
+            Array.isArray(result.messages)
+              ? result.messages
+              : [],
+          );
+        }
       } catch (cause) {
         const message = readableError(
           cause,
@@ -249,17 +357,90 @@ export default function RunnerErrandMessagesScreen() {
       ? customer.rating.toFixed(1)
       : null;
 
-  const renderMessage = useCallback(
-    ({ item }: { item: ConversationMessage }) => {
-      const isRunner = item.senderType === "runner";
+        const openMessagePhoneNumber = useCallback(
+    async (phoneNumber: string) => {
+      try {
+        await Linking.openURL(`tel:${phoneNumber}`);
+      } catch {
+        showOverlay({
+          type: "error",
+          title: "Unable to open phone",
+          message: "Your device could not open the phone dialler.",
+          primaryAction: { label: "Close" },
+        });
+      }
+    },
+    [showOverlay],
+  );
 
-      return (
-        <View
-          style={[
-            styles.messageLine,
-            isRunner ? styles.messageLineRight : styles.messageLineLeft,
-          ]}
+  const copyMessagePhoneNumber = useCallback(
+    async (phoneNumber: string) => {
+      try {
+        await Clipboard.setStringAsync(phoneNumber);
+
+        showOverlay({
+          type: "success",
+          title: "Phone number copied",
+          message: `${phoneNumber} copied to clipboard.`,
+          primaryAction: { label: "Done" },
+        });
+      } catch {
+        showOverlay({
+          type: "error",
+          title: "Could not copy number",
+          message: "Please try copying the number again.",
+          primaryAction: { label: "Close" },
+        });
+      }
+    },
+    [showOverlay],
+  );
+
+  const renderMessage = useCallback(
+({ item, index }: {
+  item: ConversationMessage;
+  index: number;
+}) => {
+  const isRunner = item.senderType === "runner";
+  const previousMessage = index > 0 ? messages[index - 1] : null;
+
+  const showDateSeparator =
+    !previousMessage ||
+    !isSameMessageDay(
+      previousMessage.createdAt,
+      item.createdAt,
+    );
+
+return (
+  <View style={{ width: "100%", gap: 10 }}>
+    {showDateSeparator ? (
+      <View
+        style={{
+          alignSelf: "center",
+          paddingHorizontal: 12,
+          paddingVertical: 6,
+          borderRadius: 14,
+          backgroundColor: colors.surfaceSelected,
+        }}
+      >
+        <Text
+          style={{
+            color: colors.textMuted,
+            fontSize: 12,
+            fontWeight: "800",
+          }}
         >
+          {formatMessageDate(item.createdAt)}
+        </Text>
+      </View>
+    ) : null}
+
+    <View
+      style={[
+        styles.messageLine,
+        isRunner ? styles.messageLineRight : styles.messageLineLeft,
+      ]}
+    >
           {!isRunner && customer?.avatarUrl ? (
             <Image
               source={{ uri: customer.avatarUrl }}
@@ -286,7 +467,40 @@ export default function RunnerErrandMessagesScreen() {
                 { color: isRunner ? colors.onBlue : colors.text },
               ]}
             >
-              {item.message}
+              {splitMessageText(item.message).map((part, index) => {
+                const phoneNumber = part.phoneNumber;
+
+                if (!phoneNumber) {
+                  return (
+                    <Text key={`${item.id}-part-${index}`}>
+                      {part.text}
+                    </Text>
+                  );
+                }
+
+                return (
+                  <Text
+                    key={`${item.id}-part-${index}`}
+                    accessibilityRole="link"
+                    accessibilityLabel={`Call ${part.text}`}
+                    onPress={() =>
+                      void openMessagePhoneNumber(phoneNumber)
+                    }
+                    onLongPress={() =>
+                      void copyMessagePhoneNumber(part.text)
+                    }
+                    style={{
+                      color: isRunner
+                        ? colors.onBlue
+                        : colors.blue,
+                      fontWeight: "800",
+                      textDecorationLine: "underline",
+                    }}
+                  >
+                    {part.text}
+                  </Text>
+                );
+              })}
             </Text>
             <Text
               style={[
@@ -298,9 +512,16 @@ export default function RunnerErrandMessagesScreen() {
             </Text>
           </View>
         </View>
+        </View>
       );
     },
-    [customer?.avatarUrl, colors],
+[
+  customer?.avatarUrl,
+  colors,
+  messages,
+  openMessagePhoneNumber,
+  copyMessagePhoneNumber,
+],
   );
 
   return (
@@ -382,12 +603,7 @@ export default function RunnerErrandMessagesScreen() {
 
         <View style={styles.conversationArea}>
           {loading && messages.length === 0 ? (
-            <View style={styles.loadingState}>
-              <ActivityIndicator size="large" color={colors.blue} />
-              <Text style={[styles.emptyText, { color: colors.textMuted }]}>
-                Loading conversation…
-              </Text>
-            </View>
+            <View style={{ flex: 1 }} />
           ) : messages.length === 0 ? (
             <View style={styles.emptyState}>
               <View style={[styles.emptyIcon, { backgroundColor: colors.surfaceSelected }]}>
