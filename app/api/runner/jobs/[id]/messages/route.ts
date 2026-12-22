@@ -41,6 +41,8 @@ type MessageRow = {
   sender_name: string;
   message: string;
   created_at: string;
+  customer_read_at: string | null;
+  runner_read_at: string | null;
 };
 
 function safeText(value: unknown, maxLength: number): string {
