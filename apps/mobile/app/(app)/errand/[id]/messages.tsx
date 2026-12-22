@@ -522,18 +522,57 @@ return (
               })}
             </Text>
 
-            <Text
-              style={{
-                alignSelf: "flex-end",
-                color: isCustomer
-                  ? "rgba(255,255,255,0.78)"
-                  : colors.textMuted,
-                fontSize: 10,
-                fontWeight: "600",
-              }}
-            >
-              {formatMessageTime(item.createdAt)}
-            </Text>
+<View
+  style={{
+    alignSelf: "flex-end",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  }}
+>
+  <Text
+    style={{
+      color: isCustomer
+        ? "rgba(255,255,255,0.78)"
+        : colors.textMuted,
+      fontSize: 10,
+      fontWeight: "600",
+    }}
+  >
+    {formatMessageTime(item.createdAt)}
+  </Text>
+
+  {isCustomer ? (
+    <View
+      accessibilityLabel={
+        item.readAt ? "Seen by Runner" : "Message sent"
+      }
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 2,
+      }}
+    >
+      <Ionicons
+        name={item.readAt ? "checkmark-done" : "checkmark"}
+        size={13}
+        color="rgba(255,255,255,0.9)"
+      />
+
+      {item.readAt ? (
+        <Text
+          style={{
+            color: "rgba(255,255,255,0.9)",
+            fontSize: 10,
+            fontWeight: "700",
+          }}
+        >
+          Seen
+        </Text>
+      ) : null}
+    </View>
+  ) : null}
+</View>
           </View>
         </View>
         </View>

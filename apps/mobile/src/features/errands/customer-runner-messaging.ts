@@ -18,6 +18,7 @@ export type CustomerRunnerMessage = {
   senderName: string;
   message: string;
   createdAt: string;
+  readAt: string | null;
 };
 
 export type CustomerRunnerConversation = {
