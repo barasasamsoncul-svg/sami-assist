@@ -185,7 +185,7 @@ export async function GET(
 
     if (!job) {
       return error(
-        "Voice calling is only available to the Runner assigned to this active job.",
+        "This call couldn't be started right now.",
         403,
       );
     }
@@ -332,10 +332,9 @@ export async function POST(
     }
 
     const job = await getAssignedJob(jobId, auth.runner.id);
-
     if (!job) {
       return error(
-        "Voice calling is not available for this Runner job.",
+        "This call couldn't be started right now.",
         403,
       );
     }

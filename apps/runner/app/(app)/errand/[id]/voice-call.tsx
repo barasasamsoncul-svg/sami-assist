@@ -95,6 +95,16 @@ function isTerminal(status: CallStatus | null | undefined) {
   );
 }
 
+const CALL_UNAVAILABLE_ERROR =
+  "This call couldn't be started right now.";
+
+function isCallUnavailable(cause: unknown): boolean {
+  return (
+    cause instanceof Error &&
+    cause.message === CALL_UNAVAILABLE_ERROR
+  );
+}
+
 function formatDuration(seconds: number) {
   const minutes = Math.floor(seconds / 60);
   const remaining = seconds % 60;
@@ -330,6 +340,35 @@ const toggleSpeaker = useCallback(() => {
 
     let localPeer: RTCPeerConnection | null = null;
     let localStream: MediaStream | null = null;
+        let callAccessUnavailable = false;
+
+    function stopLocalCallResources() {
+      stopAudioSession();
+
+      const peer = localPeer ?? peerRef.current;
+
+      if (peer) {
+        peer.onicecandidate = null;
+        peer.ontrack = null;
+        peer.onconnectionstatechange = null;
+        peer.close();
+      }
+
+      localPeer = null;
+      peerRef.current = null;
+
+      const stream = localStream ?? streamRef.current;
+
+      stream?.getTracks().forEach((track) => track.stop());
+
+      localStream = null;
+      streamRef.current = null;
+
+      callIdRef.current = "";
+      callStatusRef.current = null;
+
+      setRemoteAudioReady(false);
+    }
 
     async function flushRemoteCandidates(
       peer: RTCPeerConnection,
@@ -443,7 +482,8 @@ const toggleSpeaker = useCallback(() => {
         !activeCallId ||
         !localPeer ||
         pollBusy ||
-        cancelled
+        cancelled ||
+        callAccessUnavailable
       ) {
         return;
       }
@@ -495,7 +535,13 @@ const toggleSpeaker = useCallback(() => {
           Number(sync.nextAfter) || 0,
         );
       } catch (cause) {
-        if (!cancelled) {
+        if (!cancelled && isCallUnavailable(cause)) {
+          callAccessUnavailable = true;
+          setError(CALL_UNAVAILABLE_ERROR);
+          setCall(null);
+          setPeerState("ended");
+          stopLocalCallResources();
+        } else if (!cancelled) {
           console.warn(
             "[SaMi Runner Voice] Call status synchronization failed.",
             cause instanceof Error
@@ -763,8 +809,6 @@ if (cancelled) return;
         void pollCallState();
       } catch (cause) {
         if (!cancelled) {
-          stopAudioSession();
-
           const technicalMessage =
             cause instanceof Error ? cause.message : "Unknown error";
 
@@ -773,41 +817,51 @@ if (cancelled) return;
             technicalMessage,
           );
 
-          const normalizedMessage = technicalMessage.toLowerCase();
+          if (isCallUnavailable(cause)) {
+            callAccessUnavailable = true;
+            setError(CALL_UNAVAILABLE_ERROR);
+            setCall(null);
+            setPeerState("ended");
+            stopLocalCallResources();
+          } else {
+            stopAudioSession();
 
-          setError(
-            normalizedMessage.includes("microphone")
-              ? "Allow microphone access to make a call."
-              : normalizedMessage.includes("no longer available") ||
-                  normalizedMessage.includes("has ended")
-                ? "This call is no longer available."
-                : "Call unavailable.",
-          );
+            const normalizedMessage = technicalMessage.toLowerCase();
 
-          // Reject an incoming invitation if audio setup failed.
-          if (
-            incomingCallId &&
-            callIdRef.current &&
-            callStatusRef.current === "ringing"
-          ) {
-            await apiRequest(
-              endpoint,
-              {
-                method: "POST",
-                body: {
-                  action: "reject",
-                  callId: incomingCallId,
-                },
-              },
-            ).catch(() => undefined);
-
-            callStatusRef.current = "rejected";
-
-            setCall((current) =>
-              current
-                ? { ...current, status: "rejected" }
-                : current,
+            setError(
+              normalizedMessage.includes("microphone")
+                ? "Allow microphone access to make a call."
+                : normalizedMessage.includes("no longer available") ||
+                    normalizedMessage.includes("has ended")
+                  ? "This call is no longer available."
+                  : "Call unavailable.",
             );
+
+            // Reject an incoming invitation if audio setup failed.
+            if (
+              incomingCallId &&
+              callIdRef.current &&
+              callStatusRef.current === "ringing"
+            ) {
+              await apiRequest(
+                endpoint,
+                {
+                  method: "POST",
+                  body: {
+                    action: "reject",
+                    callId: incomingCallId,
+                  },
+                },
+              ).catch(() => undefined);
+
+              callStatusRef.current = "rejected";
+
+              setCall((current) =>
+                current
+                  ? { ...current, status: "rejected" }
+                  : current,
+              );
+            }
           }
         }
       }finally {
@@ -881,6 +935,80 @@ const statusLabel = connected
                 : incomingCallId
                   ? "Connecting…"
                   : "Calling…";
+
+                    if (error === CALL_UNAVAILABLE_ERROR) {
+    return (
+      <SafeAreaView
+        edges={["top", "bottom"]}
+        style={{
+          flex: 1,
+          backgroundColor: colors.paper,
+        }}
+      >
+        <StatusBar
+          barStyle={isDark ? "light-content" : "dark-content"}
+        />
+
+        <View
+          style={{
+            flex: 1,
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 28,
+            gap: 14,
+          }}
+        >
+          <Ionicons
+            name="call-outline"
+            size={46}
+            color={colors.textMuted}
+          />
+
+          <Text
+            style={{
+              color: colors.text,
+              fontSize: 20,
+              fontWeight: "800",
+              textAlign: "center",
+            }}
+          >
+            Call unavailable
+          </Text>
+
+          <Text
+            style={{
+              color: colors.textMuted,
+              fontSize: 14,
+              lineHeight: 22,
+              textAlign: "center",
+            }}
+          >
+            This call couldn't be started right now.
+          </Text>
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => void finishCall()}
+            style={{
+              backgroundColor: colors.blueAction,
+              paddingHorizontal: 30,
+              paddingVertical: 14,
+              borderRadius: 14,
+            }}
+          >
+            <Text
+              style={{
+                color: colors.onBlue,
+                fontWeight: "800",
+              }}
+            >
+              Go back
+            </Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView

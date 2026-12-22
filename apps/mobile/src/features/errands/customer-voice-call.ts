@@ -69,6 +69,16 @@ type StartCallResponse = {
   offerSignalId: number;
 };
 
+const CALL_UNAVAILABLE_ERROR =
+  "This call couldn't be started right now.";
+
+function isCallUnavailable(cause: unknown): boolean {
+  return (
+    cause instanceof Error &&
+    cause.message === CALL_UNAVAILABLE_ERROR
+  );
+}
+
 function isTerminal(status: CallStatus | null | undefined) {
   return (
     status === "rejected" ||
@@ -251,6 +261,35 @@ const toggleSpeaker = useCallback(() => {
 
     let isIncomingCall = false;
     let activeIncomingCallId = "";
+    let callAccessUnavailable = false;
+
+    function stopLocalCallResources() {
+      stopAudioSession();
+
+      const peer = localPeer ?? peerRef.current;
+
+      if (peer) {
+        peer.onicecandidate = null;
+        peer.ontrack = null;
+        peer.onconnectionstatechange = null;
+        peer.close();
+      }
+
+      localPeer = null;
+      peerRef.current = null;
+
+      const stream = localStream ?? streamRef.current;
+
+      stream?.getTracks().forEach((track) => track.stop());
+
+      localStream = null;
+      streamRef.current = null;
+
+      callIdRef.current = "";
+      callStatusRef.current = null;
+
+      setRemoteAudioReady(false);
+    }
 
     async function requestMicrophonePermission() {
       if (Platform.OS !== "android") return;
@@ -370,7 +409,8 @@ const toggleSpeaker = useCallback(() => {
         !activeCallId ||
         !localPeer ||
         pollBusy ||
-        cancelled
+        cancelled ||
+        callAccessUnavailable
       ) {
         return;
       }
@@ -424,7 +464,13 @@ const toggleSpeaker = useCallback(() => {
           Number(sync.nextAfter) || 0,
         );
       } catch (cause) {
-        if (!cancelled) {
+        if (!cancelled && isCallUnavailable(cause)) {
+          callAccessUnavailable = true;
+          setError(CALL_UNAVAILABLE_ERROR);
+          setCall(null);
+          setPeerState("ended");
+          stopLocalCallResources();
+        } else if (!cancelled) {
           console.warn(
             "[SaMi Customer Voice] Call status synchronization failed.",
             cause instanceof Error
@@ -706,7 +752,6 @@ const toggleSpeaker = useCallback(() => {
         void pollCallState();
       } catch (cause) {
         if (!cancelled) {
-            stopAudioSession();
           const technicalMessage =
             cause instanceof Error ? cause.message : "Unknown error";
 
@@ -715,35 +760,45 @@ const toggleSpeaker = useCallback(() => {
             technicalMessage,
           );
 
-          const normalizedMessage = technicalMessage.toLowerCase();
+          if (isCallUnavailable(cause)) {
+            callAccessUnavailable = true;
+            setError(CALL_UNAVAILABLE_ERROR);
+            setCall(null);
+            setPeerState("ended");
+            stopLocalCallResources();
+          } else {
+            stopAudioSession();
 
-          setError(
-            normalizedMessage.includes("microphone")
-              ? "Allow microphone access to make a call."
-              : normalizedMessage.includes("no longer available")
-                ? "This call is no longer available."
-                : "Call unavailable.",
-          );
+            const normalizedMessage = technicalMessage.toLowerCase();
 
-          if (
-            activeIncomingCallId &&
-            callStatusRef.current === "ringing"
-          ) {
-            await apiRequest(endpoint, {
-              method: "POST",
-              body: {
-                action: "reject",
-                callId: activeIncomingCallId,
-              },
-            }).catch(() => undefined);
-
-            callStatusRef.current = "rejected";
-
-            setCall((current) =>
-              current
-                ? { ...current, status: "rejected" }
-                : current,
+            setError(
+              normalizedMessage.includes("microphone")
+                ? "Allow microphone access to make a call."
+                : normalizedMessage.includes("no longer available")
+                  ? "This call is no longer available."
+                  : "Call unavailable.",
             );
+
+            if (
+              activeIncomingCallId &&
+              callStatusRef.current === "ringing"
+            ) {
+              await apiRequest(endpoint, {
+                method: "POST",
+                body: {
+                  action: "reject",
+                  callId: activeIncomingCallId,
+                },
+              }).catch(() => undefined);
+
+              callStatusRef.current = "rejected";
+
+              setCall((current) =>
+                current
+                  ? { ...current, status: "rejected" }
+                  : current,
+              );
+            }
           }
         }
       } finally {

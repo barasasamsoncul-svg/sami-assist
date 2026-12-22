@@ -181,6 +181,80 @@ useEffect(() => {
   return () => subscription.remove();
 }, [closeScreen]);
 
+if (voiceCall.error === "This call couldn't be started right now.") {
+  return (
+    <SafeAreaView
+      edges={["top", "bottom"]}
+      style={{
+        flex: 1,
+        backgroundColor: colors.paper,
+      }}
+    >
+      <StatusBar
+        barStyle={isDark ? "light-content" : "dark-content"}
+      />
+
+      <View
+        style={{
+          flex: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          padding: 28,
+          gap: 14,
+        }}
+      >
+        <Ionicons
+          name="call-outline"
+          size={46}
+          color={colors.textMuted}
+        />
+
+        <Text
+          style={{
+            color: colors.text,
+            fontSize: 20,
+            fontWeight: "800",
+            textAlign: "center",
+          }}
+        >
+          Call unavailable
+        </Text>
+
+        <Text
+          style={{
+            color: colors.textMuted,
+            fontSize: 14,
+            lineHeight: 22,
+            textAlign: "center",
+          }}
+        >
+          This call couldn't be started right now.
+        </Text>
+
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => void closeScreen()}
+          style={{
+            backgroundColor: colors.blue,
+            paddingHorizontal: 30,
+            paddingVertical: 14,
+            borderRadius: 14,
+          }}
+        >
+          <Text
+            style={{
+              color: "#FFFFFF",
+              fontWeight: "800",
+            }}
+          >
+            Go back
+          </Text>
+        </Pressable>
+      </View>
+    </SafeAreaView>
+  );
+}
+
   return (
     <SafeAreaView
       edges={["top", "bottom"]}

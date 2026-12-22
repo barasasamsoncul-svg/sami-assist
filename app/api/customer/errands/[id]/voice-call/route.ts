@@ -217,7 +217,7 @@ export async function GET(
 
     if (!job) {
       return error(
-        "Voice calling is available after a Runner accepts your errand.",
+        "This call couldn't be started right now.",
         409,
       );
     }
@@ -378,7 +378,7 @@ export async function POST(
 
     if (!job) {
       return error(
-        "Voice calling is not available for this errand.",
+        "This call couldn't be started right now.",
         409,
       );
     }
