@@ -57,6 +57,16 @@ function readableError(cause: unknown, fallback: string) {
     : fallback;
 }
 
+const CONVERSATION_UNAVAILABLE_ERROR =
+  "We couldn't open this conversation right now.";
+
+function isConversationUnavailable(cause: unknown): boolean {
+  return (
+    cause instanceof Error &&
+    cause.message === CONVERSATION_UNAVAILABLE_ERROR
+  );
+}
+
 function formatMessageTime(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
@@ -169,8 +179,10 @@ export default function RunnerErrandMessagesScreen() {
     useState<ConversationResponse["conversation"] | null>(null);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [draft, setDraft] = useState("");
-  const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [conversationUnavailable, setConversationUnavailable] =
+    useState(false);
   const [callOptionsOpen, setCallOptionsOpen] = useState(false);
 
   const listRef = useRef<FlatList<ConversationMessage>>(null);
@@ -186,13 +198,18 @@ export default function RunnerErrandMessagesScreen() {
 
 const loadConversation = useCallback(
   async (silent = false) => {
+    if (conversationUnavailable) return;
+
     if (!endpoint) {
       setLoading(false);
       showOverlay({
         type: "error",
         title: "Conversation unavailable",
         message: "This errand does not have a valid conversation reference.",
-        primaryAction: { label: "Go back", onClick: () => router.back() },
+        primaryAction: {
+          label: "Go back",
+          onClick: () => router.back(),
+        },
       });
       return;
     }
@@ -239,6 +256,10 @@ const loadConversation = useCallback(
             body: { action: "mark_read" },
           });
         } catch (cause) {
+          if (isConversationUnavailable(cause)) {
+            throw cause;
+          }
+
           console.warn(
             "[SaMi Runner Messages] Read receipt update failed.",
             cause instanceof Error ? cause.message : "Unknown error",
@@ -246,21 +267,27 @@ const loadConversation = useCallback(
         }
       }
     } catch (cause) {
-      const message = readableError(
-        cause,
-        "Messages could not be loaded. Check your connection and try again.",
-      );
-
-      if (!silent) {
+      if (isConversationUnavailable(cause)) {
+        setConversationUnavailable(true);
+        setConversation(null);
+        setMessages([]);
+        setDraft("");
+        setCallOptionsOpen(false);
+      } else if (!silent) {
         showOverlay({
           type: "error",
           title: "Unable to load messages",
-          message,
+          message: readableError(
+            cause,
+            "Messages could not be loaded. Please try again.",
+          ),
           primaryAction: {
             label: "Try again",
             onClick: () => void loadConversation(false),
           },
-          secondaryAction: { label: "Close" },
+          secondaryAction: {
+            label: "Close",
+          },
         });
       }
     } finally {
@@ -269,10 +296,12 @@ const loadConversation = useCallback(
       if (!silent) setLoading(false);
     }
   },
-  [endpoint, showOverlay],
+  [endpoint, showOverlay, conversationUnavailable],
 );
 
   useEffect(() => {
+    if (conversationUnavailable) return;
+
     void loadConversation(false);
 
     const poll = setInterval(() => {
@@ -280,7 +309,7 @@ const loadConversation = useCallback(
     }, 4000);
 
     return () => clearInterval(poll);
-  }, [loadConversation]);
+  }, [loadConversation, conversationUnavailable]);
 
   useEffect(() => {
     if (messages.length > 0) {
@@ -291,7 +320,14 @@ const loadConversation = useCallback(
   const sendMessage = useCallback(async () => {
     const message = draft.trim();
 
-    if (!endpoint || !message || sending) return;
+    if (
+      conversationUnavailable ||
+      !endpoint ||
+      !message ||
+      sending
+    ) {
+      return;
+    }
 
     setSending(true);
 
@@ -308,27 +344,46 @@ const loadConversation = useCallback(
         if (current.some((item) => item.id === result.message.id)) {
           return current;
         }
+
         return [...current, result.message];
       });
+
       setDraft("");
     } catch (cause) {
+      if (isConversationUnavailable(cause)) {
+        setConversationUnavailable(true);
+        setConversation(null);
+        setMessages([]);
+        setDraft("");
+        setCallOptionsOpen(false);
+        return;
+      }
+
       showOverlay({
         type: "error",
         title: "Message not sent",
         message: readableError(
           cause,
-          "Your message could not be sent. Check your connection and try again.",
+          "Your message could not be sent. Please try again.",
         ),
         primaryAction: {
           label: "Try again",
           onClick: () => void sendMessage(),
         },
-        secondaryAction: { label: "Close" },
+        secondaryAction: {
+          label: "Close",
+        },
       });
     } finally {
       setSending(false);
     }
-  }, [draft, endpoint, sending, showOverlay]);
+  }, [
+    draft,
+    endpoint,
+    sending,
+    showOverlay,
+    conversationUnavailable,
+  ]);
 
   const openCellularDialler = useCallback(async () => {
     setCallOptionsOpen(false);
@@ -578,6 +633,80 @@ return (
   copyMessagePhoneNumber,
 ],
   );
+
+    if (conversationUnavailable) {
+    return (
+      <SafeAreaView
+        edges={["top", "left", "right"]}
+        style={[
+          styles.safeArea,
+          { backgroundColor: colors.paper },
+        ]}
+      >
+        <StatusBar
+          barStyle={isDark ? "light-content" : "dark-content"}
+        />
+
+        <View
+          style={{
+            flex: 1,
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 28,
+            gap: 14,
+          }}
+        >
+          <Ionicons
+            name="chatbubble-ellipses-outline"
+            size={44}
+            color={colors.textMuted}
+          />
+
+          <Text
+            style={{
+              color: colors.text,
+              fontSize: 20,
+              fontWeight: "800",
+              textAlign: "center",
+            }}
+          >
+            Conversation unavailable
+          </Text>
+
+          <Text
+            style={{
+              color: colors.textMuted,
+              fontSize: 14,
+              lineHeight: 22,
+              textAlign: "center",
+            }}
+          >
+            We couldn't open this conversation right now.
+          </Text>
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.back()}
+            style={{
+              backgroundColor: colors.blueAction,
+              paddingHorizontal: 30,
+              paddingVertical: 14,
+              borderRadius: 14,
+            }}
+          >
+            <Text
+              style={{
+                color: colors.onBlue,
+                fontWeight: "800",
+              }}
+            >
+              Go back
+            </Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView
