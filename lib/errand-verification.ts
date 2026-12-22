@@ -141,7 +141,7 @@ export function verifyErrandVerificationCode(
   storedHash: string,
 ): boolean {
   if (
-    !/^\\d{4}$/.test(submittedCode) ||
+    !/^\d{4}$/.test(submittedCode) ||
     !/^[a-fA-F0-9]{64}$/.test(storedHash)
   ) {
     return false;
