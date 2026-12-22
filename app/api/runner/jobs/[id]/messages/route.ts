@@ -158,22 +158,43 @@ async function getMessages(jobId: string) {
        sender_ref,
        sender_name,
        message,
-       created_at
+       created_at,
+       customer_read_at,
+       runner_read_at
      FROM public.runner_job_messages
      WHERE job_id = $1::uuid
-     ORDER BY created_at ASC, id ASC
+     ORDER BY created_at DESC, id DESC
      LIMIT 300`,
     [jobId],
   );
 
-  return result.rows.map((row) => ({
+  return [...result.rows].reverse().map((row) => ({
     id: row.id,
     senderType: row.sender_type,
     senderRef: row.sender_ref,
     senderName: row.sender_name,
     message: row.message,
     createdAt: row.created_at,
+    readAt:
+      row.sender_type === "customer"
+        ? row.runner_read_at
+        : row.customer_read_at,
   }));
+}
+
+async function getRunnerUnreadCount(jobId: string): Promise<number> {
+  const result = await runnerQuery<{
+    unread_count: number | string;
+  }>(
+    `SELECT COUNT(*)::int AS unread_count
+     FROM public.runner_job_messages
+     WHERE job_id = $1::uuid
+       AND sender_type = 'customer'
+       AND runner_read_at IS NULL`,
+    [jobId],
+  );
+
+  return Number(result.rows[0]?.unread_count ?? 0);
 }
 
 export async function GET(
@@ -197,24 +218,28 @@ export async function GET(
       );
     }
 
-        if (new URL(request.url).searchParams.get("view") === "messages") {
-      const messages = await getMessages(id);
+if (new URL(request.url).searchParams.get("view") === "messages") {
+  const [messages, unreadCount] = await Promise.all([
+    getMessages(id),
+    getRunnerUnreadCount(id),
+  ]);
 
-      return NextResponse.json(
-        { messages },
-        { headers: { "Cache-Control": "no-store, private" } },
-      );
-    }
+  return NextResponse.json(
+    { messages, unreadCount },
+    { headers: { "Cache-Control": "no-store, private" } },
+  );
+}
 
-    const [profiles, messages] = await Promise.all([
-      getConversationProfiles(job, auth.runner.id),
-      getMessages(id),
-    ]);
+const [profiles, messages, unreadCount] = await Promise.all([
+  getConversationProfiles(job, auth.runner.id),
+  getMessages(id),
+  getRunnerUnreadCount(id),
+]);
 
-    return NextResponse.json(
-      { conversation: profiles, messages },
-      { headers: { "Cache-Control": "no-store, private" } },
-    );
+return NextResponse.json(
+  { conversation: profiles, messages, unreadCount },
+  { headers: { "Cache-Control": "no-store, private" } },
+);
   } catch (cause) {
     console.error(
       "[SaMi Runner messages] Read failed.",
@@ -252,6 +277,28 @@ export async function POST(
     if (!isRecord(payload)) {
       return errorResponse("Enter a message before sending.", 400);
     }
+
+
+    if (payload.action === "mark_read") {
+  const marked = await runnerQuery<{ id: string }>(
+    `UPDATE public.runner_job_messages
+     SET runner_read_at = NOW()
+     WHERE job_id = $1::uuid
+       AND sender_type = 'customer'
+       AND runner_read_at IS NULL
+     RETURNING id`,
+    [id],
+  );
+
+  return NextResponse.json(
+    {
+      success: true,
+      markedCount: marked.rows.length,
+      unreadCount: 0,
+    },
+    { headers: { "Cache-Control": "no-store, private" } },
+  );
+}
 
     const message = safeText(payload.message, 4000);
     if (!message) {
