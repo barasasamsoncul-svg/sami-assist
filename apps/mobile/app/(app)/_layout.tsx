@@ -4,6 +4,8 @@ import { View } from "react-native";
 import CustomerFooter from "../../components/navigation/CustomerFooter";
 import CustomerIncomingVoiceCallListener from "@/features/errands/CustomerIncomingVoiceCallListener";
 import { useSaMiTheme } from "@/theme";
+import CustomerPushNotificationRegistration
+  from "@/features/notifications/CustomerPushNotificationRegistration";
 
 export default function CustomerAppLayout() {
   const { colors } = useSaMiTheme();
@@ -27,6 +29,7 @@ export default function CustomerAppLayout() {
 
       <CustomerFooter />
             <CustomerIncomingVoiceCallListener />
+            <CustomerPushNotificationRegistration />
     </View>
   );
 }

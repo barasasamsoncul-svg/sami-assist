@@ -65,7 +65,14 @@
           "cameraPermission": "SaMi Runner uses the camera to capture purchase receipts and delivery evidence, and support optional video calls.",
           "microphonePermission": "SaMi Runner uses the microphone when you choose to use in-app voice or video calling."
         }
-      ]
+      ],
+      [
+  "expo-notifications",
+  {
+    "color": "#000535",
+    "defaultChannel": "messages"
+  }
+]
     ],
     "ios": {
       "supportsTablet": false,

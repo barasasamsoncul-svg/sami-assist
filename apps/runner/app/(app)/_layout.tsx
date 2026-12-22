@@ -1,6 +1,8 @@
 import { Stack } from "expo-router";
 import RunnerIncomingVoiceCallListener from "@/features/runner-voice-calls/RunnerIncomingVoiceCallListener";
 import { useRunnerTheme } from "@/theme";
+import RunnerPushNotificationRegistration
+  from "@/features/notifications/RunnerPushNotificationRegistration";
 
 export default function RunnerAppLayout() {
   const { colors } = useRunnerTheme();
@@ -25,6 +27,7 @@ return (
     </Stack>
 
     <RunnerIncomingVoiceCallListener />
+    <RunnerPushNotificationRegistration />
   </>
 );
 }

@@ -1,0 +1,140 @@
+import { useEffect } from "react";
+import { AppState, Platform } from "react-native";
+import Constants from "expo-constants";
+import * as Notifications from "expo-notifications";
+
+import { apiRequest } from "@/api";
+
+let registrationInFlight: Promise<void> | null = null;
+let lastRegisteredToken = "";
+
+const projectId =
+  Constants.easConfig?.projectId ??
+  Constants.expoConfig?.extra?.eas?.projectId;
+
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowBanner: true,
+    shouldShowList: true,
+    shouldPlaySound: true,
+    shouldSetBadge: true,
+  }),
+});
+
+async function registerRunnerPushToken(
+  requestPermission: boolean,
+): Promise<void> {
+  if (
+    Platform.OS !== "android" &&
+    Platform.OS !== "ios"
+  ) {
+    return;
+  }
+
+  if (registrationInFlight) {
+    return registrationInFlight;
+  }
+
+  registrationInFlight = (async () => {
+    if (Platform.OS === "android") {
+      await Notifications.setNotificationChannelAsync(
+        "messages",
+        {
+          name: "Messages",
+          importance: Notifications.AndroidImportance.HIGH,
+          vibrationPattern: [0, 250, 250, 250],
+          lightColor: "#000535",
+        },
+      );
+    }
+
+    let permission =
+      await Notifications.getPermissionsAsync();
+
+    if (!permission.granted && requestPermission) {
+      permission =
+        await Notifications.requestPermissionsAsync();
+    }
+
+    if (!permission.granted) {
+      return;
+    }
+
+    if (!projectId) {
+      throw new Error("Runner EAS project ID is missing.");
+    }
+
+    const token = (
+      await Notifications.getExpoPushTokenAsync({
+        projectId,
+      })
+    ).data;
+
+    if (token === lastRegisteredToken) {
+      return;
+    }
+
+    await apiRequest("/api/notifications/devices", {
+      method: "POST",
+      body: {
+        action: "register",
+        token,
+        platform: Platform.OS,
+      },
+    });
+
+    lastRegisteredToken = token;
+  })().finally(() => {
+    registrationInFlight = null;
+  });
+
+  return registrationInFlight;
+}
+
+export async function unregisterRunnerPushToken() {
+  const token = lastRegisteredToken;
+  lastRegisteredToken = "";
+
+  if (!token) return;
+
+  await apiRequest("/api/notifications/devices", {
+    method: "POST",
+    body: {
+      action: "unregister",
+      token,
+    },
+  });
+}
+
+export default function RunnerPushNotificationRegistration() {
+  useEffect(() => {
+    void registerRunnerPushToken(true).catch((cause) => {
+      console.warn(
+        "[SaMi Runner Notifications] Registration failed.",
+        cause instanceof Error ? cause.message : "Unknown error",
+      );
+    });
+
+    const subscription = AppState.addEventListener(
+      "change",
+      (state) => {
+        if (state === "active") {
+          void registerRunnerPushToken(false).catch(
+            (cause) => {
+              console.warn(
+                "[SaMi Runner Notifications] Token refresh failed.",
+                cause instanceof Error
+                  ? cause.message
+                  : "Unknown error",
+              );
+            },
+          );
+        }
+      },
+    );
+
+    return () => subscription.remove();
+  }, []);
+
+  return null;
+}

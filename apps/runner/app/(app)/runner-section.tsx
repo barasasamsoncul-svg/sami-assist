@@ -9,6 +9,7 @@ import {
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { unregisterRunnerPushToken } from "@/features/notifications/RunnerPushNotificationRegistration";
 import {
   runnerRadii,
   runnerSpacing,
@@ -94,9 +95,15 @@ export default function RunnerDashboardSectionScreen() {
         onClick: () => {
           setSigningOut(true);
 
-          void clearRunnerSession()
-            .catch(() => undefined)
-            .finally(() => {
+void (async () => {
+  await unregisterRunnerPushToken().catch(
+    () => undefined,
+  );
+
+  await clearRunnerSession().catch(
+    () => undefined,
+  );
+})().finally(() => {
               setSigningOut(false);
               router.dismissAll();
               router.replace({

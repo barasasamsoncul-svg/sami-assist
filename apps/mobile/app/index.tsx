@@ -128,7 +128,7 @@ function handleSplashDisplay() {
 
   // GIF duration is 4,800 ms.
   // The additional 200 ms protects the final frame from being cut short.
-  splashTimerRef.current = setTimeout(finishSplash, 5000);
+  splashTimerRef.current = setTimeout(finishSplash, 4800);
 }
 
   const wordmarkOpacity = useRef(new Animated.Value(0)).current;

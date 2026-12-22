@@ -2,6 +2,7 @@
 import { useCallback, useState } from "react";
 import { useSaMiTheme } from "@/theme";
 import type { ComponentProps, ReactNode } from "react";
+import { unregisterCustomerPushToken } from "@/features/notifications/CustomerPushNotificationRegistration";
 import {
   ActivityIndicator,
   Image,
@@ -250,18 +251,22 @@ export default function AccountScreen() {
     }, [loadAccount]),
   );
 
-  async function signOut() {
-    setSigningOut(true);
-    setError("");
+async function signOut() {
+  setSigningOut(true);
+  setError("");
 
-    try {
-      await dispatchPost("logout");
-    } catch {
-      // The API client clears the local session after logout requests.
-    }
+  try {
+    await unregisterCustomerPushToken().catch(
+      () => undefined,
+    );
 
-    router.replace("/(auth)/login");
+    await dispatchPost("logout");
+  } catch {
+    // Continue sign-out even if the device is offline.
   }
+
+  router.replace("/(auth)/login");
+}
 
   const displayName =
     customer?.full_name?.trim() || "SaMi customer";
