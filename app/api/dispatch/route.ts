@@ -477,7 +477,23 @@ export async function GET(request: Request) {
 
   if (action === "notifications") {
     try {
-      const r = await query("SELECT id,kind,title,body,href,read_at,created_at FROM notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50", [user.id]);
+            const r = await query(
+        `SELECT
+           id,
+           kind,
+           title,
+           body,
+           href,
+           entity_type,
+           entity_id,
+           read_at,
+           created_at
+         FROM notifications
+         WHERE user_id = $1
+         ORDER BY created_at DESC
+         LIMIT 50`,
+        [user.id],
+      );
       const unread = await query("SELECT count(*)::int AS count FROM notifications WHERE user_id=$1 AND read_at IS NULL", [user.id]);
       return NextResponse.json({ notifications: r.rows, unread: unread.rows[0]?.count || 0 });
     } catch { return error("Notifications are temporarily unavailable.", 503); }
