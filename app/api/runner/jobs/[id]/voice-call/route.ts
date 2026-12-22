@@ -1,5 +1,6 @@
 
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { sendExpoPushToAccount } from "@/lib/notifications/expo-push";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import {
@@ -432,6 +433,20 @@ export async function POST(
         );
 
         await client.query("COMMIT");
+        after(async () => {
+  await sendExpoPushToAccount({
+    accountType: "customer",
+    accountId: customerId,
+    title: "Incoming SaMi call",
+    body: "Your Runner is calling you.",
+    data: {
+      type: "incoming_voice_call",
+      errandId: job.customer_errand_ref,
+      jobId: job.id,
+      callId: call.id,
+    },
+  });
+});
 
 return success(
   {

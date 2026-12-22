@@ -35,6 +35,41 @@ export default function CustomerNotificationNavigation() {
       const data =
         notification.request.content.data;
 
+        if (data?.type === "incoming_voice_call") {
+  const errandId =
+    typeof data.errandId === "string"
+      ? data.errandId
+      : "";
+
+  const callId =
+    typeof data.callId === "string"
+      ? data.callId
+      : "";
+
+  if (
+    !UUID_PATTERN.test(errandId) ||
+    !UUID_PATTERN.test(callId)
+  ) {
+    return;
+  }
+
+  handledRef.current.add(responseId);
+
+  router.push({
+    pathname: "/(app)/errand/[id]/runner-call",
+    params: {
+      id: errandId,
+      callId,
+    },
+  } as never);
+
+  void Notifications
+    .clearLastNotificationResponseAsync()
+    .catch(() => undefined);
+
+  return;
+}
+
       if (data?.type !== "errand_message") {
         return;
       }

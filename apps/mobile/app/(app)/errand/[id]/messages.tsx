@@ -1,5 +1,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import * as Notifications from "expo-notifications";
 import {
   ActivityIndicator,
   FlatList,
@@ -284,10 +285,28 @@ useFocusEffect(
         void refreshConversation(false);
       }, 4000);
 
-      return () => {
-        active = false;
-        clearInterval(timer);
-      };
+      const pushSubscription =
+  Notifications.addNotificationReceivedListener(
+    (notification) => {
+      const data = notification.request.content.data;
+
+      if (
+        data?.type !== "errand_message" ||
+        typeof data.errandId !== "string" ||
+        data.errandId !== errandId
+      ) {
+        return;
+      }
+
+      void refreshConversation(false);
+    },
+  );
+
+return () => {
+  active = false;
+  clearInterval(timer);
+  pushSubscription.remove();
+};
     }, [errandId, conversationUnavailable]),
   );
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import * as Notifications from "expo-notifications";
 import {
   ActivityIndicator,
   FlatList,
@@ -299,17 +300,37 @@ const loadConversation = useCallback(
   [endpoint, showOverlay, conversationUnavailable],
 );
 
-  useEffect(() => {
-    if (conversationUnavailable) return;
+useEffect(() => {
+  if (conversationUnavailable) return;
 
-    void loadConversation(false);
+  void loadConversation(false);
 
-    const poll = setInterval(() => {
-      void loadConversation(true);
-    }, 4000);
+  const poll = setInterval(() => {
+    void loadConversation(true);
+  }, 4000);
 
-    return () => clearInterval(poll);
-  }, [loadConversation, conversationUnavailable]);
+  const pushSubscription =
+    Notifications.addNotificationReceivedListener(
+      (notification) => {
+        const data = notification.request.content.data;
+
+        if (
+          data?.type !== "errand_message" ||
+          typeof data.jobId !== "string" ||
+          data.jobId !== jobId
+        ) {
+          return;
+        }
+
+        void loadConversation(true);
+      },
+    );
+
+  return () => {
+    clearInterval(poll);
+    pushSubscription.remove();
+  };
+}, [loadConversation, conversationUnavailable, jobId]);
 
   useEffect(() => {
     if (messages.length > 0) {

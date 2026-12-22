@@ -1,5 +1,6 @@
 
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { sendExpoPushToAccount } from "@/lib/notifications/expo-push";
 
 import { getCurrentUser } from "@/lib/auth";
 import { query as customerQuery } from "@/lib/db";
@@ -461,6 +462,20 @@ export async function POST(
         );
 
         await client.query("COMMIT");
+        after(async () => {
+  await sendExpoPushToAccount({
+    accountType: "runner",
+    accountId: job.runner_id,
+    title: "Incoming SaMi call",
+    body: "Customer is calling you.",
+    data: {
+      type: "incoming_voice_call",
+      errandId,
+      jobId: job.id,
+      callId: call.id,
+    },
+  });
+});
 
 return success(
   {
