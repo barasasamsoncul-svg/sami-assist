@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, RefreshControl, SafeAreaView, ScrollView,
 import { router } from "expo-router";
 import { dispatchGet, dispatchPost } from "@/api";
 import { colors, common } from "@/theme";
+import { getCustomerRunnerUnreadCount } from "@/features/errands/customer-runner-messaging";
 
 type Notice={id:string;kind:string;title:string;body:string;href?:string|null;entity_type?:string|null;entity_id?:string|null;read_at?:string|null;created_at:string};
 type Result={notifications:Notice[];unread:number};
@@ -21,18 +22,88 @@ export default function NotificationsScreen(){
     finally{setBusy(false);}
   },[]);
   useEffect(()=>{load();},[load]);
-  async function openNotice(item:Notice){
+  async function openNotice(item: Notice) {
+    const isMessageNotice = item.kind === "message";
+
     setWorking(item.id);
-    try{
-      if(!item.read_at){await dispatchPost("markNotificationRead",{id:item.id});}
-      setItems(prev=>prev.map(n=>n.id===item.id?{...n,read_at:n.read_at||new Date().toISOString()}:n));
-      setUnread(prev=>Math.max(0,prev-(item.read_at?0:1)));
-      if(item.entity_type==="errand"&&item.entity_id)router.push({pathname:"/(app)/errand/[id]",params:{id:item.entity_id}});
-      else if(item.kind==="message"&&item.entity_id)router.push({pathname:"/(app)/errand/[id]",params:{id:item.entity_id}});
-      else if(item.href&&item.href.startsWith("/(app)"))router.push(item.href as any);
-    }catch(e){setError(e instanceof Error?e.message:"Notification could not be opened.");}
-    finally{setWorking("");}
+    setError("");
+
+    try {
+      // Check message availability before marking the notification read.
+      if (isMessageNotice) {
+        if (!item.entity_id) {
+          setError("We couldn't open this conversation right now.");
+          return;
+        }
+
+        await getCustomerRunnerUnreadCount(item.entity_id);
+      }
+
+      if (!item.read_at) {
+        await dispatchPost("markNotificationRead", {
+          id: item.id,
+        });
+      }
+
+      setItems((previous) =>
+        previous.map((notice) =>
+          notice.id === item.id
+            ? {
+                ...notice,
+                read_at:
+                  notice.read_at || new Date().toISOString(),
+              }
+            : notice,
+        ),
+      );
+
+      setUnread((previous) =>
+        Math.max(
+          0,
+          previous - (item.read_at ? 0 : 1),
+        ),
+      );
+
+      // Message notifications must open the actual conversation.
+      if (isMessageNotice && item.entity_id) {
+        router.push({
+          pathname: "/(app)/errand/[id]/messages",
+          params: { id: item.entity_id },
+        } as never);
+
+        return;
+      }
+
+      if (
+        item.entity_type === "errand" &&
+        item.entity_id
+      ) {
+        router.push({
+          pathname: "/(app)/errand/[id]",
+          params: { id: item.entity_id },
+        });
+      } else if (
+        item.href &&
+        item.href.startsWith("/(app)")
+      ) {
+        router.push(item.href as never);
+      }
+    } catch (cause) {
+      const unavailable =
+        cause instanceof Error &&
+        cause.message ===
+          "We couldn't open this conversation right now.";
+
+      setError(
+        unavailable
+          ? "We couldn't open this conversation right now."
+          : "We couldn't open this notification right now.",
+      );
+    } finally {
+      setWorking("");
+    }
   }
+  
   async function markAll(){
     setWorking("all");setError("");
     try{await dispatchPost("markNotificationRead",{});const now=new Date().toISOString();setItems(prev=>prev.map(n=>({...n,read_at:n.read_at||now})));setUnread(0);}
