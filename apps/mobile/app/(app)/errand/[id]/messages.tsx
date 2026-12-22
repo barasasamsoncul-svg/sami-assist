@@ -153,6 +153,16 @@ function formatMessageDate(value: string): string {
   });
 }
 
+const CONVERSATION_UNAVAILABLE_ERROR =
+  "We couldn't open this conversation right now.";
+
+function isConversationUnavailable(cause: unknown): boolean {
+  return (
+    cause instanceof Error &&
+    cause.message === CONVERSATION_UNAVAILABLE_ERROR
+  );
+}
+
 export default function CustomerRunnerMessagesScreen() {
   const params = useLocalSearchParams<{
     id?: string | string[];
@@ -180,6 +190,8 @@ export default function CustomerRunnerMessagesScreen() {
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState("");
+  const [conversationUnavailable, setConversationUnavailable] =
+  useState(false);
   const [callOptionsOpen, setCallOptionsOpen] = useState(false);
 
   const listRef =
@@ -190,9 +202,11 @@ export default function CustomerRunnerMessagesScreen() {
   // Load the conversation while this screen is focused.
   // Incoming Runner messages are marked read only here,
   // never by the Live Tracking quick-message composer.
-  useFocusEffect(
-    useCallback(() => {
-      let active = true;
+useFocusEffect(
+  useCallback(() => {
+    if (conversationUnavailable) return;
+
+    let active = true;
 
       const refreshConversation = async (
         showSpinner = false,
@@ -241,11 +255,18 @@ export default function CustomerRunnerMessagesScreen() {
             await markCustomerRunnerMessagesRead(errandId);
           }
         } catch (cause) {
-          if (active) {
+          if (active && isConversationUnavailable(cause)) {
+            setConversationUnavailable(true);
+            setConversation(null);
+            setMessages([]);
+            setDraft("");
+            setCallOptionsOpen(false);
+            setChatError("");
+          } else if (active) {
             setChatError(
               cause instanceof Error
                 ? cause.message
-                : "The conversation could not be loaded.",
+                : "Something went wrong. Please try again.",
             );
           }
         } finally {
@@ -267,7 +288,7 @@ export default function CustomerRunnerMessagesScreen() {
         active = false;
         clearInterval(timer);
       };
-    }, [errandId]),
+    }, [errandId, conversationUnavailable]),
   );
 
   useEffect(() => {
@@ -280,46 +301,66 @@ export default function CustomerRunnerMessagesScreen() {
     });
   }, [messages.length]);
 
-  const sendMessage = useCallback(async () => {
-    const message = draft.trim();
+const sendMessage = useCallback(async () => {
+  const message = draft.trim();
 
-    if (!errandId || !message || sending) {
+  if (
+    conversationUnavailable ||
+    !errandId ||
+    !message ||
+    sending
+  ) {
+    return;
+  }
+
+  setSending(true);
+  setChatError("");
+
+  try {
+    const sentMessage =
+      await sendCustomerRunnerMessage(
+        errandId,
+        message,
+      );
+
+    setMessages((current) => {
+      if (
+        current.some(
+          (item) => item.id === sentMessage.id,
+        )
+      ) {
+        return current;
+      }
+
+      return [...current, sentMessage];
+    });
+
+    setDraft("");
+  } catch (cause) {
+    if (isConversationUnavailable(cause)) {
+      setConversationUnavailable(true);
+      setConversation(null);
+      setMessages([]);
+      setDraft("");
+      setCallOptionsOpen(false);
+      setChatError("");
       return;
     }
 
-    setSending(true);
-    setChatError("");
-
-    try {
-      const sentMessage =
-        await sendCustomerRunnerMessage(
-          errandId,
-          message,
-        );
-
-      setMessages((current) => {
-        if (
-          current.some(
-            (item) => item.id === sentMessage.id,
-          )
-        ) {
-          return current;
-        }
-
-        return [...current, sentMessage];
-      });
-
-      setDraft("");
-    } catch (cause) {
-      setChatError(
-        cause instanceof Error
-          ? cause.message
-          : "Your message could not be sent. Try again.",
-      );
-    } finally {
-      setSending(false);
-    }
-  }, [errandId, draft, sending]);
+    setChatError(
+      cause instanceof Error
+        ? cause.message
+        : "Your message could not be sent. Please try again.",
+    );
+  } finally {
+    setSending(false);
+  }
+}, [
+  errandId,
+  draft,
+  sending,
+  conversationUnavailable,
+]);
 
   const openCellularDialler = useCallback(async () => {
     setCallOptionsOpen(false);
@@ -585,6 +626,80 @@ return (
       copyMessagePhoneNumber,
     ],
   );
+
+    if (conversationUnavailable) {
+    return (
+      <SafeAreaView
+        edges={["top", "left", "right"]}
+        style={{
+          flex: 1,
+          backgroundColor: colors.paper,
+        }}
+      >
+        <StatusBar
+          barStyle={isDark ? "light-content" : "dark-content"}
+        />
+
+        <View
+          style={{
+            flex: 1,
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 28,
+            gap: 14,
+          }}
+        >
+          <Ionicons
+            name="chatbubble-ellipses-outline"
+            size={44}
+            color={colors.textMuted}
+          />
+
+          <Text
+            style={{
+              color: colors.text,
+              fontSize: 20,
+              fontWeight: "800",
+              textAlign: "center",
+            }}
+          >
+            Conversation unavailable
+          </Text>
+
+          <Text
+            style={{
+              color: colors.textMuted,
+              fontSize: 14,
+              lineHeight: 22,
+              textAlign: "center",
+            }}
+          >
+            We couldn't open this conversation right now.
+          </Text>
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.back()}
+            style={{
+              backgroundColor: colors.blue,
+              paddingHorizontal: 30,
+              paddingVertical: 14,
+              borderRadius: 14,
+            }}
+          >
+            <Text
+              style={{
+                color: "#FFFFFF",
+                fontWeight: "800",
+              }}
+            >
+              Go back
+            </Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView

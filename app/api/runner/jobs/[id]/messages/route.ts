@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { sendExpoPushToAccount } from "@/lib/notifications/expo-push";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import { query as runnerQuery } from "@/apps/runner/server/db";
@@ -211,12 +212,12 @@ export async function GET(
     }
 
     const job = await getAssignedJob(id, auth.runner.id);
-    if (!job) {
-      return errorResponse(
-        "This conversation is only available to the Runner assigned to the active errand.",
-        403,
-      );
-    }
+if (!job) {
+  return errorResponse(
+    "We couldn't open this conversation right now.",
+    403,
+  );
+}
 
 if (new URL(request.url).searchParams.get("view") === "messages") {
   const [messages, unreadCount] = await Promise.all([
@@ -266,12 +267,12 @@ export async function POST(
     }
 
     const job = await getAssignedJob(id, auth.runner.id);
-    if (!job) {
-      return errorResponse(
-        "This conversation is only available to the Runner assigned to the active errand.",
-        403,
-      );
-    }
+if (!job) {
+  return errorResponse(
+    "We couldn't open this conversation right now.",
+    403,
+  );
+}
 
     const payload: unknown = await request.json().catch(() => null);
     if (!isRecord(payload)) {
@@ -334,6 +335,47 @@ export async function POST(
     );
 
     const row = inserted.rows[0];
+    after(async () => {
+  try {
+    const customerResult = await customerQuery<{
+      customer_id: string;
+    }>(
+      `SELECT customer_id
+       FROM public.errands
+       WHERE id::text = $1
+       LIMIT 1`,
+      [job.customer_errand_ref],
+    );
+
+    const customerId =
+      customerResult.rows[0]?.customer_id;
+
+    if (!customerId) {
+      return;
+    }
+
+    await sendExpoPushToAccount({
+      accountType: "customer",
+      accountId: customerId,
+      title: `New message from ${
+        row.sender_name || "SaMi Runner"
+      }`,
+      body: row.message,
+      data: {
+        type: "errand_message",
+        errandId: job.customer_errand_ref,
+        jobId: id,
+      },
+    });
+  } catch (cause) {
+    console.error(
+      "[SaMi Runner Push] Customer notification failed.",
+      cause instanceof Error
+        ? cause.message
+        : "Unknown error",
+    );
+  }
+});
     return NextResponse.json(
       {
         message: {

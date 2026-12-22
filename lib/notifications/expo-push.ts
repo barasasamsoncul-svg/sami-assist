@@ -1,0 +1,188 @@
+import "server-only";
+
+import { query } from "@/lib/db";
+
+type PushAccountType = "customer" | "runner";
+
+type PushInput = {
+  accountType: PushAccountType;
+  accountId: string;
+  title: string;
+  body: string;
+  data: Record<string, string>;
+};
+
+type PushDevice = {
+  id: string;
+  expo_push_token: string;
+};
+
+type ExpoTicket = {
+  status?: "ok" | "error";
+  id?: string;
+  message?: string;
+  details?: {
+    error?: string;
+  };
+};
+
+type ExpoResponse = {
+  data?: ExpoTicket | ExpoTicket[];
+  errors?: Array<{
+    code?: string;
+    message?: string;
+  }>;
+};
+
+const EXPO_PUSH_URL =
+  "https://exp.host/--/api/v2/push/send";
+
+const BATCH_SIZE = 100;
+const MAX_ATTEMPTS = 3;
+
+function delay(milliseconds: number) {
+  return new Promise((resolve) =>
+    setTimeout(resolve, milliseconds),
+  );
+}
+
+async function sendBatch(
+  messages: Array<Record<string, unknown>>,
+): Promise<ExpoResponse | null> {
+  const accessToken = process.env.EXPO_ACCESS_TOKEN?.trim();
+
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    let response: Response;
+
+    try {
+      response = await fetch(EXPO_PUSH_URL, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Accept-Encoding": "gzip, deflate",
+          "Content-Type": "application/json",
+          ...(accessToken
+            ? {
+                Authorization: `Bearer ${accessToken}`,
+              }
+            : {}),
+        },
+        body: JSON.stringify(messages),
+        signal: AbortSignal.timeout(10000),
+        cache: "no-store",
+      });
+    } catch (cause) {
+      if (attempt + 1 >= MAX_ATTEMPTS) {
+        throw cause;
+      }
+
+      await delay(500 * 2 ** attempt);
+      continue;
+    }
+
+    const payload = (await response.json().catch(
+      () => null,
+    )) as ExpoResponse | null;
+
+    if (!response.ok) {
+      const retryable =
+        response.status === 429 ||
+        response.status >= 500;
+
+      if (retryable && attempt + 1 < MAX_ATTEMPTS) {
+        await delay(500 * 2 ** attempt);
+        continue;
+      }
+
+      throw new Error(
+        `Expo Push API rejected the request (HTTP ${response.status}).`,
+      );
+    }
+
+    return payload;
+  }
+
+  return null;
+}
+
+export async function sendExpoPushToAccount(
+  input: PushInput,
+): Promise<void> {
+  try {
+    const devices = await query<PushDevice>(
+      `SELECT id, expo_push_token
+       FROM public.notification_push_devices
+       WHERE account_type = $1
+         AND account_id = $2::uuid
+         AND is_active = true
+       ORDER BY last_seen_at DESC`,
+      [input.accountType, input.accountId],
+    );
+
+    if (devices.rows.length === 0) {
+      return;
+    }
+
+    for (
+      let offset = 0;
+      offset < devices.rows.length;
+      offset += BATCH_SIZE
+    ) {
+      const batch = devices.rows.slice(
+        offset,
+        offset + BATCH_SIZE,
+      );
+
+      const messages = batch.map((device) => ({
+        to: device.expo_push_token,
+        title: input.title.slice(0, 160),
+        body: input.body.slice(0, 250),
+        sound: "default",
+        priority: "high",
+        channelId: "messages",
+        ttl: 86400,
+        data: input.data,
+      }));
+
+      const result = await sendBatch(messages);
+
+      const tickets = Array.isArray(result?.data)
+        ? result.data
+        : result?.data
+          ? [result.data]
+          : [];
+
+      if (tickets.length !== batch.length) {
+        console.warn(
+          "[SaMi Push] Expo returned an unexpected ticket count.",
+          {
+            expected: batch.length,
+            received: tickets.length,
+            errors: result?.errors?.length ?? 0,
+          },
+        );
+      }
+
+      tickets.forEach((ticket, index) => {
+        if (ticket.status === "error") {
+          console.warn(
+            "[SaMi Push] Expo rejected a notification ticket.",
+            {
+              deviceId: batch[index]?.id,
+              error: ticket.details?.error ?? "unknown",
+              message: ticket.message ?? "No details supplied.",
+            },
+          );
+        }
+      });
+    }
+  } catch (cause) {
+    // Push delivery must never undo a successfully saved message.
+    console.error(
+      "[SaMi Push] Delivery failed.",
+      cause instanceof Error
+        ? cause.message
+        : "Unknown error",
+    );
+  }
+}

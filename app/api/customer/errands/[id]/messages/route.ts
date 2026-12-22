@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { sendExpoPushToAccount } from "@/lib/notifications/expo-push";
 
 import { getCurrentUser } from "@/lib/auth";
 import { query as customerQuery } from "@/lib/db";
@@ -123,12 +124,12 @@ export async function GET(
     if (!validId(id)) return error("A valid errand is required.", 400);
 
     const job = await getActiveRunnerJob(id, auth.user!.id);
-    if (!job) {
-      return error(
-        "Runner messaging becomes available after a Runner accepts your errand.",
-        409,
-      );
-    }
+if (!job) {
+  return error(
+    "We couldn't open this conversation right now.",
+    409,
+  );
+}
  
     if (new URL(request.url).searchParams.get("view") === "unread") {
   const unreadResult = await runnerQuery<{
@@ -324,12 +325,12 @@ export async function POST(
     if (!validId(id)) return error("A valid errand is required.", 400);
 
     const job = await getActiveRunnerJob(id, auth.user!.id);
-    if (!job) {
-      return error(
-        "Runner messaging is not available for this errand.",
-        409,
-      );
-    }
+if (!job) {
+  return error(
+    "We couldn't open this conversation right now.",
+    409,
+  );
+}
 
     const payload: unknown = await request.json().catch(() => null);
 
@@ -403,6 +404,21 @@ export async function POST(
     );
 
     const row = inserted.rows[0];
+    after(async () => {
+  await sendExpoPushToAccount({
+    accountType: "runner",
+    accountId: job.runner_id,
+    title: `New message from ${
+      row.sender_name || "Customer"
+    }`,
+    body: row.message,
+    data: {
+      type: "errand_message",
+      errandId: id,
+      jobId: job.id,
+    },
+  });
+});
     return NextResponse.json(
       {
 message: {
