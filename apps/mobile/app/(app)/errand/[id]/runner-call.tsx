@@ -153,18 +153,22 @@ const callStatusBackground = voiceCall.connected
     ? colors.dangerSoft
     : colors.warningSoft;
 
-const openMessages = useCallback(async () => {
+const minimizeCall = useCallback(() => {
   if (!errandId) return;
-
-  await voiceCall.finishCall();
 
   router.push({
     pathname: "/(app)/errand/[id]/messages",
     params: { id: errandId },
   } as never);
-}, [errandId, voiceCall.finishCall]);
+}, [errandId]);
 
-const closeScreen = useCallback(async () => {
+const openMessages = minimizeCall;
+
+const closeScreen = useCallback(() => {
+  router.back();
+}, []);
+
+const endCall = useCallback(async () => {
   await voiceCall.finishCall();
   router.back();
 }, [voiceCall.finishCall]);
@@ -173,13 +177,13 @@ useEffect(() => {
   const subscription = BackHandler.addEventListener(
     "hardwareBackPress",
     () => {
-      void closeScreen();
+      minimizeCall();
       return true;
     },
   );
 
   return () => subscription.remove();
-}, [closeScreen]);
+}, [minimizeCall]);
 
 if (voiceCall.error === "This call couldn't be started right now.") {
   return (
@@ -287,7 +291,7 @@ if (voiceCall.error === "This call couldn't be started right now.") {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Go back"
-            onPress={closeScreen}
+            onPress={minimizeCall}
             style={{
               width: 44,
               height: 44,
@@ -609,7 +613,7 @@ if (voiceCall.error === "This call couldn't be started right now.") {
                 accessibilityRole="button"
                 accessibilityLabel="End call"
                 disabled={voiceCall.finishing}
-                onPress={() => void closeScreen()}
+                onPress={() => void endCall()}
                 style={{
                   width: 70,
                   height: 70,

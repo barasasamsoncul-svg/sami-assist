@@ -319,18 +319,27 @@ const toggleSpeaker = useCallback(() => {
     }
   }, [endpoint, stopAudioSession]);
 
+  const minimizeCall = useCallback(() => {
+  if (!jobId) return;
+
+  router.push({
+    pathname: "/(app)/errand/[id]/messages",
+    params: { id: jobId },
+  } as never);
+}, [jobId]);
+
   // Hardware back must terminate the call rather than leave audio running.
   useEffect(() => {
     const subscription = BackHandler.addEventListener(
       "hardwareBackPress",
       () => {
-        void finishCall();
+       minimizeCall();
         return true;
       },
     );
 
     return () => subscription.remove();
-  }, [finishCall]);
+  }, [minimizeCall]);
 
   // Build the WebRTC connection and establish or answer the call.
   useEffect(() => {
@@ -1042,8 +1051,8 @@ const statusLabel = connected
         >
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="End call and return"
-            onPress={() => void finishCall()}
+            accessibilityLabel="Minimize call"
+            onPress={minimizeCall}
             style={{
               width: 44,
               height: 44,
