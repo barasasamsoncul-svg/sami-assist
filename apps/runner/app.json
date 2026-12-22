@@ -89,10 +89,14 @@
     "android": {
       "package": "com.sami.runner",
       "versionCode": 20,
-      "permissions": [
-        "ACCESS_COARSE_LOCATION",
-        "ACCESS_FINE_LOCATION"
-      ],
+"permissions": [
+  "ACCESS_COARSE_LOCATION",
+  "ACCESS_FINE_LOCATION",
+  "RECORD_AUDIO",
+  "MODIFY_AUDIO_SETTINGS",
+  "FOREGROUND_SERVICE",
+  "FOREGROUND_SERVICE_MICROPHONE"
+],
       "softwareKeyboardLayoutMode": "resize",
       "backgroundColor": "#000535",
       "adaptiveIcon": {

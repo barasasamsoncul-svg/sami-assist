@@ -70,24 +70,27 @@
   }
 ]
     ],
-    "ios": {
-      "supportsTablet": true,
-      "bundleIdentifier": "com.sami.errands",
-      "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "SaMi uses your location to set pickup points and share provider location during active errands.",
-        "NSMicrophoneUsageDescription": "SaMi uses your microphone only while you are on an in-app voice call with the assigned participant for an errand."
-      },
-      "backgroundColor": "#000535"
-    },
+"ios": {
+  "supportsTablet": true,
+  "bundleIdentifier": "com.sami.errands",
+  "infoPlist": {
+    "NSLocationWhenInUseUsageDescription": "SaMi uses your location to set pickup points and share provider location during active errands.",
+    "NSMicrophoneUsageDescription": "SaMi uses your microphone only while you are on an in-app voice call with the assigned participant for an errand.",
+    "UIBackgroundModes": ["audio"]
+  },
+  "backgroundColor": "#000535"
+},
     "android": {
       "package": "com.sami.errands",
-      "permissions": [
-        "ACCESS_COARSE_LOCATION",
-        "ACCESS_FINE_LOCATION",
-        "RECORD_AUDIO",
-        "MODIFY_AUDIO_SETTINGS",
-        "READ_CONTACTS"
-      ],
+"permissions": [
+  "ACCESS_COARSE_LOCATION",
+  "ACCESS_FINE_LOCATION",
+  "RECORD_AUDIO",
+  "MODIFY_AUDIO_SETTINGS",
+  "READ_CONTACTS",
+  "FOREGROUND_SERVICE",
+  "FOREGROUND_SERVICE_MICROPHONE"
+],
       "adaptiveIcon": {
         "foregroundImage": "./assets/sami-app-icon-1024.png",
         "backgroundColor": "#000535"
