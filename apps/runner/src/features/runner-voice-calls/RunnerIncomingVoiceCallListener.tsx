@@ -1,5 +1,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import * as Notifications from "expo-notifications";
 import {
   ActivityIndicator,
   Modal,
@@ -131,6 +132,42 @@ export default function RunnerIncomingVoiceCallListener() {
       pollBusyRef.current = false;
     }
   }, [incomingCall]);
+
+  useEffect(() => {
+  const subscription =
+    Notifications.addNotificationResponseReceivedListener(
+      (response) => {
+        if (
+          response.actionIdentifier !==
+          Notifications.DEFAULT_ACTION_IDENTIFIER
+        ) {
+          return;
+        }
+
+        const data =
+          response.notification.request.content.data;
+
+        if (data?.type !== "incoming_voice_call") {
+          return;
+        }
+
+        const callId =
+          typeof data.callId === "string"
+            ? data.callId
+            : "";
+
+        if (!callId) return;
+
+        handledCallIdsRef.current.add(callId);
+
+        setIncomingCall((current) =>
+          current?.callId === callId ? null : current,
+        );
+      },
+    );
+
+  return () => subscription.remove();
+}, []);
 
   useEffect(() => {
     void pollIncomingCalls();
