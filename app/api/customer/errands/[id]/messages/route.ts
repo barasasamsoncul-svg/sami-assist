@@ -404,43 +404,6 @@ if (!job) {
     );
 
     const row = inserted.rows[0];
-
-    // Save the notification for the Runner's inbox.
-    await customerQuery(
-      `INSERT INTO public.runner_notifications (
-         runner_id,
-         kind,
-         title,
-         body,
-         errand_id,
-         runner_job_id,
-         source_message_id
-       )
-       VALUES (
-         $1::uuid,
-         'message',
-         $2,
-         $3,
-         $4::uuid,
-         $5::uuid,
-         $6::uuid
-       )
-       ON CONFLICT (source_message_id) DO NOTHING`,
-      [
-        job.runner_id,
-        `New message from ${row.sender_name || "Customer"}`,
-        row.message.slice(0, 1000),
-        id,
-        job.id,
-        row.id,
-      ],
-    ).catch((cause) => {
-      console.error(
-        "[SaMi Runner Inbox] Notification save failed.",
-        cause instanceof Error ? cause.message : "Unknown error",
-      );
-    });
-
     after(async () => {
   await sendExpoPushToAccount({
     accountType: "runner",

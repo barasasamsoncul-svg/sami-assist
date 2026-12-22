@@ -354,39 +354,6 @@ if (!job) {
       return;
     }
 
-    // Save the notification in the Customer's existing inbox.
-    await customerQuery(
-      `INSERT INTO public.notifications (
-         user_id,
-         kind,
-         title,
-         body,
-         href,
-         entity_type,
-         entity_id
-       )
-       VALUES (
-         $1,
-         'message',
-         $2,
-         $3,
-         '/',
-         'errand',
-         $4
-       )`,
-      [
-        customerId,
-        `New message from ${row.sender_name || "SaMi Runner"}`,
-        row.message.slice(0, 1000),
-        job.customer_errand_ref,
-      ],
-    ).catch((cause) => {
-      console.error(
-        "[SaMi Customer Inbox] Notification save failed.",
-        cause instanceof Error ? cause.message : "Unknown error",
-      );
-    });
-
     await sendExpoPushToAccount({
       accountType: "customer",
       accountId: customerId,
