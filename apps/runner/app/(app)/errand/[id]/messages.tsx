@@ -39,6 +39,7 @@ type ConversationMessage = {
   senderName: string;
   message: string;
   createdAt: string;
+  readAt: string | null;
 };
 
 type ConversationResponse = {
@@ -47,6 +48,7 @@ type ConversationResponse = {
     runner: ConversationProfile;
   };
   messages: ConversationMessage[];
+  unreadCount: number;
 };
 
 function readableError(cause: unknown, fallback: string) {
@@ -172,6 +174,7 @@ export default function RunnerErrandMessagesScreen() {
   const [callOptionsOpen, setCallOptionsOpen] = useState(false);
 
   const listRef = useRef<FlatList<ConversationMessage>>(null);
+  const requestInFlightRef = useRef(false);
   const isDark = mode === "dark";
 
   const endpoint = useMemo(
@@ -181,67 +184,93 @@ export default function RunnerErrandMessagesScreen() {
     [jobId],
   );
 
-  const loadConversation = useCallback(
-    async (silent = false) => {
-      if (!endpoint) {
-        setLoading(false);
+const loadConversation = useCallback(
+  async (silent = false) => {
+    if (!endpoint) {
+      setLoading(false);
+      showOverlay({
+        type: "error",
+        title: "Conversation unavailable",
+        message: "This errand does not have a valid conversation reference.",
+        primaryAction: { label: "Go back", onClick: () => router.back() },
+      });
+      return;
+    }
+
+    if (requestInFlightRef.current) return;
+
+    requestInFlightRef.current = true;
+
+    if (!silent) setLoading(true);
+
+    try {
+      let nextMessages: ConversationMessage[];
+      let unreadCount = 0;
+
+      if (silent) {
+        const result = await apiRequest<{
+          messages: ConversationMessage[];
+          unreadCount: number;
+        }>(`${endpoint}?view=messages`);
+
+        nextMessages = Array.isArray(result.messages)
+          ? result.messages
+          : [];
+
+        unreadCount = Number(result.unreadCount ?? 0);
+      } else {
+        const result = await apiRequest<ConversationResponse>(endpoint);
+
+        setConversation(result.conversation);
+
+        nextMessages = Array.isArray(result.messages)
+          ? result.messages
+          : [];
+
+        unreadCount = Number(result.unreadCount ?? 0);
+      }
+
+      setMessages(nextMessages);
+
+      if (unreadCount > 0) {
+        try {
+          await apiRequest(endpoint, {
+            method: "POST",
+            body: { action: "mark_read" },
+          });
+        } catch (cause) {
+          console.warn(
+            "[SaMi Runner Messages] Read receipt update failed.",
+            cause instanceof Error ? cause.message : "Unknown error",
+          );
+        }
+      }
+    } catch (cause) {
+      const message = readableError(
+        cause,
+        "Messages could not be loaded. Check your connection and try again.",
+      );
+
+      if (!silent) {
         showOverlay({
           type: "error",
-          title: "Conversation unavailable",
-          message: "This errand does not have a valid conversation reference.",
-          primaryAction: { label: "Go back", onClick: () => router.back() },
+          title: "Unable to load messages",
+          message,
+          primaryAction: {
+            label: "Try again",
+            onClick: () => void loadConversation(false),
+          },
+          secondaryAction: { label: "Close" },
         });
-        return;
       }
+    } finally {
+      requestInFlightRef.current = false;
 
-      if (!silent) setLoading(true);
-
-      try {
-        if (silent) {
-          const result = await apiRequest<{
-            messages: ConversationMessage[];
-          }>(`${endpoint}?view=messages`);
-
-          setMessages(
-            Array.isArray(result.messages)
-              ? result.messages
-              : [],
-          );
-        } else {
-          const result =
-            await apiRequest<ConversationResponse>(endpoint);
-
-          setConversation(result.conversation);
-          setMessages(
-            Array.isArray(result.messages)
-              ? result.messages
-              : [],
-          );
-        }
-      } catch (cause) {
-        const message = readableError(
-          cause,
-          "Messages could not be loaded. Check your connection and try again.",
-        );
-
-        if (!silent) {
-          showOverlay({
-            type: "error",
-            title: "Unable to load messages",
-            message,
-            primaryAction: {
-              label: "Try again",
-              onClick: () => void loadConversation(false),
-            },
-            secondaryAction: { label: "Close" },
-          });
-        }
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [endpoint, showOverlay],
-  );
+      if (!silent) setLoading(false);
+    }
+  },
+  [endpoint, showOverlay],
+);
 
   useEffect(() => {
     void loadConversation(false);
@@ -503,14 +532,39 @@ return (
                 );
               })}
             </Text>
-            <Text
-              style={[
-                styles.messageTime,
-                { color: isRunner ? "rgba(255,255,255,0.76)" : colors.textSubtle },
-              ]}
-            >
-              {formatMessageTime(item.createdAt)}
-            </Text>
+<View style={styles.messageFooter}>
+  <Text
+    style={[
+      styles.messageTime,
+      {
+        color: isRunner
+          ? "rgba(255,255,255,0.76)"
+          : colors.textSubtle,
+      },
+    ]}
+  >
+    {formatMessageTime(item.createdAt)}
+  </Text>
+
+  {isRunner ? (
+    <View
+      style={styles.messageReadStatus}
+      accessibilityLabel={
+        item.readAt ? "Seen by customer" : "Message sent"
+      }
+    >
+      <Ionicons
+        name={item.readAt ? "checkmark-done" : "checkmark"}
+        size={13}
+        color="rgba(255,255,255,0.88)"
+      />
+
+      {item.readAt ? (
+        <Text style={styles.messageSeen}>Seen</Text>
+      ) : null}
+    </View>
+  ) : null}
+</View>
           </View>
         </View>
         </View>
@@ -568,77 +622,87 @@ return (
             </View>
           )}
 
-          <View style={styles.headerIdentity}>
-            <Text style={[styles.customerName, { color: colors.text }]} numberOfLines={1}>
-              {customerName}
-            </Text>
-            <View style={styles.ratingRow}>
-              {customerRating ? (
-                <>
-                  <Ionicons name="star" size={13} color={colors.amber} />
-                  <Text style={[styles.ratingText, { color: colors.textMuted }]}>
-                    {customerRating}
-                  </Text>
-                </>
-              ) : (
-                <Text style={[styles.ratingText, { color: colors.textSubtle }]}>
-                  Customer
-                </Text>
-              )}
-            </View>
-          </View>
-                      {customerPhone ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Copy Customer phone number ${customerPhone}`}
-                onPress={() =>
-                  void copyMessagePhoneNumber(customerPhone)
-                }
-                style={{
-                  minHeight: 24,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 6,
-                }}
-              >
-                <Ionicons
-                  name="call-outline"
-                  size={14}
-                  color={colors.blue}
-                />
+<View style={styles.headerIdentity}>
+  <Text
+    style={[styles.customerName, { color: colors.text }]}
+    numberOfLines={1}
+  >
+    {customerName}
+  </Text>
 
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    flex: 1,
-                    color: colors.blue,
-                    fontSize: 12,
-                    fontWeight: "700",
-                  }}
-                >
-                  {customerPhone}
-                </Text>
+  <View style={styles.ratingRow}>
+    {customerRating ? (
+      <>
+        <Ionicons name="star" size={13} color={colors.amber} />
+        <Text style={[styles.ratingText, { color: colors.textMuted }]}>
+          {customerRating}
+        </Text>
+      </>
+    ) : (
+      <Text style={[styles.ratingText, { color: colors.textSubtle }]}>
+        Customer
+      </Text>
+    )}
+  </View>
 
-                <Ionicons
-                  name="copy-outline"
-                  size={14}
-                  color={colors.iconMuted}
-                />
-              </Pressable>
-            ) : null}
+  {customerPhone ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Copy Customer phone number ${customerPhone}`}
+      onPress={() => void copyMessagePhoneNumber(customerPhone)}
+      style={{
+        minHeight: 22,
+        maxWidth: "100%",
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 5,
+      }}
+    >
+      <Ionicons
+        name="call-outline"
+        size={13}
+        color={colors.blue}
+      />
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Call customer"
-            onPress={() => setCallOptionsOpen(true)}
-            style={({ pressed }) => [
-              styles.callButton,
-              { backgroundColor: colors.blueAction, opacity: pressed ? 0.78 : 1 },
-            ]}
-          >
-            <Ionicons name="call" size={19} color={colors.onBlue} />
-            <Text style={[styles.callButtonText, { color: colors.onBlue }]}>Call</Text>
-          </Pressable>
+      <Text
+        numberOfLines={1}
+        style={{
+          flex: 1,
+          minWidth: 0,
+          color: colors.blue,
+          fontSize: 11,
+          fontWeight: "700",
+        }}
+      >
+        {customerPhone}
+      </Text>
+
+      <Ionicons
+        name="copy-outline"
+        size={13}
+        color={colors.iconMuted}
+      />
+    </Pressable>
+  ) : null}
+</View>
+
+<Pressable
+  accessibilityRole="button"
+  accessibilityLabel="Call customer"
+  onPress={() => setCallOptionsOpen(true)}
+  style={({ pressed }) => [
+    styles.callButton,
+    {
+      backgroundColor: colors.blueAction,
+      opacity: pressed ? 0.78 : 1,
+    },
+  ]}
+>
+  <Ionicons name="call" size={19} color={colors.onBlue} />
+  <Text style={[styles.callButtonText, { color: colors.onBlue }]}>
+    Call
+  </Text>
+</Pressable>
         </View>
 
         <View style={styles.conversationArea}>
@@ -854,15 +918,17 @@ const styles = StyleSheet.create({
   customerName: { fontSize: 16, fontWeight: "800" },
   ratingRow: { flexDirection: "row", alignItems: "center", gap: 4 },
   ratingText: { fontSize: 12, fontWeight: "700" },
-  callButton: {
-    height: 42,
-    paddingHorizontal: 14,
-    borderRadius: 13,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 7,
-  },
+callButton: {
+  height: 42,
+  minWidth: 78,
+  flexShrink: 0,
+  paddingHorizontal: 10,
+  borderRadius: 13,
+  flexDirection: "row",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: 7,
+},
   callButtonText: { fontSize: 14, fontWeight: "800" },
   conversationArea: { flex: 1 },
   loadingState: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
@@ -892,7 +958,30 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   messageText: { fontSize: 15, lineHeight: 21 },
-  messageTime: { fontSize: 10, fontWeight: "600", alignSelf: "flex-end" },
+ messageFooter: {
+  flexDirection: "row",
+  alignItems: "center",
+  justifyContent: "flex-end",
+  gap: 5,
+},
+
+messageTime: {
+  fontSize: 10,
+  fontWeight: "600",
+},
+
+messageReadStatus: {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 2,
+},
+
+messageSeen: {
+  color: "rgba(255,255,255,0.88)",
+  fontSize: 10,
+  fontWeight: "700",
+},
+
   composerWrap: {
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
