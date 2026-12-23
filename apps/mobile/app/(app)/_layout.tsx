@@ -2,12 +2,12 @@ import { Stack } from "expo-router";
 import { View } from "react-native";
 
 import CustomerFooter from "../../components/navigation/CustomerFooter";
-import CustomerIncomingVoiceCallListener from "@/features/errands/CustomerIncomingVoiceCallListener";
 import { useSaMiTheme } from "@/theme";
 import CustomerPushNotificationRegistration
   from "@/features/notifications/CustomerPushNotificationRegistration";
   import CustomerNotificationNavigation
   from "@/features/notifications/CustomerNotificationNavigation";
+import CustomerCallMiniPlayer from "@/features/errands/CustomerCallMiniPlayer";
 
 export default function CustomerAppLayout() {
   const { colors } = useSaMiTheme();
@@ -27,12 +27,17 @@ export default function CustomerAppLayout() {
           },
           animation: "slide_from_right",
         }}
-      />
+      >
+        <Stack.Screen name="errand/[id]/runner-call" options={{
+          presentation: "transparentModal", animation: "fade",
+          contentStyle: { backgroundColor: "transparent" }, gestureEnabled: false,
+        }} />
+      </Stack>
 
       <CustomerFooter />
-            <CustomerIncomingVoiceCallListener />
-            <CustomerPushNotificationRegistration />
-            <CustomerNotificationNavigation />
+      <CustomerPushNotificationRegistration />
+      <CustomerNotificationNavigation />
+      <CustomerCallMiniPlayer />
     </View>
   );
 }

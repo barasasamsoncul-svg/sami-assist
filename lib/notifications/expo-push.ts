@@ -11,6 +11,8 @@ type PushInput = {
   body: string;
   data: Record<string, string>;
   ttlSeconds?: number;
+  channelId?: string;
+  categoryId?: string;
 };
 
 type PushDevice = {
@@ -145,7 +147,8 @@ export async function sendExpoPushToAccount(
         body: input.body.slice(0, 250),
         sound: "default",
         priority: "high",
-        channelId: "messages",
+        channelId: input.channelId ?? "messages",
+        ...(input.categoryId ? { categoryId: input.categoryId } : {}),
         ttl: ttlSeconds,
         data: input.data,
       }));

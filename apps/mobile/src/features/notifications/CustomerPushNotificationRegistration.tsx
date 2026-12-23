@@ -46,7 +46,46 @@ async function registerCustomerPushToken(
           lightColor: "#000535",
         },
       );
+      await Notifications.setNotificationChannelAsync(
+        "calls",
+        {
+          name: "Calls",
+          importance: Notifications.AndroidImportance.MAX,
+          vibrationPattern: [0, 400, 200, 400],
+          lightColor: "#000535",
+          sound: "default",
+        },
+      );
     }
+
+    await Notifications.setNotificationCategoryAsync(
+      "incoming_voice_call",
+      [
+        {
+          identifier: "decline",
+          buttonTitle: "Decline",
+          options: {
+            isAuthenticationRequired: false,
+            isDestructive: true,
+            opensAppToForeground: true,
+          },
+        },
+        {
+          identifier: "answer",
+          buttonTitle: "Answer",
+          options: {
+            isAuthenticationRequired: false,
+            isDestructive: false,
+            opensAppToForeground: true,
+          },
+        },
+      ],
+    ).catch((cause) => {
+      console.warn(
+        "[SaMi Customer Notifications] Call actions could not be registered.",
+        cause instanceof Error ? cause.message : "Unknown error",
+      );
+    });
 
     let permission =
       await Notifications.getPermissionsAsync();
@@ -57,6 +96,7 @@ async function registerCustomerPushToken(
     }
 
     if (!permission.granted) {
+      console.warn("[SaMi Customer Notifications] Device notifications are not permitted.");
       return;
     }
 

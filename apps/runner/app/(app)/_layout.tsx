@@ -1,16 +1,17 @@
 import { Stack } from "expo-router";
-import RunnerIncomingVoiceCallListener from "@/features/runner-voice-calls/RunnerIncomingVoiceCallListener";
+import { View } from "react-native";
 import { useRunnerTheme } from "@/theme";
 import RunnerPushNotificationRegistration
   from "@/features/notifications/RunnerPushNotificationRegistration";
   import RunnerNotificationNavigation
   from "@/features/notifications/RunnerNotificationNavigation";
+import RunnerCallMiniPlayer from "@/features/runner-voice-calls/RunnerCallMiniPlayer";
 
 export default function RunnerAppLayout() {
   const { colors } = useRunnerTheme();
 
 return (
-  <>
+  <View style={{flex:1,backgroundColor:colors.paper}}>
     <Stack
       activityEnabled
       screenOptions={{
@@ -22,15 +23,19 @@ return (
         },
       }}
     >
+      <Stack.Screen name="errand/[id]/voice-call" options={{
+        presentation:"transparentModal", animation:"fade",
+        contentStyle:{backgroundColor:"transparent"}, gestureEnabled:false,
+      }}/>
       <Stack.Screen
         name="index"
         activityEnabled={false}
       />
     </Stack>
 
-    <RunnerIncomingVoiceCallListener />
     <RunnerPushNotificationRegistration />
     <RunnerNotificationNavigation />
-  </>
+    <RunnerCallMiniPlayer />
+  </View>
 );
 }

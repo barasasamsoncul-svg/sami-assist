@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -16,10 +17,12 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
+import { useIsFocused } from "@react-navigation/native";
 
 import { useSaMiTheme } from "@/theme";
 import { getCustomerRunnerConversation } from "@/features/errands/customer-runner-messaging";
 import { useCustomerVoiceCall } from "@/features/errands/customer-voice-call";
+import { clearCustomerCallMiniPlayer, getCustomerCallMiniPlayer, setCustomerCallMiniPlayer, useCustomerCallMiniPlayer } from "@/features/errands/customer-call-mini-player-state";
 
 function paramValue(value: string | string[] | undefined): string {
   return Array.isArray(value) ? value[0] ?? "" : value ?? "";
@@ -55,6 +58,10 @@ const params = useLocalSearchParams<{
   errandId,
   incomingCallId,
 );
+  const miniPlayer = useCustomerCallMiniPlayer();
+  const isFocused = useIsFocused();
+  const terminalNavigationRef = useRef(false);
+  const isMinimized = miniPlayer?.errandId === errandId && miniPlayer.minimized;
 
   const [runnerName, setRunnerName] = useState(
     fallbackName || "Your Runner",
@@ -108,6 +115,11 @@ const params = useLocalSearchParams<{
     };
   }, [errandId, fallbackName, fallbackAvatar]);
 
+  useEffect(() => {
+    if (!errandId) return;
+    setCustomerCallMiniPlayer({errandId,callId:incomingCallId,runnerName,status:"Connecting…",duration:"",minimized:false});
+  }, [errandId,incomingCallId]);
+
   const runnerInitials = useMemo(
     () =>
       runnerName
@@ -153,37 +165,41 @@ const callStatusBackground = voiceCall.connected
     ? colors.dangerSoft
     : colors.warningSoft;
 
-const minimizeCall = useCallback(() => {
-  if (!errandId) return;
-
-  router.push({
-    pathname: "/(app)/errand/[id]/messages",
-    params: { id: errandId },
-  } as never);
-}, [errandId]);
-
-const openMessages = minimizeCall;
-
-const closeScreen = useCallback(() => {
+useEffect(() => {
+  const current=getCustomerCallMiniPlayer();
+  if(!current||current.errandId!==errandId)return;
+  setCustomerCallMiniPlayer({...current,runnerName,status:callStatusLabel,duration:voiceCall.connected?formatCallDuration(voiceCall.elapsed):""});
+},[errandId,runnerName,callStatusLabel,voiceCall.connected,voiceCall.elapsed]);
+useEffect(() => {
+  const status=voiceCall.call?.status;
+  if(!status||!["rejected","ended","missed","failed"].includes(status))return;
+  clearCustomerCallMiniPlayer(errandId);
+  if(!isFocused||terminalNavigationRef.current||voiceCall.finishing)return;
+  terminalNavigationRef.current=true;
   router.back();
-}, []);
-
-const endCall = useCallback(async () => {
-  await voiceCall.finishCall();
-  router.back();
-}, [voiceCall.finishCall]);
+},[errandId,isFocused,voiceCall.call?.status,voiceCall.finishing]);
+const minimizeCall=useCallback(()=>{
+  const current=getCustomerCallMiniPlayer();
+  if(!current||current.errandId!==errandId)return;
+  setCustomerCallMiniPlayer({...current,minimized:true});
+},[errandId]);
+const openMessages=useCallback(()=>{
+  minimizeCall();
+  router.push({pathname:"/(app)/errand/[id]/messages",params:{id:errandId}} as never);
+},[errandId,minimizeCall]);
+const closeScreen=useCallback(()=>{clearCustomerCallMiniPlayer(errandId);router.back();},[errandId]);
+const endCall=useCallback(async()=>{clearCustomerCallMiniPlayer(errandId);await voiceCall.finishCall();router.back();},[errandId,voiceCall.finishCall]);
 
 useEffect(() => {
-  const subscription = BackHandler.addEventListener(
-    "hardwareBackPress",
-    () => {
-      minimizeCall();
-      return true;
-    },
-  );
+  if(!isFocused)return;
+  const subscription=BackHandler.addEventListener("hardwareBackPress",()=>{
+    if(!isMinimized)minimizeCall();
+    return true;
+  });
+  return()=>subscription.remove();
+},[isFocused,isMinimized,minimizeCall]);
 
-  return () => subscription.remove();
-}, [minimizeCall]);
+if(isMinimized){return <View pointerEvents="none" style={{flex:1,backgroundColor:"transparent"}}/>;}
 
 if (voiceCall.error === "This call couldn't be started right now.") {
   return (

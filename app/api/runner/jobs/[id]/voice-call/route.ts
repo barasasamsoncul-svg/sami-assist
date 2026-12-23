@@ -440,6 +440,8 @@ export async function POST(
     title: "Incoming SaMi call",
     body: "Your Runner is calling you.",
     ttlSeconds: 45,
+    channelId: "calls",
+    categoryId: "incoming_voice_call",
     data: {
       type: "incoming_voice_call",
       errandId: job.customer_errand_ref,
