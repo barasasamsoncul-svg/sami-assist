@@ -16,8 +16,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { router, useLocalSearchParams } from "expo-router";
-import { useIsFocused } from "@react-navigation/native";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 
 import { useSaMiTheme } from "@/theme";
 import { getCustomerRunnerConversation } from "@/features/errands/customer-runner-messaging";
@@ -59,7 +58,6 @@ const params = useLocalSearchParams<{
   incomingCallId,
 );
   const miniPlayer = useCustomerCallMiniPlayer();
-  const isFocused = useIsFocused();
   const terminalNavigationRef = useRef(false);
   const isMinimized = miniPlayer?.errandId === errandId && miniPlayer.minimized;
 
@@ -171,13 +169,24 @@ useEffect(() => {
   setCustomerCallMiniPlayer({...current,runnerName,status:callStatusLabel,duration:voiceCall.connected?formatCallDuration(voiceCall.elapsed):""});
 },[errandId,runnerName,callStatusLabel,voiceCall.connected,voiceCall.elapsed]);
 useEffect(() => {
-  const status=voiceCall.call?.status;
-  if(!status||!["rejected","ended","missed","failed"].includes(status))return;
-  clearCustomerCallMiniPlayer(errandId);
-  if(!isFocused||terminalNavigationRef.current||voiceCall.finishing)return;
-  terminalNavigationRef.current=true;
-  router.back();
-},[errandId,isFocused,voiceCall.call?.status,voiceCall.finishing]);
+  const status = voiceCall.call?.status;
+  if (status && ["rejected", "ended", "missed", "failed"].includes(status)) {
+    clearCustomerCallMiniPlayer(errandId);
+  }
+}, [errandId, voiceCall.call?.status]);
+
+useFocusEffect(useCallback(() => {
+  const status = voiceCall.call?.status;
+  if (
+    status &&
+    ["rejected", "ended", "missed", "failed"].includes(status) &&
+    !terminalNavigationRef.current &&
+    !voiceCall.finishing
+  ) {
+    terminalNavigationRef.current = true;
+    router.back();
+  }
+}, [voiceCall.call?.status, voiceCall.finishing]));
 const minimizeCall=useCallback(()=>{
   const current=getCustomerCallMiniPlayer();
   if(!current||current.errandId!==errandId)return;
@@ -190,14 +199,13 @@ const openMessages=useCallback(()=>{
 const closeScreen=useCallback(()=>{clearCustomerCallMiniPlayer(errandId);router.back();},[errandId]);
 const endCall=useCallback(async()=>{clearCustomerCallMiniPlayer(errandId);await voiceCall.finishCall();router.back();},[errandId,voiceCall.finishCall]);
 
-useEffect(() => {
-  if(!isFocused)return;
-  const subscription=BackHandler.addEventListener("hardwareBackPress",()=>{
-    if(!isMinimized)minimizeCall();
+useFocusEffect(useCallback(() => {
+  const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+    if (!isMinimized) minimizeCall();
     return true;
   });
-  return()=>subscription.remove();
-},[isFocused,isMinimized,minimizeCall]);
+  return () => subscription.remove();
+}, [isMinimized, minimizeCall]));
 
 if(isMinimized){return <View pointerEvents="none" style={{flex:1,backgroundColor:"transparent"}}/>;}
 
