@@ -1,0 +1,59 @@
+name: SaMi Customer checks
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "apps/mobile/**"
+      - "app/api/customer/**"
+      - "app/api/notifications/**"
+      - "lib/notifications/**"
+      - "tsconfig.json"
+      - ".github/workflows/sami-customer-check.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/mobile/**"
+      - "app/api/customer/**"
+      - "app/api/notifications/**"
+      - "lib/notifications/**"
+      - "tsconfig.json"
+      - ".github/workflows/sami-customer-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  customer-mobile:
+    name: Customer mobile export, type-check, and Expo health
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.13"
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+
+      - name: Install Customer dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Check Customer Expo dependencies
+        run: npx expo install --check
+
+      - name: Export Customer Android bundle and generate route types
+        run: npx expo export --platform android --output-dir .expo/ci-export
+
+      - name: Type-check Customer app
+        run: npx tsc --noEmit
+
+      - name: Check Customer Expo project health
+        run: npx expo-doctor
