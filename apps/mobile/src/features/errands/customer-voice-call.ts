@@ -784,7 +784,7 @@ const toggleSpeaker = useCallback(() => {
 
           updateCall(created.call);
 
-          if (cancelled || finishingRef.current) {
+          if (finishingRef.current) {
             await apiRequest(endpoint, {
               method: "POST",
               body: {
@@ -795,6 +795,9 @@ const toggleSpeaker = useCallback(() => {
 
             return;
           }
+
+          // A route dismissal is not a hang-up. Explicit End owns termination.
+          if (cancelled) return;
 
           setPeerState("connecting");
 
