@@ -345,6 +345,7 @@ const toggleSpeaker = useCallback(() => {
   useEffect(() => {
     let cancelled = false;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let disconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let pollBusy = false;
 
     let localPeer: RTCPeerConnection | null = null;
@@ -377,6 +378,31 @@ const toggleSpeaker = useCallback(() => {
       callStatusRef.current = null;
 
       setRemoteAudioReady(false);
+    }
+
+    function terminateFailedConnection() {
+      const activeCallId = callIdRef.current;
+      const activeStatus = callStatusRef.current;
+
+      if (activeCallId && activeStatus && !isTerminal(activeStatus)) {
+        void apiRequest(endpoint, {
+          method: "POST",
+          body: { action: "fail", callId: activeCallId },
+        }).catch((cause) => {
+          console.warn(
+            "[SaMi Runner Voice] Failed-call status update failed.",
+            cause instanceof Error ? cause.message : "Unknown error",
+          );
+        });
+      }
+
+      if (cancelled) return;
+
+      callStatusRef.current = "failed";
+      setCall((current) => current ? { ...current, status: "failed" } : current);
+      setPeerState("failed");
+      setError("The call connection was lost. Please try again.");
+      stopLocalCallResources();
     }
 
     async function flushRemoteCandidates(
@@ -693,18 +719,32 @@ if (cancelled) return;
           setPeerState(state);
 
           if (state === "connected") {
+            if (disconnectTimer) {
+              clearTimeout(disconnectTimer);
+              disconnectTimer = null;
+            }
             if (!connectedAtRef.current) {
               connectedAtRef.current = Date.now();
             }
-
             setError("");
-          } else if (
-            state === "failed" ||
-            state === "disconnected"
-          ) {
-            console.warn(
-              `[SaMi Runner Voice] WebRTC connection state: ${state}.`,
-            );
+          } else if (state === "disconnected") {
+            if (!disconnectTimer) {
+              disconnectTimer = setTimeout(() => {
+                disconnectTimer = null;
+                if (!cancelled && peer.connectionState === "disconnected") {
+                  terminateFailedConnection();
+                }
+              }, 15000);
+            }
+          } else if (state === "failed") {
+            if (disconnectTimer) {
+              clearTimeout(disconnectTimer);
+              disconnectTimer = null;
+            }
+            terminateFailedConnection();
+          } else if (disconnectTimer) {
+            clearTimeout(disconnectTimer);
+            disconnectTimer = null;
           }
         };
 
@@ -881,10 +921,25 @@ if (cancelled) return;
     void start();
 
    return () => {
+  const cleanupCallId = callIdRef.current;
+  const cleanupStatus = callStatusRef.current;
+  if (
+    !finishingRef.current &&
+    cleanupCallId &&
+    cleanupStatus &&
+    !isTerminal(cleanupStatus)
+  ) {
+    void apiRequest(endpoint, {
+      method: "POST",
+      body: { action: "end", callId: cleanupCallId },
+    }).catch(() => undefined);
+  }
+
   cancelled = true;
 
   stopAudioSession();
 
+  if (disconnectTimer) clearTimeout(disconnectTimer);
   if (pollTimer) clearInterval(pollTimer);
 
       if (localPeer) {

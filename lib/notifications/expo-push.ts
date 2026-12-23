@@ -10,6 +10,7 @@ type PushInput = {
   title: string;
   body: string;
   data: Record<string, string>;
+  ttlSeconds?: number;
 };
 
 type PushDevice = {
@@ -123,6 +124,11 @@ export async function sendExpoPushToAccount(
       return;
     }
 
+    const requestedTtl = input.ttlSeconds ?? 86400;
+    const ttlSeconds = Number.isFinite(requestedTtl)
+      ? Math.min(86400, Math.max(1, Math.floor(requestedTtl)))
+      : 86400;
+
     for (
       let offset = 0;
       offset < devices.rows.length;
@@ -140,7 +146,7 @@ export async function sendExpoPushToAccount(
         sound: "default",
         priority: "high",
         channelId: "messages",
-        ttl: 86400,
+        ttl: ttlSeconds,
         data: input.data,
       }));
 
@@ -163,6 +169,17 @@ export async function sendExpoPushToAccount(
         );
       }
 
+      const invalidDeviceIds = tickets.reduce<string[]>((ids, ticket, index) => {
+        if (
+          ticket.status === "error" &&
+          ticket.details?.error === "DeviceNotRegistered" &&
+          batch[index]?.id
+        ) {
+          ids.push(batch[index]!.id);
+        }
+        return ids;
+      }, []);
+
       tickets.forEach((ticket, index) => {
         if (ticket.status === "error") {
           console.warn(
@@ -175,6 +192,15 @@ export async function sendExpoPushToAccount(
           );
         }
       });
+
+      if (invalidDeviceIds.length > 0) {
+        await query(
+          `UPDATE public.notification_push_devices
+           SET is_active = false, updated_at = now()
+           WHERE id = ANY($1::uuid[])`,
+          [invalidDeviceIds],
+        );
+      }
     }
   } catch (cause) {
     // Push delivery must never undo a successfully saved message.

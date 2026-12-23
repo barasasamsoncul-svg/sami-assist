@@ -248,7 +248,10 @@ const loadConversation = useCallback(
         unreadCount = Number(result.unreadCount ?? 0);
       }
 
-      setMessages(nextMessages);
+      setMessages((current) => {
+        const pendingMessages = current.filter((item) => item.id.startsWith("pending-"));
+        return [...nextMessages, ...pendingMessages];
+      });
 
       if (unreadCount > 0) {
         try {
@@ -350,7 +353,20 @@ useEffect(() => {
       return;
     }
 
+    const pendingMessageId = `pending-${Date.now()}`;
+    const optimisticMessage: ConversationMessage = {
+      id: pendingMessageId,
+      senderType: "runner",
+      senderRef: conversation?.runner.id ?? "runner",
+      senderName: conversation?.runner.name ?? "You",
+      message,
+      createdAt: new Date().toISOString(),
+      readAt: null,
+    };
+
     setSending(true);
+    setMessages((current) => [...current, optimisticMessage]);
+    setDraft("");
 
     try {
       const result = await apiRequest<{ message: ConversationMessage }>(
@@ -362,15 +378,16 @@ useEffect(() => {
       );
 
       setMessages((current) => {
-        if (current.some((item) => item.id === result.message.id)) {
-          return current;
+        const withoutPending = current.filter((item) => item.id !== pendingMessageId);
+        if (withoutPending.some((item) => item.id === result.message.id)) {
+          return withoutPending;
         }
-
-        return [...current, result.message];
+        return [...withoutPending, result.message];
       });
-
-      setDraft("");
     } catch (cause) {
+      setMessages((current) => current.filter((item) => item.id !== pendingMessageId));
+      setDraft((current) => current || message);
+
       if (isConversationUnavailable(cause)) {
         setConversationUnavailable(true);
         setConversation(null);
@@ -404,6 +421,7 @@ useEffect(() => {
     sending,
     showOverlay,
     conversationUnavailable,
+    conversation,
   ]);
 
   const openCellularDialler = useCallback(async () => {

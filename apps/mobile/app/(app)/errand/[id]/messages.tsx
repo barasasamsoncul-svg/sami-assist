@@ -249,7 +249,10 @@ useFocusEffect(
             unreadCount = result.unreadCount;
           }
 
-          setMessages(nextMessages);
+          setMessages((current) => {
+            const pendingMessages = current.filter((item) => item.id.startsWith("pending-"));
+            return [...nextMessages, ...pendingMessages];
+          });
           setChatError("");
 
           if (unreadCount > 0) {
@@ -332,30 +335,36 @@ const sendMessage = useCallback(async () => {
     return;
   }
 
+  const pendingMessageId = `pending-${Date.now()}`;
+  const optimisticMessage: CustomerRunnerMessage = {
+    id: pendingMessageId,
+    senderType: "customer",
+    senderRef: conversation?.customer.id ?? "customer",
+    senderName: conversation?.customer.name ?? "You",
+    message,
+    createdAt: new Date().toISOString(),
+    readAt: null,
+  };
+
   setSending(true);
   setChatError("");
+  setMessages((current) => [...current, optimisticMessage]);
+  setDraft("");
 
   try {
-    const sentMessage =
-      await sendCustomerRunnerMessage(
-        errandId,
-        message,
-      );
+    const sentMessage = await sendCustomerRunnerMessage(errandId, message);
 
     setMessages((current) => {
-      if (
-        current.some(
-          (item) => item.id === sentMessage.id,
-        )
-      ) {
-        return current;
+      const withoutPending = current.filter((item) => item.id !== pendingMessageId);
+      if (withoutPending.some((item) => item.id === sentMessage.id)) {
+        return withoutPending;
       }
-
-      return [...current, sentMessage];
+      return [...withoutPending, sentMessage];
     });
-
-    setDraft("");
   } catch (cause) {
+    setMessages((current) => current.filter((item) => item.id !== pendingMessageId));
+    setDraft((current) => current || message);
+
     if (isConversationUnavailable(cause)) {
       setConversationUnavailable(true);
       setConversation(null);
@@ -379,6 +388,7 @@ const sendMessage = useCallback(async () => {
   draft,
   sending,
   conversationUnavailable,
+  conversation,
 ]);
 
   const openCellularDialler = useCallback(async () => {

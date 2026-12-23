@@ -1,131 +1,130 @@
-
 {
-  "expo": {
-    "name": "SaMi Runner",
-    "slug": "sami-runner",
-    "scheme": "samirunner",
-    "version": "1.0.0",
-    "orientation": "portrait",
-    "platforms": [
-      "android",
-      "ios"
-    ],
-    "userInterfaceStyle": "light",
-    "icon": "./assets/icon.png",
-    "plugins": [
-      "expo-router",
-      "expo-sharing",
-      [
-        "expo-status-bar",
-        {
-          "hidden": false,
-          "style": "dark"
-        }
-      ],
-      [
-        "expo-splash-screen",
-        {
-          "backgroundColor": "#000535",
-          "image": "./assets/splash-logo.png",
-          "imageWidth": 288,
-          "resizeMode": "contain",
-          "dark": {
-            "backgroundColor": "#000535",
-            "image": "./assets/splash-logo.png"
-          }
-        }
-      ],
-      [
-        "expo-location",
-        {
-          "locationWhenInUsePermission": "SaMi Runner uses your location while you are online and while completing errands so SaMi can match suitable requests and share progress with customers.",
-          "locationAlwaysAndWhenInUsePermission": "SaMi Runner uses your location while you are online or completing an accepted errand, including when the app is in the background. This allows SaMi to maintain its dispatch availability and share live progress with customers. Tracking stops when you go offline or finish your errand.",
-          "isIosBackgroundLocationEnabled": true,
-          "isAndroidBackgroundLocationEnabled": true,
-          "isAndroidForegroundServiceEnabled": true
-        }
-      ],
-      [
-        "expo-secure-store",
-        {
-          "configureAndroidBackup": true
-        }
-      ],
-      [
-        "@config-plugins/react-native-webrtc",
-        {
-          "cameraPermission": "SaMi Runner uses the camera to capture errand evidence and support optional in-app video calls.",
-          "microphonePermission": "SaMi Runner uses the microphone when you choose to use in-app voice or video calling."
-        }
-      ],
-      [
-        "expo-image-picker",
-        {
-          "photosPermission": "SaMi Runner accesses selected photos when you attach errand evidence or documents.",
-          "cameraPermission": "SaMi Runner uses the camera to capture purchase receipts and delivery evidence, and support optional video calls.",
-          "microphonePermission": "SaMi Runner uses the microphone when you choose to use in-app voice or video calling."
-        }
-      ],
-      [
-  "expo-notifications",
-  {
-    "color": "#000535",
-    "defaultChannel": "messages"
-  }
-]
-    ],
-    "ios": {
-      "supportsTablet": false,
-      "bundleIdentifier": "com.sami.runner",
-      "backgroundColor": "#000535",
-      "deploymentTarget": "16.4",
-      "infoPlist": {
-        "UIBackgroundModes": [
-          "audio",
-          "location"
-        ]
-      }
-    },
-    "android": {
-      "package": "com.sami.runner",
-      "versionCode": 20,
-"permissions": [
-  "ACCESS_COARSE_LOCATION",
-  "ACCESS_FINE_LOCATION",
-  "RECORD_AUDIO",
-  "MODIFY_AUDIO_SETTINGS",
-  "FOREGROUND_SERVICE",
-  "FOREGROUND_SERVICE_MICROPHONE"
-],
-      "softwareKeyboardLayoutMode": "resize",
-      "backgroundColor": "#000535",
-      "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#000535"
-      }
-    },
-    "experiments": {
-      "typedRoutes": true
-    },
-    "backgroundColor": "#000535",
-    "web": {
-      "backgroundColor": "#000535"
-    },
-    "runtimeVersion": {
-      "policy": "fingerprint"
-    },
-    "updates": {
-      "url": "https://u.expo.dev/8fcd647e-3514-4436-b1ce-c1b417f6c1d3",
-      "enabled": true,
-      "checkAutomatically": "ON_LOAD",
-      "fallbackToCacheTimeout": 0
-    },
-    "extra": {
-      "router": {},
-      "eas": {
-        "projectId": "8fcd647e-3514-4436-b1ce-c1b417f6c1d3"
-      }
-    },
-    "owner": "sami-assist"
-  }
+    "expo":  {
+                 "name":  "SaMi Runner",
+                 "slug":  "sami-runner",
+                 "scheme":  "samirunner",
+                 "version":  "1.0.0",
+                 "orientation":  "portrait",
+                 "platforms":  [
+                                   "android",
+                                   "ios"
+                               ],
+                 "userInterfaceStyle":  "light",
+                 "icon":  "./assets/icon.png",
+                 "plugins":  [
+                                 "expo-router",
+                                 "expo-sharing",
+                                 [
+                                     "expo-status-bar",
+                                     {
+                                         "hidden":  false,
+                                         "style":  "dark"
+                                     }
+                                 ],
+                                 [
+                                     "expo-splash-screen",
+                                     {
+                                         "backgroundColor":  "#000535",
+                                         "image":  "./assets/splash-logo.png",
+                                         "imageWidth":  288,
+                                         "resizeMode":  "contain",
+                                         "dark":  {
+                                                      "backgroundColor":  "#000535",
+                                                      "image":  "./assets/splash-logo.png"
+                                                  }
+                                     }
+                                 ],
+                                 [
+                                     "expo-location",
+                                     {
+                                         "locationWhenInUsePermission":  "SaMi Runner uses your location while you are online and while completing errands so SaMi can match suitable requests and share progress with customers.",
+                                         "locationAlwaysAndWhenInUsePermission":  "SaMi Runner uses your location while you are online or completing an accepted errand, including when the app is in the background. This allows SaMi to maintain its dispatch availability and share live progress with customers. Tracking stops when you go offline or finish your errand.",
+                                         "isIosBackgroundLocationEnabled":  true,
+                                         "isAndroidBackgroundLocationEnabled":  true,
+                                         "isAndroidForegroundServiceEnabled":  true
+                                     }
+                                 ],
+                                 [
+                                     "expo-secure-store",
+                                     {
+                                         "configureAndroidBackup":  true
+                                     }
+                                 ],
+                                 [
+                                     "@config-plugins/react-native-webrtc",
+                                     {
+                                         "cameraPermission":  "SaMi Runner uses the camera to capture errand evidence and support optional in-app video calls.",
+                                         "microphonePermission":  "SaMi Runner uses the microphone when you choose to use in-app voice or video calling."
+                                     }
+                                 ],
+                                 [
+                                     "expo-image-picker",
+                                     {
+                                         "photosPermission":  "SaMi Runner accesses selected photos when you attach errand evidence or documents.",
+                                         "cameraPermission":  "SaMi Runner uses the camera to capture purchase receipts and delivery evidence, and support optional video calls.",
+                                         "microphonePermission":  "SaMi Runner uses the microphone when you choose to use in-app voice or video calling."
+                                     }
+                                 ],
+                                 [
+                                     "expo-notifications",
+                                     {
+                                         "color":  "#000535",
+                                         "defaultChannel":  "messages"
+                                     }
+                                 ]
+                             ],
+                 "ios":  {
+                             "supportsTablet":  false,
+                             "bundleIdentifier":  "com.sami.runner",
+                             "backgroundColor":  "#000535",
+                             "deploymentTarget":  "16.4",
+                             "infoPlist":  {
+                                               "UIBackgroundModes":  [
+                                                                         "location"
+                                                                     ]
+                                           }
+                         },
+                 "android":  {
+                                 "package":  "com.sami.runner",
+                                 "versionCode":  20,
+                                 "permissions":  [
+                                                     "ACCESS_COARSE_LOCATION",
+                                                     "ACCESS_FINE_LOCATION",
+                                                     "RECORD_AUDIO",
+                                                     "MODIFY_AUDIO_SETTINGS",
+                                                     "FOREGROUND_SERVICE"
+                                                 ],
+                                 "softwareKeyboardLayoutMode":  "resize",
+                                 "backgroundColor":  "#000535",
+                                 "adaptiveIcon":  {
+                                                      "foregroundImage":  "./assets/adaptive-icon.png",
+                                                      "backgroundColor":  "#000535"
+                                                  }
+                             },
+                 "experiments":  {
+                                     "typedRoutes":  true
+                                 },
+                 "backgroundColor":  "#000535",
+                 "web":  {
+                             "backgroundColor":  "#000535"
+                         },
+                 "runtimeVersion":  {
+                                        "policy":  "fingerprint"
+                                    },
+                 "updates":  {
+                                 "url":  "https://u.expo.dev/8fcd647e-3514-4436-b1ce-c1b417f6c1d3",
+                                 "enabled":  true,
+                                 "checkAutomatically":  "ON_LOAD",
+                                 "fallbackToCacheTimeout":  0
+                             },
+                 "extra":  {
+                               "router":  {
+
+                                          },
+                               "eas":  {
+                                           "projectId":  "8fcd647e-3514-4436-b1ce-c1b417f6c1d3"
+                                       }
+                           },
+                 "owner":  "sami-assist"
+             }
 }

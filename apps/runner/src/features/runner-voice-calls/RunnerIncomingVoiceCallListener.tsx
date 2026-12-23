@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Notifications from "expo-notifications";
 import {
+  AppState,
   ActivityIndicator,
   Modal,
   Pressable,
@@ -56,9 +57,10 @@ export default function RunnerIncomingVoiceCallListener() {
 
   const pollBusyRef = useRef(false);
   const handledCallIdsRef = useRef<Set<string>>(new Set());
+  const appStateRef = useRef(AppState.currentState);
 
   const pollIncomingCalls = useCallback(async () => {
-    if (pollBusyRef.current) return;
+    if (pollBusyRef.current || appStateRef.current !== "active") return;
 
     pollBusyRef.current = true;
 
@@ -173,11 +175,21 @@ export default function RunnerIncomingVoiceCallListener() {
     void pollIncomingCalls();
 
     const timer = setInterval(() => {
-      void pollIncomingCalls();
+      if (appStateRef.current === "active") {
+        void pollIncomingCalls();
+      }
     }, 4000);
+
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      appStateRef.current = nextState;
+      if (nextState === "active") {
+        void pollIncomingCalls();
+      }
+    });
 
     return () => {
       clearInterval(timer);
+      subscription.remove();
     };
   }, [pollIncomingCalls]);
 

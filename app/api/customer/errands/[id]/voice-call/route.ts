@@ -468,6 +468,7 @@ export async function POST(
     accountId: job.runner_id,
     title: "Incoming SaMi call",
     body: "Customer is calling you.",
+    ttlSeconds: 45,
     data: {
       type: "incoming_voice_call",
       errandId,
@@ -680,7 +681,7 @@ return success(
       return success({ ok: true });
     }
 
-    if (action === "end" || action === "reject") {
+    if (action === "end" || action === "reject" || action === "fail") {
       const client = await runnerDatabasePool().connect();
 
       try {
@@ -745,7 +746,7 @@ return success(
         }
 
         const nextStatus =
-          action === "reject" ? "rejected" : "ended";
+          action === "reject" ? "rejected" : action === "fail" ? "failed" : "ended";
 
         await client.query(
           `UPDATE public.runner_job_voice_calls

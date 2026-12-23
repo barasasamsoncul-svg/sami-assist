@@ -13,3 +13,4 @@ coverage
 # Keep generated patch backups out of future repository commits.
 /backup-mapbox-lab-type-fix-*/
 /sami-stage3-stage4-backup-*/
+.env*
