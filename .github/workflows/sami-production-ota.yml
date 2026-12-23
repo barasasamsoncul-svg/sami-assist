@@ -475,6 +475,45 @@ jobs:
 
       - name: Install Runner dependencies from lockfile
         run: npm ci --no-audit --no-fund
+      - name: Load Runner production Google Maps key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          MAP_ENV_FILE="$RUNNER_TEMP/sami-runner-production.env"
+
+          npx eas-cli@27.11.0 env:pull \
+            --environment production \
+            --path "$MAP_ENV_FILE" \
+            --non-interactive
+
+          node - "$MAP_ENV_FILE" "$GITHUB_ENV" <<'NODE'
+          const fs = require("node:fs");
+          const [envPath, githubEnv] = process.argv.slice(2);
+
+          const line = fs.readFileSync(envPath, "utf8")
+            .split(/\r?\n/)
+            .find(item => item.startsWith("GOOGLE_MAPS_API_KEY="));
+
+          let key = line?.slice("GOOGLE_MAPS_API_KEY=".length).trim() || "";
+
+          if (
+            (key.startsWith('"') && key.endsWith('"')) ||
+            (key.startsWith("'") && key.endsWith("'"))
+          ) {
+            key = key.slice(1, -1);
+          }
+
+          if (!key || /[\r\n]/.test(key)) {
+            throw new Error("Runner production Google Maps key is missing.");
+          }
+
+          console.log("::add-mask::" + key);
+          fs.appendFileSync(githubEnv, "GOOGLE_MAPS_API_KEY=" + key + "\n");
+          fs.unlinkSync(envPath);
+
+          console.log("Runner Google Maps key loaded; value was not logged.");
+          NODE
 
       - name: Validate Runner production update target
         shell: bash
