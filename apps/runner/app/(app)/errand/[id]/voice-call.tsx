@@ -200,10 +200,14 @@ const connectedAtRef = useRef<number | null>(null);
     setCall(nextCall);
   }, []);
 
-  const startAudioSession = useCallback(() => {
+  const startAudioSession = useCallback((outgoing: boolean) => {
   if (audioSessionStartedRef.current) return;
 
-  InCallManager.start({ media: "audio" });
+  InCallManager.start(
+    outgoing
+      ? { media: "audio", ringback: "_DEFAULT_" }
+      : { media: "audio" },
+  );
 
   audioSessionStartedRef.current = true;
 
@@ -221,6 +225,7 @@ const stopAudioSession = useCallback(() => {
   if (!wasStarted) return;
 
   try {
+    InCallManager.stopRingback();
     InCallManager.stop();
   } catch (cause) {
     console.warn(
@@ -533,6 +538,14 @@ const toggleSpeaker = useCallback(() => {
         if (sync.call) {
           updateCall(sync.call);
 
+          if (sync.call.status === "active") {
+            try {
+              InCallManager.stopRingback();
+            } catch {
+              // Ringback may already have stopped.
+            }
+          }
+
           if (isTerminal(sync.call.status)) {
             setPeerState(sync.call.status);
             stopAudioSession();
@@ -680,7 +693,7 @@ if (cancelled) return;
         }
 
         streamRef.current = localStream;
-        startAudioSession();
+        startAudioSession(!incomingCallId);
         localStream.getAudioTracks().forEach((track) => {
           track.enabled = !mutedRef.current;
         });
@@ -717,6 +730,11 @@ if (cancelled) return;
           setPeerState(state);
 
           if (state === "connected") {
+            try {
+              InCallManager.stopRingback();
+            } catch {
+              // Ringback may already have stopped.
+            }
             if (disconnectTimer) {
               clearTimeout(disconnectTimer);
               disconnectTimer = null;
@@ -878,10 +896,13 @@ if (cancelled) return;
             setError(
               normalizedMessage.includes("microphone")
                 ? "Allow microphone access to make a call."
-                : normalizedMessage.includes("no longer available") ||
-                    normalizedMessage.includes("has ended")
-                  ? "This call is no longer available."
-                  : "Call unavailable.",
+                : normalizedMessage.includes("already on a call") ||
+                    normalizedMessage.includes("already ringing or active")
+                  ? technicalMessage
+                  : normalizedMessage.includes("no longer available") ||
+                      normalizedMessage.includes("has ended")
+                    ? "This call is no longer available."
+                    : "Call unavailable.",
             );
 
             // Reject an incoming invitation if audio setup failed.
@@ -919,20 +940,8 @@ if (cancelled) return;
     void start();
 
    return () => {
-  const cleanupCallId = callIdRef.current;
-  const cleanupStatus = callStatusRef.current;
-  if (
-    !finishingRef.current &&
-    cleanupCallId &&
-    cleanupStatus &&
-    !isTerminal(cleanupStatus)
-  ) {
-    void apiRequest(endpoint, {
-      method: "POST",
-      body: { action: "end", callId: cleanupCallId },
-    }).catch(() => undefined);
-  }
-
+  // Hiding or navigating away from the call UI must not end the server call.
+  // The explicit End control owns call termination.
   cancelled = true;
 
   stopAudioSession();
@@ -1008,11 +1017,12 @@ const statusLabel = connected
     if (!current || current.jobId !== jobId) return;
     setRunnerCallMiniPlayer({
       ...current,
+      callId: call?.id ?? current.callId,
       customerName,
       status: statusLabel,
       duration: connected ? duration : "",
     });
-  }, [jobId, customerName, statusLabel, connected, duration]);
+  }, [jobId, call?.id, customerName, statusLabel, connected, duration]);
 
   useEffect(() => {
     if (call?.status && isTerminal(call.status)) {
