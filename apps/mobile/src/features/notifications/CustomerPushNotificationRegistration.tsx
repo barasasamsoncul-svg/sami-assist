@@ -67,7 +67,7 @@ async function registerCustomerPushToken(
           options: {
             isAuthenticationRequired: false,
             isDestructive: true,
-            opensAppToForeground: true,
+            opensAppToForeground: false,
           },
         },
         {
