@@ -12,8 +12,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { router, useLocalSearchParams } from "expo-router";
-import { useIsFocused } from "@react-navigation/native";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import {
   mediaDevices,
@@ -146,7 +145,6 @@ export default function RunnerErrandVoiceCallScreen() {
   const { colors, mode, showOverlay } = useRunnerTheme();
   const isDark = mode === "dark";
   const miniPlayer=useRunnerCallMiniPlayer();
-  const isFocused=useIsFocused();
   const terminalNavigationRef=useRef(false);
   const isMinimized=miniPlayer?.jobId===jobId&&miniPlayer.minimized;
 
@@ -333,14 +331,13 @@ const toggleSpeaker = useCallback(() => {
   },[jobId]);
 
   // A covered call screen must not intercept Back presses from the screen above it.
-  useEffect(()=>{
-    if(!isFocused)return;
-    const subscription=BackHandler.addEventListener("hardwareBackPress",()=>{
-      if(!isMinimized)minimizeCall();
+  useFocusEffect(useCallback(() => {
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (!isMinimized) minimizeCall();
       return true;
     });
-    return()=>subscription.remove();
-  },[isFocused,isMinimized,minimizeCall]);
+    return () => subscription.remove();
+  }, [isMinimized, minimizeCall]));
 
   // Build the WebRTC connection and establish or answer the call.
   useEffect(() => {
@@ -1006,19 +1003,34 @@ const statusLabel = connected
                   ? "Connecting…"
                   : "Calling…";
 
-  useEffect(()=>{
-    const current=getRunnerCallMiniPlayer();
-    if(!current||current.jobId!==jobId)return;
-    setRunnerCallMiniPlayer({...current,customerName,status:statusLabel,duration:connected?duration:""});
-  },[jobId,customerName,statusLabel,connected,duration]);
-  useEffect(()=>{
-    const status=call?.status;
-    if(!status||!isTerminal(status))return;
-    clearRunnerCallMiniPlayer(jobId);
-    if(!isFocused||terminalNavigationRef.current||finishing)return;
-    terminalNavigationRef.current=true;
-    router.back();
-  },[jobId,isFocused,call?.status,finishing]);
+  useEffect(() => {
+    const current = getRunnerCallMiniPlayer();
+    if (!current || current.jobId !== jobId) return;
+    setRunnerCallMiniPlayer({
+      ...current,
+      customerName,
+      status: statusLabel,
+      duration: connected ? duration : "",
+    });
+  }, [jobId, customerName, statusLabel, connected, duration]);
+
+  useEffect(() => {
+    if (call?.status && isTerminal(call.status)) {
+      clearRunnerCallMiniPlayer(jobId);
+    }
+  }, [jobId, call?.status]);
+
+  useFocusEffect(useCallback(() => {
+    if (
+      call?.status &&
+      isTerminal(call.status) &&
+      !terminalNavigationRef.current &&
+      !finishing
+    ) {
+      terminalNavigationRef.current = true;
+      router.back();
+    }
+  }, [call?.status, finishing]));
   if(isMinimized){return <View pointerEvents="none" style={{flex:1,backgroundColor:"transparent"}}/>;}
 
                     if (error === CALL_UNAVAILABLE_ERROR) {

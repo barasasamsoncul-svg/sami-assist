@@ -10,7 +10,7 @@ export default function CustomerCallMiniPlayer(){
   <Pressable accessibilityRole="button" accessibilityLabel="Return to voice call" onPress={openCall} style={{height:"10%",minHeight:72,maxHeight:88,borderRadius:18,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surfaceElevated,paddingHorizontal:16,flexDirection:"row",alignItems:"center",gap:12,shadowColor:"#000000",shadowOpacity:0.16,shadowRadius:12,shadowOffset:{width:0,height:5}}}>
    <View style={{width:42,height:42,borderRadius:21,backgroundColor:colors.blueSoft,alignItems:"center",justifyContent:"center"}}><Ionicons name="call" size={19} color={colors.blue}/></View>
    <View style={{flex:1,gap:3}}><Text style={{color:colors.text,fontSize:14,fontWeight:"800"}} numberOfLines={1}>{player.runnerName||"SaMi voice call"}</Text><Text style={{color:colors.textMuted,fontSize:12,fontWeight:"700"}} numberOfLines={1}>{player.duration?`${player.status} · ${player.duration}`:player.status}</Text></View>
-   <Ionicons name="expand-outline" size={21} color={colors.icon}/>
+   <Ionicons name="expand-outline" size={21} color={colors.textMuted}/>
   </Pressable>
  </View>;
 }
