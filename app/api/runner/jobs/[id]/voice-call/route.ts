@@ -228,9 +228,9 @@ export async function GET(
            AND job_id = $2::uuid
            AND runner_id = $3::uuid
            AND (
-             (caller_type = 'runner' AND caller_ref = $3)
+             (caller_type = 'runner' AND caller_ref = $3::text)
              OR
-             (callee_type = 'runner' AND callee_ref = $3)
+             (callee_type = 'runner' AND callee_ref = $3::text)
            )
          LIMIT 1`,
         [callId, job.id, auth.runner.id],
@@ -593,9 +593,9 @@ return success(
            AND runner_id = $3::uuid
            AND status IN ('ringing', 'active')
            AND (
-             (caller_type = 'runner' AND caller_ref = $3)
+             (caller_type = 'runner' AND caller_ref = $3::text)
              OR
-             (callee_type = 'runner' AND callee_ref = $3)
+             (callee_type = 'runner' AND callee_ref = $3::text)
            )
          LIMIT 1`,
         [callId, job.id, auth.runner.id],
