@@ -22,6 +22,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { apiRequest } from "@/api";
 import * as Clipboard from "expo-clipboard";
 import { useRunnerTheme } from "@/theme";
+import { getRunnerCallMiniPlayer } from "@/features/runner-voice-calls/runner-call-mini-player-state";
 
 type SenderType = "customer" | "runner";
 
@@ -458,6 +459,17 @@ useEffect(() => {
   const openInAppCall = useCallback(() => {
     setCallOptionsOpen(false);
 
+    if (getRunnerCallMiniPlayer()) {
+      showOverlay({
+        type: "warning",
+        title: "Call already in progress",
+        message:
+          "You are already on a call. Finish your current call before starting another.",
+        primaryAction: { label: "Understood" },
+      });
+      return;
+    }
+
     router.push({
       pathname: "/(app)/errand/[id]/voice-call",
       params: {
@@ -470,7 +482,7 @@ useEffect(() => {
         customerAvatarUrl: conversation?.customer.avatarUrl ?? "",
       },
     } as never);
-  }, [jobId, conversation]);
+  }, [jobId, conversation, showOverlay]);
 
   const customer = conversation?.customer;
   const customerName = customer?.name?.trim() || "Customer";

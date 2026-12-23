@@ -175,6 +175,12 @@ useEffect(() => {
   }
 }, [errandId, voiceCall.call?.status]);
 
+useEffect(() => {
+  if (voiceCall.error && !voiceCall.call) {
+    clearCustomerCallMiniPlayer(errandId);
+  }
+}, [errandId, voiceCall.error, voiceCall.call]);
+
 useFocusEffect(useCallback(() => {
   const status = voiceCall.call?.status;
   if (
@@ -489,6 +495,23 @@ if (voiceCall.error === "This call couldn't be started right now.") {
               {callStatusLabel}
             </Text>
           </View>
+
+          {voiceCall.error ? (
+            <Text
+              accessibilityRole="alert"
+              style={{
+                color: colors.red,
+                fontSize: 13,
+                lineHeight: 19,
+                fontWeight: "600",
+                textAlign: "center",
+                marginTop: spacing.md,
+                paddingHorizontal: spacing.sm,
+              }}
+            >
+              {voiceCall.error}
+            </Text>
+          ) : null}
 
           {loading || voiceCall.working ? (
             <ActivityIndicator

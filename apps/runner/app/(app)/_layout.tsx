@@ -6,6 +6,7 @@ import RunnerPushNotificationRegistration
   import RunnerNotificationNavigation
   from "@/features/notifications/RunnerNotificationNavigation";
 import RunnerCallMiniPlayer from "@/features/runner-voice-calls/RunnerCallMiniPlayer";
+import RunnerIncomingVoiceCallListener from "@/features/runner-voice-calls/RunnerIncomingVoiceCallListener";
 
 export default function RunnerAppLayout() {
   const { colors } = useRunnerTheme();
@@ -35,6 +36,7 @@ return (
 
     <RunnerPushNotificationRegistration />
     <RunnerNotificationNavigation />
+    <RunnerIncomingVoiceCallListener />
     <RunnerCallMiniPlayer />
   </View>
 );

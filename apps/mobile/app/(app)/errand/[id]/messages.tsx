@@ -25,6 +25,7 @@ import {
 } from "react-native-safe-area-context";
 
 import { useSaMiTheme } from "@/theme";
+import { getCustomerCallMiniPlayer } from "@/features/errands/customer-call-mini-player-state";
 import {
   getCustomerRunnerConversation,
   markCustomerRunnerMessagesRead,
@@ -428,6 +429,18 @@ const sendMessage = useCallback(async () => {
   const openDataCall = useCallback(() => {
     setCallOptionsOpen(false);
 
+    if (getCustomerCallMiniPlayer()) {
+      showOverlay({
+        type: "warning",
+        title: "Call already in progress",
+        message:
+          "You are already on a call. Finish your current call before starting another.",
+        primaryAction: { label: "Understood" },
+        showState: false,
+      });
+      return;
+    }
+
     // This uses a new Runner-specific Customer call route.
     // It deliberately does not reuse the legacy Customer call page.
     router.push({
@@ -438,7 +451,7 @@ const sendMessage = useCallback(async () => {
         runnerAvatarUrl: conversation?.runner.avatarUrl ?? "",
       },
     } as never);
-  }, [errandId, conversation?.runner]);
+  }, [errandId, conversation?.runner, showOverlay]);
 
   const runner = conversation?.runner;
   const runnerName = runner?.name?.trim() || "SaMi Runner";

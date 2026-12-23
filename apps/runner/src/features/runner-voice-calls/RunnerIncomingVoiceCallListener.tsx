@@ -1,6 +1,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Notifications from "expo-notifications";
+import InCallManager from "react-native-incall-manager";
 import {
   AppState,
   ActivityIndicator,
@@ -136,20 +137,58 @@ export default function RunnerIncomingVoiceCallListener() {
   }, [incomingCall]);
 
   useEffect(() => {
+    if (!incomingCall) return;
+
+    try {
+      InCallManager.startRingtone("_DEFAULT_", [0, 400, 200, 400], "playback", 0);
+    } catch (cause) {
+      console.warn(
+        "[SaMi Runner Voice] Incoming ringtone could not start.",
+        cause instanceof Error ? cause.message : "Unknown error",
+      );
+    }
+
+    return () => {
+      try {
+        InCallManager.stopRingtone();
+      } catch {
+        // The native ringtone may already have stopped.
+      }
+    };
+  }, [incomingCall?.callId]);
+
+  useEffect(() => {
+    const subscription = Notifications.addNotificationReceivedListener(
+      (notification) => {
+        if (
+          notification.request.content.data?.type ===
+          "incoming_voice_call"
+        ) {
+          void pollIncomingCalls();
+        }
+      },
+    );
+
+    return () => subscription.remove();
+  }, [pollIncomingCalls]);
+
+  useEffect(() => {
   const subscription =
     Notifications.addNotificationResponseReceivedListener(
       (response) => {
-        if (
-          response.actionIdentifier !==
-          Notifications.DEFAULT_ACTION_IDENTIFIER
-        ) {
-          return;
-        }
-
         const data =
           response.notification.request.content.data;
 
         if (data?.type !== "incoming_voice_call") {
+          return;
+        }
+
+        if (
+          response.actionIdentifier !==
+            Notifications.DEFAULT_ACTION_IDENTIFIER &&
+          response.actionIdentifier !== "answer" &&
+          response.actionIdentifier !== "decline"
+        ) {
           return;
         }
 

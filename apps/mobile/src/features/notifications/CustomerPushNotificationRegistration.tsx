@@ -13,10 +13,11 @@ const projectId =
   Constants.expoConfig?.extra?.eas?.projectId;
 
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
+  handleNotification: async (notification) => ({
     shouldShowBanner: true,
     shouldShowList: true,
-    shouldPlaySound: true,
+    shouldPlaySound:
+      notification.request.content.data?.type !== "incoming_voice_call",
     shouldSetBadge: true,
   }),
 });
@@ -38,12 +39,13 @@ async function registerCustomerPushToken(
   registrationInFlight = (async () => {
     if (Platform.OS === "android") {
       await Notifications.setNotificationChannelAsync(
-        "messages",
+        "sami-messages-v2",
         {
           name: "Messages",
           importance: Notifications.AndroidImportance.HIGH,
           vibrationPattern: [0, 250, 250, 250],
           lightColor: "#000535",
+          sound: "default",
         },
       );
       await Notifications.setNotificationChannelAsync(
@@ -110,11 +112,10 @@ async function registerCustomerPushToken(
       })
     ).data;
 
-    if (token === lastRegisteredToken) {
-      return;
-    }
-
-    await apiRequest("/api/notifications/devices", {
+    const registration = await apiRequest<{
+      success?: boolean;
+      registered?: boolean;
+    }>("/api/notifications/devices", {
       method: "POST",
       body: {
         action: "register",
@@ -123,7 +124,12 @@ async function registerCustomerPushToken(
       },
     });
 
+    if (!registration.success || !registration.registered) {
+      throw new Error("Customer notification registration was not confirmed.");
+    }
+
     lastRegisteredToken = token;
+    console.info("[SaMi Customer Notifications] Device registered for push delivery.");
   })().finally(() => {
     registrationInFlight = null;
   });
@@ -173,7 +179,19 @@ export default function CustomerPushNotificationRegistration() {
       },
     );
 
-    return () => subscription.remove();
+    const tokenSubscription = Notifications.addPushTokenListener(() => {
+      void registerCustomerPushToken(false).catch((cause) => {
+        console.warn(
+          "[SaMi Customer Notifications] Refreshed token registration failed.",
+          cause instanceof Error ? cause.message : "Unknown error",
+        );
+      });
+    });
+
+    return () => {
+      subscription.remove();
+      tokenSubscription.remove();
+    };
   }, []);
 
   return null;

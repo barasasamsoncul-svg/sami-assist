@@ -495,7 +495,7 @@ return success(
           cause.code === "23505"
         ) {
           return error(
-            "A voice call is already ringing or active for this errand.",
+            "You or the assigned Runner is already on a call. Finish your current call before starting another.",
             409,
           );
         }

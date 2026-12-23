@@ -1020,6 +1020,12 @@ const statusLabel = connected
     }
   }, [jobId, call?.status]);
 
+  useEffect(() => {
+    if (error && !call) {
+      clearRunnerCallMiniPlayer(jobId);
+    }
+  }, [jobId, error, call]);
+
   useFocusEffect(useCallback(() => {
     if (
       call?.status &&

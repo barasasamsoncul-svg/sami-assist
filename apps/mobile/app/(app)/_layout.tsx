@@ -8,6 +8,7 @@ import CustomerPushNotificationRegistration
   import CustomerNotificationNavigation
   from "@/features/notifications/CustomerNotificationNavigation";
 import CustomerCallMiniPlayer from "@/features/errands/CustomerCallMiniPlayer";
+import CustomerIncomingVoiceCallListener from "@/features/errands/CustomerIncomingVoiceCallListener";
 
 export default function CustomerAppLayout() {
   const { colors } = useSaMiTheme();
@@ -37,6 +38,7 @@ export default function CustomerAppLayout() {
       <CustomerFooter />
       <CustomerPushNotificationRegistration />
       <CustomerNotificationNavigation />
+      <CustomerIncomingVoiceCallListener />
       <CustomerCallMiniPlayer />
     </View>
   );
