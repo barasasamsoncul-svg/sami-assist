@@ -5,6 +5,7 @@ import InCallManager from "react-native-incall-manager";
 import {
   endNativeCall,
   getActiveNativeCalls,
+  markNativeCallConnected,
 } from "@/features/notifications/sami-voip-native";
 
 import { useRunnerCallMiniPlayer } from "@/features/runner-voice-calls/runner-call-mini-player-state";
