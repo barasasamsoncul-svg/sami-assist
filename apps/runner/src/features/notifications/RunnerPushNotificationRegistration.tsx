@@ -69,8 +69,9 @@ Notifications.setNotificationHandler({
     shouldShowList: true,
     // Incoming calls use the continuous in-app ringer while foregrounded.
     // Keep the push alert silent here to avoid stacking two sounds.
-    shouldPlaySound:
-      notification.request.content.data?.type !== "incoming_voice_call",
+    // Expo Android suppresses the heads-up banner when this is false.
+    // The caller is not sent this push; only the recipient receives the alert.
+    shouldPlaySound: true,
     shouldSetBadge: true,
   }),
 });
