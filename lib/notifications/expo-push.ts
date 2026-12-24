@@ -200,7 +200,7 @@ export async function sendExpoPushToAccount(
 
       const retryableTicketFailures = tickets.filter(
         (ticket) =>
-          ticket.status === "error" &&
+          ticket.status !== "ok" &&
           ticket.details?.error !== "DeviceNotRegistered",
       );
 
@@ -251,7 +251,8 @@ export async function sendExpoPushToAccount(
       }
     }
   } catch (cause) {
-    // Push delivery must never undo a successfully saved message.
+    // Ordinary notifications are best-effort. Critical missed-call delivery
+    // opts in to error propagation so its durable queue message can retry.
     console.error(
       "[SaMi Push] Delivery failed.",
       cause instanceof Error
