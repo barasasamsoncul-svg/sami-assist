@@ -8,13 +8,31 @@ import {
   enqueuePendingCallDecline,
   getPendingCallDeclines,
 } from "@/features/notifications/pending-call-declines";
+import {
+  acknowledgePendingCallEnd,
+  getPendingCallEnds,
+} from "@/features/notifications/pending-call-ends";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+function getErrorCode(cause: unknown): string {
+  return cause instanceof Error
+    ? String((cause as Error & { code?: string }).code ?? "")
+    : "";
+}
+
 function isFinalDeclineError(cause: unknown): boolean {
   const message = cause instanceof Error ? cause.message : String(cause);
-  return /already ended|no longer available|not a participant|not available to your|only the invited|no longer assigned/i.test(message);
+  return getErrorCode(cause) === "CALL_NOT_ACTIVE" ||
+    getErrorCode(cause) === "CALL_TERMINAL" ||
+    /already ended|no longer available|not a participant|not available to your|only the invited|no longer assigned/i.test(message);
+}
+
+function isFinalCallEndError(cause: unknown): boolean {
+  const message = cause instanceof Error ? cause.message : String(cause);
+  return ["CALL_NOT_ACTIVE", "CALL_TERMINAL"].includes(getErrorCode(cause)) ||
+    /already ended|call not found|no longer active|no longer available|not a participant/i.test(message);
 }
 
 export default function CustomerNotificationNavigation() {
@@ -22,6 +40,9 @@ export default function CustomerNotificationNavigation() {
   const processingDeclinesRef = useRef(false);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const processDeclinesRef = useRef<() => Promise<void>>(async () => {});
+  const processingCallEndsRef = useRef(false);
+  const callEndRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const processCallEndsRef = useRef<() => Promise<void>>(async () => {});
 
   const processPendingDeclines = useCallback(async () => {
     if (processingDeclinesRef.current) return;
@@ -67,6 +88,50 @@ export default function CustomerNotificationNavigation() {
   }, []);
 
   processDeclinesRef.current = processPendingDeclines;
+
+  const processPendingCallEnds = useCallback(async () => {
+    if (processingCallEndsRef.current) return;
+    processingCallEndsRef.current = true;
+    let retryNeeded = false;
+
+    try {
+      const pending = await getPendingCallEnds();
+      for (const item of pending) {
+        try {
+          await apiRequest(
+            `/api/customer/errands/${encodeURIComponent(item.resourceId)}/voice-call`,
+            {
+              method: "POST",
+              body: { action: "end", callId: item.callId },
+            },
+          );
+          await acknowledgePendingCallEnd(item.callId);
+        } catch (cause) {
+          if (isFinalCallEndError(cause)) {
+            await acknowledgePendingCallEnd(item.callId);
+            continue;
+          }
+          console.warn(
+            "[SaMi Customer Notifications] Call end remains queued for retry.",
+            cause instanceof Error ? cause.message : "Unknown error",
+          );
+          retryNeeded = true;
+          break;
+        }
+      }
+    } finally {
+      processingCallEndsRef.current = false;
+      if (retryNeeded && AppState.currentState === "active") {
+        if (callEndRetryTimerRef.current) clearTimeout(callEndRetryTimerRef.current);
+        callEndRetryTimerRef.current = setTimeout(() => {
+          callEndRetryTimerRef.current = null;
+          void processCallEndsRef.current();
+        }, 5000);
+      }
+    }
+  }, []);
+
+  processCallEndsRef.current = processPendingCallEnds;
 
   useEffect(() => {
     let active = true;
@@ -157,9 +222,13 @@ export default function CustomerNotificationNavigation() {
       .catch(() => undefined);
 
     void processPendingDeclines();
+    void processPendingCallEnds();
 
     const appStateSubscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") void processPendingDeclines();
+      if (state === "active") {
+        void processPendingDeclines();
+        void processPendingCallEnds();
+      }
     });
 
     return () => {
@@ -167,9 +236,11 @@ export default function CustomerNotificationNavigation() {
       subscription.remove();
       appStateSubscription.remove();
       if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      if (callEndRetryTimerRef.current) clearTimeout(callEndRetryTimerRef.current);
       retryTimerRef.current = null;
+      callEndRetryTimerRef.current = null;
     };
-  }, [processPendingDeclines]);
+  }, [processPendingCallEnds, processPendingDeclines]);
 
   return null;
 }
