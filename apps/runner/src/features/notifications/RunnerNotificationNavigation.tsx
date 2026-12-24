@@ -48,8 +48,8 @@ export default function RunnerNotificationNavigation() {
         const jobId = typeof data.jobId === "string" ? data.jobId : "";
         if (!UUID_PATTERN.test(jobId)) return;
         handledRef.current.add(responseId);
-                router.push({
-          pathname: "/(app)/errand/[id]",
+        router.push({
+          pathname: "/(app)/errand/[id]/messages",
           params: { id: jobId },
         } as never);
         void Notifications.dismissNotificationAsync(responseId).catch(() => undefined);
