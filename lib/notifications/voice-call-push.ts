@@ -23,7 +23,9 @@ export async function notifyVoiceCallClearedToParticipants(
   call: VoiceCallParticipants,
 ): Promise<void> {
   const data = {
-    type: "incoming_voice_call_cancelled",
+    type: call.status === "active"
+      ? "incoming_voice_call_answered"
+      : "incoming_voice_call_cancelled",
     callId: call.callId,
     errandId: call.errandId,
     jobId: call.jobId,
@@ -59,7 +61,7 @@ export async function notifyVoiceCallClearedToParticipants(
           accountType: call.callerType,
           accountId: call.callerRef,
           title: "Missed call",
-          body: "You did not answer an incoming SaMi voice call.",
+          body: "Your call was not answered.",
           data: {
             type: "voice_call_missed",
             localCallAlert: "true",
