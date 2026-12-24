@@ -956,11 +956,7 @@ const toggleSpeaker = useCallback(() => {
               }).then(() => true, () => false);
 
               if (rejectConfirmed) {
-                for (const action of getPendingVoipCallActions()) {
-                  if (action.action === "answer" && action.callId === activeIncomingCallId) {
-                    acknowledgeNativeVoipCallAction(action.actionId);
-                  }
-                }
+                endNativeCall(activeIncomingCallId, "failed");
                 callStatusRef.current = "rejected";
 
                 setCall((current) =>
