@@ -2,7 +2,10 @@
 import { useCallback, useState } from "react";
 import { useSaMiTheme } from "@/theme";
 import type { ComponentProps, ReactNode } from "react";
-import { unregisterCustomerPushToken } from "@/features/notifications/CustomerPushNotificationRegistration";
+import {
+  getCustomerPushTokenForLogout,
+  unregisterCustomerPushToken,
+} from "@/features/notifications/CustomerPushNotificationRegistration";
 import { getNativeVoipRegistration } from "@/features/notifications/sami-voip-native";
 import {
   ActivityIndicator,
@@ -257,9 +260,10 @@ async function signOut() {
   setError("");
 
   try {
-    await unregisterCustomerPushToken().catch(
-      () => undefined,
-    );
+    // Capture the Expo token before unregistering it so the authenticated
+    // logout endpoint can retry device cleanup if this request fails.
+    const expoPushToken = await getCustomerPushTokenForLogout().catch(() => "");
+    await unregisterCustomerPushToken().catch(() => undefined);
 
     const voipRegistration = getNativeVoipRegistration();
     if (voipRegistration.token) {
@@ -274,6 +278,7 @@ async function signOut() {
     }
 
     await dispatchPost("logout", {
+      expoPushToken: expoPushToken || null,
       voipPushToken: voipRegistration.token || null,
       voipEnvironment: voipRegistration.environment,
     });
