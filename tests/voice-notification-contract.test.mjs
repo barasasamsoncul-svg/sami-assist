@@ -626,6 +626,25 @@ test("CallKit answer timeouts fail the backend call through a durable native act
 });
 
 
+test("Vercel Hobby recovery schedules respect the 15-minute minimum cadence", () => {
+  const config = JSON.parse(read("../vercel.json"));
+  for (const name of [
+    "runner-dispatch-recovery",
+    "runner-integration-recovery",
+    "message-notification-recovery",
+    "voice-call-state-recovery",
+    "voice-call-invitation-recovery",
+  ]) {
+    assert.equal(config.schedules[name]?.schedule, "*/15 * * * *", name);
+  }
+  assert.equal(
+    Object.values(config.schedules).some((schedule) => /^\\*\\/([1-9]|1[0-4]) \\* \\* \\* \\*$/.test(schedule.schedule)),
+    false,
+    "No static Vercel schedule may run more frequently than every 15 minutes on Hobby.",
+  );
+});
+
+
 test("CallKit timeout clears stale Answer actions and provider reset releases native resources", () => {
   const customer = read("../apps/mobile/modules/sami-voip/ios/SaMiVoipCallManager.swift");
   const runner = read("../apps/runner/modules/sami-voip/ios/SaMiVoipCallManager.swift");
