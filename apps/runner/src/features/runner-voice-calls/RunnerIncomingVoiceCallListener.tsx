@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as Notifications from "expo-notifications";
 import { AppState, Platform } from "react-native";
 import InCallManager from "react-native-incall-manager";
-import { endNativeCall } from "@/features/notifications/sami-voip-native";
+import {
+  endNativeCall,
+  markNativeCallConnected,
+} from "@/features/notifications/sami-voip-native";
 
 import { useRunnerCallMiniPlayer } from "@/features/runner-voice-calls/runner-call-mini-player-state";
 import { apiRequest, type RunnerJob } from "@/api";
@@ -136,12 +139,16 @@ export default function RunnerIncomingVoiceCallListener() {
     const cancellationSubscription =
       Notifications.addNotificationReceivedListener((notification) => {
         const data = notification.request.content.data;
-        if (data?.type !== "incoming_voice_call_cancelled") return;
+        const isAnswered = data?.type === "incoming_voice_call_answered";
+        if (!isAnswered && data?.type !== "incoming_voice_call_cancelled") return;
 
         const callId = typeof data.callId === "string" ? data.callId : "";
         if (!callId) return;
 
-        if (Platform.OS === "ios") endNativeCall(callId, "remoteEnded");
+        if (Platform.OS === "ios") {
+          if (isAnswered) markNativeCallConnected(callId);
+          else endNativeCall(callId, "remoteEnded");
+        }
         handledCallIdsRef.current.add(callId);
         setIncomingCall((current) =>
           current?.callId === callId ? null : current,
