@@ -56,16 +56,16 @@ export async function notifyVoiceCallClearedToParticipants(
       ? sendExpoPushToAccount({
           accountType: call.callerType,
           accountId: call.callerRef,
-          title: "",
-          body: "",
+          title: "Missed call",
+          body: "You did not answer an incoming SaMi voice call.",
           data: {
             type: "voice_call_missed",
             callId: call.callId,
             errandId: call.errandId,
             jobId: call.jobId,
           },
-          dataOnly: true,
-          ttlSeconds: 60,
+          channelId: "missed-calls-v3",
+          ttlSeconds: 86400,
         })
       : Promise.resolve();
 
