@@ -607,3 +607,20 @@ test("iOS ringing cancellation uses a signed native call-watch connection rather
   }
   assert.ok(!read("../lib/notifications/voice-call-push.ts").includes("sendApnsVoipCallToAccount"));
 });
+
+
+test("CallKit answer timeouts fail the backend call through a durable native action", () => {
+  for (const app of ["mobile", "runner"]) {
+    const native = read(`../apps/${app}/modules/sami-voip/ios/SaMiVoipCallManager.swift`);
+    const module = read(`../apps/${app}/modules/sami-voip/src/index.ts`);
+    const bridgePath = app === "mobile"
+      ? "../apps/mobile/src/features/notifications/CustomerVoipCallBridge.tsx"
+      : "../apps/runner/src/features/notifications/RunnerVoipCallBridge.tsx";
+    const bridge = read(bridgePath);
+    assert.match(native, /provider\(_ provider: CXProvider, timedOutPerforming action: CXAction\)/);
+    assert.match(native, /enqueueAction\("answer_timeout", callId: callId\)/);
+    assert.match(module, /"answer_timeout"/);
+    assert.match(bridge, /action\.action === "answer_timeout"/);
+    assert.match(bridge, /body: \{ action: "fail", callId: action\.callId \}/);
+  }
+});
