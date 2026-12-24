@@ -1,32 +1,8 @@
 {
   "schedules": {
-    "runner-dispatch-recovery": {
+    "platform-recovery": {
       "schedule": "*/15 * * * *",
-      "path": "/api/internal/runner-dispatch",
-      "requestMethod": "POST",
-      "timezone": "Africa/Nairobi"
-    },
-    "runner-integration-recovery": {
-      "schedule": "*/15 * * * *",
-      "path": "/api/internal/runner-integration",
-      "requestMethod": "POST",
-      "timezone": "Africa/Nairobi"
-    },
-    "message-notification-recovery": {
-      "schedule": "*/15 * * * *",
-      "path": "/api/internal/message-notification-recovery",
-      "requestMethod": "POST",
-      "timezone": "Africa/Nairobi"
-    },
-    "voice-call-state-recovery": {
-      "schedule": "*/15 * * * *",
-      "path": "/api/internal/voice-call-state-recovery",
-      "requestMethod": "POST",
-      "timezone": "Africa/Nairobi"
-    },
-    "voice-call-invitation-recovery": {
-      "schedule": "*/15 * * * *",
-      "path": "/api/internal/voice-call-invitation-recovery",
+      "path": "/api/internal/platform-recovery",
       "requestMethod": "POST",
       "timezone": "Africa/Nairobi"
     }
