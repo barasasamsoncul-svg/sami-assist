@@ -23,10 +23,10 @@ export async function POST(request: Request) {
   }
 
   const client = await runnerDatabasePool().connect();
-  let items: Array<{ id: string; call_id: string; status: VoiceCallState }> = [];
+  let items: Array<{ id: string; call_id: string; status: VoiceCallState; attempt_count: number }> = [];
   try {
     await client.query("BEGIN");
-    const result = await client.query<{ id: string; call_id: string; status: VoiceCallState }>(
+    const result = await client.query<{ id: string; call_id: string; status: VoiceCallState; attempt_count: number }>(
       `WITH candidates AS (
          SELECT id
          FROM public.runner_job_voice_call_state_outbox
@@ -45,11 +45,12 @@ export async function POST(request: Request) {
        )
        UPDATE public.runner_job_voice_call_state_outbox AS outbox
        SET delivery_status = 'queued',
+           attempt_count = outbox.attempt_count + 1,
            locked_until = now() + interval '2 minutes',
            updated_at = now()
        FROM candidates
        WHERE outbox.id = candidates.id
-       RETURNING outbox.id::text, outbox.call_id::text, outbox.status`,
+       RETURNING outbox.id::text, outbox.call_id::text, outbox.status, outbox.attempt_count`,
       [BATCH_SIZE],
     );
     items = result.rows;
@@ -67,7 +68,7 @@ export async function POST(request: Request) {
   for (const item of items) {
     try {
       // Recovery publishes the durable outbox row; no second insert is needed.
-      await enqueueVoiceCallState(item.call_id, item.status, () => Promise.resolve());
+      await enqueueVoiceCallState(item.call_id, item.status, () => Promise.resolve(), item.attempt_count);
       queued += 1;
     } catch (cause) {
       failed += 1;
