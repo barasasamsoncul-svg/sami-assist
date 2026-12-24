@@ -33,6 +33,7 @@ export async function POST(request: Request) {
   try {
     // This endpoint is exclusively for authenticated native apps.
     if (request.headers.get("origin")) {
+      console.warn("[SaMi Push Devices] Rejected registration request with an Origin header.");
       return error("Native app access is required.", 403);
     }
 
@@ -46,6 +47,7 @@ export async function POST(request: Request) {
       const user = await getCurrentUser(request);
 
       if (!user || user.role !== "customer") {
+        console.warn("[SaMi Push Devices] Customer registration rejected: authenticated Customer session unavailable.");
         return error("Sign in with your Customer account.", 401);
       }
 
@@ -56,6 +58,7 @@ export async function POST(request: Request) {
       const auth = await authenticateRunner(request);
 
       if (auth.response) {
+        console.warn("[SaMi Push Devices] Runner registration rejected: authenticated Runner session unavailable.");
         return auth.response;
       }
 
@@ -84,6 +87,7 @@ export async function POST(request: Request) {
       typeof body.token === "string" ? body.token.trim() : "";
 
     if (!TOKEN_PATTERN.test(token)) {
+      console.warn("[SaMi Push Devices] Registration rejected: Expo push token format was invalid.");
       return error("A valid Expo push token is required.");
     }
 
@@ -124,6 +128,11 @@ export async function POST(request: Request) {
           platform as DevicePlatform,
         ],
       );
+
+      console.info("[SaMi Push Devices] Device registered.", {
+        accountType,
+        platform,
+      });
 
       return success({
         success: true,
