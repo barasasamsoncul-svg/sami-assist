@@ -64,8 +64,9 @@ export default function CustomerFooter() {
       ? "/"
       : pathname;
 
-  // During a minimized call, keep navigation available on every errand page.
-  if (!VISIBLE_PATHS.has(currentPath) && !hasMinimizedCall) {
+  // A minimized call must stay within its active errand. Hide global tabs
+  // until the Customer returns to or ends the call.
+  if (hasMinimizedCall || !VISIBLE_PATHS.has(currentPath)) {
     return null;
   }
 
@@ -80,9 +81,7 @@ export default function CustomerFooter() {
         accessibilityState={{ selected }}
         onPress={() => {
           if (!selected) {
-            // Push over the still-mounted call route; replace would unmount WebRTC.
-            if (hasMinimizedCall) router.push(tab.href);
-            else router.replace(tab.href);
+            router.replace(tab.href);
           }
         }}
         hitSlop={{ top: 6, bottom: 6 }}
