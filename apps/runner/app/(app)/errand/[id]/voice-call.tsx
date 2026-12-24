@@ -959,6 +959,14 @@ if (cancelled) return;
           );
 
           if (isCallUnavailable(cause)) {
+            // The server has confirmed the call is no longer active.
+            // Clear the stored CallKit Answer so it is not replayed after
+            // JavaScript or the application restarts.
+            for (const action of getPendingVoipCallActions()) {
+              if (action.action === "answer" && action.callId === incomingCallId) {
+                acknowledgeNativeVoipCallAction(action.actionId);
+              }
+            }
             callAccessUnavailable = true;
             setError(CALL_UNAVAILABLE_ERROR);
             setCall(null);
@@ -986,7 +994,7 @@ if (cancelled) return;
               callIdRef.current &&
               callStatusRef.current === "ringing"
             ) {
-              await apiRequest(
+              const rejectConfirmed = await apiRequest(
                 endpoint,
                 {
                   method: "POST",
@@ -995,15 +1003,22 @@ if (cancelled) return;
                     callId: incomingCallId,
                   },
                 },
-              ).catch(() => undefined);
+              ).then(() => true, () => false);
 
-              callStatusRef.current = "rejected";
+              if (rejectConfirmed) {
+                for (const action of getPendingVoipCallActions()) {
+                  if (action.action === "answer" && action.callId === incomingCallId) {
+                    acknowledgeNativeVoipCallAction(action.actionId);
+                  }
+                }
+                callStatusRef.current = "rejected";
 
-              setCall((current) =>
-                current
-                  ? { ...current, status: "rejected" }
-                  : current,
-              );
+                setCall((current) =>
+                  current
+                    ? { ...current, status: "rejected" }
+                    : current,
+                );
+              }
             }
           }
         }
