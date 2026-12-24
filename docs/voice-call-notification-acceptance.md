@@ -126,3 +126,6 @@ See [iOS VoIP setup](./ios-voip-call-setup.md) for the Apple Developer, Vercel, 
 - [x] Include a short-lived HMAC-signed watch URL in the initial VoIP invitation. Native iOS holds an HTTPS NDJSON stream while CallKit is ringing and reports remote-ended, rejected, missed, failed, or active state without sending subsequent PushKit notifications.
 - [ ] Verify the native HTTPS stream remains active under real iOS background suspension and that CallKit dismisses immediately on remote hang-up.
 - [ ] Verify CallKit Answer completion follows the actual two-way WebRTC audio connection on supported iOS versions.
+
+
+The native call-watch URL uses `SAMI_PUBLIC_APP_URL` when explicitly configured; otherwise it uses the current deployment's `VERCEL_URL` before the project production URL so Preview calls are watched against the same deployment/database.
