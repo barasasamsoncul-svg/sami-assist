@@ -1027,11 +1027,7 @@ if (cancelled) return;
               ).then(() => true, () => false);
 
               if (rejectConfirmed) {
-                for (const action of getPendingVoipCallActions()) {
-                  if (action.action === "answer" && action.callId === incomingCallId) {
-                    acknowledgeNativeVoipCallAction(action.actionId);
-                  }
-                }
+                endNativeCall(incomingCallId, "failed");
                 callStatusRef.current = "rejected";
 
                 setCall((current) =>
