@@ -210,7 +210,16 @@ const openMessages=useCallback(()=>{
   router.push({pathname:"/(app)/errand/[id]/messages",params:{id:errandId}} as never);
 },[errandId]);
 const closeScreen=useCallback(()=>{clearCustomerCallMiniPlayer(errandId);router.back();},[errandId]);
-const endCall=useCallback(async()=>{clearCustomerCallMiniPlayer(errandId);await voiceCall.finishCall();router.back();},[errandId,voiceCall.finishCall]);
+const endCall=useCallback(async()=>{
+  const safelyClosed = await voiceCall.finishCall();
+  if (!safelyClosed) {
+    // Keep the active screen and mini-player context available so the
+    // customer can retry End call after connectivity or storage recovers.
+    return;
+  }
+  clearCustomerCallMiniPlayer(errandId);
+  router.back();
+},[errandId,voiceCall.finishCall]);
 
 useFocusEffect(useCallback(() => {
   const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
