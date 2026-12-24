@@ -127,6 +127,8 @@ test("incoming call invitations use a durable per-platform delivery queue", () =
   ]) {
     const source = read(path);
     assert.match(source, /enqueueVoiceCallInvitation\(call\.id, callerName\)/);
+    assert.match(source, /deliverVoiceCallInvitation\(call\.id, callerName\)/);
+    assert.match(source, /short retries are scheduled/);
     assert.match(source, /runner_job_voice_call_deliveries/);
     assert.doesNotMatch(source, /sendExpoPushToAccount\(\{/);
     assert.doesNotMatch(source, /sendApnsVoipCallToAccount\(\{/);
@@ -504,6 +506,15 @@ test("terminal CallKit Answer actions are acknowledged and malformed stored acti
     assert.match(bridge, /if \(!action\.callId \|\| !action\.(?:errandId|jobId)\)[\s\S]{0,260}acknowledgeNativeVoipCallAction\(action\.actionId\)/);
     assert.match(bridge, /if \(!action\.callId \|\| !action\.(?:errandId|jobId)\)[\s\S]{0,260}acknowledgeNativeVoipCallAction\(action\.actionId\)/);
   }
+});
+
+test("missed-call in-app alerts open the active conversation in both apps", () => {
+  const customer = read("../apps/mobile/app/(app)/notifications.tsx");
+  const runner = read("../apps/runner/app/(app)/notifications.tsx");
+  assert.match(customer, /item\.kind === "message" \|\| item\.kind === "voice_call_missed"/);
+  assert.match(customer, /pathname: "\/\(app\)\/errand\/\[id\]\/messages"/);
+  assert.match(runner, /item\.kind === "message" \|\| item\.kind === "voice_call_missed"/);
+  assert.match(runner, /pathname: "\/\(app\)\/errand\/\[id\]\/messages"/);
 });
 
 test("active call mini-player remains reachable when either participant opens chat", () => {
