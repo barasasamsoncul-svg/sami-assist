@@ -1001,7 +1001,7 @@ if (dispatchHost && cronSecret) {
 
     if (
       user?.role === "customer" &&
-      /^(?:Expo|Exponent)PushToken\\[[A-Za-z0-9_-]{10,200}\\]$/.test(expoPushToken)
+      /^(?:Expo|Exponent)PushToken\[[A-Za-z0-9_-]{10,200}\]$/.test(expoPushToken)
     ) {
       await query(
         `UPDATE public.notification_push_devices
