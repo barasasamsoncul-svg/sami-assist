@@ -137,7 +137,7 @@ export default function RunnerNotificationsScreen() {
           return;
         }
 
-        if (item.kind === "message") {
+        if (item.kind === "message" || item.kind === "voice_call_missed") {
           // Verify active message access before changing the read state.
           await apiRequest<{
             messages: unknown[];
