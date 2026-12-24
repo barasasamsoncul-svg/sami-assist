@@ -13,6 +13,10 @@ import {
 } from "react-native-webrtc";
 
 import { apiRequest } from "@/api";
+import {
+  acknowledgePendingCallEnd,
+  enqueuePendingCallEnd,
+} from "@/features/notifications/pending-call-ends";
 import InCallManager from "react-native-incall-manager";
 import { acknowledgeNativeVoipCallAction, getPendingVoipCallActions } from "@/features/notifications/sami-voip-native";
 import {
@@ -246,6 +250,8 @@ const toggleSpeaker = useCallback(() => {
 
     const activeCallId = callIdRef.current;
     const currentStatus = callStatusRef.current;
+    let canCloseLocally = true;
+    let persistedForRetry = false;
 
     try {
       if (
@@ -253,34 +259,68 @@ const toggleSpeaker = useCallback(() => {
         currentStatus &&
         !isTerminal(currentStatus)
       ) {
-        await apiRequest(endpoint, {
-          method: "POST",
-          body: {
-            action: "end",
+        try {
+          await enqueuePendingCallEnd({
             callId: activeCallId,
-          },
-        });
+            resourceId: errandId,
+          });
+          persistedForRetry = true;
+        } catch (storageCause) {
+          // Never tear down an active call if neither durable retry storage
+          // nor a server-confirmed termination is available.
+          try {
+            await apiRequest(endpoint, {
+              method: "POST",
+              body: { action: "end", callId: activeCallId },
+            });
+          } catch (cause) {
+            canCloseLocally = false;
+            setError("SaMi could not confirm that the call ended. Check your connection and try End call again.");
+            console.warn(
+              "[SaMi Customer Voice] Could not persist call termination.",
+              storageCause instanceof Error ? storageCause.message : "Unknown storage error",
+              cause instanceof Error ? cause.message : "Unknown server error",
+            );
+          }
+        }
+
+        if (persistedForRetry) {
+          try {
+            await apiRequest(endpoint, {
+              method: "POST",
+              body: { action: "end", callId: activeCallId },
+            });
+            await acknowledgePendingCallEnd(activeCallId);
+          } catch (cause) {
+            // The durable SecureStore entry remains queued and is retried
+            // on app resume and while the app is active.
+            console.warn(
+              "[SaMi Customer Voice] Call end queued for retry.",
+              cause instanceof Error ? cause.message : "Unknown error",
+            );
+          }
+        }
       }
-    } catch (cause) {
-      console.warn(
-        "[SaMi Customer Voice] Call termination failed.",
-        cause instanceof Error ? cause.message : "Unknown error",
-      );
     } finally {
-      if (activeCallId) endNativeCall(activeCallId);
-      stopAudioSession();
-      peerRef.current?.close();
-      peerRef.current = null;
+      if (!canCloseLocally) {
+        finishingRef.current = false;
+        setFinishing(false);
+      } else {
+        if (activeCallId) endNativeCall(activeCallId);
+        stopAudioSession();
+        peerRef.current?.close();
+        peerRef.current = null;
 
-      streamRef.current?.getTracks().forEach((track) => {
-        track.stop();
-      });
-      streamRef.current = null;
+        streamRef.current?.getTracks().forEach((track) => {
+          track.stop();
+        });
+        streamRef.current = null;
 
-      setRemoteAudioReady(false);
-      setFinishing(false);
+        setRemoteAudioReady(false);
+        setFinishing(false);
+      }
     }
- }, [endpoint, stopAudioSession]);
+  }, [endpoint, errandId, stopAudioSession]);
 
   useEffect(() => {
     let cancelled = false;
