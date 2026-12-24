@@ -244,7 +244,7 @@ const toggleSpeaker = useCallback(() => {
   }, [peerState]);
 
   const finishCall = useCallback(async (): Promise<boolean> => {
-    if (finishingRef.current) return;
+    if (finishingRef.current) return false;
 
     finishingRef.current = true;
     setFinishing(true);
