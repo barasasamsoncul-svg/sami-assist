@@ -82,10 +82,12 @@ Notifications.setNotificationHandler({
     const isCallControlPush =
       data?.type === "incoming_voice_call" ||
       data?.type === "incoming_voice_call_cancelled";
+    const isLocalCallAlert =
+      data?.localCallAlert === true || data?.localCallAlert === "true";
 
     // Data-only call pushes are converted into one stable, call-specific
     // local notification by RunnerCallNotificationTask.
-    if (isCallControlPush && data?.localCallAlert !== true) {
+    if (isCallControlPush && !isLocalCallAlert) {
       return {
         shouldShowBanner: false,
         shouldShowList: false,
@@ -97,7 +99,7 @@ Notifications.setNotificationHandler({
     return {
       shouldShowBanner: true,
       shouldShowList: true,
-      shouldPlaySound: data?.localCallAlert === true
+      shouldPlaySound: isLocalCallAlert
         ? AppState.currentState !== "active"
         : true,
       shouldSetBadge: true,
