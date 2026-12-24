@@ -29,6 +29,7 @@ This checklist distinguishes implementation changes from runtime verification. A
 - [x] CallKit Answer / Reject / End actions are bridged to the existing Customer and Runner WebRTC call APIs.
 - [x] Server-side APNs VoIP delivery uses separate per-device VoIP tokens, the .voip bundle topic, APNs provider JWT authentication, and the correct sandbox/production endpoint.
 - [x] iOS apps receive voip and audio background modes through the native config plugin; EAS profiles select sandbox or production APNs environment.
+- [x] The iOS config plugin also sets the matching aps-environment entitlement (`development` for sandbox builds and `production` for production builds).
 - [x] Customer and Runner logout paths attempt PushKit token deactivation, with authenticated server-side logout fallbacks.
 - [x] Missed-call events are sent as visible notifications rather than best-effort silent pushes.
 
@@ -47,12 +48,12 @@ This checklist distinguishes implementation changes from runtime verification. A
 - [ ] A missed-call notification opens the related Customer ↔ Runner conversation when tapped.
 - [ ] Customer-to-Runner message notifications show `New message`, sender, and message preview.
 - [ ] Runner-to-Customer message notifications show the same professional format.
-- [x] Customer and Runner Android exports and TypeScript checks pass (GitHub Actions run 51608565272).
-- [x] Customer and Runner native prebuilds pass and verify the packaged Android/iOS ringback resource (GitHub Actions run 51608565272).
-- [x] Shared Next.js build and tests pass, including Runner logout API changes (GitHub Actions run 51608565272).
-- [x] Vercel preview deployment check passes for this branch.
+- [x] Customer and Runner Android exports, TypeScript checks, and native prebuilds pass (GitHub Actions run 51617001687).
+- [x] Shared Next.js build and tests pass, including APNs routes, logout fallback, and native VoIP bridge imports (GitHub Actions run 51617001687).
+- [ ] Vercel Preview build for the latest branch SHA is blocked by the team's current Vercel build-rate limit; GitHub Actions build passed, but the preview deployment has not been produced.
 - [ ] Verify Customer and Runner iOS sign-out deactivate their VoIP device tokens in the Customer database, then sign in again and confirm re-registration.
 - [ ] Enable Push Notifications capability for both bundle identifiers, configure the APNs .p8 secrets in Vercel, and refresh EAS provisioning profiles.
+- [ ] Add APNS_VOIP_KEY_ID, APNS_VOIP_TEAM_ID, and APNS_VOIP_PRIVATE_KEY to the Vercel project. A read-only environment-name check found none of these keys configured yet.
 - [ ] Build both Customer and Runner iOS apps with the native PushKit / CallKit modules.
 - [ ] Customer calls Runner on iOS while the recipient app is foregrounded, backgrounded, locked, and terminated (not force-quit); CallKit presents one incoming call each time.
 - [ ] Runner calls Customer on iOS in the same app states; CallKit presents one incoming call each time.
