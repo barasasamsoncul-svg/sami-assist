@@ -12,7 +12,12 @@ This checklist distinguishes implementation changes from runtime verification. A
 - [x] Answer and Decline notification actions are registered in both apps.
 - [x] The incoming alert is dismissed by call ID when answered, declined, ended, rejected, missed, or failed.
 - [x] A cancellation event is sent to both participants; foreground listeners clear the incoming-call state and stop the in-app ringtone.
-- [x] A server-side post-response expiry check marks an unanswered call as missed after 45 seconds, even if neither app is polling; participant polling also provides an idempotent recovery path.
+- [x] Every Customer-initiated and Runner-initiated call persists a delayed Vercel Queue expiry message with a 45-second delay and a call-specific idempotency key before the ringing transaction commits.
+- [x] The queue consumer expires only a call that is still `ringing`, and transactionally sends both participant alert-clear events plus the caller's visible `Missed call` notification.
+- [x] Critical missed-call push failures and malformed / rejected Expo tickets propagate to the queue; the database transition rolls back so the message can be retried. Ordinary notifications retain best-effort delivery behavior.
+- [x] A 45-second Next.js `after()` timer remains as a fast, best-effort fallback and invokes the same transactional expiry routine as the durable queue.
+- [x] Participant GET cleanup no longer pre-empts ringing-call expiry; it only expires active calls with a stale 3-minute heartbeat.
+- [x] Runner call-start cleanup uses `RETURNING *` so any old calls it releases can be notified.
 - [x] Stale active calls are expired after 3 minutes without a heartbeat when a participant polls or starts another call.
 - [x] The original caller receives a distinct `Missed call` notification when the call expires unanswered.
 - [x] Call rejection and call expiry remain distinct states; a rejected call is not recorded as missed.
@@ -48,9 +53,9 @@ This checklist distinguishes implementation changes from runtime verification. A
 - [ ] A missed-call notification opens the related Customer ↔ Runner conversation when tapped.
 - [ ] Customer-to-Runner message notifications show `New message`, sender, and message preview.
 - [ ] Runner-to-Customer message notifications show the same professional format.
-- [x] Customer and Runner Android exports, TypeScript checks, and native prebuilds pass (GitHub Actions run 51617001687).
-- [x] Shared Next.js build and tests pass, including APNs routes, logout fallback, and native VoIP bridge imports (GitHub Actions run 51617001687).
-- [ ] Vercel Preview build for the latest branch SHA is blocked by the team's current Vercel build-rate limit; GitHub Actions build passed, but the preview deployment has not been produced.
+- [x] Customer and Runner Android exports, TypeScript checks, and native prebuilds pass (GitHub Actions run 51624139112).
+- [x] Shared Next.js tests and build pass, including Customer and Runner voice-call APIs and the durable expiry queue (GitHub Actions run 51624139112).
+- [ ] Vercel Preview deployment for the current branch SHA is blocked by the team's build-rate limit; GitHub Actions passed, but no deployment exists for the latest SHA.
 - [ ] Verify Customer and Runner iOS sign-out deactivate their VoIP device tokens in the Customer database, then sign in again and confirm re-registration.
 - [ ] Enable Push Notifications capability for both bundle identifiers, configure the APNs .p8 secrets in Vercel, and refresh EAS provisioning profiles.
 - [ ] Add APNS_VOIP_KEY_ID, APNS_VOIP_TEAM_ID, and APNS_VOIP_PRIVATE_KEY to the Vercel project. A read-only environment-name check found none of these keys configured yet.
@@ -62,7 +67,8 @@ This checklist distinguishes implementation changes from runtime verification. A
 - [ ] End from CallKit terminates the server call and closes the call UI on both devices.
 - [ ] Remote cancellation closes the recipient's CallKit screen and stops ringing.
 - [ ] A missed-call notification is visible and tapping it opens the correct Customer ↔ Runner conversation.
-- [ ] Verify a 45-second missed-call expiry callback on a deployed Vercel preview, including a caller/recipient pair with both apps closed.
+- [ ] Verify the delayed queue delivery, missed-call notification, and retry behavior on a deployed Vercel Preview, including a caller/recipient pair with both apps closed.
+- [ ] Confirm the Cloudflare TURN key ID and API token values are valid in Production, Preview, and Development by requesting ICE servers from each deployed environment; Vercel secret values are not readable through this audit.
 
 ## Platform scope and remaining verification
 
@@ -75,4 +81,4 @@ See [iOS VoIP setup](./ios-voip-call-setup.md) for the Apple Developer, Vercel, 
 - Apple Push Notifications capability and APNs authentication are account configuration requirements. Follow docs/ios-voip-call-setup.md to configure both App IDs, the APNs .p8 key and Vercel secrets, then refresh EAS iOS credentials and build both apps.
 - Apple requires VoIP pushes received through PushKit to be reported to CallKit on iOS 13 and later. This branch implements that native report path; physical-device verification remains required. See Apple's [PushKit guidance](https://developer.apple.com/documentation/pushkit/responding-to-voip-notifications-from-pushkit) and [CallKit incoming-call guidance](https://developer.apple.com/documentation/callkit/making-and-receiving-voip-calls).
 - Expo native configuration changed in both apps. Fresh Customer and Runner native builds are required; an OTA JavaScript update cannot add the ringback resource or background notification native configuration.
-- Physical-device audio routing, lock-screen presentation, Android OEM variations, and the complete end-to-end lifecycle remain unchecked until the device tests above are run. The delayed expiry callback uses Next.js `after()` and the voice-call routes allow 90 seconds for the background callback; it does not add another recurring Vercel Schedule.
+- Physical-device audio routing, lock-screen presentation, Android OEM variations, and the complete end-to-end lifecycle remain unchecked until the device tests above are run. The primary 45-second expiry mechanism is a delayed Vercel Queue message with a 24-hour retention window and retry on callback / push-delivery failure. The Next.js `after()` timer remains only as a fast fallback; the Customer and Runner API routes allow 90 seconds for that callback. The queue consumer is registered as a private Vercel Queue trigger in `vercel.json`.
