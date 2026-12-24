@@ -404,6 +404,40 @@ if (!job) {
     );
 
     const row = inserted.rows[0];
+
+    // Persist the chat event in the Customer notification inbox before
+    // dispatching the OS push. The message UUID makes retries idempotent.
+    await customerQuery(
+      `INSERT INTO public.notifications (
+         user_id,
+         kind,
+         title,
+         body,
+         href,
+         entity_type,
+         entity_id,
+         source_message_id
+       )
+       VALUES (
+         $1::uuid,
+         'message',
+         'New message',
+         $2,
+         $3,
+         'errand',
+         $4::uuid,
+         $5::uuid
+       )
+       ON CONFLICT (source_message_id) DO NOTHING`,
+      [
+        auth.user!.id,
+        `${row.sender_name?.trim() || "Customer"}: ${row.message}`.slice(0, 1000),
+        `/(app)/errand/${id}/messages`,
+        id,
+        row.id,
+      ],
+    );
+
     after(async () => {
   await sendExpoPushToAccount({
     accountType: "runner",
