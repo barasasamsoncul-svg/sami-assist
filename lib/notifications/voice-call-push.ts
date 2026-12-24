@@ -62,7 +62,7 @@ export async function notifyVoiceCallClearedToParticipants(
           body: "You did not answer an incoming SaMi voice call.",
           data: {
             type: "voice_call_missed",
-            localCallAlert: true,
+            localCallAlert: "true",
             callId: call.callId,
             errandId: call.errandId,
             jobId: call.jobId,
