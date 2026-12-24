@@ -484,7 +484,7 @@ export async function GET(request: Request) {
         `SELECT id
          FROM public.errands
          WHERE customer_id = $1::uuid
-           AND status IN ('assigned', 'accepted', 'in_progress', 'completion_submitted')`,
+           AND status IN ('assigned', 'accepted', 'in_progress')`,
         [user.id],
       );
       const candidateErrandIds = customerErrands.rows.map((row) => row.id);
