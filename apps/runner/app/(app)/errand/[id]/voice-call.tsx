@@ -109,10 +109,11 @@ const CALL_UNAVAILABLE_ERROR =
   "This call couldn't be started right now.";
 
 function isCallUnavailable(cause: unknown): boolean {
-  return (
-    cause instanceof Error &&
-    cause.message === CALL_UNAVAILABLE_ERROR
-  );
+  if (!(cause instanceof Error)) return false;
+  const code = (cause as Error & { code?: string }).code;
+  return code === "CALL_NOT_ACTIVE" ||
+    code === "CALL_TERMINAL" ||
+    cause.message === CALL_UNAVAILABLE_ERROR;
 }
 
 function formatDuration(seconds: number) {
