@@ -245,3 +245,20 @@ test("Customer live-tracking quick-message composer sends an idempotency key", (
   assert.match(source, /pendingRunnerQuickMessageRef/);
   assert.match(source, /sendCustomerRunnerMessage\(id, message, submission\.id\)/);
 });
+
+
+test("Runner completion submission closes both message and call permissions immediately", () => {
+  const lifecycle = read("../app/api/customer/errands/[id]/lifecycle/route.ts");
+  const customerMessages = read("../app/api/customer/errands/[id]/messages/route.ts");
+  const customerCalls = read("../app/api/customer/errands/[id]/voice-call/route.ts");
+  const runnerMessages = read("../app/api/runner/jobs/[id]/messages/route.ts");
+  const runnerCalls = read("../app/api/runner/jobs/[id]/voice-call/route.ts");
+  assert.match(lifecycle, /const canContactRunner =/);
+  assert.match(lifecycle, /typedStatus !== "completion_submitted"/);
+  assert.match(lifecycle, /errand\.runner_job_status !== "completed"/);
+  assert.match(lifecycle, /canMessage: canContactRunner/);
+  assert.match(lifecycle, /canCall: canContactRunner/);
+  for (const source of [customerMessages, customerCalls, runnerMessages, runnerCalls]) {
+    assert.doesNotMatch(source, /status IN \([^)]*'completion_submitted'\)/);
+  }
+});
