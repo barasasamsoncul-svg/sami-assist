@@ -43,7 +43,8 @@ export default function NotificationsScreen(){
     void load();
   },[load]));
   async function openNotice(item: Notice) {
-    const isMessageNotice = item.kind === "message";
+    const isMessageNotice =
+      item.kind === "message" || item.kind === "voice_call_missed";
 
     setWorking(item.id);
     setError("");
