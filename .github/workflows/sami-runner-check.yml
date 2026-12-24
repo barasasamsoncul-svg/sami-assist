@@ -209,7 +209,7 @@ jobs:
           set -euo pipefail
           cd ios
           ruby -c Podfile
-          ruby -c modules/sami-voip/ios/SaMiVoip.podspec
+          ruby -c ../modules/sami-voip/ios/SaMiVoip.podspec
           pod install --repo-update
           grep -q "SaMiVoip (" Podfile.lock
           echo "Customer SaMiVoip pod linked successfully."
@@ -228,7 +228,7 @@ jobs:
           set -euo pipefail
           cd ios
           ruby -c Podfile
-          ruby -c modules/sami-voip/ios/SaMiVoip.podspec
+          ruby -c ../modules/sami-voip/ios/SaMiVoip.podspec
           pod install --repo-update
           grep -q "SaMiVoip (" Podfile.lock
           echo "Runner SaMiVoip pod linked successfully."
