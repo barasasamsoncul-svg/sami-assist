@@ -216,6 +216,10 @@ jobs:
           pod install --repo-update
           grep -q "SaMiVoip (" Podfile.lock
           echo "Customer SaMiVoip pod linked successfully."
+          workspace="$(find . -maxdepth 1 -name '*.xcworkspace' -print -quit)"
+          test -n "$workspace"
+          scheme="$(basename "$workspace" .xcworkspace)"
+          xcodebuild -workspace "$workspace" -scheme "$scheme" -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
 
       - name: Install Runner dependencies
         run: npm ci --no-audit --no-fund
@@ -236,6 +240,10 @@ jobs:
           pod install --repo-update
           grep -q "SaMiVoip (" Podfile.lock
           echo "Runner SaMiVoip pod linked successfully."
+          workspace="$(find . -maxdepth 1 -name '*.xcworkspace' -print -quit)"
+          test -n "$workspace"
+          scheme="$(basename "$workspace" .xcworkspace)"
+          xcodebuild -workspace "$workspace" -scheme "$scheme" -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
 
   shared-vercel-app:
     name: Shared SaMi Next.js build (includes Runner API)
