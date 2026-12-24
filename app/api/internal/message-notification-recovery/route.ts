@@ -23,10 +23,10 @@ export async function POST(request: Request) {
   }
 
   const client = await runnerDatabasePool().connect();
-  let items: string[] = [];
+  let items: Array<{ message_id: string; attempt_count: number }> = [];
   try {
     await client.query("BEGIN");
-    const result = await client.query<{ message_id: string }>(
+    const result = await client.query<{ message_id: string; attempt_count: number }>(
       `WITH candidates AS (
          SELECT message_id
          FROM public.runner_job_message_notification_outbox
@@ -45,14 +45,15 @@ export async function POST(request: Request) {
        )
        UPDATE public.runner_job_message_notification_outbox AS outbox
        SET status = 'queued',
+           attempt_count = outbox.attempt_count + 1,
            locked_until = now() + interval '2 minutes',
            updated_at = now()
        FROM candidates
        WHERE outbox.message_id = candidates.message_id
-       RETURNING outbox.message_id::text AS message_id`,
+       RETURNING outbox.message_id::text AS message_id, outbox.attempt_count`,
       [BATCH_SIZE],
     );
-    items = result.rows.map((row) => row.message_id);
+    items = result.rows;
     await client.query("COMMIT");
   } catch (cause) {
     await client.query("ROLLBACK").catch(() => undefined);
@@ -64,9 +65,10 @@ export async function POST(request: Request) {
 
   let queued = 0;
   let failed = 0;
-  for (const messageId of items) {
+  for (const item of items) {
+    const messageId = item.message_id;
     try {
-      await enqueueMessageNotification(messageId);
+      await enqueueMessageNotification(messageId, item.attempt_count);
       queued += 1;
     } catch (cause) {
       failed += 1;
