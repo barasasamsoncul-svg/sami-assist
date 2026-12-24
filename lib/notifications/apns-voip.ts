@@ -156,6 +156,7 @@ export async function sendApnsVoipCallToAccount(input: {
   accountType: AccountType;
   accountId: string;
   payload: VoipCallPayload;
+  throwOnError?: boolean;
 }): Promise<void> {
   try {
     const devices = await query<VoipDevice>(
@@ -168,9 +169,15 @@ export async function sendApnsVoipCallToAccount(input: {
       [input.accountType, input.accountId],
     );
 
-    if (devices.rows.length === 0) return;
+    if (devices.rows.length === 0) {
+      if (input.throwOnError) {
+        throw new Error("No active APNs VoIP device is registered for this account.");
+      }
+      return;
+    }
 
     const providerToken = getApnsProviderToken();
+    const deliveryFailures: string[] = [];
 
     for (const device of devices.rows) {
       let result: { status: number; reason: string } | null = null;
@@ -207,10 +214,11 @@ export async function sendApnsVoipCallToAccount(input: {
       }
 
       if (lastError && !result) {
-        console.error(
-          "[SaMi APNs VoIP] Delivery failed.",
-          lastError instanceof Error ? lastError.message : "Unknown error",
-        );
+        const message = lastError instanceof Error
+          ? lastError.message
+          : "Unknown APNs delivery error";
+        console.error("[SaMi APNs VoIP] Delivery failed.", message);
+        deliveryFailures.push(message);
         continue;
       }
 
@@ -227,17 +235,24 @@ export async function sendApnsVoipCallToAccount(input: {
       }
 
       if (result.status < 200 || result.status >= 300) {
+        const message = `APNs rejected the call invitation (HTTP ${result.status}: ${result.reason || "unknown"}).`;
         console.error("[SaMi APNs VoIP] Apple rejected a call invitation.", {
           status: result.status,
           reason: result.reason || "Unknown APNs response",
           accountType: input.accountType,
         });
+        deliveryFailures.push(message);
       }
+    }
+
+    if (input.throwOnError && deliveryFailures.length > 0) {
+      throw new Error(deliveryFailures.join("; ").slice(0, 1000));
     }
   } catch (cause) {
     console.error(
       "[SaMi APNs VoIP] Call invitation could not be sent.",
       cause instanceof Error ? cause.message : "Unknown error",
     );
+    if (input.throwOnError) throw cause;
   }
 }
