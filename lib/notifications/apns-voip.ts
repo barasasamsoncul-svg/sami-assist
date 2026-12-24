@@ -15,7 +15,10 @@ type VoipDevice = {
 };
 
 type VoipCallPayload = {
-  type: "incoming_voice_call";
+  type:
+    | "incoming_voice_call"
+    | "incoming_voice_call_answered"
+    | "incoming_voice_call_cancelled";
   callId: string;
   errandId: string;
   jobId: string;
