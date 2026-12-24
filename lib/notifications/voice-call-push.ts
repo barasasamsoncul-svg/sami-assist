@@ -77,7 +77,9 @@ export async function notifyVoiceCallClearedToParticipants(
 
   const missedCallAlert =
     status === "missed" && call.callerType && call.callerRef
-      ? sendClearToAccount(call.callerType, call.callerRef).then(async () => {
+      ? (async () => {
+          // The generic clear alert is already sent to both participants
+          // above. Send only the separate missed-call entry here.
           const device = await customerQuery<{ id: string }>(
             `SELECT id
              FROM public.notification_push_devices
@@ -105,7 +107,7 @@ export async function notifyVoiceCallClearedToParticipants(
             collapseId: `sami-missed-call-${call.callId}`,
             throwOnError: true,
           });
-        })
+        })()
       : Promise.resolve();
 
   // Settle every request before returning an error so the durable Queue can
