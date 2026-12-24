@@ -8,7 +8,7 @@ This checklist distinguishes implementation changes from runtime verification. A
 
 Customer ↔ Runner messages and calls exist only while the Customer errand is `assigned`, `accepted`, or `in_progress`, and the Runner job is `accepted` or `in_progress`. `requested`, Runner `completed`, Customer `completion_submitted` / `completed`, `cancelled`, `disputed`, and any other terminal or unassigned state do not provide messaging or calling access.
 
-The Runner's `submit_completion` action marks the Runner job `completed`. That closes communication immediately, even while the Customer's separate completion confirmation screen remains open. Confirmation or dispute continues through the dedicated completion flow; it does not reopen chat or calling. Completed conversation history is not a read-only feature and must not be reachable from global Messages, notification inboxes, push taps, or old deep links. If a call is already ringing or connected when the errand closes, the next participant poll ends the call and sends a cancellation event to both devices.
+The Runner's `submit_completion` action marks the Runner job `completed`. In the same Runner database transaction, any ringing or active voice call for that job is marked ended. After commit, both participants receive the normal call-cancellation event. This closes communication immediately, even while the Customer's separate completion confirmation screen remains open. Confirmation or dispute continues through the dedicated completion flow; it does not reopen chat or calling. Completed conversation history is not a read-only feature and must not be reachable from global Messages, notification inboxes, push taps, or old deep links. Other lifecycle closures remain enforced by the authenticated message/call APIs and the call polling cleanup path.
 
 ## Implemented in this branch
 
@@ -19,7 +19,7 @@ The Runner's `submit_completion` action marks the Runner job `completed`. That c
 - [x] Both call-start APIs insert per-platform delivery records and enqueue an idempotent Vercel Queue invitation before committing the ringing call. Queue delivery tracks Android Expo and iOS PushKit separately as delivered, unavailable, failed or cancelled.
 - [x] Strict incoming invitation delivery propagates Expo ticket, APNs response and missing-device errors to the durable queue retry path instead of silently swallowing them.
 - [x] Answered calls use a distinct `incoming_voice_call_answered` event. Both apps dismiss only the incoming alert and mark CallKit connected; they do not report the active call as remotely ended.
-- [x] If the errand becomes inactive during a ringing or active call, the next authenticated poll marks the call ended and notifies both participants.
+- [x] Runner `submit_completion` marks the job completed and atomically ends any ringing/active call in the same Runner database transaction; after commit, both participants receive cancellation notifications.
 - [x] Android notification Decline is persisted in SecureStore before dismissal and retried through the authenticated API on app launch/resume until confirmed or the call is terminal.
 - [x] Customer and Runner chat submissions include client message IDs. The Runner database unique key makes retried sends return the original message and retry the cross-database inbox insert rather than duplicating the chat message.
 - [x] Added Runner migration `2026-12-24-runner-communication-reliability.sql` for the message idempotency key and per-platform call invitation delivery table.
