@@ -149,8 +149,7 @@ async function getAssignedJob(
        AND accepted_runner_id = $2::uuid
        AND status IN (
          'accepted',
-         'in_progress',
-         'completion_submitted'
+         'in_progress'
        )
      LIMIT 1`,
     [jobId, runnerId],
