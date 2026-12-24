@@ -150,7 +150,7 @@ export async function sendExpoPushToAccount(
         body: input.body.slice(0, 250),
         sound: "default",
         priority: "high",
-        channelId: input.channelId ?? "messages",
+        channelId: input.channelId ?? "messages-v2",
         ...(input.categoryId ? { categoryId: input.categoryId } : {}),
         ttl: ttlSeconds,
         data: input.data,

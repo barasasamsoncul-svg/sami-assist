@@ -41,7 +41,7 @@ async function registerRunnerPushToken(
   registrationInFlight = (async () => {
     if (Platform.OS === "android") {
       await Notifications.setNotificationChannelAsync(
-        "messages",
+        "messages-v2",
         {
           name: "Messages",
           importance: Notifications.AndroidImportance.HIGH,
