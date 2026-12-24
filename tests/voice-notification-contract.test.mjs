@@ -626,22 +626,40 @@ test("CallKit answer timeouts fail the backend call through a durable native act
 });
 
 
-test("Vercel Hobby recovery schedules respect the 15-minute minimum cadence", () => {
+test("Vercel Hobby consolidates durable recovery behind one 15-minute schedule", () => {
   const config = JSON.parse(read("../vercel.json"));
-  for (const name of [
-    "runner-dispatch-recovery",
-    "runner-integration-recovery",
-    "message-notification-recovery",
-    "voice-call-state-recovery",
-    "voice-call-invitation-recovery",
-  ]) {
-    assert.equal(config.schedules[name]?.schedule, "*/15 * * * *", name);
-  }
+  assert.deepEqual(Object.keys(config.schedules), ["platform-recovery"]);
+  assert.equal(config.schedules["platform-recovery"]?.schedule, "*/15 * * * *");
   assert.equal(
-    Object.values(config.schedules).some((schedule) => schedule.schedule === "*/2 * * * *"),
-    false,
-    "No static Vercel schedule may run every two minutes on Hobby.",
+    config.schedules["platform-recovery"]?.path,
+    "/api/internal/platform-recovery",
   );
+  assert.equal(config.schedules["platform-recovery"]?.requestMethod, "POST");
+
+  const recovery = read("../app/api/internal/platform-recovery/route.ts");
+  for (const handler of [
+    "recoverRunnerDispatch",
+    "recoverRunnerIntegration",
+    "recoverMessageNotifications",
+    "recoverVoiceCallStates",
+    "recoverVoiceCallInvitations",
+  ]) {
+    assert.match(recovery, new RegExp(handler));
+  }
+  assert.match(recovery, /for \(const task of RECOVERY_TASKS\)/);
+  assert.match(recovery, /Bearer/);
+
+  // The queue consumers remain independent fast paths; the schedule only
+  // retries durable outbox work when an event-driven wake was missed.
+  for (const topic of [
+    "sami-runner-dispatch-wake",
+    "sami-voice-call-expiry",
+    "sami-voice-call-invitation",
+    "sami-message-notification",
+    "sami-voice-call-state",
+  ]) {
+    assert.match(JSON.stringify(config.functions), new RegExp(topic));
+  }
 });
 
 
