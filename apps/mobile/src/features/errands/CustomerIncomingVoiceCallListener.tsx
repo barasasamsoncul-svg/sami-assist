@@ -5,7 +5,6 @@ import InCallManager from "react-native-incall-manager";
 import {
   endNativeCall,
   getActiveNativeCalls,
-  markNativeCallConnected,
 } from "@/features/notifications/sami-voip-native";
 
 import { useCustomerCallMiniPlayer } from "@/features/errands/customer-call-mini-player-state";
@@ -80,9 +79,7 @@ export default function CustomerIncomingVoiceCallListener() {
           const sync = await apiRequest<VoiceCallSyncResponse>(
             `/api/customer/errands/${encodeURIComponent(resourceId)}/voice-call?callId=${encodeURIComponent(callId)}`,
           );
-          if (sync.call?.status === "active") {
-            markNativeCallConnected(callId);
-          } else if (sync.call?.status !== "ringing") {
+          if (sync.call?.status !== "ringing" && sync.call?.status !== "active") {
             endNativeCall(callId, "remoteEnded");
           }
         } catch {
