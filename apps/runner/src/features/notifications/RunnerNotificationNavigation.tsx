@@ -31,8 +31,13 @@ function isFinalDeclineError(cause: unknown): boolean {
 
 function isFinalCallEndError(cause: unknown): boolean {
   const message = cause instanceof Error ? cause.message : String(cause);
+  const status = cause instanceof Error
+    ? (cause as Error & { status?: number }).status
+    : undefined;
   return ["CALL_NOT_ACTIVE", "CALL_TERMINAL"].includes(getErrorCode(cause)) ||
-    /already ended|call not found|no longer active|no longer available|not a participant/i.test(message);
+    status === 404 ||
+    status === 409 ||
+    /already ended|call not found|no longer active|no longer available|not available to your|not a participant/i.test(message);
 }
 
 export default function RunnerNotificationNavigation() {
