@@ -236,18 +236,21 @@ export async function GET(
       return error("A valid call identifier is required.", 400);
     }
 
-    // Expire abandoned ringing calls after 45 seconds.
+    // Recover abandoned calls involving either participant, even when the
+    // previous call belonged to a different errand.
     await runnerQuery(
       `UPDATE public.runner_job_voice_calls
        SET
-         status = 'missed',
-         ended_at = now(),
+         status = CASE WHEN status = 'ringing' THEN 'missed' ELSE 'failed' END,
+         ended_at = COALESCE(ended_at, now()),
          updated_at = now()
-       WHERE job_id = $1::uuid
-         AND customer_id = $2
-         AND status = 'ringing'
-         AND created_at < now() - interval '45 seconds'`,
-      [job.id, auth.user!.id],
+       WHERE (customer_id = $1 OR runner_id = $2::uuid)
+         AND (
+           (status = 'ringing' AND created_at < now() - interval '45 seconds')
+           OR
+           (status = 'active' AND updated_at < now() - interval '3 minutes')
+         )`,
+      [auth.user!.id, job.runner_id],
     );
 
     let callResult: { rows: VoiceCallRow[] };
@@ -290,6 +293,22 @@ export async function GET(
     }
 
  const call = callResult.rows[0] ?? null;
+
+    // Every authenticated active-call poll renews the session lease. If both
+    // apps stop polling, the lease expires and the call can no longer block
+    // another errand indefinitely.
+    if (call?.status === "active") {
+      await runnerQuery(
+        `UPDATE public.runner_job_voice_calls
+         SET updated_at = now()
+         WHERE id = $1::uuid
+           AND job_id = $2::uuid
+           AND customer_id = $3
+           AND runner_id = $4::uuid
+           AND status = 'active'`,
+        [call.id, job.id, auth.user!.id, job.runner_id],
+      );
+    }
 
 const includeIceServers =
   params.get("includeIceServers") === "1";
@@ -417,6 +436,23 @@ export async function POST(
             [participantKey],
           );
         }
+
+        // Clean up expired invitations and calls with no active heartbeat
+        // before checking whether either participant is already on a call.
+        await client.query(
+          `UPDATE public.runner_job_voice_calls
+           SET
+             status = CASE WHEN status = 'ringing' THEN 'missed' ELSE 'failed' END,
+             ended_at = COALESCE(ended_at, now()),
+             updated_at = now()
+           WHERE (customer_id = $1 OR runner_id = $2::uuid)
+             AND (
+               (status = 'ringing' AND created_at < now() - interval '45 seconds')
+               OR
+               (status = 'active' AND updated_at < now() - interval '3 minutes')
+             )`,
+          [auth.user!.id, job.runner_id],
+        );
 
         const activeCallResult = await client.query<{
           customer_id: string;
