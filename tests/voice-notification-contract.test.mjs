@@ -40,15 +40,13 @@ for (const [name, path] of [
   });
 }
 
-test("missed calls create durable in-app inbox entries and use PushKit for iOS clearing", () => {
+test("missed calls create durable in-app inbox entries without relying on iOS state pushes", () => {
   const source = read("../lib/notifications/voice-call-push.ts");
   const migration = read("../database/migrations/2026-12-24-voice-call-missed-inbox.sql");
   assert.match(source, /public\.notifications[\s\S]{0,320}source_call_id/);
   assert.match(source, /public\.runner_notifications[\s\S]{0,320}source_call_id/);
-  assert.match(source, /public\.voip_push_devices/);
-  assert.match(source, /sendApnsVoipCallToAccount/);
-  assert.match(source, /throwOnError: true/);
-  assert.match(source, /Promise\.allSettled\(\[\s*sendClearToAccount\("customer"/);
+  assert.match(source, /sendAndroidStateToAccount/);
+  assert.doesNotMatch(source, /sendApnsVoipCallToAccount|public\.voip_push_devices/);
   assert.match(migration, /notifications_source_call_id_unique/);
   assert.match(migration, /runner_notifications_source_call_id_unique/);
 });
@@ -97,22 +95,15 @@ test("Customer logout retains a server-side Expo token cleanup fallback", () => 
 });
 
 
-test("answering a call clears the ringing alert without ending the active CallKit call", () => {
+test("answering a call is reconciled by call state without sending a second VoIP push", () => {
   const push = read("../lib/notifications/voice-call-push.ts");
-  assert.match(push, /status === "active"[\s\S]{0,120}"incoming_voice_call_answered"/);
-  assert.match(push, /"incoming_voice_call_cancelled"/);
-  assert.match(push, /status: call\.status/);
-  assert.match(push, /deliverVoiceCallStateNotification/);
-  for (const path of [
-    "../apps/mobile/src/features/notifications/CustomerCallNotificationTask.ts",
-    "../apps/runner/src/features/notifications/RunnerCallNotificationTask.ts",
-    "../apps/mobile/src/features/errands/CustomerIncomingVoiceCallListener.tsx",
-    "../apps/runner/src/features/runner-voice-calls/RunnerIncomingVoiceCallListener.tsx",
-  ]) {
-    const source = read(path);
-    assert.match(source, /incoming_voice_call_answered/);
-    assert.match(source, /markNativeCallConnected\(callId\)/);
-    assert.match(source, /endNativeCall\(callId, "remoteEnded"\)/);
+  const customerCall = read("../apps/mobile/src/features/errands/customer-voice-call.ts");
+  const runnerCall = read("../apps/runner/app/(app)/errand/[id]/voice-call.tsx");
+  assert.doesNotMatch(push, /incoming_voice_call_answered|incoming_voice_call_cancelled|sendApnsVoipCallToAccount/);
+  for (const source of [customerCall, runnerCall]) {
+    assert.match(source, /pollCallState/);
+    assert.match(source, /sync\.call\.status === "active"/);
+    assert.match(source, /endNativeCall\(/);
   }
 });
 
