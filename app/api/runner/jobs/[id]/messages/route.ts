@@ -337,7 +337,7 @@ if (!job) {
     const row = inserted.rows[0];
 
     // Runner notifications live in the Customer database, where the
-    // Runner inbox API reads them. The message UUID prevents duplicates.
+    // Runner inbox API reads them. Store one entry for this saved message.
     await customerQuery(
       `INSERT INTO public.runner_notifications (
          runner_id,
@@ -389,8 +389,8 @@ if (!job) {
     await sendExpoPushToAccount({
       accountType: "customer",
       accountId: customerId,
-      title: "New message",
-      body: `${row.sender_name?.trim() || "SaMi Runner"}: ${row.message}`,
+      title: row.sender_name?.trim() || "SaMi Runner",
+      body: row.message,
       data: {
         type: "errand_message",
         errandId: job.customer_errand_ref,
