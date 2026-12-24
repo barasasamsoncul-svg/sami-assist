@@ -166,7 +166,7 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
   }
 
   // iOS 26 exposes whether this particular VoIP delivery must be reported.
-  @available(iOS 26.0, *)
+  @available(iOS 26.4, *)
   func pushRegistry(
     _ registry: PKPushRegistry,
     didReceiveIncomingVoIPPushWith payload: PKPushPayload,
@@ -389,7 +389,9 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
     }
     pendingAnswerActions.removeValue(forKey: entry.key)
     let callId = pendingAnswerCallIds.removeValue(forKey: entry.key) ?? ""
-    acknowledgeCallAction(entry.key)
+    // The system has already timed out this CXAction; never fulfill or fail
+    // it now. Persist a server-side failure request for the app bridge.
+    enqueueAction("answer_timeout", callId: callId)
     stopCallWatch(callId)
     markCallTerminal(callId)
     removeCall(callId)
