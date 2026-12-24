@@ -26,7 +26,7 @@ type DeliveryRow = {
 };
 
 function isActiveErrandStatus(status: string): boolean {
-  return ["assigned", "accepted", "in_progress", "completion_submitted"].includes(status);
+  return ["assigned", "accepted", "in_progress"].includes(status);
 }
 
 async function updateDelivery(
