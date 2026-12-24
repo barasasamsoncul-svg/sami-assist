@@ -79,6 +79,6 @@ export default function CustomerNotificationNavigation() {
       .then((response) => { if (active && response) handleResponse(response); })
       .catch(() => undefined);
     return () => { active = false; subscription.remove(); };
-  }, []);
+  }, [pathname, routeParams.id, routeParams.callId]);
   return null;
 }
