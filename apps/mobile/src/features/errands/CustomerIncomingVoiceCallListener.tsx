@@ -241,7 +241,7 @@ export default function CustomerIncomingVoiceCallListener() {
     const startRingtone = () => {
       if (appStateRef.current !== "active") return;
       try {
-        InCallManager.startRingtone("_DEFAULT_");
+        InCallManager.startRingtone("_DEFAULT_", [0, 400, 200, 400], "playAndRecord", 60);
       } catch (cause) {
         console.warn(
           "[SaMi Customer Voice] Incoming ringtone could not start.",
