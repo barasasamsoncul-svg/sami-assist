@@ -17,6 +17,12 @@
       "path": "/api/internal/message-notification-recovery",
       "requestMethod": "POST",
       "timezone": "Africa/Nairobi"
+    },
+    "voice-call-state-recovery": {
+      "schedule": "*/2 * * * *",
+      "path": "/api/internal/voice-call-state-recovery",
+      "requestMethod": "POST",
+      "timezone": "Africa/Nairobi"
     }
   },
   "functions": {
