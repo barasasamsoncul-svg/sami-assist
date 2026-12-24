@@ -1,4 +1,4 @@
-import { after, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
 import { query as customerQuery } from "@/lib/db";
 import { authenticateRunner } from "@/apps/runner/server/auth";
