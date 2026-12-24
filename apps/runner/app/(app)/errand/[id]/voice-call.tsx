@@ -1034,12 +1034,11 @@ const statusLabel = connected
     if (!current || current.jobId !== jobId) return;
     setRunnerCallMiniPlayer({
       ...current,
-      callId: call?.id ?? current.callId,
       customerName,
       status: statusLabel,
       duration: connected ? duration : "",
     });
-  }, [jobId, customerName, statusLabel, call?.id, connected, duration]);
+  }, [jobId, customerName, statusLabel, connected, duration]);
 
   useEffect(() => {
     if (error.toLowerCase().includes("active call")) {
