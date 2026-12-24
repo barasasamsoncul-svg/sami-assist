@@ -13,11 +13,14 @@ type PushInput = {
   ttlSeconds?: number;
   channelId?: string;
   categoryId?: string;
+  dataOnly?: boolean;
+  androidDataOnly?: boolean;
 };
 
 type PushDevice = {
   id: string;
   expo_push_token: string;
+  device_platform: "android" | "ios";
 };
 
 type ExpoTicket = {
@@ -113,7 +116,7 @@ export async function sendExpoPushToAccount(
 ): Promise<void> {
   try {
     const devices = await query<PushDevice>(
-      `SELECT id, expo_push_token
+      `SELECT id, expo_push_token, device_platform
        FROM public.notification_push_devices
        WHERE account_type = $1
          AND account_id = $2::uuid
@@ -144,17 +147,34 @@ export async function sendExpoPushToAccount(
         offset + BATCH_SIZE,
       );
 
-      const messages = batch.map((device) => ({
-        to: device.expo_push_token,
-        title: input.title.slice(0, 160),
-        body: input.body.slice(0, 250),
-        sound: "default",
-        priority: "high",
-        channelId: input.channelId ?? "messages-v2",
-        ...(input.categoryId ? { categoryId: input.categoryId } : {}),
-        ttl: ttlSeconds,
-        data: input.data,
-      }));
+      const messages = batch.map((device) => {
+        const dataOnly =
+          input.dataOnly === true ||
+          (input.androidDataOnly === true &&
+            device.device_platform === "android");
+
+        return {
+          to: device.expo_push_token,
+          priority: "high",
+          ttl: ttlSeconds,
+          data: input.data,
+          ...(dataOnly
+            ? device.device_platform === "ios"
+              ? { contentAvailable: true }
+              : {}
+            : {
+                title: input.title.slice(0, 160),
+                body: input.body.slice(0, 250),
+                sound: "default",
+                ...(device.device_platform === "android"
+                  ? { channelId: input.channelId ?? "messages-v2" }
+                  : {}),
+                ...(device.device_platform === "ios" && input.categoryId
+                  ? { categoryId: input.categoryId }
+                  : {}),
+              }),
+        };
+      });
 
       const result = await sendBatch(messages);
 
