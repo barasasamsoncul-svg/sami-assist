@@ -5,6 +5,7 @@ import InCallManager from "react-native-incall-manager";
 import {
   endNativeCall,
   getActiveNativeCalls,
+  markNativeCallConnected,
 } from "@/features/notifications/sami-voip-native";
 
 import { useCustomerCallMiniPlayer } from "@/features/errands/customer-call-mini-player-state";
