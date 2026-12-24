@@ -7,6 +7,7 @@ on:
     paths:
       - "apps/mobile/app.json"
       - "apps/mobile/app.config.ts"
+      - "apps/mobile/google-services.json"
       - "apps/mobile/eas.json"
       - "apps/mobile/package.json"
       - "apps/mobile/package-lock.json"
@@ -18,6 +19,8 @@ on:
       - "apps/mobile/android/**"
       - "apps/mobile/ios/**"
       - "apps/runner/app.json"
+      - "apps/runner/app.config.ts"
+      - "apps/runner/google-services.json"
       - "apps/runner/eas.json"
       - "apps/runner/package.json"
       - "apps/runner/package-lock.json"
@@ -113,6 +116,7 @@ jobs:
                 case "$file" in
                   apps/mobile/app.json|\
                   apps/mobile/app.config.ts|\
+                  apps/mobile/google-services.json|\
                   apps/mobile/eas.json|\
                   apps/mobile/package.json|\
                   apps/mobile/package-lock.json|\
@@ -130,6 +134,8 @@ jobs:
 
                 case "$file" in
                   apps/runner/app.json|\
+                  apps/runner/app.config.ts|\
+                  apps/runner/google-services.json|\
                   apps/runner/eas.json|\
                   apps/runner/package.json|\
                   apps/runner/package-lock.json|\
@@ -141,6 +147,14 @@ jobs:
                   apps/runner/modules/sami-mapbox/*)
                     RUNNER_NATIVE=true
                     echo "Runner APK required: $file"
+                    ;;
+                esac
+
+                case "$file" in
+                  .github/workflows/sami-native-check.yml)
+                    CUSTOMER_NATIVE=true
+                    RUNNER_NATIVE=true
+                    echo "Native release workflow changed: both APKs required."
                     ;;
                 esac
               done <<< "$CHANGED_FILES"
