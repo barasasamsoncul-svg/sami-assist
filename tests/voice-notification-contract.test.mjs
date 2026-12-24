@@ -91,10 +91,12 @@ test("Customer logout retains a server-side Expo token cleanup fallback", () => 
 });
 
 
-test("answering a call clears only the ringing alert and never ends an active CallKit call", () => {
+test("answering a call clears the ringing alert without ending the active CallKit call", () => {
   const push = read("../lib/notifications/voice-call-push.ts");
-  assert.match(push, /call\.status === "active"[\s\S]{0,120}"incoming_voice_call_answered"/);
+  assert.match(push, /status === "active"[\s\S]{0,120}"incoming_voice_call_answered"/);
   assert.match(push, /"incoming_voice_call_cancelled"/);
+  assert.match(push, /status: call\.status/);
+  assert.match(push, /deliverVoiceCallStateNotification/);
   for (const path of [
     "../apps/mobile/src/features/notifications/CustomerCallNotificationTask.ts",
     "../apps/runner/src/features/notifications/RunnerCallNotificationTask.ts",
@@ -188,7 +190,8 @@ test("message retries reuse a unique client message ID across the Runner databas
   for (const source of [customerApi, runnerApi]) {
     assert.match(source, /payload\.clientMessageId/);
     assert.match(source, /ON CONFLICT \([\s\S]{0,180}client_message_id/);
-    assert.match(source, /client_message_id = \$3/);
+    assert.match(source, /client_message_id = \$[67]/);
+    assert.match(source, /runner_job_message_notification_outbox/);
   }
   assert.match(clientHelper, /clientMessageId: string/);
   assert.match(customerUi, /pendingMessageSubmissionRef/);
@@ -350,5 +353,33 @@ test("Customer and Runner message composers use Android and iOS keyboard avoidan
     assert.match(screen, /keyboardDismissMode=/);
     assert.match(screen, /keyboardShouldPersistTaps="handled"/);
     assert.match(screen, /accessibilityLabel="Write a message/);
+  }
+});
+
+
+test("Runner dashboard logout deactivates both Expo and VoIP device tokens", () => {
+  const dashboard = read("../apps/runner/src/features/runner-dashboard/useRunnerDashboard.ts");
+  const section = read("../apps/runner/app/(app)/runner-section.tsx");
+  assert.match(dashboard, /unregisterRunnerPushToken\(\)/);
+  assert.match(dashboard, /getNativeVoipRegistration\(\)/);
+  assert.match(dashboard, /voipPushToken: voipRegistration\.token/);
+  assert.match(dashboard, /voipEnvironment: voipRegistration\.environment/);
+  assert.match(section, /getNativeVoipRegistration\(\)/);
+});
+
+test("resumed call reconciliation can retrieve terminal call state after lifecycle closes", () => {
+  const customerRoute = read("../app/api/customer/errands/[id]/voice-call/route.ts");
+  const runnerRoute = read("../app/api/runner/jobs/[id]/voice-call/route.ts");
+  for (const source of [customerRoute, runnerRoute]) {
+    assert.match(source, /if \(callId\)[\s\S]{0,650}call: endedCall\.rows\[0\] \? serializeCall/);
+    assert.match(source, /signals: \[\]/);
+  }
+});
+
+test("active CallKit records have a distinct native data type", () => {
+  for (const app of ["mobile", "runner"]) {
+    const source = read(`../apps/${app}/modules/sami-voip/src/index.ts`);
+    assert.match(source, /export type SaMiVoipCallRecord/);
+    assert.match(source, /getActiveCalls\(\): SaMiVoipCallRecord\[\]/);
   }
 });
