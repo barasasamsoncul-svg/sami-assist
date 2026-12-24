@@ -262,3 +262,13 @@ test("Runner completion submission closes both message and call permissions imme
     assert.doesNotMatch(source, /status IN \([^)]*'completion_submitted'\)/);
   }
 });
+
+
+test("Runner submit_completion atomically ends active voice calls before responding", () => {
+  const source = read("../app/api/runner/jobs/[id]/status/route.ts");
+  assert.match(source, /if \(transition\.toStatus === "completed"\)/);
+  assert.match(source, /UPDATE public\.runner_job_voice_calls[\s\S]{0,260}SET[\s\S]{0,120}status = 'ended'/);
+  assert.match(source, /status IN \('ringing', 'active'\)/);
+  assert.match(source, /endedVoiceCalls\.push\(\.\.\.endedCalls\.rows\)/);
+  assert.match(source, /await client\.query\("COMMIT"\)[\s\S]{0,500}notifyVoiceCallClearedToParticipants/);
+});
