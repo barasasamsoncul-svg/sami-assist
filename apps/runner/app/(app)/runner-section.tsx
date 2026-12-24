@@ -10,6 +10,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { unregisterRunnerPushToken } from "@/features/notifications/RunnerPushNotificationRegistration";
+import { getNativeVoipRegistration } from "@/modules/sami-voip/src";
 import {
   runnerRadii,
   runnerSpacing,
@@ -104,6 +105,18 @@ void (async () => {
       cause instanceof Error ? cause.message : "Unknown error",
     );
   });
+
+  const voipRegistration = getNativeVoipRegistration();
+  if (voipRegistration.token) {
+    await apiRequest("/api/notifications/voip-devices", {
+      method: "POST",
+      body: {
+        action: "unregister",
+        token: voipRegistration.token,
+        environment: voipRegistration.environment,
+      },
+    }).catch(() => undefined);
+  }
 
   await clearRunnerSession();
 })().finally(() => {
