@@ -28,8 +28,7 @@
         {
           "type": "queue/v2beta",
           "topic": "sami-voice-call-expiry",
-          "retryAfterSeconds": 5,
-          "maxDeliveries": 20
+          "retryAfterSeconds": 5
         }
       ]
     }
