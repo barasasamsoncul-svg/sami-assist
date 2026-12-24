@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as Notifications from "expo-notifications";
 import { AppState, Platform } from "react-native";
 import InCallManager from "react-native-incall-manager";
+import { endNativeCall } from "@/modules/sami-voip/src";
 
 import { useCustomerCallMiniPlayer } from "@/features/errands/customer-call-mini-player-state";
 import { apiRequest, dispatchGet } from "@/api";
@@ -162,6 +163,7 @@ export default function CustomerIncomingVoiceCallListener() {
         const callId = typeof data.callId === "string" ? data.callId : "";
         if (!callId) return;
 
+        if (Platform.OS === "ios") endNativeCall(callId, "remoteEnded");
         handledCallIdsRef.current.add(callId);
         setIncomingCall((current) =>
           current?.callId === callId ? null : current,
