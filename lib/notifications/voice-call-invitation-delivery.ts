@@ -4,6 +4,7 @@ import { query as customerQuery } from "@/lib/db";
 import { query as runnerQuery } from "@/apps/runner/server/db";
 import { sendExpoPushToAccount } from "@/lib/notifications/expo-push";
 import { sendApnsVoipCallToAccount } from "@/lib/notifications/apns-voip";
+import { createVoiceCallWatchUrl } from "@/lib/notifications/voice-call-watch-token";
 
 type ParticipantType = "customer" | "runner";
 type Platform = "android" | "ios";
@@ -245,6 +246,7 @@ export async function deliverVoiceCallInvitation(
             callerName: normalizedCallerName,
             callerType: call.caller_type,
             calleeType: call.callee_type,
+            watchUrl: createVoiceCallWatchUrl(call.id),
           },
         });
       }
