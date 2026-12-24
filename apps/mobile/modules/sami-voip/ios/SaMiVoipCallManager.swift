@@ -390,7 +390,8 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
     pendingAnswerActions.removeValue(forKey: entry.key)
     let callId = pendingAnswerCallIds.removeValue(forKey: entry.key) ?? ""
     // The system has already timed out this CXAction; never fulfill or fail
-    // it now. Persist a server-side failure request for the app bridge.
+    // it now. Remove the stale Answer event before persisting server failure.
+    acknowledgeCallAction(entry.key)
     enqueueAction("answer_timeout", callId: callId)
     stopCallWatch(callId)
     markCallTerminal(callId)
@@ -414,7 +415,29 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
   func providerDidReset(_ provider: CXProvider) {
     for timer in expiryTimers.values { timer.invalidate() }
     expiryTimers.removeAll()
-    for callId in storedCalls().keys { markCallTerminal(callId) }
+
+    // A provider reset invalidates every system call. Release native network
+    // tasks and fail any Answer action still owned by this provider.
+    let callIds = Set(storedCalls().keys)
+      .union(callWatchTasks.keys)
+      .union(pendingAnswerCallIds.values)
+    for callId in callIds {
+      stopCallWatch(callId)
+      failPendingAnswerActions(callId: callId)
+      markCallTerminal(callId)
+      removeCall(callId)
+    }
+
+    for taskCallId in Array(callWatchTasks.keys) {
+      stopCallWatch(taskCallId)
+    }
+    for actionId in Array(pendingAnswerActions.keys) {
+      pendingAnswerActions.removeValue(forKey: actionId)?.fail()
+      pendingAnswerCallIds.removeValue(forKey: actionId)
+      acknowledgeCallAction(actionId)
+    }
+    callWatchRetries.removeAll()
+    callKitAudioActive = false
     UserDefaults.standard.removeObject(forKey: callsDefaultsKey)
     enqueueAction("provider_reset", callId: "")
   }
