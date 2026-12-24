@@ -67,10 +67,9 @@ Notifications.setNotificationHandler({
   handleNotification: async (notification) => ({
     shouldShowBanner: true,
     shouldShowList: true,
-    // Incoming calls use the continuous in-app ringer while foregrounded.
-    // Keep the push alert silent here to avoid stacking two sounds.
-    shouldPlaySound:
-      notification.request.content.data?.type !== "incoming_voice_call",
+    // Keep foreground call alerts visible on Android as well as iOS.
+    // The recipient's existing in-app ringtone continues while the call is ringing.
+    shouldPlaySound: true,
     shouldSetBadge: true,
   }),
 });
