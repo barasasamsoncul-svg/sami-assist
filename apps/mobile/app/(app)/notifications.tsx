@@ -12,7 +12,7 @@ const readable=(v:string)=>(v||"").replaceAll("_"," ").replace(/\b\w/g,c=>c.toUp
 
 export default function NotificationsScreen(){
   const { colors, common, mode } = useSaMiTheme();
-  const [items,setItems=useState<Notice[]>([]);
+  const [items,setItems]=useState<Notice[]>([]);
   const [unread,setUnread]=useState(0);
   const [busy,setBusy]=useState(true);
   const [refreshing,setRefreshing]=useState(false);
