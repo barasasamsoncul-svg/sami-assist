@@ -261,7 +261,8 @@ const call = callResult.rows[0] ?? null;
          WHERE id = $1::uuid
            AND job_id = $2::uuid
            AND runner_id = $3::uuid
-           AND status = 'active'`,
+           AND status = 'active'
+           AND updated_at < now() - interval '10 seconds'`,
         [call.id, job.id, auth.runner.id],
       );
     }
