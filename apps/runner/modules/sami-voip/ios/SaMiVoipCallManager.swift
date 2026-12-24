@@ -46,7 +46,8 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
       guard !self.started else { return }
       self.started = true
 
-      let configuration = CXProviderConfiguration(localizedName: "SaMi")
+      let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "SaMi"
+      let configuration = CXProviderConfiguration(localizedName: appName)
       configuration.supportsVideo = false
       configuration.maximumCallGroups = 1
       configuration.maximumCallsPerCallGroup = 1
