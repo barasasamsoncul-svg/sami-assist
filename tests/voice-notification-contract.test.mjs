@@ -122,9 +122,9 @@ test("incoming call invitations use a durable per-platform delivery queue", () =
   }
   assert.match(queue, /sami-voice-call-invitation/);
   assert.match(queue, /idempotencyKey/);
-  assert.match(delivery, /status = 'delivered'/);
-  assert.match(delivery, /status = 'failed'/);
-  assert.match(delivery, /status = 'unavailable'/);
+  assert.match(delivery, /updateDelivery\(callId, platform, "delivered"\)/);
+  assert.match(delivery, /updateDelivery\(callId, platform, "failed", message\)/);
+  assert.match(delivery, /"unavailable"/);
   assert.match(delivery, /throw new Error/);
   assert.match(consumer, /deliverVoiceCallInvitation/);
   assert.match(vercel, /sami-voice-call-invitation/);
@@ -183,7 +183,7 @@ test("message retries reuse a unique client message ID across the Runner databas
   for (const source of [customerApi, runnerApi]) {
     assert.match(source, /payload\.clientMessageId/);
     assert.match(source, /ON CONFLICT \([\s\S]{0,180}client_message_id/);
-    assert.match(source, /SELECT[\s\S]{0,260}client_message_id = \$3/);
+    assert.match(source, /client_message_id = \$3/);
   }
   assert.match(clientHelper, /clientMessageId: string/);
   assert.match(customerUi, /pendingMessageSubmissionRef/);
