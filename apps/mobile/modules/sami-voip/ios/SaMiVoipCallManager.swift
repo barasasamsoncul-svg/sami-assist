@@ -73,6 +73,12 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
     UserDefaults.standard.array(forKey: pendingActionsDefaultsKey) as? [[String: String]] ?? []
   }
 
+  // Snapshot native calls so JavaScript can reconcile CallKit with the server
+  // after a missed background state push or an application restart.
+  func activeCalls() -> [[String: String]] {
+    Array(storedCalls().values)
+  }
+
   func acknowledgeCallAction(_ actionId: String) {
     guard !actionId.isEmpty else { return }
     let actions = UserDefaults.standard.array(forKey: pendingActionsDefaultsKey) as? [[String: String]] ?? []
