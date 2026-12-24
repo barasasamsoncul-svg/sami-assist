@@ -254,7 +254,7 @@ const call = callResult.rows[0] ?? null;
 
     // An active call stays live while the Runner app keeps polling. Calls
     // abandoned by both devices expire after the three-minute lease window.
-    if (call?.status === "active") {
+    if (callId && call?.status === "active") {
       await runnerQuery(
         `UPDATE public.runner_job_voice_calls
          SET updated_at = now()
