@@ -212,7 +212,8 @@ TaskManager.defineTask<Notifications.NotificationTaskPayload>(
     }
 
     if (type === "voice_call_missed" && callId) {
-      await showMissedCall(task.data);
+      // The server sends a visible alert; do not schedule a duplicate local alert.
+      return;
     }
   },
 );
