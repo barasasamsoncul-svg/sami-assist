@@ -145,10 +145,12 @@ test("both participants lose message and call access when either errand lifecycl
   const runnerMessages = read("../app/api/runner/jobs/[id]/messages/route.ts");
   const runnerCalls = read("../app/api/runner/jobs/[id]/voice-call/route.ts");
   for (const source of [customerMessages, customerCalls, runnerMessages, runnerCalls]) {
-    assert.match(source, /status IN \('assigned', 'accepted', 'in_progress', 'completion_submitted'\)/);
+    assert.match(source, /status IN \('assigned', 'accepted', 'in_progress'\)/);
+    assert.doesNotMatch(source, /status IN \([^)]*'completion_submitted'\)/);
   }
-  assert.match(customerMessages, /status IN \('accepted', 'in_progress', 'completion_submitted'\)/);
-  assert.match(customerCalls, /status IN \([\s\S]{0,120}'completion_submitted'/);
+  assert.match(customerMessages, /status IN \('accepted', 'in_progress'\)/);
+  assert.match(customerCalls, /status IN \([\s\S]{0,120}'in_progress'/);
+  assert.match(customerMessages, /status IN \('assigned', 'accepted', 'in_progress'\)/);
 });
 
 test("message inboxes hide historical entries after either lifecycle record completes", () => {
