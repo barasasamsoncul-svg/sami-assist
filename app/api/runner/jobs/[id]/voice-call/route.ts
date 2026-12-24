@@ -156,7 +156,19 @@ async function getAssignedJob(
     [jobId, runnerId],
   );
 
-  return result.rows[0] ?? null;
+  const job = result.rows[0] ?? null;
+  if (!job) return null;
+
+  const errand = await customerQuery<{ status: string }>(
+    `SELECT status
+     FROM public.errands
+     WHERE id::text = $1
+       AND status IN ('assigned', 'accepted', 'in_progress', 'completion_submitted')
+     LIMIT 1`,
+    [job.customer_errand_ref],
+  );
+
+  return errand.rows[0] ? job : null;
 }
 
 async function getCustomerId(errandRef: string) {
