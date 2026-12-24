@@ -1,9 +1,6 @@
 
 import { after, NextResponse } from "next/server";
-import {
-  expireUnansweredVoiceCallAfterDelay,
-  notifyVoiceCallClearedToParticipants,
-} from "@/lib/notifications/voice-call-push";
+import { expireUnansweredVoiceCallAfterDelay } from "@/lib/notifications/voice-call-push";
 import { enqueueVoiceCallExpiry } from "@/lib/notifications/voice-call-expiry-queue";
 import { enqueueVoiceCallInvitation } from "@/lib/notifications/voice-call-invitation-queue";
 import { enqueueVoiceCallState } from "@/lib/notifications/voice-call-state-queue";
@@ -224,37 +221,38 @@ export async function GET(
     );
 
     if (!job) {
-      // Completion or reassignment revokes calling immediately. Release the
-      // server call and notify both devices so native CallKit UI is cleared.
-      const revokedCalls = await runnerQuery<VoiceCallRow>(
-        `UPDATE public.runner_job_voice_calls
-         SET status = 'ended',
-             ended_at = COALESCE(ended_at, now()),
-             updated_at = now()
-         WHERE customer_errand_ref = $1
-           AND customer_id = $2
-           AND status IN ('ringing', 'active')
-         RETURNING *`,
-        [errandId, auth.user!.id],
-      );
-
-      if (revokedCalls.rows.length > 0) {
-        after(async () => {
-          await Promise.all(
-            revokedCalls.rows.map((call) =>
-              notifyVoiceCallClearedToParticipants({
-                customerId: call.customer_id,
-                runnerId: call.runner_id,
-                callId: call.id,
-                errandId: call.customer_errand_ref,
-                jobId: call.job_id,
-                callerType: call.caller_type,
-                callerRef: call.caller_ref,
-                status: "ended",
-              }),
+      // Revoke live calls and persist state notifications in the same
+      // transaction. The durable outbox survives a lost queue wake.
+      const cleanupClient = await runnerDatabasePool().connect();
+      try {
+        await cleanupClient.query("BEGIN");
+        const revokedCalls = await cleanupClient.query<VoiceCallRow>(
+          `UPDATE public.runner_job_voice_calls
+           SET status = 'ended',
+               ended_at = COALESCE(ended_at, now()),
+               updated_at = now()
+           WHERE customer_errand_ref = $1
+             AND customer_id = $2
+             AND status IN ('ringing', 'active')
+           RETURNING *`,
+          [errandId, auth.user!.id],
+        );
+        for (const call of revokedCalls.rows) {
+          await enqueueVoiceCallState(call.id, "ended", () =>
+            cleanupClient.query(
+              `INSERT INTO public.runner_job_voice_call_state_outbox (call_id, status)
+               VALUES ($1::uuid, 'ended')
+               ON CONFLICT (call_id, status) DO NOTHING`,
+              [call.id],
             ),
           );
-        });
+        }
+        await cleanupClient.query("COMMIT");
+      } catch (cause) {
+        await cleanupClient.query("ROLLBACK").catch(() => undefined);
+        throw cause;
+      } finally {
+        cleanupClient.release();
       }
 
       return error(
@@ -278,36 +276,36 @@ export async function GET(
 
     // Recover abandoned calls involving either participant, even when the
     // previous call belonged to a different errand.
-    const expiredCalls = await runnerQuery<VoiceCallRow>(
-      `UPDATE public.runner_job_voice_calls
-       SET
-         status = CASE WHEN status = 'ringing' THEN 'missed' ELSE 'failed' END,
-         ended_at = COALESCE(ended_at, now()),
-         updated_at = now()
-       WHERE (customer_id = $1 OR runner_id = $2::uuid)
-         AND status = 'active'
-         AND updated_at < now() - interval '3 minutes'
-       RETURNING *`,
-      [auth.user!.id, job.runner_id],
-    );
-
-    if (expiredCalls.rows.length > 0) {
-      after(async () => {
-        await Promise.all(
-          expiredCalls.rows.map((call) =>
-            notifyVoiceCallClearedToParticipants({
-              customerId: call.customer_id,
-              runnerId: call.runner_id,
-              callId: call.id,
-              errandId: call.customer_errand_ref,
-              jobId: call.job_id,
-              callerType: call.caller_type,
-              callerRef: call.caller_ref,
-              status: call.status,
-            }),
+    const cleanupClient = await runnerDatabasePool().connect();
+    try {
+      await cleanupClient.query("BEGIN");
+      const expiredCalls = await cleanupClient.query<VoiceCallRow>(
+        `UPDATE public.runner_job_voice_calls
+         SET status = 'failed',
+             ended_at = COALESCE(ended_at, now()),
+             updated_at = now()
+         WHERE (customer_id = $1 OR runner_id = $2::uuid)
+           AND status = 'active'
+           AND updated_at < now() - interval '3 minutes'
+         RETURNING *`,
+        [auth.user!.id, job.runner_id],
+      );
+      for (const call of expiredCalls.rows) {
+        await enqueueVoiceCallState(call.id, "failed", () =>
+          cleanupClient.query(
+            `INSERT INTO public.runner_job_voice_call_state_outbox (call_id, status)
+             VALUES ($1::uuid, 'failed')
+             ON CONFLICT (call_id, status) DO NOTHING`,
+            [call.id],
           ),
         );
-      });
+      }
+      await cleanupClient.query("COMMIT");
+    } catch (cause) {
+      await cleanupClient.query("ROLLBACK").catch(() => undefined);
+      throw cause;
+    } finally {
+      cleanupClient.release();
     }
 
     let callResult: { rows: VoiceCallRow[] };
