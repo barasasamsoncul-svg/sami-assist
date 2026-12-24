@@ -30,6 +30,7 @@ import {
 import InCallManager from "react-native-incall-manager";
 import { acknowledgeNativeVoipCallAction, getPendingVoipCallActions } from "@/features/notifications/sami-voip-native";
 import {
+  completeNativeVoipCallAnswer,
   endNativeCall,
   isNativeCallKitAudioActive,
 } from "@/features/notifications/sami-voip-native";
@@ -188,6 +189,7 @@ export default function RunnerErrandVoiceCallScreen() {
   const remoteDescriptionSetRef = useRef(false);
   const startedRef = useRef(false);
 const finishingRef = useRef(false);
+const nativeAnswerFulfilledRef = useRef(false);
 const mutedRef = useRef(false);
 const audioSessionStartedRef = useRef(false);
 const ringbackActiveRef = useRef(false);
@@ -829,6 +831,15 @@ if (cancelled) return;
               connectedAtRef.current = Date.now();
             }
             setError("");
+            if (Platform.OS === "ios" && incomingCallId && !nativeAnswerFulfilledRef.current) {
+              const pendingAnswer = getPendingVoipCallActions().find(
+                (item) => item.action === "answer" && item.callId === incomingCallId,
+              );
+              if (pendingAnswer) {
+                completeNativeVoipCallAnswer(pendingAnswer.actionId, true);
+              }
+              nativeAnswerFulfilledRef.current = true;
+            }
           } else if (state === "disconnected") {
             if (!disconnectTimer) {
               disconnectTimer = setTimeout(() => {
@@ -914,13 +925,6 @@ if (cancelled) return;
               },
             },
           );
-
-          // Keep the native answer action until the server confirms this answer.
-          for (const action of getPendingVoipCallActions()) {
-            if (action.action === "answer" && action.callId === incomingCallId) {
-              acknowledgeNativeVoipCallAction(action.actionId);
-            }
-          }
 
           if (cancelled) return;
 
