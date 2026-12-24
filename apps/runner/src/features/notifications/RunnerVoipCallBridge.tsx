@@ -8,7 +8,7 @@ import {
   consumePendingVoipCallActions,
   getNativeVoipRegistration,
   registerNativeVoip,
-} from "@/modules/sami-voip/src";
+} from "@/features/notifications/sami-voip-native";
 
 async function syncRunnerVoipDevice(
   action: "register" | "unregister",
