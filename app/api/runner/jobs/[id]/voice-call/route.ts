@@ -82,9 +82,9 @@ function validUuid(value: string): boolean {
   );
 }
 
-function error(message: string, status = 400) {
+function error(message: string, status = 400, code?: string) {
   return NextResponse.json(
-    { error: message },
+    { error: message, ...(code ? { code } : {}) },
     {
       status,
       headers: { "Cache-Control": "no-store, private" },
@@ -264,6 +264,7 @@ export async function GET(
       return error(
         "This call couldn't be started right now.",
         403,
+        "CALL_NOT_ACTIVE",
       );
     }
 
@@ -441,6 +442,7 @@ export async function POST(
       return error(
         "This call couldn't be started right now.",
         403,
+        "CALL_NOT_ACTIVE",
       );
     }
 
@@ -492,7 +494,7 @@ export async function POST(
         );
         if (lockedJob.rows.length === 0) {
           await client.query("ROLLBACK");
-          return error("This call couldn't be started right now.", 409);
+          return error("This call couldn't be started right now.", 409, "CALL_NOT_ACTIVE");
         }
 
         // Serialize call creation for both participants, even when they are
@@ -714,6 +716,7 @@ return success(
           return error(
             "This call is no longer available to answer.",
             409,
+            "CALL_TERMINAL",
           );
         }
 
