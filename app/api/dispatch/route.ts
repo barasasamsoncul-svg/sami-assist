@@ -2,6 +2,7 @@ import { after, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { databasePool, query } from "@/lib/db";
+import { query as runnerQuery } from "@/apps/runner/server/db";
 import { createSession, destroySession, getCurrentUser } from "@/lib/auth";
 import {
   createErrandVerificationCodes,
@@ -477,26 +478,72 @@ export async function GET(request: Request) {
 
   if (action === "notifications") {
     try {
-            const r = await query(
-        `SELECT
-           id,
-           kind,
-           title,
-           body,
-           href,
-           entity_type,
-           entity_id,
-           read_at,
-           created_at
-         FROM notifications
-         WHERE user_id = $1
-         ORDER BY created_at DESC
-         LIMIT 50`,
+      // Message notifications are visible only while both lifecycle records
+      // remain active. Other account-level notifications remain available.
+      const customerErrands = await query<{ id: string }>(
+        `SELECT id
+         FROM public.errands
+         WHERE customer_id = $1::uuid
+           AND status IN ('assigned', 'accepted', 'in_progress', 'completion_submitted')`,
         [user.id],
       );
-      const unread = await query("SELECT count(*)::int AS count FROM notifications WHERE user_id=$1 AND read_at IS NULL", [user.id]);
-      return NextResponse.json({ notifications: r.rows, unread: unread.rows[0]?.count || 0 });
-    } catch { return error("Notifications are temporarily unavailable.", 503); }
+      const candidateErrandIds = customerErrands.rows.map((row) => row.id);
+      const activeRunnerJobs = candidateErrandIds.length
+        ? await runnerQuery<{ customer_errand_ref: string }>(
+            `SELECT customer_errand_ref
+             FROM public.runner_jobs
+             WHERE customer_errand_ref = ANY($1::text[])
+               AND status IN ('accepted', 'in_progress', 'completion_submitted')
+               AND accepted_runner_id IS NOT NULL`,
+            [candidateErrandIds],
+          )
+        : { rows: [] as { customer_errand_ref: string }[] };
+      const activeErrandIds = activeRunnerJobs.rows.map((row) => row.customer_errand_ref);
+
+      const [notifications, unread] = await Promise.all([
+        query(
+          `SELECT
+             id, kind, title, body, href, entity_type, entity_id, read_at, created_at
+           FROM public.notifications
+           WHERE user_id = $1::uuid
+             AND (
+               kind <> 'message'
+               OR (
+                 entity_type = 'errand'
+                 AND entity_id = ANY($2::uuid[])
+               )
+             )
+           ORDER BY created_at DESC
+           LIMIT 50`,
+          [user.id, activeErrandIds],
+        ),
+        query<{ count: number | string }>(
+          `SELECT count(*)::int AS count
+           FROM public.notifications
+           WHERE user_id = $1::uuid
+             AND read_at IS NULL
+             AND (
+               kind <> 'message'
+               OR (
+                 entity_type = 'errand'
+                 AND entity_id = ANY($2::uuid[])
+               )
+             )`,
+          [user.id, activeErrandIds],
+        ),
+      ]);
+
+      return NextResponse.json({
+        notifications: notifications.rows,
+        unread: Number(unread.rows[0]?.count ?? 0),
+      });
+    } catch (cause) {
+      console.error(
+        "[SaMi Customer Notifications] Load failed.",
+        cause instanceof Error ? cause.message : "Unknown error",
+      );
+      return error("Notifications are temporarily unavailable.", 503);
+    }
   }
 
   if (action === "callSync") {
