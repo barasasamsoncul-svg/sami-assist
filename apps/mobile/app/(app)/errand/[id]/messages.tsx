@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as Notifications from "expo-notifications";
 import {
   ActivityIndicator,
+  BackHandler,
   FlatList,
   Image,
   KeyboardAvoidingView,
@@ -201,6 +202,32 @@ export default function CustomerRunnerMessagesScreen() {
     useRef<FlatList<CustomerRunnerMessage>>(null);
 
   const requestInFlightRef = useRef(false);
+
+  const returnToTracking = useCallback(() => {
+    if (!errandId) {
+      router.back();
+      return;
+    }
+
+    router.replace({
+      pathname: "/(app)/errand/[id]/tracking",
+      params: { id: errandId },
+    } as never);
+  }, [errandId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      const subscription = BackHandler.addEventListener(
+        "hardwareBackPress",
+        () => {
+          returnToTracking();
+          return true;
+        },
+      );
+
+      return () => subscription.remove();
+    }, [returnToTracking]),
+  );
 
   // Load the conversation while this screen is focused.
   // Incoming Runner messages are marked read only here,
@@ -777,7 +804,7 @@ return (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Back to Live Tracking"
-            onPress={() => router.back()}
+            onPress={returnToTracking}
             style={{
               width: 42,
               height: 42,
