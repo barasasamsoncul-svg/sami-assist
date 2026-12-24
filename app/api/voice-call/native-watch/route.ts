@@ -1,4 +1,4 @@
-import { runnerQuery } from "@/apps/runner/server/db";
+import { query as runnerQuery } from "@/apps/runner/server/db";
 import { verifyVoiceCallWatchToken } from "@/lib/notifications/voice-call-watch-token";
 
 export const runtime = "nodejs";
