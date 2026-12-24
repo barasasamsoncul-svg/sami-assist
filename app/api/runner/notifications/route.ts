@@ -40,14 +40,27 @@ export async function GET(request: Request) {
 
     if (auth.response) return auth.response;
 
-    const activeJobs = await runnerQuery<{ id: string }>(
-      `SELECT id
+    const activeJobs = await runnerQuery<{ id: string; customer_errand_ref: string }>(
+      `SELECT id, customer_errand_ref
        FROM public.runner_jobs
        WHERE accepted_runner_id = $1::uuid
          AND status IN ('accepted', 'in_progress', 'completion_submitted')`,
       [auth.runner.id],
     );
-    const activeJobIds = activeJobs.rows.map((row) => row.id);
+    const customerErrandRefs = activeJobs.rows.map((row) => row.customer_errand_ref);
+    const activeCustomerErrands = customerErrandRefs.length
+      ? await notificationQuery<{ id: string }>(
+          `SELECT id::text AS id
+           FROM public.errands
+           WHERE id::text = ANY($1::text[])
+             AND status IN ('assigned', 'accepted', 'in_progress', 'completion_submitted')`,
+          [customerErrandRefs],
+        )
+      : { rows: [] as { id: string }[] };
+    const activeErrandIds = new Set(activeCustomerErrands.rows.map((row) => row.id));
+    const activeJobIds = activeJobs.rows
+      .filter((row) => activeErrandIds.has(row.customer_errand_ref))
+      .map((row) => row.id);
 
     const [notifications, unread] = await Promise.all([
       notificationQuery<RunnerNotificationRow>(
