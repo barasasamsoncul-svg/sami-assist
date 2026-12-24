@@ -221,7 +221,7 @@ const connectedAtRef = useRef<number | null>(null);
 
     InCallManager.start({
       media: "audio",
-      ...(withRingback ? { ringback: "_DEFAULT_" } : {}),
+      ...(withRingback ? { ringback: "_BUNDLE_" } : {}),
     });
 
     audioSessionStartedRef.current = true;
