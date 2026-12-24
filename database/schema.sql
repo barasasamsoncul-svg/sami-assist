@@ -252,9 +252,11 @@ CREATE TABLE IF NOT EXISTS notifications (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  kind text NOT NULL DEFAULT 'update',title text NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 160),
  body text NOT NULL CHECK(length(trim(body)) BETWEEN 1 AND 1000),href text,
- entity_type text,entity_id uuid,read_at timestamptz,created_at timestamptz NOT NULL DEFAULT now()
+ entity_type text,entity_id uuid,source_message_id uuid,read_at timestamptz,created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS notifications_inbox_idx ON notifications(user_id,read_at,created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS notifications_source_message_id_unique
+ ON notifications(source_message_id);
 
 CREATE TABLE IF NOT EXISTS errand_ratings (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),errand_id uuid NOT NULL REFERENCES errands(id) ON DELETE RESTRICT,
