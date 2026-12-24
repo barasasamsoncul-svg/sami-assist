@@ -297,7 +297,7 @@ export async function GET(
     // Every authenticated active-call poll renews the session lease. If both
     // apps stop polling, the lease expires and the call can no longer block
     // another errand indefinitely.
-    if (call?.status === "active") {
+    if (callId && call?.status === "active") {
       await runnerQuery(
         `UPDATE public.runner_job_voice_calls
          SET updated_at = now()
