@@ -84,10 +84,10 @@ The Runner's `submit_completion` action marks the Runner job `completed`. In the
 - [ ] A missed-call notification opens the related Customer ↔ Runner conversation when tapped.
 - [ ] Customer-to-Runner message notifications show `New message`, sender, and message preview.
 - [ ] Runner-to-Customer message notifications show the same professional format.
-- [x] On PR head `7d351c741aa3677ea6ffad7547cb956f1d54c342`, shared Next.js production build and all 46 regression tests passed (GitHub Actions run `51639199677`).
-- [x] Customer Android export, TypeScript check, and native prebuild passed on the same head (run `51639199677`).
-- [x] Runner Android export, TypeScript check, and native prebuild passed on the same head (run `51639199677`).
-- [ ] Customer and Runner macOS CocoaPods autolinking checks remain queued in run `51639199677`; current-head `SaMiVoip` linkage is not yet verified.
+- [x] On application-code head `21498d4f1d81cf37f0e9d7c0adf2bbbe41359528`, shared Next.js production build and all 47 regression tests passed (GitHub Actions run `51639680349`).
+- [x] Customer Android export, TypeScript check, and native prebuild passed on the same head (run `51639680349`).
+- [x] Runner Android export, TypeScript check, and native prebuild passed on the same head (run `51639680349`).
+- [ ] Customer and Runner macOS CocoaPods autolinking checks remain queued in run `51639680349`; current-head `SaMiVoip` linkage is not yet verified.
 - [ ] Vercel Preview deployment and live queue / TURN runtime verification have not been confirmed for the current PR head.
 - [ ] The new Runner migration must be applied before releasing the updated call/message APIs. `.github/workflows/sami-production-migrations.yml` applies Runner migrations on a Vercel production deployment of `main`; it has not run for this draft PR.
 - [ ] Verify Customer and Runner iOS sign-out deactivate their VoIP device tokens in the Customer database, then sign in again and confirm re-registration.
