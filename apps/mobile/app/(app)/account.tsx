@@ -3,7 +3,7 @@ import { useCallback, useState } from "react";
 import { useSaMiTheme } from "@/theme";
 import type { ComponentProps, ReactNode } from "react";
 import { unregisterCustomerPushToken } from "@/features/notifications/CustomerPushNotificationRegistration";
-import { getNativeVoipRegistration } from "@/modules/sami-voip/src";
+import { getNativeVoipRegistration } from "@/features/notifications/sami-voip-native";
 import {
   ActivityIndicator,
   Image,
