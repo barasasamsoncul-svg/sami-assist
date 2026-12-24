@@ -320,6 +320,11 @@ if (!job) {
       return errorResponse("Enter a message before sending.", 400);
     }
 
+    const clientMessageId = safeText(payload.clientMessageId, 100);
+    if (!/^[A-Za-z0-9_-]{10,100}$/.test(clientMessageId)) {
+      return errorResponse("A valid message request identifier is required.", 400);
+    }
+
     const inserted = await runnerQuery<{
       id: string;
       sender_type: "runner";
@@ -327,6 +332,8 @@ if (!job) {
       sender_name: string;
       message: string;
       created_at: string;
+      customer_read_at: string | null;
+      runner_read_at: string | null;
     }>(
       `INSERT INTO public.runner_job_messages (
          job_id,
@@ -335,20 +342,60 @@ if (!job) {
          sender_type,
          sender_ref,
          sender_name,
-         message
+         message,
+         client_message_id
        )
-       VALUES ($1::uuid, $2, $3::uuid, 'runner', $3, $4, $5)
-       RETURNING id, sender_type, sender_ref, sender_name, message, created_at`,
+       VALUES ($1::uuid, $2, $3::uuid, 'runner', $3, $4, $5, $6)
+       ON CONFLICT (
+         job_id,
+         sender_type,
+         sender_ref,
+         client_message_id
+       )
+       WHERE client_message_id IS NOT NULL
+       DO NOTHING
+       RETURNING
+         id, sender_type, sender_ref, sender_name, message, created_at,
+         customer_read_at, runner_read_at`,
       [
         id,
         job.customer_errand_ref,
         auth.runner.id,
         auth.runner.full_name?.trim() || "Runner",
         message,
+        clientMessageId,
       ],
     );
 
-    const row = inserted.rows[0];
+    let row = inserted.rows[0];
+    if (!row) {
+      const existing = await runnerQuery<{
+        id: string;
+        sender_type: "runner";
+        sender_ref: string;
+        sender_name: string;
+        message: string;
+        created_at: string;
+        customer_read_at: string | null;
+        runner_read_at: string | null;
+      }>(
+        `SELECT
+           id, sender_type, sender_ref, sender_name, message, created_at,
+           customer_read_at, runner_read_at
+         FROM public.runner_job_messages
+         WHERE job_id = $1::uuid
+           AND sender_type = 'runner'
+           AND sender_ref = $2
+           AND client_message_id = $3
+         LIMIT 1`,
+        [id, auth.runner.id, clientMessageId],
+      );
+      row = existing.rows[0];
+    }
+
+    if (!row) {
+      throw new Error("The message could not be confirmed after an idempotent retry.");
+    }
 
     // Resolve the errand's Customer once and persist the message in the
     // Customer inbox. The sender is the Runner, not the inbox recipient.
