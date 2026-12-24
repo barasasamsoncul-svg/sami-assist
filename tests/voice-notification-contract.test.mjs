@@ -4,25 +4,28 @@ import { readFileSync } from "node:fs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
-test("Customer messages are persisted in the receiving Runner inbox", () => {
+test("Customer messages atomically create a durable Runner notification outbox record", () => {
   const source = read("../app/api/customer/errands/[id]/messages/route.ts");
-  const start = source.indexOf("INSERT INTO public.runner_notifications");
-  assert.notEqual(start, -1, "Customer message route must write to Runner inbox");
-  const insert = source.slice(start, source.indexOf(");", start));
-  assert.match(insert, /runner_id/);
-  assert.match(source.slice(start, start + 1600), /job\.runner_id/);
+  const delivery = read("../lib/notifications/message-notification-delivery.ts");
+  assert.match(source, /active_job AS/);
+  assert.match(source, /FOR UPDATE/);
+  assert.match(source, /runner_job_message_notification_outbox/);
+  assert.match(delivery, /INSERT INTO public\.runner_notifications/);
+  assert.match(delivery, /message\.sender_type === "customer" \? "runner" : "customer"/);
+  assert.match(delivery, /message\.runner_id/);
+  assert.match(delivery, /source_message_id/);
 });
-
-test("Runner messages are persisted in the receiving Customer inbox", () => {
+test("Runner messages atomically create a durable Customer notification outbox record", () => {
   const source = read("../app/api/runner/jobs/[id]/messages/route.ts");
-  const start = source.indexOf("INSERT INTO public.notifications");
-  assert.notEqual(start, -1, "Runner message route must write to Customer inbox");
-  const insert = source.slice(start, source.indexOf(");", start));
-  assert.match(insert, /user_id/);
-  assert.match(source.slice(0, start), /const customerId = customerResult\.rows\[0\]\?\.customer_id/);
-  assert.match(source.slice(start, start + 1600), /customerId/);
+  const delivery = read("../lib/notifications/message-notification-delivery.ts");
+  assert.match(source, /active_job AS/);
+  assert.match(source, /FOR UPDATE/);
+  assert.match(source, /runner_job_message_notification_outbox/);
+  assert.match(delivery, /INSERT INTO public\.notifications/);
+  assert.match(delivery, /message\.sender_type === "customer" \? "runner" : "customer"/);
+  assert.match(delivery, /customer\.customer_id/);
+  assert.match(delivery, /source_message_id/);
 });
-
 for (const [name, path] of [
   ["Customer", "../apps/mobile/src/features/notifications/CustomerPushNotificationRegistration.tsx"],
   ["Runner", "../apps/runner/src/features/notifications/RunnerPushNotificationRegistration.tsx"],
@@ -223,16 +226,18 @@ test("Runner Mapbox CocoaPods specification name matches its podspec filename", 
 });
 
 
-test("completion revokes live calls and sends cancellation to both participants", () => {
+test("completion and lifecycle revocation persist call-state work for retry", () => {
   const customer = read("../app/api/customer/errands/[id]/voice-call/route.ts");
   const runner = read("../app/api/runner/jobs/[id]/voice-call/route.ts");
+  const completion = read("../app/api/runner/jobs/[id]/status/route.ts");
   for (const source of [customer, runner]) {
     assert.match(source, /SET status = 'ended'[\s\S]{0,260}status IN \('ringing', 'active'\)/);
-    assert.match(source, /notifyVoiceCallClearedToParticipants\(/);
-    assert.match(source, /status: "ended"/);
+    assert.match(source, /enqueueVoiceCallState\(call\.id, "ended"/);
+    assert.match(source, /runner_job_voice_call_state_outbox/);
   }
+  assert.match(completion, /enqueueVoiceCallState\(call\.id, "ended"/);
+  assert.match(completion, /runner_job_voice_call_state_outbox/);
 });
-
 test("legacy Customer Messages page lists only active assigned errands", () => {
   const source = read("../apps/mobile/app/(app)/messages.tsx");
   assert.match(source, /"assigned", "accepted", "in_progress"/);
@@ -264,11 +269,86 @@ test("Runner completion submission closes both message and call permissions imme
 });
 
 
-test("Runner submit_completion atomically ends active voice calls before responding", () => {
+test("Runner submit_completion atomically persists the durable call-state outbox", () => {
   const source = read("../app/api/runner/jobs/[id]/status/route.ts");
   assert.match(source, /if \(transition\.toStatus === "completed"\)/);
   assert.match(source, /UPDATE public\.runner_job_voice_calls[\s\S]{0,260}SET[\s\S]{0,120}status = 'ended'/);
   assert.match(source, /status IN \('ringing', 'active'\)/);
   assert.match(source, /endedVoiceCalls\.push\(\.\.\.endedCalls\.rows\)/);
-  assert.match(source, /await client\.query\("COMMIT"\)[\s\S]{0,500}notifyVoiceCallClearedToParticipants/);
+  assert.match(source, /enqueueVoiceCallState\(call\.id, "ended"/);
+  assert.match(source, /runner_job_voice_call_state_outbox/);
+});
+
+
+test("message notifications use an idempotent durable outbox and scheduled recovery", () => {
+  const migration = read("../apps/runner/database/migrations/2026-12-24-runner-communication-reliability.sql");
+  const queue = read("../lib/notifications/message-notification-queue.ts");
+  const delivery = read("../lib/notifications/message-notification-delivery.ts");
+  const recovery = read("../app/api/internal/message-notification-recovery/route.ts");
+  const consumer = read("../app/api/queues/message-notification/route.ts");
+  const vercel = read("../vercel.json");
+  assert.match(migration, /runner_job_message_notification_outbox/);
+  assert.match(migration, /message_id uuid PRIMARY KEY/);
+  assert.match(queue, /idempotencyKey/);
+  assert.match(delivery, /source_message_id/);
+  assert.match(delivery, /throwOnError: true/);
+  assert.match(delivery, /collapseId/);
+  assert.match(recovery, /FOR UPDATE SKIP LOCKED/);
+  assert.match(consumer, /deliverMessageNotification/);
+  assert.match(vercel, /sami-message-notification/);
+});
+
+test("call-state notifications use a durable outbox and scheduled recovery", () => {
+  const migration = read("../apps/runner/database/migrations/2026-12-24-runner-communication-reliability.sql");
+  const queue = read("../lib/notifications/voice-call-state-queue.ts");
+  const delivery = read("../lib/notifications/voice-call-push.ts");
+  const recovery = read("../app/api/internal/voice-call-state-recovery/route.ts");
+  const consumer = read("../app/api/queues/voice-call-state/route.ts");
+  const vercel = read("../vercel.json");
+  assert.match(migration, /runner_job_voice_call_state_outbox/);
+  assert.match(queue, /persistOutbox/);
+  assert.match(delivery, /delivery_status = 'processing'/);
+  assert.match(delivery, /delivery_status = 'delivered'/);
+  assert.match(delivery, /delivery_status = 'pending'/);
+  assert.match(recovery, /FOR UPDATE SKIP LOCKED/);
+  assert.match(consumer, /deliverVoiceCallStateNotification/);
+  assert.match(vercel, /sami-voice-call-state/);
+});
+
+test("CallKit answer action is acknowledged only after the server answer succeeds", () => {
+  for (const [bridgePath, callPath] of [
+    ["../apps/mobile/src/features/notifications/CustomerVoipCallBridge.tsx", "../apps/mobile/src/features/errands/customer-voice-call.ts"],
+    ["../apps/runner/src/features/notifications/RunnerVoipCallBridge.tsx", "../apps/runner/app/(app)/errand/[id]/voice-call.tsx"],
+  ]) {
+    const bridge = read(bridgePath);
+    const call = read(callPath);
+    assert.match(bridge, /routedAnswerActionsRef/);
+    assert.match(bridge, /action\.action === "answer"/);
+    assert.match(call, /await apiRequest/);
+    assert.match(call, /acknowledgeNativeVoipCallAction\(action\.actionId\)/);
+    const answerRequest = call.indexOf('action: "answer"');
+    const acknowledgement = call.indexOf("acknowledgeNativeVoipCallAction", answerRequest);
+    assert.ok(answerRequest >= 0 && acknowledgement > answerRequest);
+  }
+});
+
+test("all-invalid Expo and APNs token batches are not counted as accepted delivery", () => {
+  const expo = read("../lib/notifications/expo-push.ts");
+  const apns = read("../lib/notifications/apns-voip.ts");
+  assert.match(expo, /acceptedTickets === 0/);
+  assert.match(apns, /acceptedDevices === 0/);
+});
+
+test("Customer and Runner message composers use Android and iOS keyboard avoidance", () => {
+  for (const path of [
+    "../apps/mobile/app/(app)/errand/[id]/messages.tsx",
+    "../apps/runner/app/(app)/errand/[id]/messages.tsx",
+  ]) {
+    const screen = read(path);
+    assert.match(screen, /KeyboardAvoidingView/);
+    assert.match(screen, /Platform\.OS === "ios" \? "padding" : "height"/);
+    assert.match(screen, /keyboardDismissMode=/);
+    assert.match(screen, /keyboardShouldPersistTaps="handled"/);
+    assert.match(screen, /accessibilityLabel="Write a message/);
+  }
 });
