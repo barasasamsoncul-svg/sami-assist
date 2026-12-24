@@ -91,6 +91,7 @@ async function sendOne(
     let settled = false;
     let status = 0;
     let responseBody = "";
+    let timeout: ReturnType<typeof setTimeout>;
 
     const finish = (error?: Error) => {
       if (settled) return;
@@ -110,7 +111,7 @@ async function sendOne(
       }
     };
 
-    const timeout = setTimeout(() => {
+    timeout = setTimeout(() => {
       finish(new Error("Apple Push Notification request timed out."));
     }, 8000);
 
@@ -176,13 +177,18 @@ export async function sendApnsVoipCallToAccount(input: {
       let lastError: unknown;
 
       for (let attempt = 0; attempt < 3; attempt += 1) {
+        result = null;
+        lastError = undefined;
+
         try {
-          result = await sendOne(device, input.payload, providerToken);
+          const response = await sendOne(device, input.payload, providerToken);
+          result = response;
 
           if (
-            (result.status === 429 || result.status >= 500) &&
+            (response.status === 429 || response.status >= 500) &&
             attempt < 2
           ) {
+            result = null;
             await new Promise((resolve) =>
               setTimeout(resolve, 300 * (attempt + 1)),
             );
