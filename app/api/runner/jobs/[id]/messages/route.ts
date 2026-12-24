@@ -336,39 +336,8 @@ if (!job) {
 
     const row = inserted.rows[0];
 
-    // Runner notifications live in the Customer database, where the
-    // Runner inbox API reads them. Store one entry for this saved message.
-    await customerQuery(
-      `INSERT INTO public.runner_notifications (
-         runner_id,
-         kind,
-         title,
-         body,
-         errand_id,
-         runner_job_id,
-         source_message_id
-       )
-       VALUES (
-         $1::uuid,
-         'message',
-         'New message',
-         $2,
-         $3::uuid,
-         $4::uuid,
-         $5::uuid
-       )
-       ON CONFLICT (source_message_id) DO NOTHING`,
-      [
-        auth.runner.id,
-        `${row.sender_name?.trim() || "SaMi Runner"}: ${row.message}`.slice(0, 1000),
-        job.customer_errand_ref,
-        id,
-        row.id,
-      ],
-    );
-
-    after(async () => {
-  try {
+    // Resolve the errand's Customer once and persist the message in the
+    // Customer inbox. The sender is the Runner, not the inbox recipient.
     const customerResult = await customerQuery<{
       customer_id: string;
     }>(
@@ -378,34 +347,62 @@ if (!job) {
        LIMIT 1`,
       [job.customer_errand_ref],
     );
-
-    const customerId =
-      customerResult.rows[0]?.customer_id;
-
+    const customerId = customerResult.rows[0]?.customer_id;
     if (!customerId) {
-      return;
+      throw new Error("The Customer for this errand could not be found.");
     }
 
-    await sendExpoPushToAccount({
-      accountType: "customer",
-      accountId: customerId,
-      title: row.sender_name?.trim() || "SaMi Runner",
-      body: row.message,
-      data: {
-        type: "errand_message",
-        errandId: job.customer_errand_ref,
-        jobId: id,
-      },
-    });
-  } catch (cause) {
-    console.error(
-      "[SaMi Runner Push] Customer notification failed.",
-      cause instanceof Error
-        ? cause.message
-        : "Unknown error",
+    await customerQuery(
+      `INSERT INTO public.notifications (
+         user_id,
+         kind,
+         title,
+         body,
+         href,
+         entity_type,
+         entity_id,
+         source_message_id
+       )
+       VALUES (
+         $1::uuid,
+         'message',
+         'New message',
+         $2,
+         $3,
+         'errand',
+         $4::uuid,
+         $5::uuid
+       )
+       ON CONFLICT (source_message_id) DO NOTHING`,
+      [
+        customerId,
+        `${row.sender_name?.trim() || "SaMi Runner"}: ${row.message}`.slice(0, 1000),
+        `/(app)/errand/${job.customer_errand_ref}/messages`,
+        job.customer_errand_ref,
+        row.id,
+      ],
     );
-  }
-});
+
+    after(async () => {
+      try {
+        await sendExpoPushToAccount({
+          accountType: "customer",
+          accountId: customerId,
+          title: row.sender_name?.trim() || "SaMi Runner",
+          body: row.message,
+          data: {
+            type: "errand_message",
+            errandId: job.customer_errand_ref,
+            jobId: id,
+          },
+        });
+      } catch (cause) {
+        console.error(
+          "[SaMi Runner Push] Customer notification failed.",
+          cause instanceof Error ? cause.message : "Unknown error",
+        );
+      }
+    });
     return NextResponse.json(
       {
         message: {
