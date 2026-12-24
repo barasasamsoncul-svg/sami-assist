@@ -13,6 +13,9 @@ type Errand = {
   status: string;
   provider_id?: string | null;
   provider_name?: string | null;
+  runner_ref?: string | null;
+  runner_name?: string | null;
+  runner_job_status?: string | null;
   customer_name?: string | null;
   updated_at?: string;
 };
@@ -34,10 +37,14 @@ export default function MessagesScreen() {
       ]);
       setUser(me.user);
       setItems(
-        (result.errands || []).filter((item) =>
-          Boolean(item.provider_id) &&
-          ["assigned", "accepted", "in_progress"].includes(item.status),
-        ),
+        (result.errands || []).filter((item) => {
+          if (!["assigned", "accepted", "in_progress"].includes(item.status)) return false;
+          const hasLegacyProvider = Boolean(item.provider_id);
+          const hasActiveSaMiRunner =
+            Boolean(item.runner_ref) &&
+            ["accepted", "in_progress"].includes(item.runner_job_status || "");
+          return hasLegacyProvider || hasActiveSaMiRunner;
+        }),
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Messages could not be loaded.");
@@ -71,9 +78,15 @@ export default function MessagesScreen() {
           </View>
         ) : null}
         {items.map((item) => {
-          const otherPerson = user?.role === "provider" ? item.customer_name || "Customer" : item.provider_name || "Your errand worker";
+          const otherPerson = user?.role === "provider"
+            ? item.customer_name || "Customer"
+            : item.runner_name || item.provider_name || "Your errand worker";
           return (
-            <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={"Open conversation for " + item.title} onPress={() => router.push({ pathname: "/(app)/errand/[id]", params: { id: item.id } })} style={[common.card, { flexDirection: "row", alignItems: "center", gap: 12 }]}>
+            <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={"Open conversation for " + item.title} onPress={() => router.push(
+              item.runner_ref
+                ? { pathname: "/(app)/errand/[id]/messages", params: { id: item.id } }
+                : { pathname: "/(app)/errand/[id]", params: { id: item.id } }
+            )} style={[common.card, { flexDirection: "row", alignItems: "center", gap: 12 }]}>
               <View style={{ width: 48, height: 48, borderRadius: 17, backgroundColor: "#EAF1FC", alignItems: "center", justifyContent: "center" }}>
                 <Ionicons name="chatbubble-ellipses-outline" size={23} color={colors.blue} />
               </View>
