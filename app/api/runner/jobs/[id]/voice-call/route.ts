@@ -6,6 +6,7 @@ import {
 } from "@/lib/notifications/voice-call-push";
 import { enqueueVoiceCallExpiry } from "@/lib/notifications/voice-call-expiry-queue";
 import { enqueueVoiceCallInvitation } from "@/lib/notifications/voice-call-invitation-queue";
+import { enqueueVoiceCallState } from "@/lib/notifications/voice-call-state-queue";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import {
@@ -459,6 +460,22 @@ export async function POST(
       try {
         await client.query("BEGIN");
 
+        // Completion locks this same Runner job row. Revalidate and lock the
+        // active assignment before a new call can be created.
+        const lockedJob = await client.query(
+          `SELECT id
+           FROM public.runner_jobs
+           WHERE id = $1::uuid
+             AND accepted_runner_id = $2::uuid
+             AND status IN ('accepted', 'in_progress')
+           FOR UPDATE`,
+          [job.id, auth.runner.id],
+        );
+        if (lockedJob.rows.length === 0) {
+          await client.query("ROLLBACK");
+          return error("This call couldn't be started right now.", 409);
+        }
+
         // Serialize call creation for both participants, even when they are
         // trying to call from different active errands at the same time.
         const participantLocks = [
@@ -490,6 +507,18 @@ export async function POST(
            RETURNING *`,
           [customerId, auth.runner.id],
         );
+
+        for (const expiredCall of expiredCalls.rows) {
+          const expiredStatus = expiredCall.status === "missed" ? "missed" as const : "failed" as const;
+          await enqueueVoiceCallState(expiredCall.id, expiredStatus, () =>
+            client.query(
+              `INSERT INTO public.runner_job_voice_call_state_outbox (call_id, status)
+               VALUES ($1::uuid, $2)
+               ON CONFLICT (call_id, status) DO NOTHING`,
+              [expiredCall.id, expiredStatus],
+            ),
+          );
+        }
 
         const activeCallResult = await client.query<{
           customer_id: string;
@@ -694,19 +723,15 @@ return success(
           ],
         );
 
+        await enqueueVoiceCallState(call.id, "active", () =>
+          client.query(
+            `INSERT INTO public.runner_job_voice_call_state_outbox (call_id, status)
+             VALUES ($1::uuid, 'active')
+             ON CONFLICT (call_id, status) DO NOTHING`,
+            [call.id],
+          ),
+        );
         await client.query("COMMIT");
-        after(async () => {
-          await notifyVoiceCallClearedToParticipants({
-            customerId: call.customer_id,
-            runnerId: call.runner_id,
-            callId: call.id,
-            errandId: call.customer_errand_ref,
-            jobId: call.job_id,
-            callerType: call.caller_type,
-            callerRef: call.caller_ref,
-            status: "active",
-          });
-        });
 
         return success({
           ok: true,
@@ -866,16 +891,16 @@ return success(
           [callId, nextStatus],
         );
 
+        const state = nextStatus as "rejected" | "failed" | "ended";
+        await enqueueVoiceCallState(call.id, state, () =>
+          client.query(
+            `INSERT INTO public.runner_job_voice_call_state_outbox (call_id, status)
+             VALUES ($1::uuid, $2)
+             ON CONFLICT (call_id, status) DO NOTHING`,
+            [call.id, state],
+          ),
+        );
         await client.query("COMMIT");
-        after(async () => {
-          await notifyVoiceCallClearedToParticipants({
-            customerId: call.customer_id,
-            runnerId: call.runner_id,
-            callId: call.id,
-            errandId: call.customer_errand_ref,
-            jobId: call.job_id,
-          });
-        });
 
         return success({
           ok: true,
