@@ -20,6 +20,7 @@ import {
 import InCallManager from "react-native-incall-manager";
 import { acknowledgeNativeVoipCallAction, getPendingVoipCallActions } from "@/features/notifications/sami-voip-native";
 import {
+  completeNativeVoipCallAnswer,
   endNativeCall,
   isNativeCallKitAudioActive,
 } from "@/features/notifications/sami-voip-native";
@@ -337,6 +338,7 @@ const toggleSpeaker = useCallback(() => {
 
     let isIncomingCall = false;
     let activeIncomingCallId = "";
+    let nativeAnswerFulfilled = false;
     let callAccessUnavailable = false;
 
     function stopLocalCallResources() {
@@ -752,6 +754,15 @@ const toggleSpeaker = useCallback(() => {
               connectedAtRef.current = Date.now();
             }
             setError("");
+            if (Platform.OS === "ios" && activeIncomingCallId && !nativeAnswerFulfilled) {
+              const pendingAnswer = getPendingVoipCallActions().find(
+                (item) => item.action === "answer" && item.callId === activeIncomingCallId,
+              );
+              if (pendingAnswer) {
+                completeNativeVoipCallAnswer(pendingAnswer.actionId, true);
+              }
+              nativeAnswerFulfilled = true;
+            }
           } else if (state === "disconnected") {
             if (!disconnectTimer) {
               disconnectTimer = setTimeout(() => {
@@ -832,13 +843,6 @@ const toggleSpeaker = useCallback(() => {
                 answer.toJSON(),
             },
           });
-
-          // Only remove the native CallKit answer after the server has accepted it.
-          for (const action of getPendingVoipCallActions()) {
-            if (action.action === "answer" && action.callId === activeIncomingCallId) {
-              acknowledgeNativeVoipCallAction(action.actionId);
-            }
-          }
 
           if (cancelled) return;
 
