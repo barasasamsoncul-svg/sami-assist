@@ -1,4 +1,4 @@
-import { EventEmitter, requireNativeModule } from "expo-modules-core";
+import { requireNativeModule, type EventEmitter } from "expo-modules-core";
 import { Platform } from "react-native";
 
 export type SaMiVoipCallAction = {
@@ -13,38 +13,40 @@ export type SaMiVoipCallAction = {
   answered?: string;
 };
 
-type Registration = {
+export type SaMiVoipRegistration = {
   token: string;
   environment: "sandbox" | "production";
 };
 
-type NativeVoipModule = {
+type SaMiVoipEvents = {
+  onVoipToken: (payload: SaMiVoipRegistration) => void;
+  onVoipTokenInvalidated: (payload: SaMiVoipRegistration) => void;
+  onCallActionAvailable: (payload: Record<string, never>) => void;
+};
+
+type NativeVoipModule = EventEmitter<SaMiVoipEvents> & {
   register(): void;
-  getVoipRegistration(): Registration;
+  getVoipRegistration(): SaMiVoipRegistration;
   consumePendingCallActions(): SaMiVoipCallAction[];
   markCallConnected(callId: string): void;
   endCall(callId: string, reason: string): void;
-  addListener(eventName: string): void;
-  removeListeners(count: number): void;
 };
 
-const native = Platform.OS === "ios"
+const native: NativeVoipModule | null = Platform.OS === "ios"
   ? requireNativeModule<NativeVoipModule>("SaMiVoip")
   : null;
-
-const emitter = native ? new EventEmitter(native) : null;
 
 export function isNativeVoipAvailable(): boolean {
   return native !== null;
 }
 
-export function registerNativeVoip(): Registration {
+export function registerNativeVoip(): SaMiVoipRegistration {
   if (!native) return { token: "", environment: "sandbox" };
   native.register();
   return native.getVoipRegistration();
 }
 
-export function getNativeVoipRegistration(): Registration {
+export function getNativeVoipRegistration(): SaMiVoipRegistration {
   if (!native) return { token: "", environment: "sandbox" };
   return native.getVoipRegistration();
 }
@@ -62,10 +64,10 @@ export function endNativeCall(callId: string, reason = "remoteEnded"): void {
   if (native && callId) native.endCall(callId, reason);
 }
 
-export function addNativeVoipListener(
-  eventName: "onVoipToken" | "onVoipTokenInvalidated" | "onCallActionAvailable",
-  listener: (payload: any) => void,
+export function addNativeVoipListener<EventName extends keyof SaMiVoipEvents>(
+  eventName: EventName,
+  listener: SaMiVoipEvents[EventName],
 ) {
-  if (!emitter) return { remove() {} };
-  return emitter.addListener(eventName, listener);
+  if (!native) return { remove() {} };
+  return native.addListener(eventName, listener);
 }
