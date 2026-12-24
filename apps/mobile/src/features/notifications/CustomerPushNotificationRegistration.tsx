@@ -2,11 +2,13 @@ import { useEffect } from "react";
 import { AppState, Platform } from "react-native";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
+import * as SecureStore from "expo-secure-store";
 
 import { apiRequest } from "@/api";
 
 let registrationInFlight: Promise<void> | null = null;
 let lastRegisteredToken = "";
+const PUSH_TOKEN_KEY = "sami_customer_expo_push_token";
 
 const projectId =
   Constants.easConfig?.projectId ??
@@ -49,6 +51,12 @@ async function persistPushToken(
       }
 
       lastRegisteredToken = token;
+      await SecureStore.setItemAsync(PUSH_TOKEN_KEY, token).catch((cause) => {
+        console.warn(
+          "[SaMi Customer Notifications] Push token could not be persisted locally.",
+          cause instanceof Error ? cause.message : "Unknown error",
+        );
+      });
       console.info("[SaMi Customer Notifications] Device token registered.", {
         platform,
       });
@@ -216,19 +224,51 @@ async function registerCustomerPushToken(
   return registrationInFlight;
 }
 
-export async function unregisterCustomerPushToken() {
-  const token = lastRegisteredToken;
-  lastRegisteredToken = "";
+export async function getCustomerPushTokenForLogout(): Promise<string> {
+  // Wait for registration to settle so logout cannot race a token creation.
+  if (registrationInFlight) {
+    await registrationInFlight.catch(() => undefined);
+  }
 
+  let token =
+    lastRegisteredToken ||
+    (await SecureStore.getItemAsync(PUSH_TOKEN_KEY).catch(() => null)) ||
+    "";
+
+  // Recover the Expo token if this JS runtime was restarted after registration.
+  if (!token && projectId) {
+    token = (
+      await Notifications.getExpoPushTokenAsync({ projectId })
+    ).data;
+  }
+
+  return token;
+}
+
+export async function unregisterCustomerPushToken(): Promise<void> {
+  const token = await getCustomerPushTokenForLogout();
   if (!token) return;
 
-  await apiRequest("/api/notifications/devices", {
+  const result = await apiRequest<{
+    success?: boolean;
+    unregistered?: boolean;
+  }>("/api/notifications/devices", {
     method: "POST",
     body: {
       action: "unregister",
       token,
     },
   });
+
+  if (result?.success !== true) {
+    throw new Error("SaMi did not confirm this device's notification unregistration.");
+  }
+
+  if (lastRegisteredToken === token) {
+    lastRegisteredToken = "";
+  }
+
+  await SecureStore.deleteItemAsync(PUSH_TOKEN_KEY).catch(() => undefined);
 }
 
 export default function CustomerPushNotificationRegistration() {
