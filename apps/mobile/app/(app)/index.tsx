@@ -141,6 +141,7 @@ const {
   const [errands, setErrands] = useState<DashboardErrand[]>([]);
   const [errandsBusy, setErrandsBusy] = useState(true);
   const [errandsError, setErrandsError] = useState("");
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
 
   const hasLoadedOnce = useRef(false);
 
@@ -201,6 +202,17 @@ const {
     }
   }, []);
 
+  const loadUnreadNotifications = useCallback(async () => {
+    try {
+      const result = await dispatchGet<{ unread?: number }>("notifications");
+      setUnreadNotifications(Math.max(0, Number(result.unread ?? 0)));
+    } catch {
+      // The home badge is supplementary; the Notifications screen still
+      // provides its own error and retry experience.
+      setUnreadNotifications(0);
+    }
+  }, []);
+
   /* =======================================================
      DASHBOARD FOCUS
   ======================================================= */
@@ -209,7 +221,8 @@ const {
     useCallback(() => {
       void loadHome();
       void loadErrands();
-    }, [loadHome, loadErrands]),
+      void loadUnreadNotifications();
+    }, [loadHome, loadErrands, loadUnreadNotifications]),
   );
 
   /* =======================================================
@@ -377,7 +390,7 @@ const openService = useCallback(
         <HomeHeader
           firstName={firstName}
           avatarUri={user?.avatar_url}
-          unreadNotifications={0}
+          unreadNotifications={unreadNotifications}
           isDark={true}
           onNotificationsPress={() =>
             router.push("/(app)/notifications")
@@ -403,6 +416,7 @@ const openService = useCallback(
             onRefresh={() => {
               void loadHome();
               void loadErrands();
+              void loadUnreadNotifications();
             }}
             tintColor="#FFFFFF"
             colors={[BLUE]}
