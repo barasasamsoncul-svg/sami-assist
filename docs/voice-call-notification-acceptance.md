@@ -12,7 +12,8 @@ This checklist distinguishes implementation changes from runtime verification. A
 - [x] Answer and Decline notification actions are registered in both apps.
 - [x] The incoming alert is dismissed by call ID when answered, declined, ended, rejected, missed, or failed.
 - [x] A cancellation event is sent to both participants; foreground listeners clear the incoming-call state and stop the in-app ringtone.
-- [x] A scheduled server route expires unanswered ringing calls after 45 seconds and stale active calls after 3 minutes, even if neither app is polling.
+- [x] A server-side post-response expiry check marks an unanswered call as missed after 45 seconds, even if neither app is polling; participant polling also provides an idempotent recovery path.
+- [x] Stale active calls are expired after 3 minutes without a heartbeat when a participant polls or starts another call.
 - [x] The original caller receives a distinct `Missed call` notification when the call expires unanswered.
 - [x] Call rejection and call expiry remain distinct states; a rejected call is not recorded as missed.
 - [x] Message pushes use the title `New message` and include the sender name with the preview, not the generic `Message from …` phrase.
@@ -37,11 +38,11 @@ This checklist distinguishes implementation changes from runtime verification. A
 - [ ] Runner-to-Customer message notifications show the same professional format.
 - [ ] Customer and Runner Android exports and TypeScript checks pass.
 - [ ] Shared Next.js build and tests pass.
-- [ ] Vercel runs `/api/internal/voice-call-expiry` successfully with `CRON_SECRET` configured.
+- [ ] Verify a 45-second missed-call expiry callback on a deployed Vercel preview, including a caller/recipient pair with both apps closed.
 
 ## Platform scope and remaining verification
 
 - Android uses a sticky, high-priority notification with registered Answer / Decline actions. This patch does not yet integrate Android Telecom `CallStyle`.
 - iOS receives categorized incoming-call alerts and data-only cancellation / missed-call events. Full CallKit / PushKit incoming-call integration is not included; native iOS call-screen persistence therefore remains unverified.
 - Expo native configuration changed in both apps. Fresh Customer and Runner native builds are required; an OTA JavaScript update cannot add the ringback resource or background notification native configuration.
-- Physical-device audio routing, lock-screen presentation, Android OEM variations, and the complete end-to-end lifecycle remain unchecked until the device tests above are run.
+- Physical-device audio routing, lock-screen presentation, Android OEM variations, and the complete end-to-end lifecycle remain unchecked until the device tests above are run. The delayed expiry callback uses Next.js `after()` and the voice-call routes allow 90 seconds for the background callback; it does not add another recurring Vercel Schedule.
