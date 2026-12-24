@@ -33,8 +33,13 @@ export default function CustomerVoipCallBridge() {
     processingRef.current = true;
 
     try {
-      const actions = consumePendingVoipCallActions();
-      for (const action of actions) {
+      // Drain until the native queue is empty. A new CallKit action can
+      // arrive while a previous action is awaiting its server request.
+      while (true) {
+        const actions = consumePendingVoipCallActions();
+        if (actions.length === 0) break;
+
+        for (const action of actions) {
         const key = action.action + ":" + action.callId;
         if (handledRef.current.has(key)) continue;
         handledRef.current.add(key);
@@ -91,6 +96,7 @@ export default function CustomerVoipCallBridge() {
               cause instanceof Error ? cause.message : "Unknown error",
             );
           });
+        }
         }
       }
     } finally {
