@@ -615,6 +615,11 @@ const toggleSpeaker = useCallback(() => {
           updateCall(sync.call);
 
           if (isTerminal(sync.call.status)) {
+            for (const action of getPendingVoipCallActions()) {
+              if (action.action === "answer" && action.callId === activeCallId) {
+                acknowledgeNativeVoipCallAction(action.actionId);
+              }
+            }
             setPeerState(sync.call.status);
             endNativeCall(
               activeCallId,
@@ -654,6 +659,11 @@ const toggleSpeaker = useCallback(() => {
         );
       } catch (cause) {
         if (!cancelled && isCallUnavailable(cause)) {
+          for (const action of getPendingVoipCallActions()) {
+            if (action.action === "answer" && action.callId === activeCallId) {
+              acknowledgeNativeVoipCallAction(action.actionId);
+            }
+          }
           callAccessUnavailable = true;
           setError(CALL_UNAVAILABLE_ERROR);
           setCall(null);
@@ -726,6 +736,13 @@ const initialSync = await apiRequest<VoiceCallSync>(
             initialSync.call.callerType !== "customer" ||
             initialSync.call.calleeType !== "runner"
           ) {
+            // The server has confirmed this invitation is absent, terminal,
+            // or not an incoming Customer call for this Runner.
+            for (const action of getPendingVoipCallActions()) {
+              if (action.action === "answer" && action.callId === incomingCallId) {
+                acknowledgeNativeVoipCallAction(action.actionId);
+              }
+            }
             throw new Error(
               "This incoming call has ended or is no longer available.",
             );
