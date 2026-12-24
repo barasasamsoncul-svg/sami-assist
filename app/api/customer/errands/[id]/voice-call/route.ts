@@ -1,12 +1,11 @@
 
 import { after, NextResponse } from "next/server";
-import { sendExpoPushToAccount } from "@/lib/notifications/expo-push";
-import { sendApnsVoipCallToAccount } from "@/lib/notifications/apns-voip";
 import {
   expireUnansweredVoiceCallAfterDelay,
   notifyVoiceCallClearedToParticipants,
 } from "@/lib/notifications/voice-call-push";
 import { enqueueVoiceCallExpiry } from "@/lib/notifications/voice-call-expiry-queue";
+import { enqueueVoiceCallInvitation } from "@/lib/notifications/voice-call-invitation-queue";
 
 import { getCurrentUser } from "@/lib/auth";
 import { query as customerQuery } from "@/lib/db";
@@ -564,59 +563,20 @@ export async function POST(
           ],
         );
 
+        await client.query(
+          `INSERT INTO public.runner_job_voice_call_deliveries (call_id, platform)
+           VALUES ($1::uuid, 'android'), ($1::uuid, 'ios')
+           ON CONFLICT (call_id, platform) DO NOTHING`,
+          [call.id],
+        );
+
+        const callerName =
+          auth.user!.full_name?.trim() || "SaMi Customer";
         await enqueueVoiceCallExpiry(call.id);
+        await enqueueVoiceCallInvitation(call.id, callerName);
         await client.query("COMMIT");
         after(async () => {
-          await Promise.all(
-            expiredCalls.rows.map((expiredCall) =>
-              notifyVoiceCallClearedToParticipants({
-                customerId: expiredCall.customer_id,
-                runnerId: expiredCall.runner_id,
-                callId: expiredCall.id,
-                errandId: expiredCall.customer_errand_ref,
-                jobId: expiredCall.job_id,
-                callerType: expiredCall.caller_type,
-                callerRef: expiredCall.caller_ref,
-                status: expiredCall.status,
-              }),
-            ),
-          );
-        });
-        after(async () => {
-          await Promise.all([
-            sendExpoPushToAccount({
-              accountType: "runner",
-              accountId: job.runner_id,
-              platform: "android",
-              title: auth.user!.full_name?.trim() || "SaMi Customer",
-              body: "Incoming voice call",
-              ttlSeconds: 45,
-              channelId: "incoming-calls-v2",
-              categoryId: "incoming_voice_call",
-              androidDataOnly: true,
-              data: {
-                type: "incoming_voice_call",
-                callerName: auth.user!.full_name?.trim() || "SaMi Customer",
-                errandId,
-                jobId: job.id,
-                callId: call.id,
-              },
-            }),
-            sendApnsVoipCallToAccount({
-              accountType: "runner",
-              accountId: job.runner_id,
-              payload: {
-                type: "incoming_voice_call",
-                callId: call.id,
-                errandId,
-                jobId: job.id,
-                callerName: auth.user!.full_name?.trim() || "SaMi Customer",
-                callerType: "customer",
-                calleeType: "runner",
-              },
-            }),
-            expireUnansweredVoiceCallAfterDelay(call.id),
-          ]);
+          await expireUnansweredVoiceCallAfterDelay(call.id);
         });
 
 return success(
