@@ -24,6 +24,13 @@ This checklist distinguishes implementation changes from runtime verification. A
 - [x] Runner sign-out attempts token unregistration before session cleanup; the authenticated server logout route also deactivates the supplied token as a fallback, scoped to the exact Runner account and session.
 - [x] Runner push-token cleanup retains the locally saved token when server confirmation fails so a later authenticated sign-out can retry.
 - [x] Customer and Runner chat messages are inserted into their respective in-app notification inboxes with message-ID deduplication.
+- [x] Customer and Runner have separate native Expo modules that register PushKit VoIP tokens through an early Expo AppDelegate subscriber.
+- [x] Incoming iOS VoIP pushes are reported to CallKit natively before JavaScript runs; call identifiers and route context are persisted for cold-start Answer actions.
+- [x] CallKit Answer / Reject / End actions are bridged to the existing Customer and Runner WebRTC call APIs.
+- [x] Server-side APNs VoIP delivery uses separate per-device VoIP tokens, the .voip bundle topic, APNs provider JWT authentication, and the correct sandbox/production endpoint.
+- [x] iOS apps receive voip and audio background modes through the native config plugin; EAS profiles select sandbox or production APNs environment.
+- [x] Customer and Runner logout paths attempt PushKit token deactivation, with authenticated server-side logout fallbacks.
+- [x] Missed-call events are sent as visible notifications rather than best-effort silent pushes.
 
 ## Runtime acceptance tests — pending physical-device verification
 
@@ -44,13 +51,27 @@ This checklist distinguishes implementation changes from runtime verification. A
 - [x] Customer and Runner native prebuilds pass and verify the packaged Android/iOS ringback resource (GitHub Actions run 51608565272).
 - [x] Shared Next.js build and tests pass, including Runner logout API changes (GitHub Actions run 51608565272).
 - [x] Vercel preview deployment check passes for this branch.
-- [ ] Verify Runner sign-out deactivates the device token in the Customer database, then sign in again and confirm the token is registered for the active Runner account.
+- [ ] Verify Customer and Runner iOS sign-out deactivate their VoIP device tokens in the Customer database, then sign in again and confirm re-registration.
+- [ ] Enable Push Notifications capability for both bundle identifiers, configure the APNs .p8 secrets in Vercel, and refresh EAS provisioning profiles.
+- [ ] Build both Customer and Runner iOS apps with the native PushKit / CallKit modules.
+- [ ] Customer calls Runner on iOS while the recipient app is foregrounded, backgrounded, locked, and terminated (not force-quit); CallKit presents one incoming call each time.
+- [ ] Runner calls Customer on iOS in the same app states; CallKit presents one incoming call each time.
+- [ ] Answer from CallKit opens the corresponding WebRTC screen and establishes two-way audio.
+- [ ] Decline from CallKit records rejected; an unanswered call becomes missed after 45 seconds.
+- [ ] End from CallKit terminates the server call and closes the call UI on both devices.
+- [ ] Remote cancellation closes the recipient's CallKit screen and stops ringing.
+- [ ] A missed-call notification is visible and tapping it opens the correct Customer ↔ Runner conversation.
 - [ ] Verify a 45-second missed-call expiry callback on a deployed Vercel preview, including a caller/recipient pair with both apps closed.
 
 ## Platform scope and remaining verification
 
-- Android uses a sticky, high-priority notification with registered Answer / Decline actions. This patch does not yet integrate Android Telecom `CallStyle`.
-- iOS currently receives categorized ordinary notification alerts and data-only cancellation / missed-call events only. Full native PushKit VoIP-token registration, APNs VoIP delivery, and CallKit incoming-call reporting are not implemented; do not treat iOS incoming-call handling as production-complete.
-- Apple requires VoIP pushes received through PushKit to be reported to CallKit on iOS 13 and later. A proper implementation needs a separate PushKit token for each app/device, a server-side APNs VoIP sender and credentials, native CallKit answer/end bridging to the existing WebRTC call state, the required iOS capabilities, and physical-device verification. See Apple's [PushKit guidance](https://developer.apple.com/documentation/pushkit/responding-to-voip-notifications-from-pushkit) and [CallKit incoming-call guidance](https://developer.apple.com/documentation/callkit/making-and-receiving-voip-calls).
+See [iOS VoIP setup](./ios-voip-call-setup.md) for the Apple Developer, Vercel, EAS, and device-test procedure.
+
+- Android uses a sticky, high-priority notification with registered Answer / Decline actions. This patch does not yet integrate Android Telecom CallStyle.
+- iOS now has native PushKit token registration and a CallKit provider in both Customer and Runner local Expo modules. Incoming VoIP pushes are reported to CallKit before JavaScript navigation, and native Answer / Reject / End actions are bridged to the existing WebRTC screens.
+- The server stores separate VoIP tokens, signs APNs provider JWTs from Vercel secrets, and sends VoIP pushes to the matching bundle-id.voip topic. Android incoming calls continue to use Expo push.
+- The native module adds a 45-second local CallKit timeout for unanswered calls. The server's expiry updates the call to missed; the caller receives a visible Missed call notification. Remote cancellation and terminal WebRTC state changes close the native CallKit UI.
+- Apple Push Notifications capability and APNs authentication are account configuration requirements. Follow docs/ios-voip-call-setup.md to configure both App IDs, the APNs .p8 key and Vercel secrets, then refresh EAS iOS credentials and build both apps.
+- Apple requires VoIP pushes received through PushKit to be reported to CallKit on iOS 13 and later. This branch implements that native report path; physical-device verification remains required. See Apple's [PushKit guidance](https://developer.apple.com/documentation/pushkit/responding-to-voip-notifications-from-pushkit) and [CallKit incoming-call guidance](https://developer.apple.com/documentation/callkit/making-and-receiving-voip-calls).
 - Expo native configuration changed in both apps. Fresh Customer and Runner native builds are required; an OTA JavaScript update cannot add the ringback resource or background notification native configuration.
 - Physical-device audio routing, lock-screen presentation, Android OEM variations, and the complete end-to-end lifecycle remain unchecked until the device tests above are run. The delayed expiry callback uses Next.js `after()` and the voice-call routes allow 90 seconds for the background callback; it does not add another recurring Vercel Schedule.
