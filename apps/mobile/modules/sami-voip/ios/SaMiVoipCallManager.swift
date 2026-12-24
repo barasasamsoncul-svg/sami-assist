@@ -141,22 +141,57 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
     }
 
     let raw = payload.dictionaryPayload
+    let payloadType = raw["type"] as? String ?? "incoming_voice_call"
     let callId = raw["callId"] as? String ?? ""
+    let normalizedCallId = callId.lowercased()
+
+    guard let uuid = UUID(uuidString: callId) else {
+      completion()
+      return
+    }
+
+    // These state events use the PushKit token directly. They must work even
+    // when the user has disabled ordinary Expo notification permission.
+    if payloadType == "incoming_voice_call_answered" {
+      expiryTimers[normalizedCallId]?.invalidate()
+      expiryTimers.removeValue(forKey: normalizedCallId)
+      updateCall(normalizedCallId) { call in
+        call["connected"] = "true"
+        return call
+      }
+      completion()
+      return
+    }
+
+    if payloadType == "incoming_voice_call_cancelled" {
+      expiryTimers[normalizedCallId]?.invalidate()
+      expiryTimers.removeValue(forKey: normalizedCallId)
+      provider?.reportCall(
+        with: uuid,
+        endedAt: Date(),
+        reason: .remoteEnded
+      )
+      removeCall(normalizedCallId)
+      completion()
+      return
+    }
+
+    guard payloadType == "incoming_voice_call" else {
+      completion()
+      return
+    }
+
     let errandId = raw["errandId"] as? String ?? ""
     let jobId = raw["jobId"] as? String ?? ""
     let callerName = raw["callerName"] as? String ?? "SaMi contact"
 
-    guard
-      let uuid = UUID(uuidString: callId),
-      !errandId.isEmpty,
-      !jobId.isEmpty
-    else {
+    guard !errandId.isEmpty, !jobId.isEmpty else {
       completion()
       return
     }
 
     let call = [
-      "callId": callId,
+      "callId": normalizedCallId,
       "errandId": errandId,
       "jobId": jobId,
       "callerName": callerName,
