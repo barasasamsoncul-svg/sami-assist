@@ -40,6 +40,10 @@ public final class SaMiVoipModule: Module {
       SaMiVoipCallManager.shared.markCallConnected(callId)
     }
 
+    Function("completeCallAnswer") { (actionId: String, connected: Bool) in
+      SaMiVoipCallManager.shared.completeCallAnswer(actionId, connected: connected)
+    }
+
     Function("endCall") { (callId: String, reason: String) in
       SaMiVoipCallManager.shared.endCall(callId, reason: reason)
     }
