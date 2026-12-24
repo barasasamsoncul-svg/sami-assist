@@ -12,6 +12,57 @@ const projectId =
   Constants.easConfig?.projectId ??
   Constants.expoConfig?.extra?.eas?.projectId;
 
+const REGISTRATION_RETRY_DELAYS_MS = [750, 2000];
+
+async function persistPushToken(
+  token: string,
+  platform: "android" | "ios",
+): Promise<void> {
+  let lastError: unknown;
+
+  for (
+    let attempt = 0;
+    attempt <= REGISTRATION_RETRY_DELAYS_MS.length;
+    attempt += 1
+  ) {
+    if (attempt > 0) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, REGISTRATION_RETRY_DELAYS_MS[attempt - 1]),
+      );
+    }
+
+    try {
+      const result = await apiRequest<{
+        success?: boolean;
+        registered?: boolean;
+      }>("/api/notifications/devices", {
+        method: "POST",
+        body: {
+          action: "register",
+          token,
+          platform,
+        },
+      });
+
+      if (result?.success !== true || result?.registered !== true) {
+        throw new Error("SaMi did not confirm this device's notification registration.");
+      }
+
+      lastRegisteredToken = token;
+      console.info("[SaMi Customer Notifications] Device token registered.", {
+        platform,
+      });
+      return;
+    } catch (cause) {
+      lastError = cause;
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("The device notification token could not be registered.");
+}
+
 Notifications.setNotificationHandler({
   handleNotification: async (notification) => ({
     shouldShowBanner: true,
@@ -27,10 +78,8 @@ Notifications.setNotificationHandler({
 async function registerCustomerPushToken(
   requestPermission: boolean,
 ): Promise<void> {
-  if (
-    Platform.OS !== "android" &&
-    Platform.OS !== "ios"
-  ) {
+  const platform = Platform.OS;
+  if (platform !== "android" && platform !== "ios") {
     return;
   }
 
@@ -39,7 +88,7 @@ async function registerCustomerPushToken(
   }
 
   registrationInFlight = (async () => {
-    if (Platform.OS === "android") {
+    if (platform === "android") {
       await Notifications.setNotificationChannelAsync(
         "messages-v2",
         {
@@ -100,7 +149,10 @@ async function registerCustomerPushToken(
     }
 
     if (!permission.granted) {
-      console.warn("[SaMi Customer Notifications] Device notifications are not permitted.");
+      console.warn("[SaMi Customer Notifications] Device notifications are not permitted.", {
+        status: permission.status,
+        canAskAgain: permission.canAskAgain,
+      });
       return;
     }
 
@@ -116,16 +168,7 @@ async function registerCustomerPushToken(
 
     // Re-register on app resume even when the Expo token is unchanged.
     // This also reassigns a shared device token after an account switch.
-    await apiRequest("/api/notifications/devices", {
-      method: "POST",
-      body: {
-        action: "register",
-        token,
-        platform: Platform.OS,
-      },
-    });
-
-    lastRegisteredToken = token;
+    await persistPushToken(token, platform);
   })().finally(() => {
     registrationInFlight = null;
   });
