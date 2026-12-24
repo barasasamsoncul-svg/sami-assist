@@ -17,6 +17,7 @@ export async function enqueueVoiceCallState(
   callId: string,
   status: VoiceCallState,
   persistOutbox: () => Promise<unknown>,
+  attempt = 0,
 ): Promise<void> {
   if (
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(callId)
@@ -34,7 +35,7 @@ export async function enqueueVoiceCallState(
     {
       delaySeconds: 1,
       retentionSeconds: 24 * 60 * 60,
-      idempotencyKey: `sami-voice-call-state:${callId}:${status}`,
+      idempotencyKey: `sami-voice-call-state:${callId}:${status}:${attempt}`,
     },
   );
 }
