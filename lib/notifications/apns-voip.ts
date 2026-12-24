@@ -25,6 +25,7 @@ type VoipCallPayload = {
   callerName: string;
   callerType: "customer" | "runner";
   calleeType: "customer" | "runner";
+  watchUrl: string;
 };
 
 let cachedProviderToken = "";
