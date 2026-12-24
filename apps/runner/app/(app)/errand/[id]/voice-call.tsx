@@ -24,7 +24,7 @@ import {
 
 import { apiRequest } from "@/api";
 import InCallManager from "react-native-incall-manager";
-import { endNativeCall } from "@/modules/sami-voip/src";
+import { endNativeCall } from "@/features/notifications/sami-voip-native";
 import { useRunnerTheme } from "@/theme";
 import { clearRunnerCallMiniPlayer, getRunnerCallMiniPlayer, setRunnerCallMiniPlayer, useRunnerCallMiniPlayer } from "@/features/runner-voice-calls/runner-call-mini-player-state";
 
