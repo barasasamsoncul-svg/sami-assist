@@ -991,6 +991,37 @@ if (dispatchHost && cronSecret) {
   }
 
   if (action === "logout") {
+    const user = await getCurrentUser(request).catch(() => null);
+    const voipPushToken = text(body.voipPushToken, 512);
+    const voipEnvironment =
+      body.voipEnvironment === "sandbox" || body.voipEnvironment === "production"
+        ? body.voipEnvironment
+        : null;
+
+    if (
+      user?.role === "customer" &&
+      voipPushToken &&
+      /^[A-Fa-f0-9]{64,512}$/.test(voipPushToken) &&
+      voipEnvironment
+    ) {
+      await query(
+        `UPDATE public.voip_push_devices
+         SET is_active = false, updated_at = now()
+         WHERE voip_token = $1
+           AND account_type = 'customer'
+           AND account_id = $2::uuid
+           AND app_bundle_id = 'com.sami.errands'
+           AND apns_environment = $3
+           AND is_active = true`,
+        [voipPushToken, user.id, voipEnvironment],
+      ).catch((cause) => {
+        console.error(
+          "[SaMi Customer logout] VoIP device cleanup failed.",
+          cause instanceof Error ? cause.message : "Unknown error",
+        );
+      });
+    }
+
     await destroySession(request).catch(() => undefined);
     return NextResponse.json({ ok: true });
   }
