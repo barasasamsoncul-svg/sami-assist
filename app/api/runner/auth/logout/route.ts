@@ -105,6 +105,49 @@ export async function POST(request: Request) {
       pushDeviceDeactivated = deactivated.rows.length > 0;
     }
 
+    const voipPushToken =
+      payload !== null &&
+      typeof payload === "object" &&
+      !Array.isArray(payload) &&
+      "voipPushToken" in payload &&
+      typeof payload.voipPushToken === "string"
+        ? payload.voipPushToken.trim()
+        : "";
+    const voipEnvironment =
+      payload !== null &&
+      typeof payload === "object" &&
+      !Array.isArray(payload) &&
+      "voipEnvironment" in payload &&
+      (payload.voipEnvironment === "sandbox" || payload.voipEnvironment === "production")
+        ? payload.voipEnvironment
+        : null;
+
+    let voipDeviceDeactivated = false;
+
+    if (voipPushToken) {
+      if (!/^[A-Fa-f0-9]{64,512}$/.test(voipPushToken) || !voipEnvironment) {
+        return errorResponse(
+          "The Runner calling device could not be verified.",
+          400,
+        );
+      }
+
+      const deactivatedVoip = await customerQuery<{ id: string }>(
+        `UPDATE public.voip_push_devices
+         SET is_active = false, updated_at = now()
+         WHERE voip_token = $1
+           AND account_type = 'runner'
+           AND account_id = $2::uuid
+           AND app_bundle_id = 'com.sami.runner'
+           AND apns_environment = $3
+           AND is_active = true
+         RETURNING id`,
+        [voipPushToken, runnerId, voipEnvironment],
+      );
+
+      voipDeviceDeactivated = deactivatedVoip.rows.length > 0;
+    }
+
     // Revoke only the session represented by this token. Do not revoke
     // other devices belonging to the Runner.
     await query(
@@ -120,6 +163,7 @@ export async function POST(request: Request) {
       {
         ok: true,
         pushDeviceDeactivated,
+        voipDeviceDeactivated,
         message: "You have been signed out.",
       },
       {
