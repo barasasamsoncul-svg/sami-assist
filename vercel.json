@@ -55,6 +55,15 @@
           "retryAfterSeconds": 5
         }
       ]
+    },
+    "app/api/queues/voice-call-state/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "sami-voice-call-state",
+          "retryAfterSeconds": 5
+        }
+      ]
     }
   }
 }
