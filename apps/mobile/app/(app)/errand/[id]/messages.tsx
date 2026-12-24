@@ -1023,6 +1023,7 @@ return (
                   messages.length === 0 ? "center" : "flex-start",
               }}
               keyboardShouldPersistTaps="handled"
+              keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
               showsVerticalScrollIndicator={false}
               ListEmptyComponent={
                 <View
@@ -1124,6 +1125,8 @@ return (
               multiline
               maxLength={4000}
               editable={!sending}
+              blurOnSubmit={false}
+              accessibilityLabel="Write a message to your Runner"
               returnKeyType="default"
               textAlignVertical="center"
               style={{
