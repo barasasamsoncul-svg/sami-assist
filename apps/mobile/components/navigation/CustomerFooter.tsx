@@ -11,6 +11,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useSaMiTheme } from "@/theme";
+import { useCustomerCallMiniPlayer } from "@/features/errands/customer-call-mini-player-state";
 
 type IoniconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -53,6 +54,8 @@ export default function CustomerFooter() {
   const insets = useSafeAreaInsets();
 
   const { colors } = useSaMiTheme();
+  const callPlayer = useCustomerCallMiniPlayer();
+  const hasMinimizedCall = Boolean(callPlayer?.minimized);
 
   const currentPath =
     pathname === "/index" ||
@@ -61,7 +64,8 @@ export default function CustomerFooter() {
       ? "/"
       : pathname;
 
-  if (!VISIBLE_PATHS.has(currentPath)) {
+  // During a minimized call, keep navigation available on every errand page.
+  if (!VISIBLE_PATHS.has(currentPath) && !hasMinimizedCall) {
     return null;
   }
 
@@ -76,7 +80,9 @@ export default function CustomerFooter() {
         accessibilityState={{ selected }}
         onPress={() => {
           if (!selected) {
-            router.replace(tab.href);
+            // Push over the still-mounted call route; replace would unmount WebRTC.
+            if (hasMinimizedCall) router.push(tab.href);
+            else router.replace(tab.href);
           }
         }}
         hitSlop={{ top: 6, bottom: 6 }}

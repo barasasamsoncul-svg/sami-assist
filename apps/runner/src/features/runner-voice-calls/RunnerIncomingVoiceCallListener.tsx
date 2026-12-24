@@ -11,6 +11,8 @@ import {
   View,
 } from "react-native";
 import { router } from "expo-router";
+import InCallManager from "react-native-incall-manager";
+import { useRunnerCallMiniPlayer } from "@/features/runner-voice-calls/runner-call-mini-player-state";
 import { Ionicons } from "@expo/vector-icons";
 
 import { apiRequest, type RunnerJob } from "@/api";
@@ -49,6 +51,7 @@ type IncomingCall = {
 
 export default function RunnerIncomingVoiceCallListener() {
   const { colors, mode, showOverlay } = useRunnerTheme();
+  const activeCallPlayer = useRunnerCallMiniPlayer();
 
   const [incomingCall, setIncomingCall] =
     useState<IncomingCall | null>(null);
@@ -61,6 +64,12 @@ export default function RunnerIncomingVoiceCallListener() {
 
   const pollIncomingCalls = useCallback(async () => {
     if (pollBusyRef.current || appStateRef.current !== "active") return;
+
+    // Never surface a second incoming call over an already-running call.
+    if (activeCallPlayer) {
+      if (incomingCall) setIncomingCall(null);
+      return;
+    }
 
     pollBusyRef.current = true;
 
@@ -133,7 +142,7 @@ export default function RunnerIncomingVoiceCallListener() {
     } finally {
       pollBusyRef.current = false;
     }
-  }, [incomingCall]);
+  }, [incomingCall, activeCallPlayer]);
 
   useEffect(() => {
   const subscription =
@@ -192,6 +201,41 @@ export default function RunnerIncomingVoiceCallListener() {
       subscription.remove();
     };
   }, [pollIncomingCalls]);
+
+  useEffect(() => {
+    if (!incomingCall) return;
+
+    const startRingtone = () => {
+      if (appStateRef.current !== "active") return;
+      try {
+        InCallManager.startRingtone("_DEFAULT_");
+      } catch (cause) {
+        console.warn(
+          "[SaMi Runner Voice] Incoming ringtone could not start.",
+          cause instanceof Error ? cause.message : "Unknown error",
+        );
+      }
+    };
+
+    const stopRingtone = () => {
+      try {
+        InCallManager.stopRingtone();
+      } catch {
+        // A ringtone may already have stopped after an app-state change.
+      }
+    };
+
+    startRingtone();
+    const appStateSubscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") startRingtone();
+      else stopRingtone();
+    });
+
+    return () => {
+      appStateSubscription.remove();
+      stopRingtone();
+    };
+  }, [incomingCall?.callId]);
 
   const acceptCall = useCallback(() => {
     if (!incomingCall) return;

@@ -1015,6 +1015,12 @@ const statusLabel = connected
   }, [jobId, customerName, statusLabel, connected, duration]);
 
   useEffect(() => {
+    if (error.toLowerCase().includes("active call")) {
+      clearRunnerCallMiniPlayer(jobId);
+    }
+  }, [jobId, error]);
+
+  useEffect(() => {
     if (call?.status && isTerminal(call.status)) {
       clearRunnerCallMiniPlayer(jobId);
     }

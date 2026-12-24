@@ -123,6 +123,9 @@ export async function sendExpoPushToAccount(
     );
 
     if (devices.rows.length === 0) {
+      console.warn("[SaMi Push] No active push device is registered.", {
+        accountType: input.accountType,
+      });
       return;
     }
 

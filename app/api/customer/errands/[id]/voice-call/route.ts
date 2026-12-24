@@ -404,6 +404,47 @@ export async function POST(
       try {
         await client.query("BEGIN");
 
+        // Serialize call creation for both participants, even when they are
+        // trying to call from different active errands at the same time.
+        const participantLocks = [
+          `customer:${auth.user!.id}`,
+          `runner:${job.runner_id}`,
+        ].sort();
+
+        for (const participantKey of participantLocks) {
+          await client.query(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+            [participantKey],
+          );
+        }
+
+        const activeCallResult = await client.query<{
+          customer_id: string;
+          runner_id: string;
+        }>(
+          `SELECT customer_id, runner_id
+           FROM public.runner_job_voice_calls
+           WHERE status IN ('ringing', 'active')
+             AND (customer_id = $1 OR runner_id = $2::uuid)
+           ORDER BY created_at DESC
+           LIMIT 1
+           FOR UPDATE`,
+          [auth.user!.id, job.runner_id],
+        );
+
+        const activeCall = activeCallResult.rows[0];
+
+        if (activeCall) {
+          await client.query("ROLLBACK");
+
+          return error(
+            activeCall.customer_id === auth.user!.id
+              ? "You are already on an active call. Finish your current call before starting another."
+              : "The assigned Runner is already on an active call. Try again after their current call ends.",
+            409,
+          );
+        }
+
         const inserted = await client.query<VoiceCallRow>(
           `INSERT INTO public.runner_job_voice_calls (
              job_id,

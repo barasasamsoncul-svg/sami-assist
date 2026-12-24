@@ -22,6 +22,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { apiRequest } from "@/api";
 import * as Clipboard from "expo-clipboard";
 import { useRunnerTheme } from "@/theme";
+import { useRunnerCallMiniPlayer } from "@/features/runner-voice-calls/runner-call-mini-player-state";
 
 type SenderType = "customer" | "runner";
 
@@ -175,6 +176,7 @@ export default function RunnerErrandMessagesScreen() {
   const jobId = Array.isArray(params.id) ? params.id[0] : params.id;
   const insets = useSafeAreaInsets();
   const { colors, mode, showOverlay } = useRunnerTheme();
+  const activeCallPlayer = useRunnerCallMiniPlayer();
 
   const [conversation, setConversation] =
     useState<ConversationResponse["conversation"] | null>(null);
@@ -458,6 +460,17 @@ useEffect(() => {
   const openInAppCall = useCallback(() => {
     setCallOptionsOpen(false);
 
+    if (activeCallPlayer) {
+      showOverlay({
+        type: "error",
+        title: "Call already active",
+        message:
+          "You are already on an active call. Finish your current call before starting another.",
+        primaryAction: { label: "Close" },
+      });
+      return;
+    }
+
     router.push({
       pathname: "/(app)/errand/[id]/voice-call",
       params: {
@@ -470,7 +483,7 @@ useEffect(() => {
         customerAvatarUrl: conversation?.customer.avatarUrl ?? "",
       },
     } as never);
-  }, [jobId, conversation]);
+  }, [jobId, conversation, activeCallPlayer, showOverlay]);
 
   const customer = conversation?.customer;
   const customerName = customer?.name?.trim() || "Customer";

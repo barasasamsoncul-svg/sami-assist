@@ -23,7 +23,7 @@ return (
         },
       }}
     >
-      <Stack.Screen name="errand/[id]/voice-call" options={{
+      <Stack.Screen name="errand/[id]/voice-call" activityEnabled={false} options={{
         presentation:"transparentModal", animation:"fade",
         contentStyle:{backgroundColor:"transparent"}, gestureEnabled:false,
       }}/>

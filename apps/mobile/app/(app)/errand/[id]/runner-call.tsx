@@ -169,6 +169,12 @@ useEffect(() => {
   setCustomerCallMiniPlayer({...current,runnerName,status:callStatusLabel,duration:voiceCall.connected?formatCallDuration(voiceCall.elapsed):""});
 },[errandId,runnerName,callStatusLabel,voiceCall.connected,voiceCall.elapsed]);
 useEffect(() => {
+  if (voiceCall.error.toLowerCase().includes("active call")) {
+    clearCustomerCallMiniPlayer(errandId);
+  }
+}, [errandId, voiceCall.error]);
+
+useEffect(() => {
   const status = voiceCall.call?.status;
   if (status && ["rejected", "ended", "missed", "failed"].includes(status)) {
     clearCustomerCallMiniPlayer(errandId);
