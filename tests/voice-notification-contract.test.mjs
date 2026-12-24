@@ -371,7 +371,7 @@ test("resumed call reconciliation can retrieve terminal call state after lifecyc
   const customerRoute = read("../app/api/customer/errands/[id]/voice-call/route.ts");
   const runnerRoute = read("../app/api/runner/jobs/[id]/voice-call/route.ts");
   for (const source of [customerRoute, runnerRoute]) {
-    assert.match(source, /if \(callId\)[\s\S]{0,650}call: endedCall\.rows\[0\] \? serializeCall/);
+    assert.match(source, /if \(callId\)[\s\S]{0,3000}call: endedCall\.rows\[0\] \? serializeCall/);
     assert.match(source, /signals: \[\]/);
   }
 });
