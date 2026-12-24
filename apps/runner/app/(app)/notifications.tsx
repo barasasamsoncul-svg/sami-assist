@@ -191,14 +191,14 @@ export default function RunnerNotificationsScreen() {
         }
 
         router.push({
-          pathname: item.kind === "message"
+          pathname: item.kind === "message" || item.kind === "voice_call_missed"
             ? "/(app)/errand/[id]/messages"
             : "/(app)/errand/[id]",
           params: { id: item.jobId },
         } as never);
       } catch {
         setError(
-          item.kind === "message"
+          item.kind === "message" || item.kind === "voice_call_missed"
             ? "We couldn't open this conversation right now."
             : "This errand update is no longer available.",
         );
