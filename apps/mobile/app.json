@@ -64,7 +64,7 @@
                                          "photosPermission":  "SaMi needs access to your photos so you can choose a profile picture."
                                      }
                                  ],
-                                 "../../plugins/withSamiCallAudio",
+                                 "./plugins/withSamiCallAudio",
                                  [
                                      "expo-notifications",
                                      {
