@@ -206,12 +206,9 @@ export async function deliverVoiceCallInvitation(
     try {
       const hasDevice = await accountHasDevice(accountType, accountId, platform);
       if (!hasDevice) {
-        await updateDelivery(
-          callId,
-          platform,
-          "unavailable",
-          `No active ${platform === "ios" ? "PushKit" : "Expo"} device is registered for the recipient.`,
-        );
+        const message = `No active ${platform === "ios" ? "PushKit" : "Expo"} device is registered for the recipient yet.`;
+        await updateDelivery(callId, platform, "failed", message);
+        failures.push(`${platform}: ${message}`);
         continue;
       }
 
