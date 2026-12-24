@@ -197,11 +197,18 @@ const minimizeCall=useCallback(()=>{
   const current=getCustomerCallMiniPlayer();
   if(!current||current.errandId!==errandId)return;
   setCustomerCallMiniPlayer({...current,minimized:true});
+  router.push({
+    pathname:"/(app)/errand/[id]/tracking",
+    params:{id:errandId},
+  } as never);
 },[errandId]);
 const openMessages=useCallback(()=>{
-  minimizeCall();
+  const current=getCustomerCallMiniPlayer();
+  if(current&&current.errandId===errandId){
+    setCustomerCallMiniPlayer({...current,minimized:true});
+  }
   router.push({pathname:"/(app)/errand/[id]/messages",params:{id:errandId}} as never);
-},[errandId,minimizeCall]);
+},[errandId]);
 const closeScreen=useCallback(()=>{clearCustomerCallMiniPlayer(errandId);router.back();},[errandId]);
 const endCall=useCallback(async()=>{clearCustomerCallMiniPlayer(errandId);await voiceCall.finishCall();router.back();},[errandId,voiceCall.finishCall]);
 
