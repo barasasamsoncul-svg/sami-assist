@@ -24,7 +24,10 @@ export default function CustomerCallMiniPlayer() {
   const isActiveErrandScreen = Boolean(
     player &&
       routeErrandId === player.errandId &&
-      pathname === `/errand/${player.errandId}/tracking`,
+      (
+        pathname === `/errand/${player.errandId}/tracking` ||
+        pathname === `/errand/${player.errandId}/messages`
+      ),
   );
 
   if (!player?.minimized || !isActiveErrandScreen) return null;
