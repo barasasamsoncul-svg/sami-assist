@@ -64,7 +64,7 @@ async function persistPushToken(
 }
 
 Notifications.setNotificationHandler({
-  handleNotification: async (notification) => ({
+  handleNotification: async () => ({
     shouldShowBanner: true,
     shouldShowList: true,
     // Keep foreground call alerts visible on Android as well as iOS.
