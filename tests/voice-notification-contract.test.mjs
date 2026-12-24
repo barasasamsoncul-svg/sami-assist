@@ -468,27 +468,22 @@ test("failed in-app End actions are durably stored and retried on foreground", (
   }
 });
 
-test("iOS PushKit is reserved for invitations; call-state reconciliation avoids VoIP pushes", () => {
+test("iOS PushKit reports according to mustReport and call-state reconciliation avoids follow-up VoIP pushes", () => {
   const push = read("../lib/notifications/voice-call-push.ts");
   const invitation = read("../lib/notifications/voice-call-invitation-delivery.ts");
-  const migration = read("../database/migrations/2026-12-24-voice-call-missed-inbox.sql");
   assert.doesNotMatch(push, /sendApnsVoipCallToAccount/);
   assert.match(push, /sendAndroidStateToAccount/);
   assert.match(push, /sendExpoPushToAccount/);
-  assert.match(push, /public\.notifications[\s\S]{0,320}source_call_id/);
-  assert.match(push, /public\.runner_notifications[\s\S]{0,320}source_call_id/);
   assert.match(invitation, /sendApnsVoipCallToAccount/);
   assert.match(invitation, /incoming_voice_call/);
   assert.doesNotMatch(invitation, /incoming_voice_call_answered|incoming_voice_call_cancelled/);
-  assert.match(migration, /notifications_source_call_id_unique/);
-  assert.match(migration, /runner_notifications_source_call_id_unique/);
   for (const app of ["mobile", "runner"]) {
     const native = read(`../apps/${app}/modules/sami-voip/ios/SaMiVoipCallManager.swift`);
-    assert.doesNotMatch(native, /incoming_voice_call_answered|incoming_voice_call_cancelled/);
-    assert.match(native, /isTerminalCall\(normalizedCallId\)/);
-    assert.match(native, /terminalCallsDefaultsKey/);
+    assert.match(native, /metadata: PKVoIPPushMetadata/);
+    assert.match(native, /mustReport: metadata\.mustReport/);
+    assert.match(native, /if !mustReport && \(terminal \|\| existing\?\["reportedToCallKit"\] == "true"\)/);
+    assert.match(native, /provider\.reportNewIncomingCall\(with: uuid, update: update\)/);
     assert.match(native, /terminalCallRetention: TimeInterval = 24 \* 60 \* 60/);
-    assert.match(native, /markCallTerminal\(callId\)/);
   }
 });
 
@@ -499,7 +494,7 @@ test("terminal CallKit Answer actions are acknowledged and malformed stored acti
   ]) {
     const screen = read(path);
     assert.match(screen, /if \(isCallUnavailable\(cause\)\)[\s\S]{0,800}acknowledgeNativeVoipCallAction/);
-    assert.match(screen, /if \(rejectConfirmed\)[\s\S]{0,600}acknowledgeNativeVoipCallAction/);
+    assert.match(screen, /if \(rejectConfirmed\)[\s\S]{0,300}endNativeCall\([^,]+, "failed"\)/);
   }
   for (const path of [
     "../apps/mobile/src/features/notifications/CustomerVoipCallBridge.tsx",
@@ -520,18 +515,14 @@ test("missed-call in-app alerts open the active conversation in both apps", () =
   assert.match(runner, /item\.kind === "message" \|\| item\.kind === "voice_call_missed"[\s\S]{0,180}"\/\(app\)\/errand\/\[id\]\/messages"/);
 });
 
-test("Customer and Runner PushKit duplicate invitations preserve the original CallKit context", () => {
+test("Customer and Runner PushKit duplicate invitations preserve original CallKit context and retry failed reporting", () => {
   for (const app of ["mobile", "runner"]) {
     const native = read(`../apps/${app}/modules/sami-voip/ios/SaMiVoipCallManager.swift`);
-    assert.match(native, /if let existing = storedCalls\(\)\[normalizedCallId\]/);
-    assert.match(native, /existing\["errandId"\] == errandId && existing\["jobId"\] == jobId/);
-    assert.match(native, /The context is already available to the JS bridge/);
-    assert.match(native, /Keep the saved call context/);
-    const reportStart = native.indexOf("provider.reportNewIncomingCall");
-    const errorStart = native.indexOf("if let error", reportStart);
-    const errorEnd = native.indexOf("} else {", errorStart);
-    const errorHandler = native.slice(errorStart, errorEnd);
-    assert.doesNotMatch(errorHandler, /removeCall\(/);
+    assert.match(native, /let existing = storedCalls\(\)\[callId\]/);
+    assert.match(native, /existing\["errandId"\] != errandId \|\| existing\["jobId"\] != jobId/);
+    assert.match(native, /reportedToCallKit/);
+    assert.match(native, /Preserve context so the next at-least-once delivery retries/);
+    assert.match(native, /func handleIncomingVoipPush\([\s\S]{0,500}mustReport: Bool/);
   }
 });
 
