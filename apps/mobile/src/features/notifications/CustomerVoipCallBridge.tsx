@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef } from "react";
 import { AppState, Platform } from "react-native";
 import { router } from "expo-router";
+import InCallManager from "react-native-incall-manager";
 
 import { apiRequest } from "@/api";
 import {
+  acknowledgeNativeVoipCallAction,
   addNativeVoipListener,
-  consumePendingVoipCallActions,
   getNativeVoipRegistration,
+  getPendingVoipCallActions,
   registerNativeVoip,
-  type SaMiVoipCallAction,
 } from "@/features/notifications/sami-voip-native";
 
 async function syncCustomerVoipDevice(
@@ -26,81 +27,89 @@ async function syncCustomerVoipDevice(
 
 export default function CustomerVoipCallBridge() {
   const processingRef = useRef(false);
-  const handledRef = useRef<Set<string>>(new Set());
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const processActions = useCallback(async () => {
     if (processingRef.current) return;
     processingRef.current = true;
+    let retryNeeded = false;
 
     try {
-      // Drain until the native queue is empty. A new CallKit action can
-      // arrive while a previous action is awaiting its server request.
+      // Native actions remain persisted until this bridge acknowledges them.
+      // A network failure therefore leaves Reject / End available for retry.
       while (true) {
-        const actions = consumePendingVoipCallActions();
+        const actions = getPendingVoipCallActions();
         if (actions.length === 0) break;
 
         for (const action of actions) {
-        const key = action.action + ":" + action.callId;
-        if (handledRef.current.has(key)) continue;
-        handledRef.current.add(key);
+          try {
+            if (action.action === "answer") {
+              if (!action.callId || !action.errandId) {
+                throw new Error("The incoming call details are incomplete.");
+              }
 
-        if (handledRef.current.size > 80) {
-          handledRef.current = new Set(Array.from(handledRef.current).slice(-40));
-        }
+              router.push({
+                pathname: "/(app)/errand/[id]/runner-call",
+                params: {
+                  id: action.errandId,
+                  callId: action.callId,
+                  runnerName: action.callerName || "Your Runner",
+                },
+              } as never);
+            } else if (action.action === "unanswered") {
+              if (!action.callId || !action.errandId) {
+                throw new Error("The missed-call details are incomplete.");
+              }
 
-        if (action.action === "answer" && action.callId && action.errandId) {
-          router.push({
-            pathname: "/(app)/errand/[id]/runner-call",
-            params: {
-              id: action.errandId,
-              callId: action.callId,
-              runnerName: action.callerName || "Your Runner",
-            },
-          } as never);
-          continue;
-        }
+              await apiRequest(
+                "/api/customer/errands/" +
+                  encodeURIComponent(action.errandId) +
+                  "/voice-call?callId=" +
+                  encodeURIComponent(action.callId),
+              );
+            } else if (action.action === "reject" || action.action === "end") {
+              if (!action.callId || !action.errandId) {
+                throw new Error("The call action details are incomplete.");
+              }
 
-        if (
-          action.action === "unanswered" &&
-          action.callId &&
-          action.errandId
-        ) {
-          await apiRequest(
-            "/api/customer/errands/" +
-              encodeURIComponent(action.errandId) +
-              "/voice-call?callId=" +
-              encodeURIComponent(action.callId),
-          ).catch((cause) => {
+              await apiRequest(
+                "/api/customer/errands/" +
+                  encodeURIComponent(action.errandId) +
+                  "/voice-call",
+                {
+                  method: "POST",
+                  body: { action: action.action, callId: action.callId },
+                },
+              );
+            } else if (action.action === "audio_activated") {
+              InCallManager.start({ media: "audio" });
+            } else if (action.action === "audio_deactivated" || action.action === "provider_reset") {
+              InCallManager.stop();
+            }
+
+            acknowledgeNativeVoipCallAction(action.actionId);
+          } catch (cause) {
             console.warn(
-              "[SaMi Customer VoIP] Missed-call expiry could not be reconciled.",
+              "[SaMi Customer VoIP] Call action remains queued for retry.",
               cause instanceof Error ? cause.message : "Unknown error",
             );
-          });
-          continue;
+            retryNeeded = true;
+            break;
+          }
         }
 
-        if (
-          (action.action === "reject" || action.action === "end") &&
-          action.callId &&
-          action.errandId
-        ) {
-          await apiRequest(
-            "/api/customer/errands/" + encodeURIComponent(action.errandId) + "/voice-call",
-            {
-              method: "POST",
-              body: { action: action.action, callId: action.callId },
-            },
-          ).catch((cause) => {
-            console.warn(
-              "[SaMi Customer VoIP] Call action could not be synchronized.",
-              cause instanceof Error ? cause.message : "Unknown error",
-            );
-          });
-        }
-        }
+        if (retryNeeded) break;
       }
     } finally {
       processingRef.current = false;
+
+      if (retryNeeded && AppState.currentState === "active") {
+        if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = setTimeout(() => {
+          retryTimerRef.current = null;
+          void processActions();
+        }, 5000);
+      }
     }
   }, []);
 
@@ -173,6 +182,8 @@ export default function CustomerVoipCallBridge() {
       invalidationSubscription.remove();
       actionSubscription.remove();
       appStateSubscription.remove();
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
     };
   }, [processActions, registerCurrentToken]);
 
