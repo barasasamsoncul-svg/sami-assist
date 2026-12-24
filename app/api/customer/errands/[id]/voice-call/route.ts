@@ -224,6 +224,39 @@ export async function GET(
     );
 
     if (!job) {
+      // Completion or reassignment revokes calling immediately. Release the
+      // server call and notify both devices so native CallKit UI is cleared.
+      const revokedCalls = await runnerQuery<VoiceCallRow>(
+        `UPDATE public.runner_job_voice_calls
+         SET status = 'ended',
+             ended_at = COALESCE(ended_at, now()),
+             updated_at = now()
+         WHERE customer_errand_ref = $1
+           AND customer_id = $2
+           AND status IN ('ringing', 'active')
+         RETURNING *`,
+        [errandId, auth.user!.id],
+      );
+
+      if (revokedCalls.rows.length > 0) {
+        after(async () => {
+          await Promise.all(
+            revokedCalls.rows.map((call) =>
+              notifyVoiceCallClearedToParticipants({
+                customerId: call.customer_id,
+                runnerId: call.runner_id,
+                callId: call.id,
+                errandId: call.customer_errand_ref,
+                jobId: call.job_id,
+                callerType: call.caller_type,
+                callerRef: call.caller_ref,
+                status: "ended",
+              }),
+            ),
+          );
+        });
+      }
+
       return error(
         "This call couldn't be started right now.",
         409,
