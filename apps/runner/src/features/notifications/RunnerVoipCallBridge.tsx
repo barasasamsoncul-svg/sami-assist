@@ -1,0 +1,154 @@
+import { useCallback, useEffect, useRef } from "react";
+import { AppState, Platform } from "react-native";
+import { router } from "expo-router";
+
+import { apiRequest } from "@/api";
+import {
+  addNativeVoipListener,
+  consumePendingVoipCallActions,
+  getNativeVoipRegistration,
+  registerNativeVoip,
+} from "@/modules/sami-voip/src";
+
+async function syncRunnerVoipDevice(
+  action: "register" | "unregister",
+  token: string,
+  environment: "sandbox" | "production",
+) {
+  if (!token) return;
+
+  await apiRequest("/api/notifications/voip-devices", {
+    method: "POST",
+    body: { action, token, environment },
+  });
+}
+
+export default function RunnerVoipCallBridge() {
+  const processingRef = useRef(false);
+  const handledRef = useRef<Set<string>>(new Set());
+
+  const processActions = useCallback(async () => {
+    if (processingRef.current) return;
+    processingRef.current = true;
+
+    try {
+      const actions = consumePendingVoipCallActions();
+      for (const action of actions) {
+        const key = action.action + ":" + action.callId;
+        if (handledRef.current.has(key)) continue;
+        handledRef.current.add(key);
+
+        if (handledRef.current.size > 80) {
+          handledRef.current = new Set(Array.from(handledRef.current).slice(-40));
+        }
+
+        if (action.action === "answer" && action.callId && action.jobId) {
+          router.push({
+            pathname: "/(app)/errand/[id]/voice-call",
+            params: {
+              id: action.jobId,
+              callId: action.callId,
+              customerName: action.callerName || "Customer",
+            },
+          } as never);
+          continue;
+        }
+
+        if (
+          (action.action === "reject" || action.action === "end") &&
+          action.callId &&
+          action.jobId
+        ) {
+          await apiRequest(
+            "/api/runner/jobs/" + encodeURIComponent(action.jobId) + "/voice-call",
+            {
+              method: "POST",
+              body: { action: action.action, callId: action.callId },
+            },
+          ).catch((cause) => {
+            console.warn(
+              "[SaMi Runner VoIP] Call action could not be synchronized.",
+              cause instanceof Error ? cause.message : "Unknown error",
+            );
+          });
+        }
+      }
+    } finally {
+      processingRef.current = false;
+    }
+  }, []);
+
+  const registerCurrentToken = useCallback(async () => {
+    const registration = getNativeVoipRegistration();
+    if (!registration.token) return;
+
+    await syncRunnerVoipDevice(
+      "register",
+      registration.token,
+      registration.environment,
+    );
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== "ios") return;
+
+    const tokenSubscription = addNativeVoipListener(
+      "onVoipToken",
+      (payload: { token?: string; environment?: "sandbox" | "production" }) => {
+        if (!payload.token || !payload.environment) return;
+        void syncRunnerVoipDevice(
+          "register",
+          payload.token,
+          payload.environment,
+        ).catch((cause) => {
+          console.warn(
+            "[SaMi Runner VoIP] Device registration failed.",
+            cause instanceof Error ? cause.message : "Unknown error",
+          );
+        });
+      },
+    );
+
+    const invalidationSubscription = addNativeVoipListener(
+      "onVoipTokenInvalidated",
+      (payload: { token?: string; environment?: "sandbox" | "production" }) => {
+        if (!payload.token || !payload.environment) return;
+        void syncRunnerVoipDevice(
+          "unregister",
+          payload.token,
+          payload.environment,
+        ).catch(() => undefined);
+      },
+    );
+
+    const actionSubscription = addNativeVoipListener(
+      "onCallActionAvailable",
+      () => void processActions(),
+    );
+
+    registerNativeVoip();
+    void registerCurrentToken().catch((cause) => {
+      console.warn(
+        "[SaMi Runner VoIP] Saved device token registration failed.",
+        cause instanceof Error ? cause.message : "Unknown error",
+      );
+    });
+    void processActions();
+
+    const appStateSubscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        void registerCurrentToken().catch(() => undefined);
+        void processActions();
+      }
+    });
+
+    return () => {
+      tokenSubscription.remove();
+      invalidationSubscription.remove();
+      actionSubscription.remove();
+      appStateSubscription.remove();
+    };
+  }, [processActions, registerCurrentToken]);
+
+  return null;
+}
