@@ -405,17 +405,16 @@ if (!job) {
 
     const row = inserted.rows[0];
 
-    // Persist one Customer inbox entry for this saved chat message.
-    // The unique message ID prevents duplicate entries for the same message.
+    // Runner inbox entries are stored in the Customer database and scoped
+    // to the receiving Runner, never the Customer who sent the message.
     await customerQuery(
-      `INSERT INTO public.notifications (
-         user_id,
+      `INSERT INTO public.runner_notifications (
+         runner_id,
          kind,
          title,
          body,
-         href,
-         entity_type,
-         entity_id,
+         errand_id,
+         runner_job_id,
          source_message_id
        )
        VALUES (
@@ -423,17 +422,16 @@ if (!job) {
          'message',
          'New message',
          $2,
-         $3,
-         'errand',
+         $3::uuid,
          $4::uuid,
          $5::uuid
        )
        ON CONFLICT (source_message_id) DO NOTHING`,
       [
-        auth.user!.id,
+        job.runner_id,
         `${row.sender_name?.trim() || "Customer"}: ${row.message}`.slice(0, 1000),
-        `/(app)/errand/${id}/messages`,
         id,
+        job.id,
         row.id,
       ],
     );
