@@ -62,6 +62,7 @@ export async function notifyVoiceCallClearedToParticipants(
           body: "You did not answer an incoming SaMi voice call.",
           data: {
             type: "voice_call_missed",
+            localCallAlert: true,
             callId: call.callId,
             errandId: call.errandId,
             jobId: call.jobId,
@@ -72,7 +73,16 @@ export async function notifyVoiceCallClearedToParticipants(
         })
       : Promise.resolve();
 
-  await Promise.all([...clearAlerts, missedCallAlert]);
+  // Wait for every push request to settle before throwing. This prevents
+  // one failed ticket batch from rolling back while sibling sends are still
+  // in flight and potentially creating duplicate alerts on queue retry.
+  const results = await Promise.allSettled([...clearAlerts, missedCallAlert]);
+  const failure = results.find((result) => result.status === "rejected");
+  if (failure?.status === "rejected") {
+    throw failure.reason instanceof Error
+      ? failure.reason
+      : new Error("Critical missed-call notification delivery failed.");
+  }
 }
  
 type ExpiredVoiceCallRow = {
