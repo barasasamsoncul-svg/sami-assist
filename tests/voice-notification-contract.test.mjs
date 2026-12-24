@@ -624,3 +624,13 @@ test("CallKit answer timeouts fail the backend call through a durable native act
     assert.match(bridge, /body: \{ action: "fail", callId: action\.callId \}/);
   }
 });
+
+
+test("native call-watch URL prefers the current Vercel deployment over the production domain", () => {
+  const token = read("../lib/notifications/voice-call-watch-token.ts");
+  const explicit = token.indexOf("process.env.SAMI_PUBLIC_APP_URL?.trim()");
+  const deployment = token.indexOf("process.env.VERCEL_URL?.trim()");
+  const production = token.indexOf("process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim()");
+  assert.ok(explicit >= 0 && deployment > explicit && production > deployment);
+  assert.match(token, /SAMI_PUBLIC_APP_URL or a Vercel deployment URL must be available/);
+});
