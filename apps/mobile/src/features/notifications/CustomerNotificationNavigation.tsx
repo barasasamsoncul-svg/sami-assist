@@ -48,8 +48,8 @@ export default function CustomerNotificationNavigation() {
         const errandId = typeof data.errandId === "string" ? data.errandId : "";
         if (!UUID_PATTERN.test(errandId)) return;
         handledRef.current.add(responseId);
-                router.push({
-          pathname: "/(app)/errand/[id]/tracking",
+        router.push({
+          pathname: "/(app)/errand/[id]/messages",
           params: { id: errandId },
         } as never);
         void Notifications.dismissNotificationAsync(responseId).catch(() => undefined);
