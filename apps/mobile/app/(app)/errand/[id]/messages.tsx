@@ -202,6 +202,7 @@ export default function CustomerRunnerMessagesScreen() {
     useRef<FlatList<CustomerRunnerMessage>>(null);
 
   const requestInFlightRef = useRef(false);
+  const pendingMessageSubmissionRef = useRef<{ message: string; id: string } | null>(null);
 
   const returnToTracking = useCallback(() => {
     if (!errandId) {
@@ -364,6 +365,16 @@ const sendMessage = useCallback(async () => {
     return;
   }
 
+  let submission = pendingMessageSubmissionRef.current;
+  if (!submission || submission.message !== message) {
+    submission = {
+      message,
+      id: `msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`,
+    };
+    pendingMessageSubmissionRef.current = submission;
+  }
+  const clientMessageId = submission.id;
+
   const pendingMessageId = `pending-${Date.now()}`;
   const optimisticMessage: CustomerRunnerMessage = {
     id: pendingMessageId,
@@ -381,7 +392,8 @@ const sendMessage = useCallback(async () => {
   setDraft("");
 
   try {
-    const sentMessage = await sendCustomerRunnerMessage(errandId, message);
+    const sentMessage = await sendCustomerRunnerMessage(errandId, message, clientMessageId);
+    pendingMessageSubmissionRef.current = null;
 
     setMessages((current) => {
       const withoutPending = current.filter((item) => item.id !== pendingMessageId);
@@ -399,6 +411,7 @@ const sendMessage = useCallback(async () => {
       setConversation(null);
       setMessages([]);
       setDraft("");
+      pendingMessageSubmissionRef.current = null;
       setCallOptionsOpen(false);
       setChatError("");
       return;
