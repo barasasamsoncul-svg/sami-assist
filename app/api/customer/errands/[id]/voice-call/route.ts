@@ -1,7 +1,10 @@
 
 import { after, NextResponse } from "next/server";
 import { sendExpoPushToAccount } from "@/lib/notifications/expo-push";
-import { notifyVoiceCallClearedToParticipants } from "@/lib/notifications/voice-call-push";
+import {
+  expireUnansweredVoiceCall,
+  notifyVoiceCallClearedToParticipants,
+} from "@/lib/notifications/voice-call-push";
 
 import { getCurrentUser } from "@/lib/auth";
 import { query as customerQuery } from "@/lib/db";
@@ -13,6 +16,7 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 90;
 
 type RouteContext = {
   params: Promise<{ id: string }>;
@@ -579,24 +583,35 @@ export async function POST(
           );
         });
         after(async () => {
-  await sendExpoPushToAccount({
-    accountType: "runner",
-    accountId: job.runner_id,
-    title: auth.user!.full_name?.trim() || "SaMi Customer",
-    body: "Incoming voice call",
-    ttlSeconds: 45,
-    channelId: "incoming-calls-v2",
-    categoryId: "incoming_voice_call",
-    androidDataOnly: true,
-    data: {
-      type: "incoming_voice_call",
-      callerName: auth.user!.full_name?.trim() || "SaMi Customer",
-      errandId,
-      jobId: job.id,
-      callId: call.id,
-    },
-  });
-});
+          await Promise.all([
+            sendExpoPushToAccount({
+              accountType: "runner",
+              accountId: job.runner_id,
+              title: auth.user!.full_name?.trim() || "SaMi Customer",
+              body: "Incoming voice call",
+              ttlSeconds: 45,
+              channelId: "incoming-calls-v2",
+              categoryId: "incoming_voice_call",
+              androidDataOnly: true,
+              data: {
+                type: "incoming_voice_call",
+                callerName: auth.user!.full_name?.trim() || "SaMi Customer",
+                errandId,
+                jobId: job.id,
+                callId: call.id,
+              },
+            }),
+            expireUnansweredVoiceCall({
+              customerId: auth.user!.id,
+              runnerId: job.runner_id,
+              callId: call.id,
+              errandId,
+              jobId: job.id,
+              callerType: "customer",
+              callerRef: auth.user!.id,
+            }),
+          ]);
+        });
 
 return success(
   {
