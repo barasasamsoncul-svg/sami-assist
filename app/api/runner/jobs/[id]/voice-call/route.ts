@@ -6,6 +6,7 @@ import {
   expireUnansweredVoiceCall,
   notifyVoiceCallClearedToParticipants,
 } from "@/lib/notifications/voice-call-push";
+import { enqueueVoiceCallExpiry } from "@/lib/notifications/voice-call-expiry-queue";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import {
@@ -445,7 +446,8 @@ export async function POST(
                (status = 'ringing' AND created_at < now() - interval '45 seconds')
                OR
                (status = 'active' AND updated_at < now() - interval '3 minutes')
-             )`,
+             )
+           RETURNING *`,
           [customerId, auth.runner.id],
         );
 
@@ -533,6 +535,7 @@ export async function POST(
           ],
         );
 
+        await enqueueVoiceCallExpiry(call.id);
         await client.query("COMMIT");
         after(async () => {
           await Promise.all(
