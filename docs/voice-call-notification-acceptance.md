@@ -32,7 +32,7 @@ This checklist distinguishes implementation changes from runtime verification. A
 - [ ] Ending a connected call removes the call notification and stops call audio on both devices.
 - [ ] An unanswered call expires and the caller sees `Missed call`; the recipient's incoming alert is removed.
 - [ ] A declined call is shown as declined / rejected, not missed.
-- [ ] A missed-call notification opens the associated errand or job when tapped.
+- [ ] A missed-call notification opens the related Customer ↔ Runner conversation when tapped.
 - [ ] Customer-to-Runner message notifications show `New message`, sender, and message preview.
 - [ ] Runner-to-Customer message notifications show the same professional format.
 - [ ] Customer and Runner Android exports and TypeScript checks pass.
