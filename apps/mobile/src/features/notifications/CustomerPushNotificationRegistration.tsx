@@ -64,14 +64,33 @@ async function persistPushToken(
 }
 
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    // Keep foreground call alerts visible on Android as well as iOS.
-    // The recipient's existing in-app ringtone continues while the call is ringing.
-    shouldPlaySound: true,
-    shouldSetBadge: true,
-  }),
+  handleNotification: async (notification) => {
+    const data = notification.request.content.data;
+    const isCallControlPush =
+      data?.type === "incoming_voice_call" ||
+      data?.type === "incoming_voice_call_cancelled" ||
+      data?.type === "voice_call_missed";
+
+    // Data-only call pushes are converted into one stable, call-specific
+    // local notification by CustomerCallNotificationTask.
+    if (isCallControlPush && data?.localCallAlert !== true) {
+      return {
+        shouldShowBanner: false,
+        shouldShowList: false,
+        shouldPlaySound: false,
+        shouldSetBadge: false,
+      };
+    }
+
+    return {
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: data?.localCallAlert === true
+        ? AppState.currentState !== "active"
+        : true,
+      shouldSetBadge: true,
+    };
+  },
 });
 
 async function registerCustomerPushToken(
@@ -99,24 +118,36 @@ async function registerCustomerPushToken(
         },
       );
       await Notifications.setNotificationChannelAsync(
-        "incoming-calls-v2",
+        "incoming-calls-v3",
         {
           name: "Incoming calls",
-          description: "Voice calls from your Customer or Runner.",
+          description: "Persistent alerts for incoming SaMi voice calls.",
           importance: Notifications.AndroidImportance.MAX,
           vibrationPattern: [0, 400, 200, 400],
           lightColor: "#000535",
           sound: "default",
+          lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
         },
       );
       await Notifications.setNotificationChannelAsync(
-        "incoming-calls-foreground-v2",
+        "incoming-calls-foreground-v3",
         {
           name: "Incoming calls while SaMi is open",
           importance: Notifications.AndroidImportance.MAX,
           vibrationPattern: [0, 400, 200, 400],
           lightColor: "#000535",
           sound: null,
+        },
+      );
+      await Notifications.setNotificationChannelAsync(
+        "missed-calls-v3",
+        {
+          name: "Missed calls",
+          description: "Alerts when a SaMi voice call is not answered.",
+          importance: Notifications.AndroidImportance.HIGH,
+          vibrationPattern: [0, 180, 100, 180],
+          lightColor: "#000535",
+          sound: "default",
         },
       );
     }
