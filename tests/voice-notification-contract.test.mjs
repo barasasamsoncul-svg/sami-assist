@@ -514,7 +514,7 @@ test("missed-call in-app alerts open the active conversation in both apps", () =
   assert.match(customer, /item\.kind === "message" \|\| item\.kind === "voice_call_missed"/);
   assert.match(customer, /pathname: "\/\(app\)\/errand\/\[id\]\/messages"/);
   assert.match(runner, /item\.kind === "message" \|\| item\.kind === "voice_call_missed"/);
-  assert.match(runner, /pathname: "\/\(app\)\/errand\/\[id\]\/messages"/);
+  assert.match(runner, /item\.kind === "message" \|\| item\.kind === "voice_call_missed"[\s\S]{0,180}"\/\(app\)\/errand\/\[id\]\/messages"/);
 });
 
 test("active call mini-player remains reachable when either participant opens chat", () => {
