@@ -27,6 +27,7 @@ async function syncRunnerVoipDevice(
 
 export default function RunnerVoipCallBridge() {
   const processingRef = useRef(false);
+  const routedAnswerActionsRef = useRef(new Set<string>());
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const processActionsRef = useRef<() => Promise<void>>(async () => {});
 
@@ -38,7 +39,11 @@ export default function RunnerVoipCallBridge() {
     try {
       // Keep native CallKit events until the server confirms each API action.
       while (true) {
-        const actions = getPendingVoipCallActions();
+        // An answer remains in native storage until the call screen confirms
+        // the server-side answer. Do not route it repeatedly while it is pending.
+        const actions = getPendingVoipCallActions().filter(
+          (item) => item.action !== "answer" || !routedAnswerActionsRef.current.has(item.actionId),
+        );
         if (actions.length === 0) break;
 
         for (const action of actions) {
@@ -56,6 +61,9 @@ export default function RunnerVoipCallBridge() {
                   customerName: action.callerName || "Customer",
                 },
               } as never);
+              routedAnswerActionsRef.current.add(action.actionId);
+              // The call screen acknowledges this only after the answer API succeeds.
+              continue;
             } else if (action.action === "unanswered") {
               if (!action.callId || !action.jobId) {
                 throw new Error("The missed-call details are incomplete.");
