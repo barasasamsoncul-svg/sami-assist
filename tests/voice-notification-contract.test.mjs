@@ -517,6 +517,35 @@ test("missed-call in-app alerts open the active conversation in both apps", () =
   assert.match(runner, /item\.kind === "message" \|\| item\.kind === "voice_call_missed"[\s\S]{0,180}"\/\(app\)\/errand\/\[id\]\/messages"/);
 });
 
+test("Customer and Runner PushKit duplicate invitations preserve the original CallKit context", () => {
+  for (const app of ["mobile", "runner"]) {
+    const native = read(`../apps/${app}/modules/sami-voip/ios/SaMiVoipCallManager.swift`);
+    assert.match(native, /if let existing = storedCalls\(\)\[normalizedCallId\]/);
+    assert.match(native, /existing\["errandId"\] == errandId && existing\["jobId"\] == jobId/);
+    assert.match(native, /Do not report the same UUID to CallKit again/);
+    assert.match(native, /Keep the saved call context/);
+    const reportStart = native.indexOf("provider.reportNewIncomingCall");
+    const errorStart = native.indexOf("if let error", reportStart);
+    const errorEnd = native.indexOf("} else {", errorStart);
+    const errorHandler = native.slice(errorStart, errorEnd);
+    assert.doesNotMatch(errorHandler, /removeCall\(/);
+  }
+});
+
+test("Customer failed End-call keeps the call screen and mini-player context", () => {
+  const screen = read("../apps/mobile/app/(app)/errand/[id]/runner-call.tsx");
+  const hook = read("../apps/mobile/src/features/errands/customer-voice-call.ts");
+  const endCallStart = screen.indexOf("const endCall=useCallback");
+  const endCallEnd = screen.indexOf("\n\nuseFocusEffect", endCallStart);
+  const endCall = screen.slice(endCallStart, endCallEnd);
+  assert.match(hook, /const finishCall = useCallback\(async \(\): Promise<boolean> =>/);
+  assert.match(hook, /return canCloseLocally/);
+  assert.match(endCall, /const safelyClosed = await voiceCall\.finishCall\(\)/);
+  assert.match(endCall, /if \(!safelyClosed\)\s*\{[\s\S]{0,260}return;/);
+  assert.ok(endCall.indexOf("clearCustomerCallMiniPlayer") > endCall.indexOf("if (!safelyClosed)"));
+  assert.ok(endCall.indexOf("router.back()") > endCall.indexOf("if (!safelyClosed)"));
+});
+
 test("active call mini-player remains reachable when either participant opens chat", () => {
   const customer = read("../apps/mobile/src/features/errands/CustomerCallMiniPlayer.tsx");
   const runnerScreen = read("../apps/runner/app/(app)/errand/[id]/voice-call.tsx");
