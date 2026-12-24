@@ -39,6 +39,7 @@ export async function notifyVoiceCallClearedToParticipants(
       data,
       dataOnly: true,
       ttlSeconds: 60,
+      throwOnError: call.status === "missed",
     }),
     sendExpoPushToAccount({
       accountType: "runner",
@@ -48,6 +49,7 @@ export async function notifyVoiceCallClearedToParticipants(
       data,
       dataOnly: true,
       ttlSeconds: 60,
+      throwOnError: call.status === "missed",
     }),
   ];
 
@@ -66,6 +68,7 @@ export async function notifyVoiceCallClearedToParticipants(
           },
           channelId: "missed-calls-v3",
           ttlSeconds: 86400,
+          throwOnError: true,
         })
       : Promise.resolve();
 
