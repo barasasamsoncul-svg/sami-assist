@@ -889,6 +889,14 @@ const toggleSpeaker = useCallback(() => {
           );
 
           if (isCallUnavailable(cause)) {
+            // The server has confirmed that this errand/call is no longer
+            // active. Remove the persisted native Answer action so a JS
+            // restart cannot repeatedly reopen a terminal call.
+            for (const action of getPendingVoipCallActions()) {
+              if (action.action === "answer" && action.callId === activeIncomingCallId) {
+                acknowledgeNativeVoipCallAction(action.actionId);
+              }
+            }
             callAccessUnavailable = true;
             setError(CALL_UNAVAILABLE_ERROR);
             setCall(null);
@@ -913,21 +921,28 @@ const toggleSpeaker = useCallback(() => {
               activeIncomingCallId &&
               callStatusRef.current === "ringing"
             ) {
-              await apiRequest(endpoint, {
+              const rejectConfirmed = await apiRequest(endpoint, {
                 method: "POST",
                 body: {
                   action: "reject",
                   callId: activeIncomingCallId,
                 },
-              }).catch(() => undefined);
+              }).then(() => true, () => false);
 
-              callStatusRef.current = "rejected";
+              if (rejectConfirmed) {
+                for (const action of getPendingVoipCallActions()) {
+                  if (action.action === "answer" && action.callId === activeIncomingCallId) {
+                    acknowledgeNativeVoipCallAction(action.actionId);
+                  }
+                }
+                callStatusRef.current = "rejected";
 
-              setCall((current) =>
-                current
-                  ? { ...current, status: "rejected" }
-                  : current,
-              );
+                setCall((current) =>
+                  current
+                    ? { ...current, status: "rejected" }
+                    : current,
+                );
+              }
             }
           }
         }
