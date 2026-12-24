@@ -13,7 +13,17 @@ import {
 } from "react-native-webrtc";
 
 import { apiRequest } from "@/api";
+import {
+  acknowledgePendingCallEnd,
+  enqueuePendingCallEnd,
+} from "@/features/notifications/pending-call-ends";
 import InCallManager from "react-native-incall-manager";
+import { acknowledgeNativeVoipCallAction, getPendingVoipCallActions } from "@/features/notifications/sami-voip-native";
+import {
+  completeNativeVoipCallAnswer,
+  endNativeCall,
+  isNativeCallKitAudioActive,
+} from "@/features/notifications/sami-voip-native";
 
 type CallStatus =
   | "ringing"
@@ -73,10 +83,11 @@ const CALL_UNAVAILABLE_ERROR =
   "This call couldn't be started right now.";
 
 function isCallUnavailable(cause: unknown): boolean {
-  return (
-    cause instanceof Error &&
-    cause.message === CALL_UNAVAILABLE_ERROR
-  );
+  if (!(cause instanceof Error)) return false;
+  const code = (cause as Error & { code?: string }).code;
+  return code === "CALL_NOT_ACTIVE" ||
+    code === "CALL_TERMINAL" ||
+    cause.message === CALL_UNAVAILABLE_ERROR;
 }
 
 function isTerminal(status: CallStatus | null | undefined) {
@@ -152,10 +163,14 @@ const speakerEnabledRef = useRef(false);
   const startAudioSession = useCallback((withRingback = false) => {
     if (audioSessionStartedRef.current) return;
 
-    InCallManager.start({
-      media: "audio",
-      ...(withRingback ? { ringback: "_BUNDLE_" } : {}),
-    });
+    // CallKit owns AVAudioSession after didActivate. Do not start a
+    // competing native audio session while the system call is active.
+    if (!(Platform.OS === "ios" && isNativeCallKitAudioActive())) {
+      InCallManager.start({
+        media: "audio",
+        ...(withRingback ? { ringback: "_BUNDLE_" } : {}),
+      });
+    }
 
     audioSessionStartedRef.current = true;
     ringbackActiveRef.current = withRingback;
@@ -229,48 +244,88 @@ const toggleSpeaker = useCallback(() => {
     return () => clearInterval(timer);
   }, [peerState]);
 
-  const finishCall = useCallback(async () => {
-    if (finishingRef.current) return;
+  const finishCall = useCallback(async (): Promise<boolean> => {
+    if (finishingRef.current) return false;
 
     finishingRef.current = true;
     setFinishing(true);
 
     const activeCallId = callIdRef.current;
     const currentStatus = callStatusRef.current;
+    let canCloseLocally = true;
+    let persistedForRetry = false;
 
     try {
       if (
         activeCallId &&
-        currentStatus &&
         !isTerminal(currentStatus)
       ) {
-        await apiRequest(endpoint, {
-          method: "POST",
-          body: {
-            action: "end",
+        try {
+          await enqueuePendingCallEnd({
             callId: activeCallId,
-          },
-        });
+            resourceId: errandId,
+          });
+          persistedForRetry = true;
+        } catch (storageCause) {
+          // Never tear down an active call if neither durable retry storage
+          // nor a server-confirmed termination is available.
+          try {
+            await apiRequest(endpoint, {
+              method: "POST",
+              body: { action: "end", callId: activeCallId },
+            });
+          } catch (cause) {
+            canCloseLocally = false;
+            setError("SaMi could not confirm that the call ended. Check your connection and try End call again.");
+            console.warn(
+              "[SaMi Customer Voice] Could not persist call termination.",
+              storageCause instanceof Error ? storageCause.message : "Unknown storage error",
+              cause instanceof Error ? cause.message : "Unknown server error",
+            );
+          }
+        }
+
+        if (persistedForRetry) {
+          try {
+            await apiRequest(endpoint, {
+              method: "POST",
+              body: { action: "end", callId: activeCallId },
+            });
+            await acknowledgePendingCallEnd(activeCallId);
+          } catch (cause) {
+            // The durable SecureStore entry remains queued and is retried
+            // on app resume and while the app is active.
+            console.warn(
+              "[SaMi Customer Voice] Call end queued for retry.",
+              cause instanceof Error ? cause.message : "Unknown error",
+            );
+          }
+        }
       }
-    } catch (cause) {
-      console.warn(
-        "[SaMi Customer Voice] Call termination failed.",
-        cause instanceof Error ? cause.message : "Unknown error",
-      );
     } finally {
-      stopAudioSession();
-      peerRef.current?.close();
-      peerRef.current = null;
+      if (!canCloseLocally) {
+        finishingRef.current = false;
+        setFinishing(false);
+      } else {
+        if (activeCallId) endNativeCall(activeCallId);
+        stopAudioSession();
+        peerRef.current?.close();
+        peerRef.current = null;
 
-      streamRef.current?.getTracks().forEach((track) => {
-        track.stop();
-      });
-      streamRef.current = null;
+        streamRef.current?.getTracks().forEach((track) => {
+          track.stop();
+        });
+        streamRef.current = null;
 
-      setRemoteAudioReady(false);
-      setFinishing(false);
+        setRemoteAudioReady(false);
+        setFinishing(false);
+      }
     }
- }, [endpoint, stopAudioSession]);
+
+    // The caller may navigate away only when resources were safely closed or
+    // the end request was durably queued. False means keep the call visible.
+    return canCloseLocally;
+  }, [endpoint, errandId, stopAudioSession]);
 
   useEffect(() => {
     let cancelled = false;
@@ -283,9 +338,15 @@ const toggleSpeaker = useCallback(() => {
 
     let isIncomingCall = false;
     let activeIncomingCallId = "";
+    let nativeAnswerFulfilled = false;
     let callAccessUnavailable = false;
 
     function stopLocalCallResources() {
+      const activeCallId = callIdRef.current;
+      if (activeCallId) {
+        endNativeCall(activeCallId, "remoteEnded");
+      }
+
       stopAudioSession();
 
       const peer = localPeer ?? peerRef.current;
@@ -475,7 +536,16 @@ const toggleSpeaker = useCallback(() => {
           updateCall(sync.call);
 
           if (isTerminal(sync.call.status)) {
+            for (const action of getPendingVoipCallActions()) {
+              if (action.action === "answer" && action.callId === activeCallId) {
+                acknowledgeNativeVoipCallAction(action.actionId);
+              }
+            }
             setPeerState(sync.call.status);
+            endNativeCall(
+              activeCallId,
+              sync.call.status === "missed" ? "unanswered" : "remoteEnded",
+            );
             stopAudioSession();
 
             localPeer.close();
@@ -512,6 +582,11 @@ const toggleSpeaker = useCallback(() => {
         );
       } catch (cause) {
         if (!cancelled && isCallUnavailable(cause)) {
+          for (const action of getPendingVoipCallActions()) {
+            if (action.action === "answer" && action.callId === activeCallId) {
+              acknowledgeNativeVoipCallAction(action.actionId);
+            }
+          }
           callAccessUnavailable = true;
           setError(CALL_UNAVAILABLE_ERROR);
           setCall(null);
@@ -571,6 +646,14 @@ const toggleSpeaker = useCallback(() => {
             existingCall.callerType !== "runner" ||
             existingCall.calleeType !== "customer"
           ) {
+            // The authenticated server sync has confirmed this invitation
+            // is absent, terminal, or not an incoming Runner call for this
+            // Customer. A retained native Answer action is no longer usable.
+            for (const action of getPendingVoipCallActions()) {
+              if (action.action === "answer" && action.callId === incomingCallId) {
+                acknowledgeNativeVoipCallAction(action.actionId);
+              }
+            }
             throw new Error(
               "This incoming Runner call is no longer available.",
             );
@@ -671,6 +754,15 @@ const toggleSpeaker = useCallback(() => {
               connectedAtRef.current = Date.now();
             }
             setError("");
+            if (Platform.OS === "ios" && activeIncomingCallId && !nativeAnswerFulfilled) {
+              const pendingAnswer = getPendingVoipCallActions().find(
+                (item) => item.action === "answer" && item.callId === activeIncomingCallId,
+              );
+              if (pendingAnswer) {
+                completeNativeVoipCallAnswer(pendingAnswer.actionId, true);
+              }
+              nativeAnswerFulfilled = true;
+            }
           } else if (state === "disconnected") {
             if (!disconnectTimer) {
               disconnectTimer = setTimeout(() => {
@@ -823,6 +915,14 @@ const toggleSpeaker = useCallback(() => {
           );
 
           if (isCallUnavailable(cause)) {
+            // The server has confirmed that this errand/call is no longer
+            // active. Remove the persisted native Answer action so a JS
+            // restart cannot repeatedly reopen a terminal call.
+            for (const action of getPendingVoipCallActions()) {
+              if (action.action === "answer" && action.callId === activeIncomingCallId) {
+                acknowledgeNativeVoipCallAction(action.actionId);
+              }
+            }
             callAccessUnavailable = true;
             setError(CALL_UNAVAILABLE_ERROR);
             setCall(null);
@@ -847,21 +947,24 @@ const toggleSpeaker = useCallback(() => {
               activeIncomingCallId &&
               callStatusRef.current === "ringing"
             ) {
-              await apiRequest(endpoint, {
+              const rejectConfirmed = await apiRequest(endpoint, {
                 method: "POST",
                 body: {
                   action: "reject",
                   callId: activeIncomingCallId,
                 },
-              }).catch(() => undefined);
+              }).then(() => true, () => false);
 
-              callStatusRef.current = "rejected";
+              if (rejectConfirmed) {
+                endNativeCall(activeIncomingCallId, "failed");
+                callStatusRef.current = "rejected";
 
-              setCall((current) =>
-                current
-                  ? { ...current, status: "rejected" }
-                  : current,
-              );
+                setCall((current) =>
+                  current
+                    ? { ...current, status: "rejected" }
+                    : current,
+                );
+              }
             }
           }
         }

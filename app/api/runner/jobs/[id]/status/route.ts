@@ -4,6 +4,7 @@ import { query as customerQuery } from "@/lib/db";
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import { databasePool } from "@/apps/runner/server/db";
 import { scheduleRunnerIntegrationWake } from "@/apps/runner/server/integration-wake";
+import { enqueueVoiceCallState } from "@/lib/notifications/voice-call-state-queue";
 import {
   errorResponse,
   isRecord,
@@ -219,6 +220,15 @@ export async function POST(
   const client = await databasePool().connect();
 
   let customerErrandRef = "";
+  const endedVoiceCalls: Array<{
+    id: string;
+    job_id: string;
+    customer_errand_ref: string;
+    customer_id: string;
+    runner_id: string;
+    caller_type: "customer" | "runner";
+    caller_ref: string;
+  }> = [];
 
   try {
     await client.query("BEGIN");
@@ -540,6 +550,40 @@ export async function POST(
       throw new Error("The Runner job could not be updated.");
     }
 
+    if (transition.toStatus === "completed") {
+      // Completion closes the communication channel at the same database
+      // commit as the Runner job. No background phone poll is required to
+      // change the call's durable state.
+      const endedCalls = await client.query<{
+        id: string;
+        job_id: string;
+        customer_errand_ref: string;
+        customer_id: string;
+        runner_id: string;
+        caller_type: "customer" | "runner";
+        caller_ref: string;
+      }>(
+        `UPDATE public.runner_job_voice_calls
+         SET
+           status = 'ended',
+           ended_at = COALESCE(ended_at, now()),
+           updated_at = now()
+         WHERE job_id = $1::uuid
+           AND runner_id = $2::uuid
+           AND status IN ('ringing', 'active')
+         RETURNING
+           id,
+           job_id,
+           customer_errand_ref,
+           customer_id,
+           runner_id,
+           caller_type,
+           caller_ref`,
+        [id, auth.runner.id],
+      );
+      endedVoiceCalls.push(...endedCalls.rows);
+    }
+
     /*
      * Record the transition in the Runner event history.
      */
@@ -671,6 +715,20 @@ export async function POST(
     [auth.runner.id, id],
   );
 }
+
+    // The call-state outbox rows commit atomically with completion. Publish
+    // each queue wake before the transaction commits, so no completed errand
+    // can be left with a ringing CallKit alert and no recovery record.
+    for (const call of endedVoiceCalls) {
+      await enqueueVoiceCallState(call.id, "ended", () =>
+        client.query(
+          `INSERT INTO public.runner_job_voice_call_state_outbox (call_id, status)
+           VALUES ($1::uuid, 'ended')
+           ON CONFLICT (call_id, status) DO NOTHING`,
+          [call.id],
+        ),
+      );
+    }
 
     await client.query("COMMIT");
 

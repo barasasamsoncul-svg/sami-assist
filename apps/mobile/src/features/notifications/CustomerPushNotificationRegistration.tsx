@@ -2,11 +2,13 @@ import { useEffect } from "react";
 import { AppState, Platform } from "react-native";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
+import * as SecureStore from "expo-secure-store";
 
 import { apiRequest } from "@/api";
 
 let registrationInFlight: Promise<void> | null = null;
 let lastRegisteredToken = "";
+const PUSH_TOKEN_KEY = "sami_customer_expo_push_token";
 
 const projectId =
   Constants.easConfig?.projectId ??
@@ -49,6 +51,12 @@ async function persistPushToken(
       }
 
       lastRegisteredToken = token;
+      await SecureStore.setItemAsync(PUSH_TOKEN_KEY, token).catch((cause) => {
+        console.warn(
+          "[SaMi Customer Notifications] Push token could not be persisted locally.",
+          cause instanceof Error ? cause.message : "Unknown error",
+        );
+      });
       console.info("[SaMi Customer Notifications] Device token registered.", {
         platform,
       });
@@ -64,14 +72,35 @@ async function persistPushToken(
 }
 
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    // Keep foreground call alerts visible on Android as well as iOS.
-    // The recipient's existing in-app ringtone continues while the call is ringing.
-    shouldPlaySound: true,
-    shouldSetBadge: true,
-  }),
+  handleNotification: async (notification) => {
+    const data = notification.request.content.data;
+    const isCallControlPush =
+      data?.type === "incoming_voice_call" ||
+      data?.type === "incoming_voice_call_answered" ||
+      data?.type === "incoming_voice_call_cancelled";
+    const isLocalCallAlert =
+      data?.localCallAlert === true || data?.localCallAlert === "true";
+
+    // Data-only call pushes are converted into one stable, call-specific
+    // local notification by CustomerCallNotificationTask.
+    if (isCallControlPush && !isLocalCallAlert) {
+      return {
+        shouldShowBanner: false,
+        shouldShowList: false,
+        shouldPlaySound: false,
+        shouldSetBadge: false,
+      };
+    }
+
+    return {
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: isLocalCallAlert
+        ? AppState.currentState !== "active"
+        : true,
+      shouldSetBadge: true,
+    };
+  },
 });
 
 async function registerCustomerPushToken(
@@ -99,24 +128,36 @@ async function registerCustomerPushToken(
         },
       );
       await Notifications.setNotificationChannelAsync(
-        "incoming-calls-v2",
+        "incoming-calls-v3",
         {
           name: "Incoming calls",
-          description: "Voice calls from your Customer or Runner.",
+          description: "Persistent alerts for incoming SaMi voice calls.",
           importance: Notifications.AndroidImportance.MAX,
           vibrationPattern: [0, 400, 200, 400],
           lightColor: "#000535",
           sound: "default",
+          lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
         },
       );
       await Notifications.setNotificationChannelAsync(
-        "incoming-calls-foreground-v2",
+        "incoming-calls-foreground-v3",
         {
           name: "Incoming calls while SaMi is open",
           importance: Notifications.AndroidImportance.MAX,
           vibrationPattern: [0, 400, 200, 400],
           lightColor: "#000535",
           sound: null,
+        },
+      );
+      await Notifications.setNotificationChannelAsync(
+        "missed-calls-v3",
+        {
+          name: "Missed calls",
+          description: "Alerts when a SaMi voice call is not answered.",
+          importance: Notifications.AndroidImportance.HIGH,
+          vibrationPattern: [0, 180, 100, 180],
+          lightColor: "#000535",
+          sound: "default",
         },
       );
     }
@@ -186,19 +227,51 @@ async function registerCustomerPushToken(
   return registrationInFlight;
 }
 
-export async function unregisterCustomerPushToken() {
-  const token = lastRegisteredToken;
-  lastRegisteredToken = "";
+export async function getCustomerPushTokenForLogout(): Promise<string> {
+  // Wait for registration to settle so logout cannot race a token creation.
+  if (registrationInFlight) {
+    await registrationInFlight.catch(() => undefined);
+  }
 
+  let token =
+    lastRegisteredToken ||
+    (await SecureStore.getItemAsync(PUSH_TOKEN_KEY).catch(() => null)) ||
+    "";
+
+  // Recover the Expo token if this JS runtime was restarted after registration.
+  if (!token && projectId) {
+    token = (
+      await Notifications.getExpoPushTokenAsync({ projectId })
+    ).data;
+  }
+
+  return token;
+}
+
+export async function unregisterCustomerPushToken(): Promise<void> {
+  const token = await getCustomerPushTokenForLogout();
   if (!token) return;
 
-  await apiRequest("/api/notifications/devices", {
+  const result = await apiRequest<{
+    success?: boolean;
+    unregistered?: boolean;
+  }>("/api/notifications/devices", {
     method: "POST",
     body: {
       action: "unregister",
       token,
     },
   });
+
+  if (result?.success !== true) {
+    throw new Error("SaMi did not confirm this device's notification unregistration.");
+  }
+
+  if (lastRegisteredToken === token) {
+    lastRegisteredToken = "";
+  }
+
+  await SecureStore.deleteItemAsync(PUSH_TOKEN_KEY).catch(() => undefined);
 }
 
 export default function CustomerPushNotificationRegistration() {

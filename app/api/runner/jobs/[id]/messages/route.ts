@@ -1,11 +1,11 @@
-import { after, NextResponse } from "next/server";
-import { sendExpoPushToAccount } from "@/lib/notifications/expo-push";
+import { NextResponse } from "next/server";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import { query as runnerQuery } from "@/apps/runner/server/db";
 import { errorResponse, isRecord } from "@/apps/runner/server/http";
 import { query as customerQuery } from "@/lib/db";
 import { createR2ReadUrl } from "@/lib/storage/r2";
+import { enqueueMessageNotification } from "@/lib/notifications/message-notification-queue";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -66,12 +66,26 @@ async function getAssignedJob(jobId: string, runnerId: string) {
      FROM public.runner_jobs
      WHERE id = $1::uuid
        AND accepted_runner_id = $2::uuid
-       AND status IN ('accepted', 'in_progress', 'completion_submitted')
+       AND status IN ('accepted', 'in_progress')
      LIMIT 1`,
     [jobId, runnerId],
   );
 
-  return result.rows[0] ?? null;
+  const job = result.rows[0] ?? null;
+  if (!job) return null;
+
+  const errand = await customerQuery<{ status: string }>(
+    `SELECT status
+     FROM public.errands
+     WHERE id::text = $1
+       AND status IN ('assigned', 'accepted', 'in_progress')
+     LIMIT 1`,
+    [job.customer_errand_ref],
+  );
+
+  // The Customer errand is the canonical lifecycle record. A completed
+  // errand immediately revokes messaging, even if Runner status lags.
+  return errand.rows[0] ? job : null;
 }
 
 async function getConversationProfiles(
@@ -306,74 +320,104 @@ if (!job) {
       return errorResponse("Enter a message before sending.", 400);
     }
 
-    const inserted = await runnerQuery<{
-      id: string;
-      sender_type: "runner";
-      sender_ref: string;
-      sender_name: string;
-      message: string;
-      created_at: string;
-    }>(
-      `INSERT INTO public.runner_job_messages (
-         job_id,
-         customer_errand_ref,
-         runner_id,
-         sender_type,
-         sender_ref,
-         sender_name,
-         message
+    const clientMessageId = safeText(payload.clientMessageId, 100);
+    if (!/^[A-Za-z0-9_-]{10,100}$/.test(clientMessageId)) {
+      return errorResponse("A valid message request identifier is required.", 400);
+    }
+
+    const inserted = await runnerQuery<MessageRow>(
+      `WITH active_job AS (
+         SELECT id
+         FROM public.runner_jobs
+         WHERE id = $1::uuid
+           AND accepted_runner_id = $2::uuid
+           AND status IN ('accepted', 'in_progress')
+         FOR UPDATE
+       ),
+       inserted AS (
+         INSERT INTO public.runner_job_messages (
+           job_id,
+           customer_errand_ref,
+           runner_id,
+           sender_type,
+           sender_ref,
+           sender_name,
+           message,
+           client_message_id
+         )
+         SELECT $1::uuid, $3, $2::uuid, 'runner', $2, $4, $5, $6
+         FROM active_job
+         ON CONFLICT (
+           job_id,
+           sender_type,
+           sender_ref,
+           client_message_id
+         )
+         WHERE client_message_id IS NOT NULL
+         DO NOTHING
+         RETURNING
+           id,
+           sender_type,
+           sender_ref,
+           sender_name,
+           message,
+           created_at,
+           customer_read_at,
+           runner_read_at
+       ),
+       selected AS (
+         SELECT * FROM inserted
+         UNION ALL
+         SELECT
+           m.id,
+           m.sender_type,
+           m.sender_ref,
+           m.sender_name,
+           m.message,
+           m.created_at,
+           m.customer_read_at,
+           m.runner_read_at
+         FROM public.runner_job_messages AS m
+         WHERE m.job_id = $1::uuid
+           AND m.sender_type = 'runner'
+           AND m.sender_ref = $2
+           AND m.client_message_id = $6
+           AND EXISTS (SELECT 1 FROM active_job)
+           AND NOT EXISTS (SELECT 1 FROM inserted)
+         LIMIT 1
+       ),
+       outbox AS (
+         INSERT INTO public.runner_job_message_notification_outbox (message_id)
+         SELECT id FROM selected
+         ON CONFLICT (message_id) DO NOTHING
        )
-       VALUES ($1::uuid, $2, $3::uuid, 'runner', $3, $4, $5)
-       RETURNING id, sender_type, sender_ref, sender_name, message, created_at`,
+       SELECT * FROM selected`,
       [
         id,
-        job.customer_errand_ref,
         auth.runner.id,
+        job.customer_errand_ref,
         auth.runner.full_name?.trim() || "Runner",
         message,
+        clientMessageId,
       ],
     );
 
     const row = inserted.rows[0];
-    after(async () => {
-  try {
-    const customerResult = await customerQuery<{
-      customer_id: string;
-    }>(
-      `SELECT customer_id
-       FROM public.errands
-       WHERE id::text = $1
-       LIMIT 1`,
-      [job.customer_errand_ref],
-    );
-
-    const customerId =
-      customerResult.rows[0]?.customer_id;
-
-    if (!customerId) {
-      return;
+    if (!row) {
+      return errorResponse("We couldn't open this conversation right now.", 409);
     }
 
-    await sendExpoPushToAccount({
-      accountType: "customer",
-      accountId: customerId,
-      title: row.sender_name?.trim() || "SaMi Runner",
-      body: row.message,
-      data: {
-        type: "errand_message",
-        errandId: job.customer_errand_ref,
-        jobId: id,
-      },
-    });
-  } catch (cause) {
-    console.error(
-      "[SaMi Runner Push] Customer notification failed.",
-      cause instanceof Error
-        ? cause.message
-        : "Unknown error",
+    await enqueueMessageNotification(row.id);
+    await runnerQuery(
+      `UPDATE public.runner_job_message_notification_outbox
+       SET status = 'queued',
+           locked_until = now() + interval '2 minutes',
+           updated_at = now()
+       WHERE message_id = $1::uuid
+         AND status = 'pending'
+         AND delivered_at IS NULL`,
+      [row.id],
     );
-  }
-});
     return NextResponse.json(
       {
         message: {

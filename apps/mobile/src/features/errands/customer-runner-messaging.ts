@@ -115,6 +115,7 @@ export async function getCustomerRunnerUnreadCount(
 export async function sendCustomerRunnerMessage(
   errandId: string,
   message: string,
+  clientMessageId: string,
 ): Promise<CustomerRunnerMessage> {
   const cleanedMessage = message.trim();
 
@@ -126,6 +127,10 @@ export async function sendCustomerRunnerMessage(
     throw new Error("Messages cannot exceed 4,000 characters.");
   }
 
+  if (!/^[A-Za-z0-9_-]{10,100}$/.test(clientMessageId)) {
+    throw new Error("A valid message request identifier is required.");
+  }
+
   const response =
     await apiRequest<SendCustomerRunnerMessageResponse>(
       messagesEndpoint(errandId),
@@ -133,6 +138,7 @@ export async function sendCustomerRunnerMessage(
         method: "POST",
         body: {
           message: cleanedMessage,
+          clientMessageId,
         },
       },
     );

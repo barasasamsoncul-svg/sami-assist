@@ -64,11 +64,14 @@
                                          "photosPermission":  "SaMi needs access to your photos so you can choose a profile picture."
                                      }
                                  ],
+                                 "./plugins/withSamiCallAudio",
+                                 "./plugins/withSamiVoip",
                                  [
                                      "expo-notifications",
                                      {
                                          "color":  "#000535",
-                                         "defaultChannel":  "messages"
+                                         "defaultChannel":  "messages",
+                                         "enableBackgroundRemoteNotifications":  true
                                      }
                                  ]
                              ],
@@ -83,6 +86,7 @@
                          },
                  "android":  {
                                  "package":  "com.sami.errands",
+                                 "softwareKeyboardLayoutMode":  "resize",
                                  "permissions":  [
                                                      "ACCESS_COARSE_LOCATION",
                                                      "ACCESS_FINE_LOCATION",

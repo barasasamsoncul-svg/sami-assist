@@ -1,11 +1,11 @@
-import { after, NextResponse } from "next/server";
-import { sendExpoPushToAccount } from "@/lib/notifications/expo-push";
+import { NextResponse } from "next/server";
 
 import { getCurrentUser } from "@/lib/auth";
 import { query as customerQuery } from "@/lib/db";
 import { query as runnerQuery } from "@/apps/runner/server/db";
 import { errorResponse, isRecord } from "@/apps/runner/server/http";
 import { createR2ReadUrl } from "@/lib/storage/r2";
+import { enqueueMessageNotification } from "@/lib/notifications/message-notification-queue";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -85,15 +85,19 @@ async function getCustomerAuth(request: Request) {
 }
 
 async function getActiveRunnerJob(errandId: string, customerId: string) {
-  const ownership = await customerQuery<{ id: string }>(
-    `SELECT id
+  const ownership = await customerQuery<{ id: string; status: string }>(
+    `SELECT id, status
      FROM public.errands
      WHERE id::text = $1
        AND customer_id = $2::uuid
+       AND status IN ('assigned', 'accepted', 'in_progress')
      LIMIT 1`,
     [errandId, customerId],
   );
 
+  // Communication is available only while both records represent an active
+  // accepted errand. A completed Customer errand immediately revokes access,
+  // even if the Runner projection is still catching up.
   if (!ownership.rows[0]) return null;
 
   const result = await runnerQuery<RunnerJobRow>(
@@ -103,7 +107,7 @@ async function getActiveRunnerJob(errandId: string, customerId: string) {
        status
      FROM public.runner_jobs
      WHERE customer_errand_ref = $1
-       AND status IN ('accepted', 'in_progress', 'completion_submitted')
+       AND status IN ('accepted', 'in_progress')
        AND accepted_runner_id IS NOT NULL
      LIMIT 1`,
     [errandId],
@@ -362,7 +366,12 @@ if (!job) {
 
     // Normal Customer message sending continues below.
     const message = safeText(payload.message, 4000);
-    if (!message) return error("Enter a message before sending.", 4000);
+    if (!message) return error("Enter a message before sending.", 400);
+
+    const clientMessageId = safeText(payload.clientMessageId, 100);
+    if (!/^[A-Za-z0-9_-]{10,100}$/.test(clientMessageId)) {
+      return error("A valid message request identifier is required.", 400);
+    }
 
     const customer = await customerQuery<{ full_name: string }>(
       `SELECT full_name
@@ -374,25 +383,73 @@ if (!job) {
     );
 
     const inserted = await runnerQuery<MessageRow>(
-      `INSERT INTO public.runner_job_messages (
-         job_id,
-         customer_errand_ref,
-         runner_id,
-         sender_type,
-         sender_ref,
-         sender_name,
-         message
+      `WITH active_job AS (
+         SELECT id
+         FROM public.runner_jobs
+         WHERE id = $1::uuid
+           AND customer_errand_ref = $2
+           AND accepted_runner_id = $3::uuid
+           AND status IN ('accepted', 'in_progress')
+         FOR UPDATE
+       ),
+       inserted AS (
+         INSERT INTO public.runner_job_messages (
+           job_id,
+           customer_errand_ref,
+           runner_id,
+           sender_type,
+           sender_ref,
+           sender_name,
+           message,
+           client_message_id
+         )
+         SELECT $1::uuid, $2, $3::uuid, 'customer', $4, $5, $6, $7
+         FROM active_job
+         ON CONFLICT (
+           job_id,
+           sender_type,
+           sender_ref,
+           client_message_id
+         )
+         WHERE client_message_id IS NOT NULL
+         DO NOTHING
+         RETURNING
+           id,
+           sender_type,
+           sender_ref,
+           sender_name,
+           message,
+           created_at,
+           customer_read_at,
+           runner_read_at
+       ),
+       selected AS (
+         SELECT * FROM inserted
+         UNION ALL
+         SELECT
+           m.id,
+           m.sender_type,
+           m.sender_ref,
+           m.sender_name,
+           m.message,
+           m.created_at,
+           m.customer_read_at,
+           m.runner_read_at
+         FROM public.runner_job_messages AS m
+         WHERE m.job_id = $1::uuid
+           AND m.sender_type = 'customer'
+           AND m.sender_ref = $4
+           AND m.client_message_id = $7
+           AND EXISTS (SELECT 1 FROM active_job)
+           AND NOT EXISTS (SELECT 1 FROM inserted)
+         LIMIT 1
+       ),
+       outbox AS (
+         INSERT INTO public.runner_job_message_notification_outbox (message_id)
+         SELECT id FROM selected
+         ON CONFLICT (message_id) DO NOTHING
        )
-       VALUES ($1::uuid, $2, $3::uuid, 'customer', $4, $5, $6)
-       RETURNING
-  id,
-  sender_type,
-  sender_ref,
-  sender_name,
-  message,
-  created_at,
-  customer_read_at,
-  runner_read_at`,
+       SELECT * FROM selected`,
       [
         job.id,
         id,
@@ -400,23 +457,29 @@ if (!job) {
         auth.user!.id,
         customer.rows[0]?.full_name?.trim() || "Customer",
         message,
+        clientMessageId,
       ],
     );
 
     const row = inserted.rows[0];
-    after(async () => {
-  await sendExpoPushToAccount({
-    accountType: "runner",
-    accountId: job.runner_id,
-    title: row.sender_name?.trim() || "Customer",
-    body: row.message,
-    data: {
-      type: "errand_message",
-      errandId: id,
-      jobId: job.id,
-    },
-  });
-});
+    if (!row) {
+      return error("We couldn't open this conversation right now.", 409);
+    }
+
+    // The message and outbox row are committed together. Queue publication is
+    // idempotent; the scheduled recovery worker republishes pending work.
+    await enqueueMessageNotification(row.id);
+    await runnerQuery(
+      `UPDATE public.runner_job_message_notification_outbox
+       SET status = 'queued',
+           locked_until = now() + interval '2 minutes',
+           updated_at = now()
+       WHERE message_id = $1::uuid
+         AND status = 'pending'
+         AND delivered_at IS NULL`,
+      [row.id],
+    );
+
     return NextResponse.json(
       {
 message: {

@@ -11,12 +11,24 @@
       "env": {
         "EXPO_PUBLIC_SAMI_API_URL": "https://sami-assist.vercel.app",
         "EXPO_PROJECT_ID": "c09e119e-8a6b-4a1e-a7c6-b85cfd4e330d",
-        "EXPO_UPDATE_CHANNEL": "production"
+        "EXPO_UPDATE_CHANNEL": "production",
+        "SAMI_APNS_ENVIRONMENT": "production"
       },
       "android": {
         "buildType": "apk"
       },
       "environment": "production"
+    },
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "environment": "development",
+      "env": {
+        "EXPO_PUBLIC_SAMI_API_URL": "https://sami-assist.vercel.app",
+        "EXPO_PROJECT_ID": "c09e119e-8a6b-4a1e-a7c6-b85cfd4e330d",
+        "EXPO_UPDATE_CHANNEL": "production",
+        "SAMI_APNS_ENVIRONMENT": "sandbox"
+      }
     }
   }
 }

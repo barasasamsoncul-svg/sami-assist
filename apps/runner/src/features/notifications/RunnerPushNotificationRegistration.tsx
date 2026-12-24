@@ -3,7 +3,12 @@ import { AppState, Platform } from "react-native";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
 
-import { apiRequest } from "@/api";
+import {
+  apiRequest,
+  clearSavedRunnerPushToken,
+  getSavedRunnerPushToken,
+  saveRunnerPushToken,
+} from "@/api";
 
 let registrationInFlight: Promise<void> | null = null;
 let lastRegisteredToken = "";
@@ -49,6 +54,14 @@ async function persistPushToken(
       }
 
       lastRegisteredToken = token;
+      await saveRunnerPushToken(token).catch((cause) => {
+        // Keep the in-memory token usable for this session; the server
+        // registration is already active and logout will retry discovery.
+        console.warn(
+          "[SaMi Runner Notifications] Push token could not be persisted locally.",
+          cause instanceof Error ? cause.message : "Unknown error",
+        );
+      });
       console.info("[SaMi Runner Notifications] Device token registered.", {
         platform,
       });
@@ -64,14 +77,35 @@ async function persistPushToken(
 }
 
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    // Keep foreground call alerts visible on Android as well as iOS.
-    // The recipient's existing in-app ringtone continues while the call is ringing.
-    shouldPlaySound: true,
-    shouldSetBadge: true,
-  }),
+  handleNotification: async (notification) => {
+    const data = notification.request.content.data;
+    const isCallControlPush =
+      data?.type === "incoming_voice_call" ||
+      data?.type === "incoming_voice_call_answered" ||
+      data?.type === "incoming_voice_call_cancelled";
+    const isLocalCallAlert =
+      data?.localCallAlert === true || data?.localCallAlert === "true";
+
+    // Data-only call pushes are converted into one stable, call-specific
+    // local notification by RunnerCallNotificationTask.
+    if (isCallControlPush && !isLocalCallAlert) {
+      return {
+        shouldShowBanner: false,
+        shouldShowList: false,
+        shouldPlaySound: false,
+        shouldSetBadge: false,
+      };
+    }
+
+    return {
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: isLocalCallAlert
+        ? AppState.currentState !== "active"
+        : true,
+      shouldSetBadge: true,
+    };
+  },
 });
 
 async function registerRunnerPushToken(
@@ -99,24 +133,36 @@ async function registerRunnerPushToken(
         },
       );
       await Notifications.setNotificationChannelAsync(
-        "incoming-calls-v2",
+        "incoming-calls-v3",
         {
           name: "Incoming calls",
-          description: "Voice calls from your Customer or Runner.",
+          description: "Persistent alerts for incoming SaMi voice calls.",
           importance: Notifications.AndroidImportance.MAX,
           vibrationPattern: [0, 400, 200, 400],
           lightColor: "#000535",
           sound: "default",
+          lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
         },
       );
       await Notifications.setNotificationChannelAsync(
-        "incoming-calls-foreground-v2",
+        "incoming-calls-foreground-v3",
         {
           name: "Incoming calls while SaMi is open",
           importance: Notifications.AndroidImportance.MAX,
           vibrationPattern: [0, 400, 200, 400],
           lightColor: "#000535",
           sound: null,
+        },
+      );
+      await Notifications.setNotificationChannelAsync(
+        "missed-calls-v3",
+        {
+          name: "Missed calls",
+          description: "Alerts when a SaMi voice call is not answered.",
+          importance: Notifications.AndroidImportance.HIGH,
+          vibrationPattern: [0, 180, 100, 180],
+          lightColor: "#000535",
+          sound: "default",
         },
       );
     }
@@ -186,19 +232,49 @@ async function registerRunnerPushToken(
   return registrationInFlight;
 }
 
-export async function unregisterRunnerPushToken() {
-  const token = lastRegisteredToken;
-  lastRegisteredToken = "";
+export async function unregisterRunnerPushToken(): Promise<void> {
+  // Let an active registration finish first so sign-out cannot race token
+  // creation and leave a newly registered token behind.
+  if (registrationInFlight) {
+    await registrationInFlight.catch(() => undefined);
+  }
+
+  let token =
+    lastRegisteredToken ||
+    (await getSavedRunnerPushToken().catch(() => null)) ||
+    "";
+
+  // Recover the token from Expo when the module was reloaded and no local
+  // copy is available. The authenticated API still scopes deactivation
+  // to the current Runner account.
+  if (!token && projectId) {
+    token = (
+      await Notifications.getExpoPushTokenAsync({ projectId })
+    ).data;
+  }
 
   if (!token) return;
 
-  await apiRequest("/api/notifications/devices", {
+  const result = await apiRequest<{
+    success?: boolean;
+    unregistered?: boolean;
+  }>("/api/notifications/devices", {
     method: "POST",
     body: {
       action: "unregister",
       token,
     },
   });
+
+  if (result?.success !== true) {
+    throw new Error("SaMi did not confirm this device's notification unregistration.");
+  }
+
+  if (lastRegisteredToken === token) {
+    lastRegisteredToken = "";
+  }
+
+  await clearSavedRunnerPushToken();
 }
 
 export default function RunnerPushNotificationRegistration() {

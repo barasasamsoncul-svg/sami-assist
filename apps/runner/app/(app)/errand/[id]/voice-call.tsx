@@ -23,7 +23,17 @@ import {
 } from "react-native-webrtc";
 
 import { apiRequest } from "@/api";
+import {
+  acknowledgePendingCallEnd,
+  enqueuePendingCallEnd,
+} from "@/features/notifications/pending-call-ends";
 import InCallManager from "react-native-incall-manager";
+import { acknowledgeNativeVoipCallAction, getPendingVoipCallActions } from "@/features/notifications/sami-voip-native";
+import {
+  completeNativeVoipCallAnswer,
+  endNativeCall,
+  isNativeCallKitAudioActive,
+} from "@/features/notifications/sami-voip-native";
 import { useRunnerTheme } from "@/theme";
 import { clearRunnerCallMiniPlayer, getRunnerCallMiniPlayer, setRunnerCallMiniPlayer, useRunnerCallMiniPlayer } from "@/features/runner-voice-calls/runner-call-mini-player-state";
 
@@ -100,10 +110,11 @@ const CALL_UNAVAILABLE_ERROR =
   "This call couldn't be started right now.";
 
 function isCallUnavailable(cause: unknown): boolean {
-  return (
-    cause instanceof Error &&
-    cause.message === CALL_UNAVAILABLE_ERROR
-  );
+  if (!(cause instanceof Error)) return false;
+  const code = (cause as Error & { code?: string }).code;
+  return code === "CALL_NOT_ACTIVE" ||
+    code === "CALL_TERMINAL" ||
+    cause.message === CALL_UNAVAILABLE_ERROR;
 }
 
 function formatDuration(seconds: number) {
@@ -178,6 +189,7 @@ export default function RunnerErrandVoiceCallScreen() {
   const remoteDescriptionSetRef = useRef(false);
   const startedRef = useRef(false);
 const finishingRef = useRef(false);
+const nativeAnswerFulfilledRef = useRef(false);
 const mutedRef = useRef(false);
 const audioSessionStartedRef = useRef(false);
 const ringbackActiveRef = useRef(false);
@@ -219,10 +231,14 @@ const connectedAtRef = useRef<number | null>(null);
   const startAudioSession = useCallback((withRingback = false) => {
     if (audioSessionStartedRef.current) return;
 
-    InCallManager.start({
-      media: "audio",
-      ...(withRingback ? { ringback: "_BUNDLE_" } : {}),
-    });
+    // CallKit owns AVAudioSession after didActivate. Do not start a
+    // competing native audio session while the system call is active.
+    if (!(Platform.OS === "ios" && isNativeCallKitAudioActive())) {
+      InCallManager.start({
+        media: "audio",
+        ...(withRingback ? { ringback: "_BUNDLE_" } : {}),
+      });
+    }
 
     audioSessionStartedRef.current = true;
     ringbackActiveRef.current = withRingback;
@@ -306,43 +322,72 @@ const toggleSpeaker = useCallback(() => {
 
     const activeCallId = callIdRef.current;
     const currentStatus = callStatusRef.current;
+    let canCloseLocally = true;
+    let persistedForRetry = false;
 
     try {
       if (
         activeCallId &&
-        currentStatus &&
         !isTerminal(currentStatus)
       ) {
-        await apiRequest(
-          endpoint,
-          {
-            method: "POST",
-            body: {
-              action: "end",
-              callId: activeCallId,
-            },
-          },
-        );
+        try {
+          await enqueuePendingCallEnd({
+            callId: activeCallId,
+            resourceId: jobId,
+          });
+          persistedForRetry = true;
+        } catch (storageCause) {
+          try {
+            await apiRequest(endpoint, {
+              method: "POST",
+              body: { action: "end", callId: activeCallId },
+            });
+          } catch (cause) {
+            canCloseLocally = false;
+            setError("SaMi could not confirm that the call ended. Check your connection and try End call again.");
+            console.warn(
+              "[SaMi Runner Voice] Could not persist call termination.",
+              storageCause instanceof Error ? storageCause.message : "Unknown storage error",
+              cause instanceof Error ? cause.message : "Unknown server error",
+            );
+          }
+        }
+
+        if (persistedForRetry) {
+          try {
+            await apiRequest(endpoint, {
+              method: "POST",
+              body: { action: "end", callId: activeCallId },
+            });
+            await acknowledgePendingCallEnd(activeCallId);
+          } catch (cause) {
+            console.warn(
+              "[SaMi Runner Voice] Call end queued for retry.",
+              cause instanceof Error ? cause.message : "Unknown error",
+            );
+          }
+        }
       }
-    } catch (cause) {
-      console.warn(
-        "[SaMi Runner Voice] Server call termination failed.",
-        cause instanceof Error ? cause.message : "Unknown error",
-      );
-   } finally {
-  stopAudioSession();
+    } finally {
+      if (!canCloseLocally) {
+        finishingRef.current = false;
+        setFinishing(false);
+      } else {
+        if (activeCallId) endNativeCall(activeCallId);
+        stopAudioSession();
 
-  peerRef.current?.close();
-      peerRef.current = null;
+        peerRef.current?.close();
+        peerRef.current = null;
 
-      streamRef.current?.getTracks().forEach((track) => {
-        track.stop();
-      });
-      streamRef.current = null;
+        streamRef.current?.getTracks().forEach((track) => {
+          track.stop();
+        });
+        streamRef.current = null;
 
-      setFinishing(false);
-      clearRunnerCallMiniPlayer(jobId);
-      router.back();
+        setFinishing(false);
+        clearRunnerCallMiniPlayer(jobId);
+        router.back();
+      }
     }
   }, [endpoint, jobId, stopAudioSession]);
 
@@ -351,6 +396,18 @@ const toggleSpeaker = useCallback(() => {
     if(!current||current.jobId!==jobId)return;
     setRunnerCallMiniPlayer({...current,minimized:true});
   },[jobId]);
+
+  const openMessages = useCallback(() => {
+    if (!jobId || finishing) return;
+    const currentCall = getRunnerCallMiniPlayer();
+    if (currentCall && currentCall.jobId === jobId) {
+      setRunnerCallMiniPlayer({ ...currentCall, minimized: true });
+    }
+    router.push({
+      pathname: "/(app)/errand/[id]/messages",
+      params: { id: jobId },
+    } as never);
+  }, [jobId, finishing]);
 
   // A covered call screen must not intercept Back presses from the screen above it.
   useFocusEffect(useCallback(() => {
@@ -373,6 +430,11 @@ const toggleSpeaker = useCallback(() => {
         let callAccessUnavailable = false;
 
     function stopLocalCallResources() {
+      const activeCallId = callIdRef.current;
+      if (activeCallId) {
+        endNativeCall(activeCallId, "remoteEnded");
+      }
+
       stopAudioSession();
 
       const peer = localPeer ?? peerRef.current;
@@ -556,7 +618,16 @@ const toggleSpeaker = useCallback(() => {
           updateCall(sync.call);
 
           if (isTerminal(sync.call.status)) {
+            for (const action of getPendingVoipCallActions()) {
+              if (action.action === "answer" && action.callId === activeCallId) {
+                acknowledgeNativeVoipCallAction(action.actionId);
+              }
+            }
             setPeerState(sync.call.status);
+            endNativeCall(
+              activeCallId,
+              sync.call.status === "missed" ? "unanswered" : "remoteEnded",
+            );
             stopAudioSession();
 
             localPeer.close();
@@ -591,6 +662,11 @@ const toggleSpeaker = useCallback(() => {
         );
       } catch (cause) {
         if (!cancelled && isCallUnavailable(cause)) {
+          for (const action of getPendingVoipCallActions()) {
+            if (action.action === "answer" && action.callId === activeCallId) {
+              acknowledgeNativeVoipCallAction(action.actionId);
+            }
+          }
           callAccessUnavailable = true;
           setError(CALL_UNAVAILABLE_ERROR);
           setCall(null);
@@ -663,6 +739,13 @@ const initialSync = await apiRequest<VoiceCallSync>(
             initialSync.call.callerType !== "customer" ||
             initialSync.call.calleeType !== "runner"
           ) {
+            // The server has confirmed this invitation is absent, terminal,
+            // or not an incoming Customer call for this Runner.
+            for (const action of getPendingVoipCallActions()) {
+              if (action.action === "answer" && action.callId === incomingCallId) {
+                acknowledgeNativeVoipCallAction(action.actionId);
+              }
+            }
             throw new Error(
               "This incoming call has ended or is no longer available.",
             );
@@ -748,6 +831,15 @@ if (cancelled) return;
               connectedAtRef.current = Date.now();
             }
             setError("");
+            if (Platform.OS === "ios" && incomingCallId && !nativeAnswerFulfilledRef.current) {
+              const pendingAnswer = getPendingVoipCallActions().find(
+                (item) => item.action === "answer" && item.callId === incomingCallId,
+              );
+              if (pendingAnswer) {
+                completeNativeVoipCallAnswer(pendingAnswer.actionId, true);
+              }
+              nativeAnswerFulfilledRef.current = true;
+            }
           } else if (state === "disconnected") {
             if (!disconnectTimer) {
               disconnectTimer = setTimeout(() => {
@@ -888,6 +980,14 @@ if (cancelled) return;
           );
 
           if (isCallUnavailable(cause)) {
+            // The server has confirmed the call is no longer active.
+            // Clear the stored CallKit Answer so it is not replayed after
+            // JavaScript or the application restarts.
+            for (const action of getPendingVoipCallActions()) {
+              if (action.action === "answer" && action.callId === incomingCallId) {
+                acknowledgeNativeVoipCallAction(action.actionId);
+              }
+            }
             callAccessUnavailable = true;
             setError(CALL_UNAVAILABLE_ERROR);
             setCall(null);
@@ -915,7 +1015,7 @@ if (cancelled) return;
               callIdRef.current &&
               callStatusRef.current === "ringing"
             ) {
-              await apiRequest(
+              const rejectConfirmed = await apiRequest(
                 endpoint,
                 {
                   method: "POST",
@@ -924,15 +1024,18 @@ if (cancelled) return;
                     callId: incomingCallId,
                   },
                 },
-              ).catch(() => undefined);
+              ).then(() => true, () => false);
 
-              callStatusRef.current = "rejected";
+              if (rejectConfirmed) {
+                endNativeCall(incomingCallId, "failed");
+                callStatusRef.current = "rejected";
 
-              setCall((current) =>
-                current
-                  ? { ...current, status: "rejected" }
-                  : current,
-              );
+                setCall((current) =>
+                  current
+                    ? { ...current, status: "rejected" }
+                    : current,
+                );
+              }
             }
           }
         }
@@ -1421,9 +1524,9 @@ const statusLabel = connected
           <View
             style={{
               flexDirection: "row",
-              justifyContent: "center",
+              justifyContent: "space-evenly",
               alignItems: "flex-start",
-              gap: 42,
+              gap: 8,
             }}
           >
             <View style={{ alignItems: "center", gap: 9 }}>
@@ -1548,6 +1651,41 @@ const statusLabel = connected
                 }}
               >
                 End call
+              </Text>
+            </View>
+
+            <View style={{ alignItems: "center", gap: 9 }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open Customer messages"
+                disabled={!jobId || finishing}
+                onPress={openMessages}
+                style={{
+                  width: 60,
+                  height: 60,
+                  borderRadius: 30,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: colors.blueSoft,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                  opacity: !jobId || finishing ? 0.5 : 1,
+                }}
+              >
+                <Ionicons
+                  name="chatbubble-ellipses-outline"
+                  size={23}
+                  color={colors.blue}
+                />
+              </Pressable>
+              <Text
+                style={{
+                  color: colors.textMuted,
+                  fontSize: 12,
+                  fontWeight: "800",
+                }}
+              >
+                Messages
               </Text>
             </View>
           </View>

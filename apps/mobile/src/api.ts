@@ -139,11 +139,17 @@ export async function apiRequest<T = any>(
       await clearSession();
     }
 
-    throw new Error(
+    const requestError = new Error(
       typeof payload?.error === "string"
         ? payload.error
         : `SaMi request failed with HTTP ${response.status}.`,
-    );
+    ) as Error & { code?: string; status?: number };
+    const errorPayload = payload && typeof payload === "object"
+      ? payload as { code?: unknown }
+      : {};
+    requestError.code = typeof errorPayload.code === "string" ? errorPayload.code : undefined;
+    requestError.status = response.status;
+    throw requestError;
   }
 
   if (

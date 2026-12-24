@@ -13,8 +13,11 @@ type PushInput = {
   ttlSeconds?: number;
   channelId?: string;
   categoryId?: string;
+  collapseId?: string;
   dataOnly?: boolean;
   androidDataOnly?: boolean;
+  platform?: "android" | "ios";
+  throwOnError?: boolean;
 };
 
 type PushDevice = {
@@ -121,14 +124,18 @@ export async function sendExpoPushToAccount(
        WHERE account_type = $1
          AND account_id = $2::uuid
          AND is_active = true
+         AND ($3::text IS NULL OR device_platform = $3)
        ORDER BY last_seen_at DESC`,
-      [input.accountType, input.accountId],
+      [input.accountType, input.accountId, input.platform ?? null],
     );
 
     if (devices.rows.length === 0) {
       console.warn("[SaMi Push] No active push device is registered.", {
         accountType: input.accountType,
       });
+      if (input.throwOnError) {
+        throw new Error("No active Expo push device is registered for this account.");
+      }
       return;
     }
 
@@ -158,6 +165,7 @@ export async function sendExpoPushToAccount(
           priority: "high",
           ttl: ttlSeconds,
           data: input.data,
+          ...(input.collapseId ? { collapseId: input.collapseId } : {}),
           ...(dataOnly
             ? device.device_platform === "ios"
               ? { contentAvailable: true }
@@ -195,6 +203,8 @@ export async function sendExpoPushToAccount(
         );
       }
 
+      const acceptedTickets = tickets.filter((ticket) => ticket.status === "ok").length;
+
       const invalidDeviceIds = tickets.reduce<string[]>((ids, ticket, index) => {
         if (
           ticket.status === "error" &&
@@ -227,14 +237,28 @@ export async function sendExpoPushToAccount(
           [invalidDeviceIds],
         );
       }
+
+      // A platform is considered accepted only when at least one registered
+      // device receives an OK ticket. DeviceNotRegistered for every token must
+      // not be recorded as a successful invitation or call-state delivery.
+      if (input.throwOnError && acceptedTickets === 0) {
+        throw new Error(
+          "Expo did not accept a notification for any registered device.",
+        );
+      }
     }
   } catch (cause) {
-    // Push delivery must never undo a successfully saved message.
+    // Ordinary notifications are best-effort. Critical missed-call delivery
+    // opts in to error propagation so its durable queue message can retry.
     console.error(
       "[SaMi Push] Delivery failed.",
       cause instanceof Error
         ? cause.message
         : "Unknown error",
     );
+
+    if (input.throwOnError) {
+      throw cause;
+    }
   }
 }

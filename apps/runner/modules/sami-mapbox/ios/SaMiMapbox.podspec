@@ -1,5 +1,5 @@
 Pod::Spec.new do |s|
-  s.name           = 'sami-mapbox'
+  s.name           = 'SaMiMapbox'
   s.version        = '1.0.0'
   s.summary        = 'SaMi native Mapbox Maps and Navigation SDK integration'
   s.description    = 'Official Mapbox native SDKs exposed through a SaMi-owned Expo module.'

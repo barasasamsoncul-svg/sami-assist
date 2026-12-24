@@ -1,14 +1,8 @@
 {
   "schedules": {
-    "runner-dispatch-recovery": {
+    "platform-recovery": {
       "schedule": "*/15 * * * *",
-      "path": "/api/internal/runner-dispatch",
-      "requestMethod": "POST",
-      "timezone": "Africa/Nairobi"
-    },
-    "runner-integration-recovery": {
-      "schedule": "*/15 * * * *",
-      "path": "/api/internal/runner-integration",
+      "path": "/api/internal/platform-recovery",
       "requestMethod": "POST",
       "timezone": "Africa/Nairobi"
     }
@@ -19,6 +13,42 @@
         {
           "type": "queue/v2beta",
           "topic": "sami-runner-dispatch-wake",
+          "retryAfterSeconds": 5
+        }
+      ]
+    },
+    "app/api/queues/voice-call-expiry/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "sami-voice-call-expiry",
+          "retryAfterSeconds": 5
+        }
+      ]
+    },
+    "app/api/queues/voice-call-invitation/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "sami-voice-call-invitation",
+          "retryAfterSeconds": 5
+        }
+      ]
+    },
+    "app/api/queues/message-notification/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "sami-message-notification",
+          "retryAfterSeconds": 5
+        }
+      ]
+    },
+    "app/api/queues/voice-call-state/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "sami-voice-call-state",
           "retryAfterSeconds": 5
         }
       ]

@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Notifications from "expo-notifications";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 import InCallManager from "react-native-incall-manager";
+import {
+  endNativeCall,
+  getActiveNativeCalls,
+  markNativeCallConnected,
+} from "@/features/notifications/sami-voip-native";
 
 import { useCustomerCallMiniPlayer } from "@/features/errands/customer-call-mini-player-state";
 import { apiRequest, dispatchGet } from "@/api";
@@ -33,6 +38,20 @@ type IncomingCall = {
   errandTitle: string;
 };
 
+async function dismissIncomingCallAlert(callId: string): Promise<void> {
+  const identifier = `sami-customer-incoming-${callId}`;
+  await Notifications.cancelScheduledNotificationAsync(identifier).catch(() => undefined);
+  const presented = await Notifications.getPresentedNotificationsAsync().catch(() => []);
+  await Promise.all(
+    presented
+      .filter((notice) => {
+        const data = notice.request.content.data;
+        return data?.type === "incoming_voice_call" && data?.callId === callId;
+      })
+      .map((notice) => Notifications.dismissNotificationAsync(notice.request.identifier).catch(() => undefined)),
+  );
+}
+
 const ELIGIBLE_ERRAND_STATUSES = new Set([
   "assigned",
   "accepted",
@@ -48,7 +67,52 @@ export default function CustomerIncomingVoiceCallListener() {
   const handledCallIdsRef = useRef<Set<string>>(new Set());
   const appStateRef = useRef(AppState.currentState);
 
+  const reconcileStaleIncomingCalls = useCallback(async () => {
+    // Reconcile CallKit calls after resume in case a background state push was
+    // delayed or dropped. Network errors deliberately leave the call visible.
+    if (Platform.OS === "ios") {
+      const nativeCalls = getActiveNativeCalls();
+      await Promise.all(nativeCalls.map(async (nativeCall) => {
+        const callId = nativeCall.callId;
+        const resourceId = nativeCall.errandId;
+        if (!callId || !resourceId) return;
+        try {
+          const sync = await apiRequest<VoiceCallSyncResponse>(
+            `/api/customer/errands/${encodeURIComponent(resourceId)}/voice-call?callId=${encodeURIComponent(callId)}`,
+          );
+          if (sync.call?.status !== "ringing" && sync.call?.status !== "active") {
+            endNativeCall(callId, "remoteEnded");
+          }
+        } catch {
+          // Keep the native call until the server can be reached.
+        }
+      }));
+    }
+
+    // Reconcile system notification entries too. This is especially important
+    // for Android, where a lost clear push must not leave an old call alert.
+    const presented = await Notifications.getPresentedNotificationsAsync().catch(() => []);
+    await Promise.all(presented.map(async (notice) => {
+      const data = notice.request.content.data;
+      const callId = typeof data?.callId === "string" ? data.callId : "";
+      const resourceId = typeof data?.errandId === "string" ? data.errandId : "";
+      if (data?.type !== "incoming_voice_call" || !callId || !resourceId) return;
+      try {
+        const sync = await apiRequest<VoiceCallSyncResponse>(
+          `/api/customer/errands/${encodeURIComponent(resourceId)}/voice-call?callId=${encodeURIComponent(callId)}`,
+        );
+        if (sync.call?.status !== "ringing") {
+          await dismissIncomingCallAlert(callId);
+        }
+      } catch {
+        // Never dismiss an incoming call solely because the network failed.
+      }
+    }));
+  }, []);
+
   const pollIncomingCalls = useCallback(async () => {
+    // iOS incoming calls arrive through native PushKit and are presented by CallKit.
+    if (Platform.OS === "ios") return;
     if (pollBusyRef.current || appStateRef.current !== "active") return;
 
     // An active call already owns this device's audio session.
@@ -66,6 +130,7 @@ export default function CustomerIncomingVoiceCallListener() {
         );
 
         if (!sync.call || sync.call.status !== "ringing") {
+          await dismissIncomingCallAlert(incomingCall.callId);
           setIncomingCall(null);
         }
         return;
@@ -152,26 +217,57 @@ export default function CustomerIncomingVoiceCallListener() {
         );
       });
 
-    return () => subscription.remove();
+    const cancellationSubscription =
+      Notifications.addNotificationReceivedListener((notification) => {
+        const data = notification.request.content.data;
+        const isAnswered = data?.type === "incoming_voice_call_answered";
+        if (!isAnswered && data?.type !== "incoming_voice_call_cancelled") return;
+
+        const callId = typeof data.callId === "string" ? data.callId : "";
+        if (!callId) return;
+
+        if (Platform.OS === "ios") {
+          if (isAnswered) markNativeCallConnected(callId);
+          else endNativeCall(callId, "remoteEnded");
+        }
+        void dismissIncomingCallAlert(callId);
+        handledCallIdsRef.current.add(callId);
+        setIncomingCall((current) =>
+          current?.callId === callId ? null : current,
+        );
+      });
+
+    return () => {
+      subscription.remove();
+      cancellationSubscription.remove();
+    };
   }, []);
 
   useEffect(() => {
     void pollIncomingCalls();
+    void reconcileStaleIncomingCalls();
 
     const timer = setInterval(() => {
       if (appStateRef.current === "active") void pollIncomingCalls();
     }, 4000);
+    const reconciliationTimer = setInterval(() => {
+      if (appStateRef.current === "active") void reconcileStaleIncomingCalls();
+    }, 15000);
 
     const subscription = AppState.addEventListener("change", (nextState) => {
       appStateRef.current = nextState;
-      if (nextState === "active") void pollIncomingCalls();
+      if (nextState === "active") {
+        void pollIncomingCalls();
+        void reconcileStaleIncomingCalls();
+      }
     });
 
     return () => {
       clearInterval(timer);
+      clearInterval(reconciliationTimer);
       subscription.remove();
     };
-  }, [pollIncomingCalls]);
+  }, [pollIncomingCalls, reconcileStaleIncomingCalls]);
 
   // The in-app ringer is only for a call recipient while the app is
   // foregrounded. The native notification channel handles background sound.

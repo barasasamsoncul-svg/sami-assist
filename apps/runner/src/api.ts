@@ -3,6 +3,7 @@ import { fetch as expoFetch } from "expo/fetch";
 import { File as ExpoFile } from "expo-file-system";
 
 const SESSION_KEY = "sami_runner_access_token";
+const PUSH_TOKEN_KEY = "sami_runner_expo_push_token";
 
 const PUBLIC_AUTH_PATHS = [
   "/api/runner/auth/request-otp",
@@ -585,6 +586,24 @@ async function clearSession(): Promise<void> {
   );
 }
 
+export async function getSavedRunnerPushToken(): Promise<string | null> {
+  return SecureStore.getItemAsync(PUSH_TOKEN_KEY);
+}
+
+export async function saveRunnerPushToken(token: string): Promise<void> {
+  if (!token.trim()) {
+    throw new Error("A valid Runner push token is required.");
+  }
+
+  await SecureStore.setItemAsync(PUSH_TOKEN_KEY, token.trim());
+}
+
+export async function clearSavedRunnerPushToken(): Promise<void> {
+  await SecureStore.deleteItemAsync(PUSH_TOKEN_KEY).catch(
+    () => undefined,
+  );
+}
+
 function describeError(cause: unknown): string {
   if (cause instanceof Error) {
     const nested = (cause as Error & {
@@ -683,11 +702,17 @@ export async function saveRunnerSession(
  * Normal navigation and screen changes must not call this function.
  * Local credentials are cleared even if the device is offline.
  */
-export async function clearRunnerSession(): Promise<void> {
+export async function clearRunnerSession(options: {
+  voipPushToken?: string;
+  voipEnvironment?: "sandbox" | "production";
+} = {}): Promise<void> {
   try {
-    // Read the token inside the try block so a SecureStore read
-    // failure cannot prevent local cleanup during explicit logout.
+    // Read both credentials before revoking the session. The push token is
+    // persisted so sign-out can deactivate this device even after an app restart.
     const token = await getRunnerSession();
+    const pushToken = await getSavedRunnerPushToken().catch(
+      () => null,
+    );
 
     if (token) {
       const response = await expoFetch(
@@ -696,9 +721,15 @@ export async function clearRunnerSession(): Promise<void> {
           method: "POST",
           headers: {
             Accept: "application/json",
+            "Content-Type": "application/json",
             "x-sami-client": "runner",
             Authorization: "Bearer " + token,
           },
+          body: JSON.stringify({
+            expoPushToken: pushToken,
+            voipPushToken: options.voipPushToken || null,
+            voipEnvironment: options.voipEnvironment || null,
+          }),
         },
       );
 
@@ -714,6 +745,9 @@ export async function clearRunnerSession(): Promise<void> {
             `Logout failed with HTTP ${response.status}.`,
           ),
         );
+      } else {
+        // The server revokes this exact device token as part of sign-out.
+        await clearSavedRunnerPushToken();
       }
     }
   } catch (cause) {
@@ -800,12 +834,18 @@ export async function apiRequest<T>(
       await clearSession();
     }
 
-    throw new Error(
+    const requestError = new Error(
       getApiError(
         payload,
         `SaMi Runner request failed with HTTP ${response.status}.`,
       ),
-    );
+    ) as Error & { code?: string; status?: number };
+    const errorPayload = payload && typeof payload === "object"
+      ? payload as { code?: unknown }
+      : {};
+    requestError.code = typeof errorPayload.code === "string" ? errorPayload.code : undefined;
+    requestError.status = response.status;
+    throw requestError;
   }
 
   return payload as T;

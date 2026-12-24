@@ -10,6 +10,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { unregisterRunnerPushToken } from "@/features/notifications/RunnerPushNotificationRegistration";
+import { getNativeVoipRegistration } from "@/features/notifications/sami-voip-native";
 import {
   runnerRadii,
   runnerSpacing,
@@ -21,6 +22,7 @@ import {
 } from "@/theme";
 
 import {
+  apiRequest,
   clearRunnerSession,
 } from "@/api";
 
@@ -96,13 +98,31 @@ export default function RunnerDashboardSectionScreen() {
           setSigningOut(true);
 
 void (async () => {
-  await unregisterRunnerPushToken().catch(
-    () => undefined,
-  );
+  await unregisterRunnerPushToken().catch((cause) => {
+    // The authenticated logout endpoint retries device deactivation
+    // using the token persisted in SecureStore.
+    console.warn(
+      "[SaMi Runner Auth] Device push-token cleanup will be retried during sign-out.",
+      cause instanceof Error ? cause.message : "Unknown error",
+    );
+  });
 
-  await clearRunnerSession().catch(
-    () => undefined,
-  );
+  const voipRegistration = getNativeVoipRegistration();
+  if (voipRegistration.token) {
+    await apiRequest("/api/notifications/voip-devices", {
+      method: "POST",
+      body: {
+        action: "unregister",
+        token: voipRegistration.token,
+        environment: voipRegistration.environment,
+      },
+    }).catch(() => undefined);
+  }
+
+  await clearRunnerSession({
+    voipPushToken: voipRegistration.token,
+    voipEnvironment: voipRegistration.environment,
+  });
 })().finally(() => {
               setSigningOut(false);
               router.dismissAll();

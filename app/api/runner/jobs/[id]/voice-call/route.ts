@@ -1,7 +1,10 @@
 
 import { after, NextResponse } from "next/server";
-import { sendExpoPushToAccount } from "@/lib/notifications/expo-push";
-import { notifyVoiceCallClearedToParticipants } from "@/lib/notifications/voice-call-push";
+import { expireUnansweredVoiceCallAfterDelay } from "@/lib/notifications/voice-call-push";
+import { enqueueVoiceCallExpiry } from "@/lib/notifications/voice-call-expiry-queue";
+import { enqueueVoiceCallInvitation } from "@/lib/notifications/voice-call-invitation-queue";
+import { deliverVoiceCallInvitation } from "@/lib/notifications/voice-call-invitation-delivery";
+import { enqueueVoiceCallState } from "@/lib/notifications/voice-call-state-queue";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import {
@@ -13,6 +16,7 @@ import { getCloudflareIceServers } from "@/lib/voice-call-turn";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 90;
 
 type RouteContext = {
   params: Promise<{ id: string }>;
@@ -79,9 +83,9 @@ function validUuid(value: string): boolean {
   );
 }
 
-function error(message: string, status = 400) {
+function error(message: string, status = 400, code?: string) {
   return NextResponse.json(
-    { error: message },
+    { error: message, ...(code ? { code } : {}) },
     {
       status,
       headers: { "Cache-Control": "no-store, private" },
@@ -144,14 +148,25 @@ async function getAssignedJob(
        AND accepted_runner_id = $2::uuid
        AND status IN (
          'accepted',
-         'in_progress',
-         'completion_submitted'
+         'in_progress'
        )
      LIMIT 1`,
     [jobId, runnerId],
   );
 
-  return result.rows[0] ?? null;
+  const job = result.rows[0] ?? null;
+  if (!job) return null;
+
+  const errand = await customerQuery<{ status: string }>(
+    `SELECT status
+     FROM public.errands
+     WHERE id::text = $1
+       AND status IN ('assigned', 'accepted', 'in_progress')
+     LIMIT 1`,
+    [job.customer_errand_ref],
+  );
+
+  return errand.rows[0] ? job : null;
 }
 
 async function getCustomerId(errandRef: string) {
@@ -183,59 +198,115 @@ export async function GET(
       return error("A valid Runner job is required.", 400);
     }
 
-    const job = await getAssignedJob(jobId, auth.runner.id);
-
-    if (!job) {
-      return error(
-        "This call couldn't be started right now.",
-        403,
-      );
-    }
-
     const params = new URL(request.url).searchParams;
     const callId = safeText(params.get("callId"), 80);
-
-    const afterValue = Number(params.get("after") || 0);
-    const after =
-      Number.isSafeInteger(afterValue) && afterValue >= 0
-        ? afterValue
-        : 0;
-
     if (callId && !validUuid(callId)) {
       return error("A valid call identifier is required.", 400);
     }
 
-    // Expire abandoned invitations and calls across this Runner's errands.
-    const expiredCalls = await runnerQuery<VoiceCallRow>(
-      `UPDATE public.runner_job_voice_calls
-       SET
-         status = CASE WHEN status = 'ringing' THEN 'missed' ELSE 'failed' END,
-         ended_at = COALESCE(ended_at, now()),
-         updated_at = now()
-       WHERE runner_id = $1::uuid
-         AND (
-           (status = 'ringing' AND created_at < now() - interval '45 seconds')
-           OR
-           (status = 'active' AND updated_at < now() - interval '3 minutes')
-         )
-       RETURNING *`,
-      [auth.runner.id],
-    );
+    const job = await getAssignedJob(jobId, auth.runner.id);
 
-    if (expiredCalls.rows.length > 0) {
-      after(async () => {
-        await Promise.all(
-          expiredCalls.rows.map((call) =>
-            notifyVoiceCallClearedToParticipants({
-              customerId: call.customer_id,
-              runnerId: call.runner_id,
-              callId: call.id,
-              errandId: call.customer_errand_ref,
-              jobId: call.job_id,
-            }),
+    if (!job) {
+      // Close live calls and record their state-notification work atomically.
+      const cleanupClient = await runnerDatabasePool().connect();
+      try {
+        await cleanupClient.query("BEGIN");
+        const revokedCalls = await cleanupClient.query<VoiceCallRow>(
+          `UPDATE public.runner_job_voice_calls
+           SET status = 'ended',
+               ended_at = COALESCE(ended_at, now()),
+               updated_at = now()
+           WHERE job_id = $1::uuid
+             AND runner_id = $2::uuid
+             AND status IN ('ringing', 'active')
+           RETURNING *`,
+          [jobId, auth.runner.id],
+        );
+        for (const call of revokedCalls.rows) {
+          await enqueueVoiceCallState(call.id, "ended", () =>
+            cleanupClient.query(
+              `INSERT INTO public.runner_job_voice_call_state_outbox (call_id, status)
+               VALUES ($1::uuid, 'ended')
+               ON CONFLICT (call_id, status) DO NOTHING`,
+              [call.id],
+            ),
+          );
+        }
+        await cleanupClient.query("COMMIT");
+      } catch (cause) {
+        await cleanupClient.query("ROLLBACK").catch(() => undefined);
+        throw cause;
+      } finally {
+        cleanupClient.release();
+      }
+
+      if (callId) {
+        const endedCall = await runnerQuery<VoiceCallRow>(
+          `SELECT *
+           FROM public.runner_job_voice_calls
+           WHERE id = $1::uuid
+             AND job_id = $2::uuid
+             AND runner_id = $3::uuid
+             AND (
+               (caller_type = 'runner' AND caller_ref = $3::text)
+               OR
+               (callee_type = 'runner' AND callee_ref = $3::text)
+             )
+           LIMIT 1`,
+          [callId, jobId, auth.runner.id],
+        );
+
+        return success({
+          call: endedCall.rows[0] ? serializeCall(endedCall.rows[0]) : null,
+          signals: [],
+        });
+      }
+
+      return error(
+        "This call couldn't be started right now.",
+        403,
+        "CALL_NOT_ACTIVE",
+      );
+    }
+
+    const afterValue = Number(params.get("after") || 0);
+    const afterSignalId =
+      Number.isSafeInteger(afterValue) && afterValue >= 0
+        ? afterValue
+        : 0;
+
+    // Expire abandoned calls transactionally and keep their notification
+    // state in the durable outbox for background retry.
+    const cleanupClient = await runnerDatabasePool().connect();
+    try {
+      await cleanupClient.query("BEGIN");
+      const expiredCalls = await cleanupClient.query<VoiceCallRow>(
+        `UPDATE public.runner_job_voice_calls
+         SET status = 'failed',
+             ended_at = COALESCE(ended_at, now()),
+             updated_at = now()
+         WHERE runner_id = $1::uuid
+           AND status = 'active'
+           AND updated_at < now() - interval '3 minutes'
+         RETURNING *`,
+        [auth.runner.id],
+      );
+      for (const call of expiredCalls.rows) {
+        await enqueueVoiceCallState(call.id, "failed", () =>
+          cleanupClient.query(
+            `INSERT INTO public.runner_job_voice_call_state_outbox (call_id, status)
+             VALUES ($1::uuid, 'failed')
+             ON CONFLICT (call_id, status) DO NOTHING`,
+            [call.id],
           ),
         );
-      });
+      }
+      await cleanupClient.query("COMMIT");
+    } catch (cause) {
+      await cleanupClient.query("ROLLBACK").catch(() => undefined);
+      throw cause;
+    } finally {
+      cleanupClient.release();
     }
 
     let callResult: { rows: VoiceCallRow[] };
@@ -296,7 +367,7 @@ if (!call) {
   return success({
     call: null,
     signals: [],
-    nextAfter: after,
+    nextAfter: afterSignalId,
     ...(iceServers ? { iceServers } : {}),
   });
 }
@@ -316,7 +387,7 @@ if (!call) {
          AND id > $3
        ORDER BY id ASC
        LIMIT 100`,
-      [call.id, call.customer_id, after],
+      [call.id, call.customer_id, afterSignalId],
     );
 
     const signals = signalResult.rows.map((row) => ({
@@ -331,7 +402,7 @@ if (!call) {
     const nextAfter =
       signals.length > 0
         ? signals[signals.length - 1].id
-        : after;
+        : afterSignalId;
 
 return success({
   call: serializeCall(call),
@@ -372,6 +443,7 @@ export async function POST(
       return error(
         "This call couldn't be started right now.",
         403,
+        "CALL_NOT_ACTIVE",
       );
     }
 
@@ -410,6 +482,22 @@ export async function POST(
       try {
         await client.query("BEGIN");
 
+        // Completion locks this same Runner job row. Revalidate and lock the
+        // active assignment before a new call can be created.
+        const lockedJob = await client.query(
+          `SELECT id
+           FROM public.runner_jobs
+           WHERE id = $1::uuid
+             AND accepted_runner_id = $2::uuid
+             AND status IN ('accepted', 'in_progress')
+           FOR UPDATE`,
+          [job.id, auth.runner.id],
+        );
+        if (lockedJob.rows.length === 0) {
+          await client.query("ROLLBACK");
+          return error("This call couldn't be started right now.", 409, "CALL_NOT_ACTIVE");
+        }
+
         // Serialize call creation for both participants, even when they are
         // trying to call from different active errands at the same time.
         const participantLocks = [
@@ -426,7 +514,7 @@ export async function POST(
 
         // Release old calls for either participant before enforcing the
         // one-live-call-per-participant rule across all active errands.
-        await client.query(
+        const expiredCalls = await client.query<VoiceCallRow>(
           `UPDATE public.runner_job_voice_calls
            SET
              status = CASE WHEN status = 'ringing' THEN 'missed' ELSE 'failed' END,
@@ -437,9 +525,22 @@ export async function POST(
                (status = 'ringing' AND created_at < now() - interval '45 seconds')
                OR
                (status = 'active' AND updated_at < now() - interval '3 minutes')
-             )`,
+             )
+           RETURNING *`,
           [customerId, auth.runner.id],
         );
+
+        for (const expiredCall of expiredCalls.rows) {
+          const expiredStatus = expiredCall.status === "missed" ? "missed" as const : "failed" as const;
+          await enqueueVoiceCallState(expiredCall.id, expiredStatus, () =>
+            client.query(
+              `INSERT INTO public.runner_job_voice_call_state_outbox (call_id, status)
+               VALUES ($1::uuid, $2)
+               ON CONFLICT (call_id, status) DO NOTHING`,
+              [expiredCall.id, expiredStatus],
+            ),
+          );
+        }
 
         const activeCallResult = await client.query<{
           customer_id: string;
@@ -525,39 +626,62 @@ export async function POST(
           ],
         );
 
+        const callerName =
+          auth.runner.full_name?.trim() || "SaMi Runner";
+
+        await client.query(
+          `INSERT INTO public.runner_job_voice_call_deliveries (call_id, platform, caller_name)
+           VALUES ($1::uuid, 'android', $2), ($1::uuid, 'ios', $2)
+           ON CONFLICT (call_id, platform) DO NOTHING`,
+          [call.id, callerName],
+        );
+
+        await enqueueVoiceCallExpiry(call.id);
         await client.query("COMMIT");
-        after(async () => {
-          await Promise.all(
-            expiredCalls.rows.map((expiredCall) =>
-              notifyVoiceCallClearedToParticipants({
-                customerId: expiredCall.customer_id,
-                runnerId: expiredCall.runner_id,
-                callId: expiredCall.id,
-                errandId: expiredCall.customer_errand_ref,
-                jobId: expiredCall.job_id,
-              }),
-            ),
+
+        // Invitation delivery is published after commit. If Queue is
+        // temporarily unavailable, the durable platform rows are recovered
+        // by the scheduled invitation recovery worker.
+        try {
+          await enqueueVoiceCallInvitation(call.id, callerName);
+        } catch (queueCause) {
+          console.error(
+            "[SaMi Voice Call] Queue publication failed; using the durable invitation outbox directly.",
+            queueCause instanceof Error ? queueCause.message : "Unknown queue error",
           );
-        });
+
+          try {
+            await deliverVoiceCallInvitation(call.id, callerName);
+          } catch (deliveryCause) {
+            console.error(
+              "[SaMi Voice Call] Direct invitation delivery failed; short retries are scheduled.",
+              deliveryCause instanceof Error ? deliveryCause.message : "Unknown delivery error",
+            );
+
+            // Do not wait for the two-minute cron when a call only rings for
+            // 45 seconds. Keep retrying the same per-platform durable rows
+            // while the call is in its active ringing window.
+            after(async () => {
+              for (let attempt = 0; attempt < 3; attempt += 1) {
+                await new Promise((resolve) =>
+                  setTimeout(resolve, 4000 * (attempt + 1)),
+                );
+                try {
+                  await deliverVoiceCallInvitation(call.id, callerName);
+                  return;
+                } catch (retryCause) {
+                  console.error(
+                    "[SaMi Voice Call] Durable invitation retry failed.",
+                    retryCause instanceof Error ? retryCause.message : "Unknown delivery error",
+                  );
+                }
+              }
+            });
+          }
+        }
         after(async () => {
-  await sendExpoPushToAccount({
-    accountType: "customer",
-    accountId: customerId,
-    title: (auth.runner.full_name?.trim() || "SaMi Runner") + " is calling",
-    body: "SaMi Errands · Voice call",
-    ttlSeconds: 45,
-    channelId: "incoming-calls-v2",
-    categoryId: "incoming_voice_call",
-    androidDataOnly: true,
-    data: {
-      type: "incoming_voice_call",
-      callerName: auth.runner.full_name?.trim() || "SaMi Runner",
-      errandId: job.customer_errand_ref,
-      jobId: job.id,
-      callId: call.id,
-    },
-  });
-});
+          await expireUnansweredVoiceCallAfterDelay(call.id);
+        });
 
 return success(
   {
@@ -627,6 +751,7 @@ return success(
           return error(
             "This call is no longer available to answer.",
             409,
+            "CALL_TERMINAL",
           );
         }
 
@@ -662,16 +787,15 @@ return success(
           ],
         );
 
+        await enqueueVoiceCallState(call.id, "active", () =>
+          client.query(
+            `INSERT INTO public.runner_job_voice_call_state_outbox (call_id, status)
+             VALUES ($1::uuid, 'active')
+             ON CONFLICT (call_id, status) DO NOTHING`,
+            [call.id],
+          ),
+        );
         await client.query("COMMIT");
-        after(async () => {
-          await notifyVoiceCallClearedToParticipants({
-            customerId: call.customer_id,
-            runnerId: call.runner_id,
-            callId: call.id,
-            errandId: call.customer_errand_ref,
-            jobId: call.job_id,
-          });
-        });
 
         return success({
           ok: true,
@@ -831,16 +955,16 @@ return success(
           [callId, nextStatus],
         );
 
+        const state = nextStatus as "rejected" | "failed" | "ended";
+        await enqueueVoiceCallState(call.id, state, () =>
+          client.query(
+            `INSERT INTO public.runner_job_voice_call_state_outbox (call_id, status)
+             VALUES ($1::uuid, $2)
+             ON CONFLICT (call_id, status) DO NOTHING`,
+            [call.id, state],
+          ),
+        );
         await client.query("COMMIT");
-        after(async () => {
-          await notifyVoiceCallClearedToParticipants({
-            customerId: call.customer_id,
-            runnerId: call.runner_id,
-            callId: call.id,
-            errandId: call.customer_errand_ref,
-            jobId: call.job_id,
-          });
-        });
 
         return success({
           ok: true,

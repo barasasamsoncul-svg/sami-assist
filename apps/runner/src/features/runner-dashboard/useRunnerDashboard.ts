@@ -28,12 +28,15 @@ import {
   setRunnerAvailability,
   saveRunnerNavigationProgress,
   updateRunnerJobStatus,
+  apiRequest,
   type RunnerJob,
   type RunnerMe,
   type RunnerNavigationReport,
   type RunnerNavigationReportCategory,
 } from "@/api";
 import { useRunnerTheme } from "@/theme";
+import { unregisterRunnerPushToken } from "@/features/notifications/RunnerPushNotificationRegistration";
+import { getNativeVoipRegistration } from "@/features/notifications/sami-voip-native";
 import type {
   ActiveRouteTarget,
   Coordinates,
@@ -1614,7 +1617,24 @@ const shouldPollIncomingErrand = Boolean(
 
             try {
               await stopRunnerLocationTracking().catch(() => undefined);
-              await clearRunnerSession();
+              await unregisterRunnerPushToken().catch(() => undefined);
+
+              const voipRegistration = getNativeVoipRegistration();
+              if (voipRegistration.token) {
+                await apiRequest("/api/notifications/voip-devices", {
+                  method: "POST",
+                  body: {
+                    action: "unregister",
+                    token: voipRegistration.token,
+                    environment: voipRegistration.environment,
+                  },
+                }).catch(() => undefined);
+              }
+
+              await clearRunnerSession({
+                voipPushToken: voipRegistration.token || undefined,
+                voipEnvironment: voipRegistration.environment,
+              });
             } finally {
               if (mountedRef.current) {
                 router.dismissAll();
@@ -1672,6 +1692,11 @@ const shouldPollIncomingErrand = Boolean(
     (section: RunnerDashboardSection) => {
       if (section === "settings") {
         router.push("/(app)/settings" as never);
+        return;
+      }
+
+      if (section === "notifications") {
+        router.push("/(app)/notifications" as never);
         return;
       }
 

@@ -2,6 +2,7 @@ import { after, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { databasePool, query } from "@/lib/db";
+import { query as runnerQuery } from "@/apps/runner/server/db";
 import { createSession, destroySession, getCurrentUser } from "@/lib/auth";
 import {
   createErrandVerificationCodes,
@@ -405,7 +406,7 @@ export async function GET(request: Request) {
         );
       } else {
         result = await query(
-          "SELECT e.*, c.full_name AS customer_name, p.full_name AS provider_name, pp.business_name AS provider_business_name FROM errands e JOIN users c ON c.id=e.customer_id LEFT JOIN users p ON p.id=e.provider_id LEFT JOIN provider_profiles pp ON pp.user_id=p.id WHERE e.customer_id=$1 AND ($2='' OR e.status=$2) AND ($3='' OR e.title ILIKE '%'||$3||'%' OR e.public_code ILIKE '%'||$3||'%') ORDER BY e.created_at DESC LIMIT 150",
+          "SELECT e.*, c.full_name AS customer_name, p.full_name AS provider_name, pp.business_name AS provider_business_name, assignment.runner_ref::text AS runner_ref, assignment.runner_full_name AS runner_name, assignment.runner_job_status FROM errands e JOIN users c ON c.id=e.customer_id LEFT JOIN users p ON p.id=e.provider_id LEFT JOIN provider_profiles pp ON pp.user_id=p.id LEFT JOIN public.customer_runner_assignment_projection assignment ON assignment.errand_id=e.id WHERE e.customer_id=$1 AND ($2='' OR e.status=$2) AND ($3='' OR e.title ILIKE '%'||$3||'%' OR e.public_code ILIKE '%'||$3||'%') ORDER BY e.created_at DESC LIMIT 150",
           [user.id, status, search]
         );
       }
@@ -477,26 +478,72 @@ export async function GET(request: Request) {
 
   if (action === "notifications") {
     try {
-            const r = await query(
-        `SELECT
-           id,
-           kind,
-           title,
-           body,
-           href,
-           entity_type,
-           entity_id,
-           read_at,
-           created_at
-         FROM notifications
-         WHERE user_id = $1
-         ORDER BY created_at DESC
-         LIMIT 50`,
+      // Message notifications are visible only while both lifecycle records
+      // remain active. Other account-level notifications remain available.
+      const customerErrands = await query<{ id: string }>(
+        `SELECT id
+         FROM public.errands
+         WHERE customer_id = $1::uuid
+           AND status IN ('assigned', 'accepted', 'in_progress')`,
         [user.id],
       );
-      const unread = await query("SELECT count(*)::int AS count FROM notifications WHERE user_id=$1 AND read_at IS NULL", [user.id]);
-      return NextResponse.json({ notifications: r.rows, unread: unread.rows[0]?.count || 0 });
-    } catch { return error("Notifications are temporarily unavailable.", 503); }
+      const candidateErrandIds = customerErrands.rows.map((row) => row.id);
+      const activeRunnerJobs = candidateErrandIds.length
+        ? await runnerQuery<{ customer_errand_ref: string }>(
+            `SELECT customer_errand_ref
+             FROM public.runner_jobs
+             WHERE customer_errand_ref = ANY($1::text[])
+               AND status IN ('accepted', 'in_progress')
+               AND accepted_runner_id IS NOT NULL`,
+            [candidateErrandIds],
+          )
+        : { rows: [] as { customer_errand_ref: string }[] };
+      const activeErrandIds = activeRunnerJobs.rows.map((row) => row.customer_errand_ref);
+
+      const [notifications, unread] = await Promise.all([
+        query(
+          `SELECT
+             id, kind, title, body, href, entity_type, entity_id, read_at, created_at
+           FROM public.notifications
+           WHERE user_id = $1::uuid
+             AND (
+               kind <> 'message'
+               OR (
+                 entity_type = 'errand'
+                 AND entity_id = ANY($2::uuid[])
+               )
+             )
+           ORDER BY created_at DESC
+           LIMIT 50`,
+          [user.id, activeErrandIds],
+        ),
+        query<{ count: number | string }>(
+          `SELECT count(*)::int AS count
+           FROM public.notifications
+           WHERE user_id = $1::uuid
+             AND read_at IS NULL
+             AND (
+               kind <> 'message'
+               OR (
+                 entity_type = 'errand'
+                 AND entity_id = ANY($2::uuid[])
+               )
+             )`,
+          [user.id, activeErrandIds],
+        ),
+      ]);
+
+      return NextResponse.json({
+        notifications: notifications.rows,
+        unread: Number(unread.rows[0]?.count ?? 0),
+      });
+    } catch (cause) {
+      console.error(
+        "[SaMi Customer Notifications] Load failed.",
+        cause instanceof Error ? cause.message : "Unknown error",
+      );
+      return error("Notifications are temporarily unavailable.", 503);
+    }
   }
 
   if (action === "callSync") {
@@ -523,10 +570,13 @@ export async function GET(request: Request) {
           [errandId]
         );
         const errandRow = errandAccess.rows[0];
-        const participant = Boolean(errandRow && (
-          (user.role === "customer" && errandRow.customer_id === user.id) ||
-          (user.role === "provider" && errandRow.provider_id === user.id)
-        ));
+        const participant = Boolean(errandRow &&
+          ["assigned", "accepted", "in_progress"].includes(errandRow.status) &&
+          (
+            (user.role === "customer" && errandRow.customer_id === user.id) ||
+            (user.role === "provider" && errandRow.provider_id === user.id)
+          )
+        );
         if (!participant) return error("Only the customer and assigned provider can check calls for this errand.", 403);
       }
       const paramsForCall = callId
@@ -544,6 +594,16 @@ export async function GET(request: Request) {
       }
       if (![call.caller_id, call.callee_id].includes(user.id)) {
         return error("Only the customer and assigned provider can join this errand call.", 403);
+      }
+      if (!["assigned", "accepted", "in_progress"].includes(call.errand_status)) {
+        await query(
+          "UPDATE errand_calls SET status='ended',ended_at=COALESCE(ended_at,now()),updated_at=now() WHERE id=$1 AND status IN ('ringing','active')",
+          [call.id],
+        );
+        return NextResponse.json(
+          { call: { ...call, status: "ended" }, signals: [], nextAfter: after, iceServers: buildIceServers(user.id) },
+          { headers: { "Cache-Control": "no-store" } },
+        );
       }
       const signals = await query(
         "SELECT id,signal_type,payload,from_user_id,created_at FROM errand_call_signals WHERE call_id=$1 AND id>$2 AND from_user_id<>$3 ORDER BY id ASC LIMIT 100",
@@ -601,7 +661,9 @@ export async function GET(request: Request) {
       if (!errand) return error("Errand not found or access is not permitted.", 404);
       const [events, messages, ratings] = await Promise.all([
         query("SELECT ev.id,ev.event_type,ev.from_status,ev.to_status,ev.note,ev.created_at,u.full_name AS actor_name FROM errand_events ev LEFT JOIN users u ON u.id=ev.actor_id WHERE ev.errand_id=$1 ORDER BY ev.created_at ASC LIMIT 200", [id]),
-        query("SELECT m.id,m.sender_id,m.message,m.created_at,u.full_name AS sender_name,u.role AS sender_role FROM errand_messages m JOIN users u ON u.id=m.sender_id WHERE m.errand_id=$1 ORDER BY m.created_at ASC LIMIT 100", [id]),
+        ["assigned", "accepted", "in_progress"].includes(String(errand.status))
+          ? query("SELECT m.id,m.sender_id,m.message,m.created_at,u.full_name AS sender_name,u.role AS sender_role FROM errand_messages m JOIN users u ON u.id=m.sender_id WHERE m.errand_id=$1 ORDER BY m.created_at ASC LIMIT 100", [id])
+          : Promise.resolve({ rows: [] }),
         query("SELECT r.id,r.score,r.comment,r.created_at,u.full_name AS reviewer_name FROM errand_ratings r JOIN users u ON u.id=r.reviewer_id WHERE r.errand_id=$1 ORDER BY r.created_at DESC", [id])
       ]);
       return NextResponse.json({ errand, events: events.rows, messages: messages.rows, ratings: ratings.rows });
@@ -991,6 +1053,58 @@ if (dispatchHost && cronSecret) {
   }
 
   if (action === "logout") {
+    const user = await getCurrentUser(request).catch(() => null);
+    const expoPushToken = text(body.expoPushToken, 512);
+    const voipPushToken = text(body.voipPushToken, 512);
+    const voipEnvironment =
+      body.voipEnvironment === "sandbox" || body.voipEnvironment === "production"
+        ? body.voipEnvironment
+        : null;
+
+    if (
+      user?.role === "customer" &&
+      /^(?:Expo|Exponent)PushToken\[[A-Za-z0-9_-]{10,200}\]$/.test(expoPushToken)
+    ) {
+      await query(
+        `UPDATE public.notification_push_devices
+         SET is_active = false, updated_at = now()
+         WHERE expo_push_token = $1
+           AND account_type = 'customer'
+           AND account_id = $2::uuid
+           AND is_active = true`,
+        [expoPushToken, user.id],
+      ).catch((cause) => {
+        console.error(
+          "[SaMi Customer logout] Expo push device cleanup failed.",
+          cause instanceof Error ? cause.message : "Unknown error",
+        );
+      });
+    }
+
+    if (
+      user?.role === "customer" &&
+      voipPushToken &&
+      /^[A-Fa-f0-9]{64,512}$/.test(voipPushToken) &&
+      voipEnvironment
+    ) {
+      await query(
+        `UPDATE public.voip_push_devices
+         SET is_active = false, updated_at = now()
+         WHERE voip_token = $1
+           AND account_type = 'customer'
+           AND account_id = $2::uuid
+           AND app_bundle_id = 'com.sami.errands'
+           AND apns_environment = $3
+           AND is_active = true`,
+        [voipPushToken, user.id, voipEnvironment],
+      ).catch((cause) => {
+        console.error(
+          "[SaMi Customer logout] VoIP device cleanup failed.",
+          cause instanceof Error ? cause.message : "Unknown error",
+        );
+      });
+    }
+
     await destroySession(request).catch(() => undefined);
     return NextResponse.json({ ok: true });
   }
@@ -1304,7 +1418,7 @@ if (dispatchHost && cronSecret) {
           [errandId]
         );
         const row = e.rows[0];
-        if (!row || !row.provider_id || !["assigned","accepted","in_progress","completion_submitted"].includes(row.status)) {
+        if (!row || !row.provider_id || !["assigned","accepted","in_progress"].includes(row.status)) {
           await client.query("ROLLBACK");
           return error("Voice calling becomes available after an errand provider has been assigned.", 409);
         }
@@ -1368,7 +1482,7 @@ if (dispatchHost && cronSecret) {
         );
         const call = r.rows[0];
         if (!call || call.callee_id !== user.id) { await client.query("ROLLBACK"); return error("Only the invited participant can answer this call.", 403); }
-        if (call.status !== "ringing" || !["assigned","accepted","in_progress","completion_submitted"].includes(call.errand_status)) {
+        if (call.status !== "ringing" || !["assigned","accepted","in_progress"].includes(call.errand_status)) {
           await client.query("ROLLBACK");
           return error("This call has ended or is no longer available.", 409);
         }
@@ -1394,11 +1508,12 @@ if (dispatchHost && cronSecret) {
       }
       try {
         const call = await query(
-          "SELECT id,caller_id,callee_id,status FROM errand_calls WHERE id=$1 LIMIT 1",
+          "SELECT c.id,c.caller_id,c.callee_id,c.status,e.status AS errand_status FROM errand_calls c JOIN errands e ON e.id=c.errand_id WHERE c.id=$1 LIMIT 1",
           [callId]
         );
         const row = call.rows[0];
         if (!row || ![row.caller_id,row.callee_id].includes(user.id)) return error("Call not found or access is not permitted.", 404);
+        if (!["assigned", "accepted", "in_progress"].includes(row.errand_status)) return error("This errand is no longer active for messaging or calling.", 409);
         if (!["ringing","active"].includes(row.status)) return error("This call has ended.", 409);
         await query(
           "INSERT INTO errand_call_signals(call_id,from_user_id,signal_type,payload) VALUES($1,$2,'ice_candidate',$3::jsonb)",
@@ -2105,11 +2220,14 @@ const {
       await client.query("BEGIN");
       const e = await client.query("SELECT * FROM errands WHERE id=$1 FOR UPDATE", [errandId]);
       const row = e.rows[0];
-      const canParticipate = Boolean(row && (
-        user.role === "admin" ||
-        (user.role === "customer" && row.customer_id === user.id && row.provider_id) ||
-        (user.role === "provider" && row.provider_id === user.id)
-      ));
+      const canParticipate = Boolean(row &&
+        ["assigned", "accepted", "in_progress"].includes(row.status) &&
+        (
+          user.role === "admin" ||
+          (user.role === "customer" && row.customer_id === user.id && row.provider_id) ||
+          (user.role === "provider" && row.provider_id === user.id)
+        )
+      );
       if (!canParticipate) {
         await client.query("ROLLBACK");
         return error("Messaging becomes available when the errand has an assigned provider, and only errand participants can message.", 404);

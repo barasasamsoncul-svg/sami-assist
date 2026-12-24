@@ -49,6 +49,7 @@ export type RunnerDashboardSection =
   | "help"
   | "performance"
   | "earnings"
+  | "notifications"
   | "settings"
   | "privacy";
 
@@ -1183,6 +1184,16 @@ export function SaMiRunnerDashboardChrome({
                     mutedColor={colors.textMuted}
                     iconColor={colors.blue}
                     onPress={() => openSection("earnings")}
+                  />
+
+                  <HubAccessRow
+                    icon="notifications-outline"
+                    title="Notifications"
+                    outlineColor={outlineColor}
+                    textColor={colors.text}
+                    mutedColor={colors.textMuted}
+                    iconColor={colors.blue}
+                    onPress={() => openSection("notifications")}
                   />
 
                   <HubAccessRow

@@ -431,6 +431,7 @@ const [customerRunnerVehicleLoading, setCustomerRunnerVehicleLoading] =
   // Customer-to-Runner quick chat
 const [runnerChatDraft, setRunnerChatDraft] = useState("");
 const [runnerChatSending, setRunnerChatSending] = useState(false);
+const pendingRunnerQuickMessageRef = useRef<{ message: string; id: string } | null>(null);
 const [runnerChatUnreadCount, setRunnerChatUnreadCount] = useState(0);
 const [runnerContactActionsVisible, setRunnerContactActionsVisible] =
   useState(false);
@@ -515,10 +516,20 @@ const sendRunnerQuickMessage = useCallback(async () => {
     return;
   }
 
+  let submission = pendingRunnerQuickMessageRef.current;
+  if (!submission || submission.message !== message) {
+    submission = {
+      message,
+      id: `msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`,
+    };
+    pendingRunnerQuickMessageRef.current = submission;
+  }
+
   setRunnerChatSending(true);
 
   try {
-    await sendCustomerRunnerMessage(id, message);
+    await sendCustomerRunnerMessage(id, message, submission.id);
+    pendingRunnerQuickMessageRef.current = null;
 
     // Clear the input only after successful server confirmation.
     setRunnerChatDraft("");
