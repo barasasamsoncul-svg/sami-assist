@@ -1,7 +1,7 @@
 import * as TaskManager from "expo-task-manager";
 import * as Notifications from "expo-notifications";
 import { AppState, Platform } from "react-native";
-import { endNativeCall } from "@/modules/sami-voip/src";
+import { endNativeCall } from "@/features/notifications/sami-voip-native";
 
 const TASK_NAME = "SAMI_RUNNER_CALL_NOTIFICATION_TASK";
 const INCOMING_CALL_CHANNEL = "incoming-calls-v3";
