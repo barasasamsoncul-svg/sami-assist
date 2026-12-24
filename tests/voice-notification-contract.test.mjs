@@ -354,6 +354,10 @@ test("Customer and Runner message composers use Android and iOS keyboard avoidan
     assert.match(screen, /keyboardShouldPersistTaps="handled"/);
     assert.match(screen, /accessibilityLabel="Write a message/);
   }
+  for (const path of ["../apps/mobile/app.json", "../apps/runner/app.json"]) {
+    const config = read(path);
+    assert.match(config, /"softwareKeyboardLayoutMode"\s*:\s*"resize"/);
+  }
 });
 
 
