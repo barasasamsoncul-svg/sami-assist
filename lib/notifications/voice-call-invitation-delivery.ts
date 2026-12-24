@@ -22,7 +22,9 @@ type CallRow = {
 
 type DeliveryRow = {
   platform: Platform;
-  status: "pending" | "delivered" | "unavailable" | "failed" | "cancelled";
+  status: "pending" | "processing" | "delivered" | "unavailable" | "failed" | "cancelled";
+  attempt_count: number;
+  caller_name: string;
 };
 
 function isActiveErrandStatus(status: string): boolean {
@@ -38,9 +40,19 @@ async function updateDelivery(
   await runnerQuery(
     `UPDATE public.runner_job_voice_call_deliveries
      SET status = $3,
-         attempt_count = attempt_count + CASE WHEN $3 IN ('delivered', 'failed') THEN 1 ELSE 0 END,
-         last_attempt_at = CASE WHEN $3 IN ('delivered', 'failed') THEN now() ELSE last_attempt_at END,
-         delivered_at = CASE WHEN $3 = 'delivered' THEN now() ELSE delivered_at END,
+         available_at = CASE
+           WHEN $3 = 'failed'
+             THEN now() + (
+               LEAST(300, 5 * power(2, LEAST(GREATEST(attempt_count - 1, 0), 6)))::double precision
+               * interval '1 second'
+             )
+           ELSE available_at
+         END,
+         locked_until = NULL,
+         delivered_at = CASE
+           WHEN $3 = 'delivered' THEN COALESCE(delivered_at, now())
+           ELSE delivered_at
+         END,
          last_error = $4,
          updated_at = now()
      WHERE call_id = $1::uuid
@@ -81,9 +93,9 @@ async function accountHasDevice(
 }
 
 /**
- * At-least-once queue consumer. Each platform is tracked independently so
- * a successful Android delivery is not resent just because APNs is retrying.
- * Stable call IDs make local Android notifications idempotent on the device.
+ * Durable at-least-once invitation delivery. A database lease is claimed
+ * independently for Android and iOS, so a concurrent worker cannot send
+ * the same platform invitation while another worker owns its lease.
  */
 export async function deliverVoiceCallInvitation(
   callId: string,
@@ -109,10 +121,9 @@ export async function deliverVoiceCallInvitation(
 
   const call = callResult.rows[0];
   if (!call) {
-    // A queue message can race a rolled-back or deleted call. Retrying will
-    // not repair a missing call row, so this is a terminal no-op.
-    console.warn("[SaMi Voice Call] Invitation queue found no call row.", { callId });
-    return;
+    // A missing call is not a successful delivery. Retry so a transient
+    // cross-database visibility issue cannot silently lose the invitation.
+    throw new Error("The committed voice call is not visible to the invitation worker yet.");
   }
 
   const customerErrand = await customerQuery<{ status: string }>(
@@ -132,22 +143,26 @@ export async function deliverVoiceCallInvitation(
     await runnerQuery(
       `UPDATE public.runner_job_voice_call_deliveries
        SET status = 'cancelled',
+           locked_until = NULL,
            last_error = 'The errand or call is no longer active.',
            updated_at = now()
        WHERE call_id = $1::uuid
-         AND status IN ('pending', 'failed')`,
+         AND status IN ('pending', 'processing', 'failed')`,
       [callId],
     );
     return;
   }
 
   const deliveryResult = await runnerQuery<DeliveryRow>(
-    `SELECT platform, status
+    `SELECT platform, status, attempt_count, caller_name
      FROM public.runner_job_voice_call_deliveries
      WHERE call_id = $1::uuid
      ORDER BY platform`,
     [callId],
   );
+  if (deliveryResult.rows.length === 0) {
+    throw new Error("No durable platform delivery rows exist for the incoming call.");
+  }
 
   const failures: string[] = [];
 
@@ -157,9 +172,36 @@ export async function deliverVoiceCallInvitation(
     }
 
     const platform = delivery.platform;
+    const claim = await runnerQuery<{ attempt_count: number; caller_name: string }>(
+      `UPDATE public.runner_job_voice_call_deliveries
+       SET status = 'processing',
+           attempt_count = attempt_count + 1,
+           last_attempt_at = now(),
+           locked_until = now() + interval '2 minutes',
+           last_error = NULL,
+           updated_at = now()
+       WHERE call_id = $1::uuid
+         AND platform = $2
+         AND available_at <= now()
+         AND (
+           status IN ('pending', 'failed')
+           OR (
+             status = 'processing'
+             AND (locked_until IS NULL OR locked_until <= now())
+           )
+         )
+       RETURNING attempt_count, caller_name`,
+      [callId, platform],
+    );
+    const claimed = claim.rows[0];
+    if (!claimed) continue;
+
     const accountType = call.callee_type;
     const accountId = call.callee_ref;
-    const normalizedCallerName = callerName.trim().slice(0, 100) || "SaMi contact";
+    const normalizedCallerName =
+      (claimed.caller_name || delivery.caller_name || callerName).trim().slice(0, 100) ||
+      callerName.trim().slice(0, 100) ||
+      "SaMi contact";
 
     try {
       const hasDevice = await accountHasDevice(accountType, accountId, platform);
@@ -219,8 +261,6 @@ export async function deliverVoiceCallInvitation(
   }
 
   if (failures.length > 0) {
-    throw new Error(
-      `Incoming call invitation delivery failed: ${failures.join("; ")}`,
-    );
+    throw new Error(`Incoming call invitation delivery failed: ${failures.join("; ")}`);
   }
 }
