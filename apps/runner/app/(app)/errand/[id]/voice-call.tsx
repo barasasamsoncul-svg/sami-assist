@@ -23,6 +23,10 @@ import {
 } from "react-native-webrtc";
 
 import { apiRequest } from "@/api";
+import {
+  acknowledgePendingCallEnd,
+  enqueuePendingCallEnd,
+} from "@/features/notifications/pending-call-ends";
 import InCallManager from "react-native-incall-manager";
 import { acknowledgeNativeVoipCallAction, getPendingVoipCallActions } from "@/features/notifications/sami-voip-native";
 import {
@@ -315,6 +319,8 @@ const toggleSpeaker = useCallback(() => {
 
     const activeCallId = callIdRef.current;
     const currentStatus = callStatusRef.current;
+    let canCloseLocally = true;
+    let persistedForRetry = false;
 
     try {
       if (
@@ -322,37 +328,64 @@ const toggleSpeaker = useCallback(() => {
         currentStatus &&
         !isTerminal(currentStatus)
       ) {
-        await apiRequest(
-          endpoint,
-          {
-            method: "POST",
-            body: {
-              action: "end",
-              callId: activeCallId,
-            },
-          },
-        );
+        try {
+          await enqueuePendingCallEnd({
+            callId: activeCallId,
+            resourceId: jobId,
+          });
+          persistedForRetry = true;
+        } catch (storageCause) {
+          try {
+            await apiRequest(endpoint, {
+              method: "POST",
+              body: { action: "end", callId: activeCallId },
+            });
+          } catch (cause) {
+            canCloseLocally = false;
+            setError("SaMi could not confirm that the call ended. Check your connection and try End call again.");
+            console.warn(
+              "[SaMi Runner Voice] Could not persist call termination.",
+              storageCause instanceof Error ? storageCause.message : "Unknown storage error",
+              cause instanceof Error ? cause.message : "Unknown server error",
+            );
+          }
+        }
+
+        if (persistedForRetry) {
+          try {
+            await apiRequest(endpoint, {
+              method: "POST",
+              body: { action: "end", callId: activeCallId },
+            });
+            await acknowledgePendingCallEnd(activeCallId);
+          } catch (cause) {
+            console.warn(
+              "[SaMi Runner Voice] Call end queued for retry.",
+              cause instanceof Error ? cause.message : "Unknown error",
+            );
+          }
+        }
       }
-    } catch (cause) {
-      console.warn(
-        "[SaMi Runner Voice] Server call termination failed.",
-        cause instanceof Error ? cause.message : "Unknown error",
-      );
-   } finally {
-  if (activeCallId) endNativeCall(activeCallId);
-  stopAudioSession();
+    } finally {
+      if (!canCloseLocally) {
+        finishingRef.current = false;
+        setFinishing(false);
+      } else {
+        if (activeCallId) endNativeCall(activeCallId);
+        stopAudioSession();
 
-  peerRef.current?.close();
-      peerRef.current = null;
+        peerRef.current?.close();
+        peerRef.current = null;
 
-      streamRef.current?.getTracks().forEach((track) => {
-        track.stop();
-      });
-      streamRef.current = null;
+        streamRef.current?.getTracks().forEach((track) => {
+          track.stop();
+        });
+        streamRef.current = null;
 
-      setFinishing(false);
-      clearRunnerCallMiniPlayer(jobId);
-      router.back();
+        setFinishing(false);
+        clearRunnerCallMiniPlayer(jobId);
+        router.back();
+      }
     }
   }, [endpoint, jobId, stopAudioSession]);
 
@@ -364,6 +397,10 @@ const toggleSpeaker = useCallback(() => {
 
   const openMessages = useCallback(() => {
     if (!jobId || finishing) return;
+    const currentCall = getRunnerCallMiniPlayer();
+    if (currentCall && currentCall.jobId === jobId) {
+      setRunnerCallMiniPlayer({ ...currentCall, minimized: true });
+    }
     router.push({
       pathname: "/(app)/errand/[id]/messages",
       params: { id: jobId },
