@@ -219,11 +219,8 @@ export async function GET(
          ended_at = COALESCE(ended_at, now()),
          updated_at = now()
        WHERE runner_id = $1::uuid
-         AND (
-           (status = 'ringing' AND created_at < now() - interval '45 seconds')
-           OR
-           (status = 'active' AND updated_at < now() - interval '3 minutes')
-         )
+         AND status = 'active'
+         AND updated_at < now() - interval '3 minutes'
        RETURNING *`,
       [auth.runner.id],
     );
@@ -586,15 +583,7 @@ export async function POST(
                 calleeType: "customer",
               },
             }),
-            expireUnansweredVoiceCall({
-              customerId,
-              runnerId: auth.runner.id,
-              callId: call.id,
-              errandId: job.customer_errand_ref,
-              jobId: job.id,
-              callerType: "runner",
-              callerRef: auth.runner.id,
-            }),
+            expireUnansweredVoiceCall(call.id),
           ]);
         });
 
