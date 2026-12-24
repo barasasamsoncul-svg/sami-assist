@@ -6,6 +6,16 @@ This checklist distinguishes implementation changes from runtime verification. A
 
 ## Implemented in this branch
 
+- [x] Customer → Runner messages are written to `public.runner_notifications` and addressed to the receiving `job.runner_id`.
+- [x] Runner → Customer messages are written to `public.notifications` and addressed to the errand's resolved `customerId`.
+- [x] Both app notification handlers allow the visible `voice_call_missed` event through; the Expo-compatible payload includes `localCallAlert: "true"`.
+- [x] Both iOS `sami-voip` local modules include `ios/SaMiVoip.podspec`, and each app explicitly configures Expo Autolinking's `nativeModulesDir` as `./modules`.
+- [x] Native CallKit actions have durable IDs and remain in `UserDefaults` until JavaScript explicitly acknowledges them. Reject / End API failures retain the action and retry while the app is foregrounded; the queue is drained again on app resume.
+- [x] CallKit `audio_activated`, `audio_deactivated`, and provider reset events are handled by both bridges. The WebRTC screens avoid starting a competing iOS audio session while CallKit owns the active audio session.
+- [x] Customer Expo push tokens are persisted in SecureStore, registration is awaited before token recovery, and logout sends the token to an account-scoped server cleanup fallback.
+- [x] Critical missed-call notification requests settle together before an expiry transaction rolls back, so a retry does not race unfinished sibling sends.
+- [x] Regression contract tests cover inbox recipient routing, missed-call visibility, both iOS module manifests / action queues, and Customer token cleanup.
+
 - [x] Incoming-call pushes are separated from ordinary message pushes.
 - [x] Android data-only call pushes are converted into stable, call-specific local notifications by an early-registered Expo background task.
 - [x] Android incoming-call alerts use a dedicated maximum-importance channel and are configured as sticky / non-auto-dismissable while ringing.
@@ -28,7 +38,7 @@ This checklist distinguishes implementation changes from runtime verification. A
 - [x] Runner Expo push token is persisted in SecureStore after successful registration so logout can recover it after an app/module restart.
 - [x] Runner sign-out attempts token unregistration before session cleanup; the authenticated server logout route also deactivates the supplied token as a fallback, scoped to the exact Runner account and session.
 - [x] Runner push-token cleanup retains the locally saved token when server confirmation fails so a later authenticated sign-out can retry.
-- [x] Customer and Runner chat messages are inserted into their respective in-app notification inboxes with message-ID deduplication.
+- [x] Customer and Runner chat messages are inserted into the receiving participant's correct in-app notification inbox with message-ID deduplication.
 - [x] Customer and Runner have separate native Expo modules that register PushKit VoIP tokens through an early Expo AppDelegate subscriber.
 - [x] Incoming iOS VoIP pushes are reported to CallKit natively before JavaScript runs; call identifiers and route context are persisted for cold-start Answer actions.
 - [x] CallKit Answer / Reject / End actions are bridged to the existing Customer and Runner WebRTC call APIs.
@@ -53,9 +63,11 @@ This checklist distinguishes implementation changes from runtime verification. A
 - [ ] A missed-call notification opens the related Customer ↔ Runner conversation when tapped.
 - [ ] Customer-to-Runner message notifications show `New message`, sender, and message preview.
 - [ ] Runner-to-Customer message notifications show the same professional format.
-- [x] Customer and Runner Android exports, TypeScript checks, and native prebuilds pass (GitHub Actions run 51624139112).
-- [x] Shared Next.js tests and build pass, including Customer and Runner voice-call APIs and the durable expiry queue (GitHub Actions run 51624139112).
-- [ ] Vercel Preview deployment for the current branch SHA is blocked by the team's build-rate limit; GitHub Actions passed, but no deployment exists for the latest SHA.
+- [x] Customer Android export, TypeScript check, and native prebuild pass (GitHub Actions run 51628065667).
+- [x] Runner Android export, TypeScript check, and native prebuild pass (GitHub Actions run 51628065667).
+- [x] Shared Next.js production build and all 33 tests pass, including the new notification contract tests (GitHub Actions run 51628065667).
+- [ ] The macOS CocoaPods autolinking job for Customer and Runner is queued in run 51628065667; pod installation and `SaMiVoip` entries in both `Podfile.lock` files are not yet verified.
+- [ ] Vercel returned no deployment for the current code SHA `d6c795cdfdaf8d4fe44f861fcdfe3ca944948703`; the earlier Preview attempt was blocked by the team's build-rate limit.
 - [ ] Verify Customer and Runner iOS sign-out deactivate their VoIP device tokens in the Customer database, then sign in again and confirm re-registration.
 - [ ] Enable Push Notifications capability for both bundle identifiers, configure the APNs .p8 secrets in Vercel, and refresh EAS provisioning profiles.
 - [ ] Add APNS_VOIP_KEY_ID, APNS_VOIP_TEAM_ID, and APNS_VOIP_PRIVATE_KEY to the Vercel project. A read-only environment-name check found none of these keys configured yet.
