@@ -6,6 +6,7 @@ import { StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import * as SplashScreen from "expo-splash-screen";
 
+import "@/features/notifications/RunnerCallNotificationTask";
 import "@/location/runner-location-service";
 import { RunnerThemeProvider, useRunnerTheme } from "@/theme";
 
