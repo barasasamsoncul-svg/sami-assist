@@ -522,7 +522,7 @@ test("Customer and Runner PushKit duplicate invitations preserve the original Ca
     const native = read(`../apps/${app}/modules/sami-voip/ios/SaMiVoipCallManager.swift`);
     assert.match(native, /if let existing = storedCalls\(\)\[normalizedCallId\]/);
     assert.match(native, /existing\["errandId"\] == errandId && existing\["jobId"\] == jobId/);
-    assert.match(native, /Do not report the same UUID to CallKit again/);
+    assert.match(native, /The context is already available to the JS bridge/);
     assert.match(native, /Keep the saved call context/);
     const reportStart = native.indexOf("provider.reportNewIncomingCall");
     const errorStart = native.indexOf("if let error", reportStart);
