@@ -29,7 +29,7 @@ export default function CustomerAppLayout() {
           animation: "slide_from_right",
         }}
       >
-        <Stack.Screen name="errand/[id]/runner-call" options={{
+        <Stack.Screen name="errand/[id]/runner-call" activityEnabled={false} options={{
           presentation: "transparentModal", animation: "fade",
           contentStyle: { backgroundColor: "transparent" }, gestureEnabled: false,
         }} />
