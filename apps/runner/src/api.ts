@@ -834,12 +834,18 @@ export async function apiRequest<T>(
       await clearSession();
     }
 
-    throw new Error(
+    const requestError = new Error(
       getApiError(
         payload,
         `SaMi Runner request failed with HTTP ${response.status}.`,
       ),
-    );
+    ) as Error & { code?: string; status?: number };
+    const errorPayload = payload && typeof payload === "object"
+      ? payload as { code?: unknown }
+      : {};
+    requestError.code = typeof errorPayload.code === "string" ? errorPayload.code : undefined;
+    requestError.status = response.status;
+    throw requestError;
   }
 
   return payload as T;
