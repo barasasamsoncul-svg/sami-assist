@@ -1,6 +1,10 @@
 import { Pressable, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
+import {
+  router,
+  useLocalSearchParams,
+  usePathname,
+} from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
@@ -11,8 +15,22 @@ import {
 export default function CustomerCallMiniPlayer() {
   const player = useCustomerCallMiniPlayer();
   const insets = useSafeAreaInsets();
+  const pathname = usePathname();
+  const params = useLocalSearchParams<{ id?: string | string[] }>();
+  const routeErrandId = Array.isArray(params.id)
+    ? params.id[0] ?? ""
+    : params.id ?? "";
 
-  if (!player?.minimized) return null;
+  const isActiveErrandScreen = Boolean(
+    player &&
+      routeErrandId === player.errandId &&
+      (
+        pathname === `/errand/${player.errandId}/tracking` ||
+        pathname === `/errand/${player.errandId}/messages`
+      ),
+  );
+
+  if (!player?.minimized || !isActiveErrandScreen) return null;
 
   const openCall = () => {
     setCustomerCallMiniPlayer({ ...player, minimized: false });
