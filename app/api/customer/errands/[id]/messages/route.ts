@@ -85,15 +85,19 @@ async function getCustomerAuth(request: Request) {
 }
 
 async function getActiveRunnerJob(errandId: string, customerId: string) {
-  const ownership = await customerQuery<{ id: string }>(
-    `SELECT id
+  const ownership = await customerQuery<{ id: string; status: string }>(
+    `SELECT id, status
      FROM public.errands
      WHERE id::text = $1
        AND customer_id = $2::uuid
+       AND status IN ('assigned', 'accepted', 'in_progress', 'completion_submitted')
      LIMIT 1`,
     [errandId, customerId],
   );
 
+  // Communication is available only while both records represent an active
+  // accepted errand. A completed Customer errand immediately revokes access,
+  // even if the Runner projection is still catching up.
   if (!ownership.rows[0]) return null;
 
   const result = await runnerQuery<RunnerJobRow>(
