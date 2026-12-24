@@ -33,6 +33,10 @@ export default function CustomerAppLayout() {
           presentation: "transparentModal", animation: "fade",
           contentStyle: { backgroundColor: "transparent" }, gestureEnabled: false,
         }} />
+        <Stack.Screen
+          name="errand/[id]/messages"
+          options={{ gestureEnabled: false }}
+        />
       </Stack>
 
       <CustomerFooter />
