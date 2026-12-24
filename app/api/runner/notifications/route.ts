@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import { query as notificationQuery } from "@/lib/db";
+import { query as runnerQuery } from "@/apps/runner/server/db";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -39,6 +40,15 @@ export async function GET(request: Request) {
 
     if (auth.response) return auth.response;
 
+    const activeJobs = await runnerQuery<{ id: string }>(
+      `SELECT id
+       FROM public.runner_jobs
+       WHERE accepted_runner_id = $1::uuid
+         AND status IN ('accepted', 'in_progress', 'completion_submitted')`,
+      [auth.runner.id],
+    );
+    const activeJobIds = activeJobs.rows.map((row) => row.id);
+
     const [notifications, unread] = await Promise.all([
       notificationQuery<RunnerNotificationRow>(
         `SELECT
@@ -52,16 +62,18 @@ export async function GET(request: Request) {
            created_at
          FROM public.runner_notifications
          WHERE runner_id = $1::uuid
+           AND (kind <> 'message' OR runner_job_id = ANY($2::uuid[]))
          ORDER BY created_at DESC
          LIMIT 50`,
-        [auth.runner.id],
+        [auth.runner.id, activeJobIds],
       ),
       notificationQuery<{ unread_count: number | string }>(
         `SELECT COUNT(*)::int AS unread_count
          FROM public.runner_notifications
          WHERE runner_id = $1::uuid
-           AND read_at IS NULL`,
-        [auth.runner.id],
+           AND read_at IS NULL
+           AND (kind <> 'message' OR runner_job_id = ANY($2::uuid[]))`,
+        [auth.runner.id, activeJobIds],
       ),
     ]);
 
