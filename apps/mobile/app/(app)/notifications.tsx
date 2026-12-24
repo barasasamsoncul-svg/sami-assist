@@ -58,29 +58,25 @@ export default function NotificationsScreen(){
       }
 
       if (!item.read_at) {
-        await dispatchPost("markNotificationRead", {
-          id: item.id,
-        });
+        try {
+          await dispatchPost("markNotificationRead", {
+            id: item.id,
+          });
+          setItems((previous) =>
+            previous.map((notice) =>
+              notice.id === item.id
+                ? {
+                    ...notice,
+                    read_at: new Date().toISOString(),
+                  }
+                : notice,
+            ),
+          );
+          setUnread((previous) => Math.max(0, previous - 1));
+        } catch {
+          // Navigation should remain available if a read receipt fails.
+        }
       }
-
-      setItems((previous) =>
-        previous.map((notice) =>
-          notice.id === item.id
-            ? {
-                ...notice,
-                read_at:
-                  notice.read_at || new Date().toISOString(),
-              }
-            : notice,
-        ),
-      );
-
-      setUnread((previous) =>
-        Math.max(
-          0,
-          previous - (item.read_at ? 0 : 1),
-        ),
-      );
 
       // Message notifications must open the actual conversation.
       if (isMessageNotice && item.entity_id) {
