@@ -327,7 +327,7 @@ if (voiceCall.error === "This call couldn't be started right now.") {
         >
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Go back"
+            accessibilityLabel="Minimize call"
             onPress={minimizeCall}
             style={{
               width: 44,
