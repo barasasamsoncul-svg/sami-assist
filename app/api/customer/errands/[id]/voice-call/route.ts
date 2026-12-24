@@ -236,18 +236,21 @@ export async function GET(
       return error("A valid call identifier is required.", 400);
     }
 
-    // Expire abandoned ringing calls after 45 seconds.
+    // Recover abandoned calls involving either participant, even when the
+    // previous call belonged to a different errand.
     await runnerQuery(
       `UPDATE public.runner_job_voice_calls
        SET
-         status = 'missed',
-         ended_at = now(),
+         status = CASE WHEN status = 'ringing' THEN 'missed' ELSE 'failed' END,
+         ended_at = COALESCE(ended_at, now()),
          updated_at = now()
-       WHERE job_id = $1::uuid
-         AND customer_id = $2
-         AND status = 'ringing'
-         AND created_at < now() - interval '45 seconds'`,
-      [job.id, auth.user!.id],
+       WHERE (customer_id = $1 OR runner_id = $2::uuid)
+         AND (
+           (status = 'ringing' AND created_at < now() - interval '45 seconds')
+           OR
+           (status = 'active' AND updated_at < now() - interval '3 minutes')
+         )`,
+      [auth.user!.id, job.runner_id],
     );
 
     let callResult: { rows: VoiceCallRow[] };
@@ -290,6 +293,23 @@ export async function GET(
     }
 
  const call = callResult.rows[0] ?? null;
+
+    // Every authenticated active-call poll renews the session lease. If both
+    // apps stop polling, the lease expires and the call can no longer block
+    // another errand indefinitely.
+    if (callId && call?.status === "active") {
+      await runnerQuery(
+        `UPDATE public.runner_job_voice_calls
+         SET updated_at = now()
+         WHERE id = $1::uuid
+           AND job_id = $2::uuid
+           AND customer_id = $3
+           AND runner_id = $4::uuid
+           AND status = 'active'
+           AND updated_at < now() - interval '10 seconds'`,
+        [call.id, job.id, auth.user!.id, job.runner_id],
+      );
+    }
 
 const includeIceServers =
   params.get("includeIceServers") === "1";
@@ -403,6 +423,64 @@ export async function POST(
 
       try {
         await client.query("BEGIN");
+
+        // Serialize call creation for both participants, even when they are
+        // trying to call from different active errands at the same time.
+        const participantLocks = [
+          `customer:${auth.user!.id}`,
+          `runner:${job.runner_id}`,
+        ].sort();
+
+        for (const participantKey of participantLocks) {
+          await client.query(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+            [participantKey],
+          );
+        }
+
+        // Clean up expired invitations and calls with no active heartbeat
+        // before checking whether either participant is already on a call.
+        await client.query(
+          `UPDATE public.runner_job_voice_calls
+           SET
+             status = CASE WHEN status = 'ringing' THEN 'missed' ELSE 'failed' END,
+             ended_at = COALESCE(ended_at, now()),
+             updated_at = now()
+           WHERE (customer_id = $1 OR runner_id = $2::uuid)
+             AND (
+               (status = 'ringing' AND created_at < now() - interval '45 seconds')
+               OR
+               (status = 'active' AND updated_at < now() - interval '3 minutes')
+             )`,
+          [auth.user!.id, job.runner_id],
+        );
+
+        const activeCallResult = await client.query<{
+          customer_id: string;
+          runner_id: string;
+        }>(
+          `SELECT customer_id, runner_id
+           FROM public.runner_job_voice_calls
+           WHERE status IN ('ringing', 'active')
+             AND (customer_id = $1 OR runner_id = $2::uuid)
+           ORDER BY created_at DESC
+           LIMIT 1
+           FOR UPDATE`,
+          [auth.user!.id, job.runner_id],
+        );
+
+        const activeCall = activeCallResult.rows[0];
+
+        if (activeCall) {
+          await client.query("ROLLBACK");
+
+          return error(
+            activeCall.customer_id === auth.user!.id
+              ? "You are already on an active call. Finish your current call before starting another."
+              : "The assigned Runner is already on an active call. Try again after their current call ends.",
+            409,
+          );
+        }
 
         const inserted = await client.query<VoiceCallRow>(
           `INSERT INTO public.runner_job_voice_calls (

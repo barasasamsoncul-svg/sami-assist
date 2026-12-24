@@ -123,6 +123,9 @@ export async function sendExpoPushToAccount(
     );
 
     if (devices.rows.length === 0) {
+      console.warn("[SaMi Push] No active push device is registered.", {
+        accountType: input.accountType,
+      });
       return;
     }
 
@@ -147,7 +150,7 @@ export async function sendExpoPushToAccount(
         body: input.body.slice(0, 250),
         sound: "default",
         priority: "high",
-        channelId: input.channelId ?? "messages",
+        channelId: input.channelId ?? "messages-v2",
         ...(input.categoryId ? { categoryId: input.categoryId } : {}),
         ttl: ttlSeconds,
         data: input.data,

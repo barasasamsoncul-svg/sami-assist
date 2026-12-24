@@ -11,6 +11,8 @@ import {
   View,
 } from "react-native";
 import { router } from "expo-router";
+import InCallManager from "react-native-incall-manager";
+import { useCustomerCallMiniPlayer } from "@/features/errands/customer-call-mini-player-state";
 import { Ionicons } from "@expo/vector-icons";
 
 import { apiRequest, dispatchGet } from "@/api";
@@ -52,6 +54,7 @@ const ELIGIBLE_ERRAND_STATUSES = new Set([
 
 export default function CustomerIncomingVoiceCallListener() {
   const { colors, mode } = useSaMiTheme();
+  const activeCallPlayer = useCustomerCallMiniPlayer();
 
   const [incomingCall, setIncomingCall] =
     useState<IncomingCall | null>(null);
@@ -68,6 +71,12 @@ export default function CustomerIncomingVoiceCallListener() {
       pollBusyRef.current ||
       appStateRef.current !== "active"
     ) {
+      return;
+    }
+
+    // Never surface a second incoming call over an already-running call.
+    if (activeCallPlayer) {
+      if (incomingCall) setIncomingCall(null);
       return;
     }
 
@@ -162,7 +171,7 @@ export default function CustomerIncomingVoiceCallListener() {
     } finally {
       pollBusyRef.current = false;
     }
-  }, [incomingCall]);
+  }, [incomingCall, activeCallPlayer]);
 
   useEffect(() => {
   const subscription =
@@ -225,6 +234,41 @@ export default function CustomerIncomingVoiceCallListener() {
       subscription.remove();
     };
   }, [pollIncomingCalls]);
+
+  useEffect(() => {
+    if (!incomingCall) return;
+
+    const startRingtone = () => {
+      if (appStateRef.current !== "active") return;
+      try {
+        InCallManager.startRingtone("_DEFAULT_", [0, 400, 200, 400], "playAndRecord", 60);
+      } catch (cause) {
+        console.warn(
+          "[SaMi Customer Voice] Incoming ringtone could not start.",
+          cause instanceof Error ? cause.message : "Unknown error",
+        );
+      }
+    };
+
+    const stopRingtone = () => {
+      try {
+        InCallManager.stopRingtone();
+      } catch {
+        // A ringtone may already have stopped after an app-state change.
+      }
+    };
+
+    startRingtone();
+    const appStateSubscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") startRingtone();
+      else stopRingtone();
+    });
+
+    return () => {
+      appStateSubscription.remove();
+      stopRingtone();
+    };
+  }, [incomingCall?.callId]);
 
   const acceptCall = useCallback(() => {
     if (!incomingCall || declining) return;

@@ -8,6 +8,7 @@ import CustomerPushNotificationRegistration
   import CustomerNotificationNavigation
   from "@/features/notifications/CustomerNotificationNavigation";
 import CustomerCallMiniPlayer from "@/features/errands/CustomerCallMiniPlayer";
+import CustomerIncomingVoiceCallListener from "@/features/errands/CustomerIncomingVoiceCallListener";
 
 export default function CustomerAppLayout() {
   const { colors } = useSaMiTheme();
@@ -28,15 +29,20 @@ export default function CustomerAppLayout() {
           animation: "slide_from_right",
         }}
       >
-        <Stack.Screen name="errand/[id]/runner-call" options={{
+        <Stack.Screen name="errand/[id]/runner-call" activityEnabled={false} options={{
           presentation: "transparentModal", animation: "fade",
           contentStyle: { backgroundColor: "transparent" }, gestureEnabled: false,
         }} />
+        <Stack.Screen
+          name="errand/[id]/messages"
+          options={{ gestureEnabled: false }}
+        />
       </Stack>
 
       <CustomerFooter />
       <CustomerPushNotificationRegistration />
       <CustomerNotificationNavigation />
+      <CustomerIncomingVoiceCallListener />
       <CustomerCallMiniPlayer />
     </View>
   );

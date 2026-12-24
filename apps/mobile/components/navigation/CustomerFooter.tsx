@@ -11,6 +11,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useSaMiTheme } from "@/theme";
+import { useCustomerCallMiniPlayer } from "@/features/errands/customer-call-mini-player-state";
 
 type IoniconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -53,6 +54,8 @@ export default function CustomerFooter() {
   const insets = useSafeAreaInsets();
 
   const { colors } = useSaMiTheme();
+  const callPlayer = useCustomerCallMiniPlayer();
+  const hasMinimizedCall = Boolean(callPlayer?.minimized);
 
   const currentPath =
     pathname === "/index" ||
@@ -61,7 +64,9 @@ export default function CustomerFooter() {
       ? "/"
       : pathname;
 
-  if (!VISIBLE_PATHS.has(currentPath)) {
+  // A minimized call must stay within its active errand. Hide global tabs
+  // until the Customer returns to or ends the call.
+  if (hasMinimizedCall || !VISIBLE_PATHS.has(currentPath)) {
     return null;
   }
 

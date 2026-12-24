@@ -123,46 +123,67 @@ export function useCustomerVoiceCall(
 const finishingRef = useRef(false);
 const mutedRef = useRef(false);
 const audioSessionStartedRef = useRef(false);
+const ringbackActiveRef = useRef(false);
 const speakerEnabledRef = useRef(false);
 
   const connectedAtRef = useRef<number | null>(null);
   const callStatusRef = useRef<CallStatus | null>(null);
 
-  const updateCall = useCallback((nextCall: VoiceCall) => {
-    callStatusRef.current = nextCall.status;
-    setCall(nextCall);
+  const stopRingback = useCallback(() => {
+    if (!ringbackActiveRef.current) return;
+
+    ringbackActiveRef.current = false;
+    try {
+      InCallManager.stopRingback();
+    } catch (cause) {
+      console.warn(
+        "[SaMi Customer Voice] Ringback cleanup failed.",
+        cause instanceof Error ? cause.message : "Unknown error",
+      );
+    }
   }, []);
 
-  const startAudioSession = useCallback(() => {
-  if (audioSessionStartedRef.current) return;
+  const updateCall = useCallback((nextCall: VoiceCall) => {
+    callStatusRef.current = nextCall.status;
+    if (nextCall.status !== "ringing") stopRingback();
+    setCall(nextCall);
+  }, [stopRingback]);
 
-  InCallManager.start({ media: "audio" });
+  const startAudioSession = useCallback((withRingback = false) => {
+    if (audioSessionStartedRef.current) return;
 
-  audioSessionStartedRef.current = true;
-  speakerEnabledRef.current = false;
+    InCallManager.start({
+      media: "audio",
+      ...(withRingback ? { ringback: "_DEFAULT_" } : {}),
+    });
 
-  InCallManager.setForceSpeakerphoneOn(false);
-  setSpeakerEnabled(false);
-}, []);
+    audioSessionStartedRef.current = true;
+    ringbackActiveRef.current = withRingback;
+    speakerEnabledRef.current = false;
 
-const stopAudioSession = useCallback(() => {
-  const wasStarted = audioSessionStartedRef.current;
+    InCallManager.setForceSpeakerphoneOn(false);
+    setSpeakerEnabled(false);
+  }, []);
 
-  audioSessionStartedRef.current = false;
-  speakerEnabledRef.current = false;
-  setSpeakerEnabled(false);
+  const stopAudioSession = useCallback(() => {
+    const wasStarted = audioSessionStartedRef.current;
 
-  if (!wasStarted) return;
+    stopRingback();
+    audioSessionStartedRef.current = false;
+    speakerEnabledRef.current = false;
+    setSpeakerEnabled(false);
 
-  try {
-    InCallManager.stop();
-  } catch (cause) {
-    console.warn(
-      "[SaMi Customer Voice] Audio session cleanup failed.",
-      cause instanceof Error ? cause.message : "Unknown error",
-    );
-  }
-}, []);
+    if (!wasStarted) return;
+
+    try {
+      InCallManager.stop();
+    } catch (cause) {
+      console.warn(
+        "[SaMi Customer Voice] Audio session cleanup failed.",
+        cause instanceof Error ? cause.message : "Unknown error",
+      );
+    }
+  }, [stopRingback]);
 
 const toggleSpeaker = useCallback(() => {
   if (!audioSessionStartedRef.current) return;
@@ -604,7 +625,7 @@ const toggleSpeaker = useCallback(() => {
         }
 
         streamRef.current = localStream;
-        startAudioSession();
+        startAudioSession(!isIncomingCall);
         localStream.getAudioTracks().forEach((track) => {
           track.enabled = !mutedRef.current;
         });
@@ -641,6 +662,7 @@ const toggleSpeaker = useCallback(() => {
           setPeerState(state);
 
           if (state === "connected") {
+            stopRingback();
             if (disconnectTimer) {
               clearTimeout(disconnectTimer);
               disconnectTimer = null;
@@ -812,11 +834,13 @@ const toggleSpeaker = useCallback(() => {
             const normalizedMessage = technicalMessage.toLowerCase();
 
             setError(
-              normalizedMessage.includes("microphone")
-                ? "Allow microphone access to make a call."
-                : normalizedMessage.includes("no longer available")
-                  ? "This call is no longer available."
-                  : "Call unavailable.",
+              normalizedMessage.includes("active call")
+                ? technicalMessage
+                : normalizedMessage.includes("microphone")
+                  ? "Allow microphone access to make a call."
+                  : normalizedMessage.includes("no longer available")
+                    ? "This call is no longer available."
+                    : "Call unavailable.",
             );
 
             if (
@@ -896,6 +920,7 @@ const toggleSpeaker = useCallback(() => {
   updateCall,
   startAudioSession,
   stopAudioSession,
+  stopRingback,
 ]);
 
 return {

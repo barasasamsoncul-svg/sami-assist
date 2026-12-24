@@ -13,10 +13,13 @@ const projectId =
   Constants.expoConfig?.extra?.eas?.projectId;
 
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
+  handleNotification: async (notification) => ({
     shouldShowBanner: true,
     shouldShowList: true,
-    shouldPlaySound: true,
+    // Incoming calls use the continuous in-app ringer while foregrounded.
+    // Keep the push alert silent here to avoid stacking two sounds.
+    shouldPlaySound:
+      notification.request.content.data?.type !== "incoming_voice_call",
     shouldSetBadge: true,
   }),
 });
@@ -38,12 +41,13 @@ async function registerCustomerPushToken(
   registrationInFlight = (async () => {
     if (Platform.OS === "android") {
       await Notifications.setNotificationChannelAsync(
-        "messages",
+        "messages-v2",
         {
           name: "Messages",
           importance: Notifications.AndroidImportance.HIGH,
           vibrationPattern: [0, 250, 250, 250],
           lightColor: "#000535",
+          sound: "default",
         },
       );
       await Notifications.setNotificationChannelAsync(
@@ -110,10 +114,8 @@ async function registerCustomerPushToken(
       })
     ).data;
 
-    if (token === lastRegisteredToken) {
-      return;
-    }
-
+    // Re-register on app resume even when the Expo token is unchanged.
+    // This also reassigns a shared device token after an account switch.
     await apiRequest("/api/notifications/devices", {
       method: "POST",
       body: {
@@ -155,6 +157,15 @@ export default function CustomerPushNotificationRegistration() {
       );
     });
 
+    const tokenSubscription = Notifications.addPushTokenListener(() => {
+      void registerCustomerPushToken(false).catch((cause) => {
+        console.warn(
+          "[SaMi Customer Notifications] Token-change registration failed.",
+          cause instanceof Error ? cause.message : "Unknown error",
+        );
+      });
+    });
+
     const subscription = AppState.addEventListener(
       "change",
       (state) => {
@@ -173,7 +184,10 @@ export default function CustomerPushNotificationRegistration() {
       },
     );
 
-    return () => subscription.remove();
+    return () => {
+      tokenSubscription.remove();
+      subscription.remove();
+    };
   }, []);
 
   return null;

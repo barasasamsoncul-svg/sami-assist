@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as Notifications from "expo-notifications";
 import {
   ActivityIndicator,
+  BackHandler,
   FlatList,
   Image,
   KeyboardAvoidingView,
@@ -25,6 +26,7 @@ import {
 } from "react-native-safe-area-context";
 
 import { useSaMiTheme } from "@/theme";
+import { useCustomerCallMiniPlayer } from "@/features/errands/customer-call-mini-player-state";
 import {
   getCustomerRunnerConversation,
   markCustomerRunnerMessagesRead,
@@ -180,6 +182,7 @@ export default function CustomerRunnerMessagesScreen() {
     isDark,
     showOverlay,
   } = useSaMiTheme();
+  const activeCallPlayer = useCustomerCallMiniPlayer();
 
   const [conversation, setConversation] =
     useState<CustomerRunnerConversation | null>(null);
@@ -199,6 +202,32 @@ export default function CustomerRunnerMessagesScreen() {
     useRef<FlatList<CustomerRunnerMessage>>(null);
 
   const requestInFlightRef = useRef(false);
+
+  const returnToTracking = useCallback(() => {
+    if (!errandId) {
+      router.back();
+      return;
+    }
+
+    router.replace({
+      pathname: "/(app)/errand/[id]/tracking",
+      params: { id: errandId },
+    } as never);
+  }, [errandId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      const subscription = BackHandler.addEventListener(
+        "hardwareBackPress",
+        () => {
+          returnToTracking();
+          return true;
+        },
+      );
+
+      return () => subscription.remove();
+    }, [returnToTracking]),
+  );
 
   // Load the conversation while this screen is focused.
   // Incoming Runner messages are marked read only here,
@@ -428,8 +457,17 @@ const sendMessage = useCallback(async () => {
   const openDataCall = useCallback(() => {
     setCallOptionsOpen(false);
 
-    // This uses a new Runner-specific Customer call route.
-    // It deliberately does not reuse the legacy Customer call page.
+    if (activeCallPlayer) {
+      showOverlay({
+        type: "error",
+        title: "Call already active",
+        message:
+          "You are already on an active call. Finish your current call before starting another.",
+        showState: false,
+      });
+      return;
+    }
+
     router.push({
       pathname: "/(app)/errand/[id]/runner-call",
       params: {
@@ -438,7 +476,7 @@ const sendMessage = useCallback(async () => {
         runnerAvatarUrl: conversation?.runner.avatarUrl ?? "",
       },
     } as never);
-  }, [errandId, conversation?.runner]);
+  }, [errandId, conversation?.runner, activeCallPlayer, showOverlay]);
 
   const runner = conversation?.runner;
   const runnerName = runner?.name?.trim() || "SaMi Runner";
@@ -766,7 +804,7 @@ return (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Back to Live Tracking"
-            onPress={() => router.back()}
+            onPress={returnToTracking}
             style={{
               width: 42,
               height: 42,

@@ -1,11 +1,13 @@
 
-name: SaMi Runner checks
+name: SaMi Customer and Runner checks
 
 on:
   push:
     branches:
       - main
     paths:
+      - "apps/mobile/**"
+      - "app/api/customer/**"
       - "apps/runner/**"
       - "app/api/runner/**"
       - "tsconfig.json"
@@ -14,6 +16,8 @@ on:
     branches:
       - main
     paths:
+      - "apps/mobile/**"
+      - "app/api/customer/**"
       - "apps/runner/**"
       - "app/api/runner/**"
       - "tsconfig.json"
@@ -24,6 +28,32 @@ permissions:
   contents: read
 
 jobs:
+  customer-mobile:
+    name: Customer mobile export and type-check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+
+      - name: Install Customer mobile dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Export Customer Android bundle
+        run: npx expo export --platform android --output-dir .expo/ci-export
+
+      - name: Type-check Customer mobile app
+        run: npx tsc --noEmit
+
   runner-mobile:
     name: Runner mobile export, type-check, and native prebuild
     runs-on: ubuntu-latest
