@@ -76,6 +76,7 @@ Notifications.setNotificationHandler({
     const data = notification.request.content.data;
     const isCallControlPush =
       data?.type === "incoming_voice_call" ||
+      data?.type === "incoming_voice_call_answered" ||
       data?.type === "incoming_voice_call_cancelled";
     const isLocalCallAlert =
       data?.localCallAlert === true || data?.localCallAlert === "true";
