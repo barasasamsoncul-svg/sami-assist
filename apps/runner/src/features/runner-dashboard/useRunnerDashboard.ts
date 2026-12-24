@@ -28,6 +28,7 @@ import {
   setRunnerAvailability,
   saveRunnerNavigationProgress,
   updateRunnerJobStatus,
+  apiRequest,
   type RunnerJob,
   type RunnerMe,
   type RunnerNavigationReport,
@@ -36,7 +37,6 @@ import {
 import { useRunnerTheme } from "@/theme";
 import { unregisterRunnerPushToken } from "@/features/notifications/RunnerPushNotificationRegistration";
 import { getNativeVoipRegistration } from "@/features/notifications/sami-voip-native";
-import { apiRequest } from "@/api";
 import type {
   ActiveRouteTarget,
   Coordinates,
