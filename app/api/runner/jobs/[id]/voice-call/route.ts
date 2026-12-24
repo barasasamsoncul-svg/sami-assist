@@ -196,7 +196,7 @@ export async function GET(
     const callId = safeText(params.get("callId"), 80);
 
     const afterValue = Number(params.get("after") || 0);
-    const after =
+    const afterSignalId =
       Number.isSafeInteger(afterValue) && afterValue >= 0
         ? afterValue
         : 0;
@@ -299,7 +299,7 @@ if (!call) {
   return success({
     call: null,
     signals: [],
-    nextAfter: after,
+    nextAfter: afterSignalId,
     ...(iceServers ? { iceServers } : {}),
   });
 }
@@ -319,7 +319,7 @@ if (!call) {
          AND id > $3
        ORDER BY id ASC
        LIMIT 100`,
-      [call.id, call.customer_id, after],
+      [call.id, call.customer_id, afterSignalId],
     );
 
     const signals = signalResult.rows.map((row) => ({
@@ -334,7 +334,7 @@ if (!call) {
     const nextAfter =
       signals.length > 0
         ? signals[signals.length - 1].id
-        : after;
+        : afterSignalId;
 
 return success({
   call: serializeCall(call),
@@ -678,7 +678,7 @@ return success(
             jobId: call.job_id,
             callerType: call.caller_type,
             callerRef: call.caller_ref,
-            status: nextStatus,
+            status: "active",
           });
         });
 
