@@ -7,6 +7,7 @@ import {
   notifyVoiceCallClearedToParticipants,
 } from "@/lib/notifications/voice-call-push";
 import { enqueueVoiceCallExpiry } from "@/lib/notifications/voice-call-expiry-queue";
+import { expireUnansweredVoiceCallAfterDelay } from "@/lib/notifications/voice-call-push";
 
 import { getCurrentUser } from "@/lib/auth";
 import { query as customerQuery } from "@/lib/db";
@@ -615,7 +616,7 @@ export async function POST(
                 calleeType: "runner",
               },
             }),
-            expireUnansweredVoiceCall(call.id),
+            expireUnansweredVoiceCallAfterDelay(call.id),
           ]);
         });
 
