@@ -66,7 +66,7 @@ async function getAssignedJob(jobId: string, runnerId: string) {
      FROM public.runner_jobs
      WHERE id = $1::uuid
        AND accepted_runner_id = $2::uuid
-       AND status IN ('accepted', 'in_progress', 'completion_submitted')
+       AND status IN ('accepted', 'in_progress')
      LIMIT 1`,
     [jobId, runnerId],
   );
@@ -78,7 +78,7 @@ async function getAssignedJob(jobId: string, runnerId: string) {
     `SELECT status
      FROM public.errands
      WHERE id::text = $1
-       AND status IN ('assigned', 'accepted', 'in_progress', 'completion_submitted')
+       AND status IN ('assigned', 'accepted', 'in_progress')
      LIMIT 1`,
     [job.customer_errand_ref],
   );
