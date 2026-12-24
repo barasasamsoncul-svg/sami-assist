@@ -154,7 +154,7 @@ const speakerEnabledRef = useRef(false);
 
     InCallManager.start({
       media: "audio",
-      ...(withRingback ? { ringback: "_BUNDLE_" } : {}),
+      ...(withRingback ? { ringback: "_DEFAULT_" } : {}),
     });
 
     audioSessionStartedRef.current = true;
