@@ -11,6 +11,12 @@
       "path": "/api/internal/runner-integration",
       "requestMethod": "POST",
       "timezone": "Africa/Nairobi"
+    },
+    "voice-call-expiry": {
+      "schedule": "* * * * *",
+      "path": "/api/internal/voice-call-expiry",
+      "requestMethod": "POST",
+      "timezone": "Africa/Nairobi"
     }
   },
   "functions": {
