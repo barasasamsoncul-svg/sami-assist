@@ -383,3 +383,22 @@ test("active CallKit records have a distinct native data type", () => {
     assert.match(source, /getActiveCalls\(\): SaMiVoipCallRecord\[\]/);
   }
 });
+
+
+test("Customer and Runner call screens provide consistent in-call messaging and minimize labels", () => {
+  const customer = read("../apps/mobile/app/(app)/errand/[id]/runner-call.tsx");
+  const runner = read("../apps/runner/app/(app)/errand/[id]/voice-call.tsx");
+  assert.match(customer, /accessibilityLabel="Minimize call"/);
+  assert.match(customer, /accessibilityLabel="Open Runner messages"/);
+  assert.match(runner, /accessibilityLabel="Minimize call"/);
+  assert.match(runner, /accessibilityLabel="Open Customer messages"/);
+  assert.match(runner, /pathname: "\/\(app\)\/errand\/\[id\]\/messages"/);
+});
+
+test("Customer notifications use the saved theme palette and StatusBar style", () => {
+  const source = read("../apps/mobile/app/(app)/notifications.tsx");
+  assert.match(source, /useSaMiTheme\(\)/);
+  assert.match(source, /mode === "dark" \? "light-content" : "dark-content"/);
+  assert.match(source, /backgroundColor:item\.read_at\?colors\.white:colors\.blueSoft/);
+  assert.doesNotMatch(source, /"#F1F5FF"/);
+});
