@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as Notifications from "expo-notifications";
 import { AppState, Platform } from "react-native";
 import InCallManager from "react-native-incall-manager";
-import { endNativeCall } from "@/modules/sami-voip/src";
+import { endNativeCall } from "@/features/notifications/sami-voip-native";
 
 import { useCustomerCallMiniPlayer } from "@/features/errands/customer-call-mini-player-state";
 import { apiRequest, dispatchGet } from "@/api";
