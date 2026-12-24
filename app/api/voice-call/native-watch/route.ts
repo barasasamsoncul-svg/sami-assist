@@ -50,10 +50,10 @@ export async function GET(request: Request) {
         if (stopped) return;
         try {
           const result = await runnerQuery<{ status: string }>(
-            \`SELECT status
+            `SELECT status
              FROM public.runner_job_voice_calls
              WHERE id = $1::uuid
-             LIMIT 1\`,
+             LIMIT 1`,
             [callId],
           );
           const status = result.rows[0]?.status ?? "failed";
