@@ -20,6 +20,11 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
   private var provider: CXProvider?
   private var expiryTimers: [String: Timer] = [:]
   private var started = false
+  private var callKitAudioActive = false
+
+  var isCallKitAudioActive: Bool {
+    callKitAudioActive
+  }
 
   private override init() {
     super.init()
@@ -64,10 +69,17 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
     }
   }
 
-  func consumePendingCallActions() -> [[String: String]] {
+  func pendingCallActions() -> [[String: String]] {
+    UserDefaults.standard.array(forKey: pendingActionsDefaultsKey) as? [[String: String]] ?? []
+  }
+
+  func acknowledgeCallAction(_ actionId: String) {
+    guard !actionId.isEmpty else { return }
     let actions = UserDefaults.standard.array(forKey: pendingActionsDefaultsKey) as? [[String: String]] ?? []
-    UserDefaults.standard.removeObject(forKey: pendingActionsDefaultsKey)
-    return actions
+    UserDefaults.standard.set(
+      actions.filter { $0["actionId"] != actionId },
+      forKey: pendingActionsDefaultsKey
+    )
   }
 
   func markCallConnected(_ callId: String) {
@@ -205,10 +217,12 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
   }
 
   func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
+    callKitAudioActive = true
     enqueueAction("audio_activated", callId: "")
   }
 
   func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+    callKitAudioActive = false
     enqueueAction("audio_deactivated", callId: "")
   }
 
@@ -226,7 +240,11 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
   }
 
   private func enqueueAction(_ action: String, callId: String) {
-    var event: [String: String] = ["action": action, "callId": callId]
+    var event: [String: String] = [
+      "actionId": UUID().uuidString.lowercased(),
+      "action": action,
+      "callId": callId
+    ]
     if let call = storedCalls()[callId] {
       event.merge(call) { _, new in new }
     }
