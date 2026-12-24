@@ -40,7 +40,7 @@ async function retryOutbox(messageId: string, cause: unknown): Promise<void> {
   await runnerQuery(
     `UPDATE public.runner_job_message_notification_outbox
      SET status = 'pending',
-         available_at = now() + LEAST(300, 5 * power(2, LEAST(attempt_count, 6))) * interval '1 second',
+         available_at = now() + (LEAST(300, 5 * power(2, LEAST(attempt_count, 6)))::double precision * interval '1 second'),
          locked_until = NULL,
          last_error = $2,
          updated_at = now()
