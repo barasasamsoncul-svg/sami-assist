@@ -5,7 +5,6 @@ import InCallManager from "react-native-incall-manager";
 import {
   endNativeCall,
   getActiveNativeCalls,
-  markNativeCallConnected,
 } from "@/features/notifications/sami-voip-native";
 
 import { useRunnerCallMiniPlayer } from "@/features/runner-voice-calls/runner-call-mini-player-state";
@@ -73,9 +72,7 @@ export default function RunnerIncomingVoiceCallListener() {
           const sync = await apiRequest<VoiceCallSyncResponse>(
             `/api/runner/jobs/${encodeURIComponent(resourceId)}/voice-call?callId=${encodeURIComponent(callId)}`,
           );
-          if (sync.call?.status === "active") {
-            markNativeCallConnected(callId);
-          } else if (sync.call?.status !== "ringing") {
+          if (sync.call?.status !== "ringing" && sync.call?.status !== "active") {
             endNativeCall(callId, "remoteEnded");
           }
         } catch {
