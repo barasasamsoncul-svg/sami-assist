@@ -44,7 +44,7 @@ export async function GET(request: Request) {
       `SELECT id, customer_errand_ref
        FROM public.runner_jobs
        WHERE accepted_runner_id = $1::uuid
-         AND status IN ('accepted', 'in_progress', 'completion_submitted')`,
+         AND status IN ('accepted', 'in_progress')`,
       [auth.runner.id],
     );
     const customerErrandRefs = activeJobs.rows.map((row) => row.customer_errand_ref);
@@ -53,7 +53,7 @@ export async function GET(request: Request) {
           `SELECT id::text AS id
            FROM public.errands
            WHERE id::text = ANY($1::text[])
-             AND status IN ('assigned', 'accepted', 'in_progress', 'completion_submitted')`,
+             AND status IN ('assigned', 'accepted', 'in_progress')`,
           [customerErrandRefs],
         )
       : { rows: [] as { id: string }[] };
