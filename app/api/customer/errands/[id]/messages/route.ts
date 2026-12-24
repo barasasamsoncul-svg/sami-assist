@@ -408,8 +408,8 @@ if (!job) {
   await sendExpoPushToAccount({
     accountType: "runner",
     accountId: job.runner_id,
-    title: row.sender_name?.trim() || "Customer",
-    body: row.message,
+    title: "New message",
+    body: `${row.sender_name?.trim() || "Customer"}: ${row.message}`,
     data: {
       type: "errand_message",
       errandId: id,
