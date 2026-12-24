@@ -36,7 +36,7 @@ export default function MessagesScreen() {
       setItems(
         (result.errands || []).filter((item) =>
           Boolean(item.provider_id) &&
-          ["assigned", "accepted", "in_progress", "completion_submitted"].includes(item.status),
+          ["assigned", "accepted", "in_progress"].includes(item.status),
         ),
       );
     } catch (e) {
