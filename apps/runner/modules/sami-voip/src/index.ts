@@ -19,6 +19,17 @@ export type SaMiVoipRegistration = {
   environment: "sandbox" | "production";
 };
 
+export type SaMiVoipCallRecord = {
+  callId: string;
+  errandId?: string;
+  jobId?: string;
+  callerName?: string;
+  callerType?: "customer" | "runner" | "";
+  calleeType?: "customer" | "runner" | "";
+  connected?: string;
+  answered?: string;
+};
+
 type SaMiVoipEvents = {
   onVoipToken: (payload: SaMiVoipRegistration) => void;
   onVoipTokenInvalidated: (payload: SaMiVoipRegistration) => void;
@@ -29,7 +40,7 @@ type NativeVoipModule = EventEmitter<SaMiVoipEvents> & {
   register(): void;
   getVoipRegistration(): SaMiVoipRegistration;
   getPendingCallActions(): SaMiVoipCallAction[];
-  getActiveCalls(): SaMiVoipCallAction[];
+  getActiveCalls(): SaMiVoipCallRecord[];
   acknowledgeCallAction(actionId: string): void;
   isCallKitAudioActive(): boolean;
   markCallConnected(callId: string): void;
@@ -60,7 +71,7 @@ export function getPendingVoipCallActions(): SaMiVoipCallAction[] {
   return native.getPendingCallActions();
 }
 
-export function getActiveNativeCalls(): SaMiVoipCallAction[] {
+export function getActiveNativeCalls(): SaMiVoipCallRecord[] {
   if (!native) return [];
   return native.getActiveCalls();
 }
