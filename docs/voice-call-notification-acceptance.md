@@ -117,3 +117,12 @@ See [iOS VoIP setup](./ios-voip-call-setup.md) for the Apple Developer, Vercel, 
 - Apple requires VoIP pushes received through PushKit to be reported to CallKit on iOS 13 and later. This branch implements that native report path; physical-device verification remains required. See Apple's [PushKit guidance](https://developer.apple.com/documentation/pushkit/responding-to-voip-notifications-from-pushkit) and [CallKit incoming-call guidance](https://developer.apple.com/documentation/callkit/making-and-receiving-voip-calls).
 - Expo native configuration changed in both apps. Fresh Customer and Runner native builds are required; an OTA JavaScript update cannot add the ringback resource or background notification native configuration.
 - Physical-device audio routing, lock-screen presentation, Android OEM variations, and the complete end-to-end lifecycle remain unchecked until the device tests above are run. The primary 45-second expiry mechanism is a delayed Vercel Queue message with a 24-hour retention window and retry on callback / push-delivery failure. The Next.js `after()` timer remains only as a fast fallback; the Customer and Runner API routes allow 90 seconds for that callback. The queue consumer is registered as a private Vercel Queue trigger in `vercel.json`.
+
+
+## Additional iOS lifecycle hardening
+
+- [x] Use the iOS 26 metadata-aware PushKit delegate and honor `PKVoIPPushMetadata.mustReport`; retain the legacy callback as a mandatory-report compatibility path.
+- [x] Retain the native `CXAnswerCallAction` until WebRTC reports a connected peer; fail it and report a failed CallKit call if connection setup fails or the action times out.
+- [x] Include a short-lived HMAC-signed watch URL in the initial VoIP invitation. Native iOS holds an HTTPS NDJSON stream while CallKit is ringing and reports remote-ended, rejected, missed, failed, or active state without sending subsequent PushKit notifications.
+- [ ] Verify the native HTTPS stream remains active under real iOS background suspension and that CallKit dismisses immediately on remote hang-up.
+- [ ] Verify CallKit Answer completion follows the actual two-way WebRTC audio connection on supported iOS versions.
