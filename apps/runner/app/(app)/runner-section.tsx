@@ -96,13 +96,16 @@ export default function RunnerDashboardSectionScreen() {
           setSigningOut(true);
 
 void (async () => {
-  await unregisterRunnerPushToken().catch(
-    () => undefined,
-  );
+  await unregisterRunnerPushToken().catch((cause) => {
+    // The authenticated logout endpoint retries device deactivation
+    // using the token persisted in SecureStore.
+    console.warn(
+      "[SaMi Runner Auth] Device push-token cleanup will be retried during sign-out.",
+      cause instanceof Error ? cause.message : "Unknown error",
+    );
+  });
 
-  await clearRunnerSession().catch(
-    () => undefined,
-  );
+  await clearRunnerSession();
 })().finally(() => {
               setSigningOut(false);
               router.dismissAll();
