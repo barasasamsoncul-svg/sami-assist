@@ -33,7 +33,7 @@ Open the SaMi Assist project in Vercel → Settings → Environment Variables. A
 | APNS_VOIP_TEAM_ID | The Apple Developer Team ID |
 | APNS_VOIP_PRIVATE_KEY | The complete contents of the downloaded .p8 file |
 
-Set them for Production. Also set them for Preview when testing against a Vercel Preview deployment. Store all three as sensitive/secret values. Paste the .p8 contents with the BEGIN PRIVATE KEY and END PRIVATE KEY lines included. Vercel can store multiline values; the server also normalizes escaped newline sequences.
+A read-only check of the connected SaMi Vercel project found that these three APNs variables are not configured yet. Add them now. Set them for Production, and also Preview when testing against a Vercel Preview deployment. Store all three as sensitive/secret values. Paste the .p8 contents with the BEGIN PRIVATE KEY and END PRIVATE KEY lines included. Vercel can store multiline values; the server also normalizes escaped newline sequences.
 
 The APNs sender creates the ES256 provider JWT at runtime, caches it for less than one hour, and sends to Apple's production or sandbox APNs endpoint according to each registered device's environment.
 
@@ -44,7 +44,7 @@ The EAS profiles now set SAMI_APNS_ENVIRONMENT:
 - development and preview profiles use sandbox.
 - production profiles use production.
 
-The withSamiVoip config plugin adds the iOS voip and audio background modes and writes the matching APNs environment into the built app's Info.plist. The native PushKit module uses this value when registering the device token with SaMi.
+The withSamiVoip config plugin adds the iOS voip and audio background modes, writes the matching APNs environment into the built app's Info.plist, and sets the aps-environment entitlement to development for sandbox builds or production for production builds. The native PushKit module uses the Info.plist value when registering the device token with SaMi.
 
 After enabling Push Notifications for both App IDs, open a terminal in each app and refresh EAS iOS credentials/provisioning profiles. Run these commands from the repository root:
 
