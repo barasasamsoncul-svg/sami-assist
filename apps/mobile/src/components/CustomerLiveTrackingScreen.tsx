@@ -32,6 +32,7 @@ import {
 } from "@/features/errands/customer-runner-messaging";
 import { useSaMiTheme } from "@/theme";
 import { useCustomerErrandLifecycle } from "@/features/errands/useCustomerErrandLifecycle";
+import { useCustomerCallMiniPlayer } from "@/features/errands/customer-call-mini-player-state";
 import { retryCustomerErrandDispatch } from "@/features/errands/customer-lifecycle-api";
 import {
   takeLiveTrackingRouteUpdate,
@@ -452,6 +453,7 @@ const sheetHeightRef = useRef(0);
 const sheetLevelRef = useRef<SheetLevel>(0);
 
 const sheetExpanded = sheetLevel > 0;
+const activeCallPlayer = useCustomerCallMiniPlayer();
 const canMessageRunner =
   Boolean(
     id &&
@@ -558,20 +560,50 @@ const openRunnerContactActions = useCallback(() => {
 const openRunnerMessages = useCallback(() => {
   setRunnerContactActionsVisible(false);
 
+  if (!id || !canMessageRunner) {
+    showOverlay({
+      type: "warning",
+      title: "Conversation unavailable",
+      message: "Messaging is available while your Runner is assigned to this active errand.",
+      showState: false,
+    });
+    return;
+  }
+
   router.push({
     pathname: "/(app)/errand/[id]/messages",
     params: { id },
   } as never);
-}, [id]);
+}, [id, canMessageRunner, showOverlay]);
 
 const openRunnerDataCall = useCallback(() => {
   setRunnerContactActionsVisible(false);
+
+  if (!id || !canMessageRunner) {
+    showOverlay({
+      type: "warning",
+      title: "Calling unavailable",
+      message: "Calling is available while your Runner is assigned to this active errand.",
+      showState: false,
+    });
+    return;
+  }
+
+  if (activeCallPlayer?.errandId === id) {
+    showOverlay({
+      type: "error",
+      title: "Call already active",
+      message: "Return to your active call or finish it before starting another call.",
+      showState: false,
+    });
+    return;
+  }
 
   router.push({
     pathname: "/(app)/errand/[id]/runner-call",
     params: { id },
   } as never);
-}, [id]);
+}, [id, canMessageRunner, activeCallPlayer, showOverlay]);
 
 const callRunnerCellular = useCallback(async () => {
   setRunnerContactActionsVisible(false);
