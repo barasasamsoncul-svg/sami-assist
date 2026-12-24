@@ -14,6 +14,7 @@ import {
 
 import { apiRequest } from "@/api";
 import InCallManager from "react-native-incall-manager";
+import { endNativeCall } from "@/modules/sami-voip/src";
 
 type CallStatus =
   | "ringing"
@@ -258,6 +259,7 @@ const toggleSpeaker = useCallback(() => {
         cause instanceof Error ? cause.message : "Unknown error",
       );
     } finally {
+      if (activeCallId) endNativeCall(activeCallId);
       stopAudioSession();
       peerRef.current?.close();
       peerRef.current = null;
@@ -476,6 +478,10 @@ const toggleSpeaker = useCallback(() => {
 
           if (isTerminal(sync.call.status)) {
             setPeerState(sync.call.status);
+            endNativeCall(
+              activeCallId,
+              sync.call.status === "missed" ? "unanswered" : "remoteEnded",
+            );
             stopAudioSession();
 
             localPeer.close();
