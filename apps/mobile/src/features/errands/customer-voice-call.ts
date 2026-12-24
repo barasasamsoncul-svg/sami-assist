@@ -529,6 +529,11 @@ const toggleSpeaker = useCallback(() => {
           updateCall(sync.call);
 
           if (isTerminal(sync.call.status)) {
+            for (const action of getPendingVoipCallActions()) {
+              if (action.action === "answer" && action.callId === activeCallId) {
+                acknowledgeNativeVoipCallAction(action.actionId);
+              }
+            }
             setPeerState(sync.call.status);
             endNativeCall(
               activeCallId,
@@ -570,6 +575,11 @@ const toggleSpeaker = useCallback(() => {
         );
       } catch (cause) {
         if (!cancelled && isCallUnavailable(cause)) {
+          for (const action of getPendingVoipCallActions()) {
+            if (action.action === "answer" && action.callId === activeCallId) {
+              acknowledgeNativeVoipCallAction(action.actionId);
+            }
+          }
           callAccessUnavailable = true;
           setError(CALL_UNAVAILABLE_ERROR);
           setCall(null);
@@ -629,6 +639,14 @@ const toggleSpeaker = useCallback(() => {
             existingCall.callerType !== "runner" ||
             existingCall.calleeType !== "customer"
           ) {
+            // The authenticated server sync has confirmed this invitation
+            // is absent, terminal, or not an incoming Runner call for this
+            // Customer. A retained native Answer action is no longer usable.
+            for (const action of getPendingVoipCallActions()) {
+              if (action.action === "answer" && action.callId === incomingCallId) {
+                acknowledgeNativeVoipCallAction(action.actionId);
+              }
+            }
             throw new Error(
               "This incoming Runner call is no longer available.",
             );
