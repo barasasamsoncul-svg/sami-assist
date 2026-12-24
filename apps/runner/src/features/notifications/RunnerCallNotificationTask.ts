@@ -193,7 +193,8 @@ TaskManager.defineTask<Notifications.NotificationTaskPayload>(
       if (
         task.actionIdentifier === "decline" &&
         task.data.type === "incoming_voice_call" &&
-        callId
+        typeof task.data.callId === "string" &&
+        /^[0-9a-f-]{36}$/i.test(task.data.callId)
       ) {
         const resourceId =
           typeof task.data.jobId === "string"
@@ -203,7 +204,7 @@ TaskManager.defineTask<Notifications.NotificationTaskPayload>(
           // Persist before dismissing. The foreground bridge retries until
           // the authenticated API confirms the rejection.
           await enqueuePendingCallDecline({
-            callId,
+            callId: task.data.callId as string,
             resourceId,
           });
         }
