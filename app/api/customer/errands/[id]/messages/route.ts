@@ -90,7 +90,7 @@ async function getActiveRunnerJob(errandId: string, customerId: string) {
      FROM public.errands
      WHERE id::text = $1
        AND customer_id = $2::uuid
-       AND status IN ('assigned', 'accepted', 'in_progress', 'completion_submitted')
+       AND status IN ('assigned', 'accepted', 'in_progress')
      LIMIT 1`,
     [errandId, customerId],
   );
@@ -107,7 +107,7 @@ async function getActiveRunnerJob(errandId: string, customerId: string) {
        status
      FROM public.runner_jobs
      WHERE customer_errand_ref = $1
-       AND status IN ('accepted', 'in_progress', 'completion_submitted')
+       AND status IN ('accepted', 'in_progress')
        AND accepted_runner_id IS NOT NULL
      LIMIT 1`,
     [errandId],
