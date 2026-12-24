@@ -556,3 +556,63 @@ test("active call mini-player remains reachable when either participant opens ch
   assert.match(runnerScreen, /const openMessages = useCallback[\s\S]{0,500}setRunnerCallMiniPlayer\(\{ \.\.\.currentCall, minimized: true \}\)/);
 });
 
+
+
+test("iOS PushKit reports mandatory VoIP pushes and retries failed CallKit presentation", () => {
+  for (const path of [
+    "../apps/mobile/modules/sami-voip/ios/SaMiVoipCallManager.swift",
+    "../apps/runner/modules/sami-voip/ios/SaMiVoipCallManager.swift",
+  ]) {
+    const source = read(path);
+    assert.ok(source.includes("metadata: PKVoIPPushMetadata"));
+    assert.ok(source.includes("metadata.mustReport"));
+    assert.ok(source.includes('reportNewIncomingCall(with: uuid, update: update)'));
+    assert.ok(source.includes("Preserve context so the next at-least-once delivery retries the"));
+    assert.ok(source.includes('reportedToCallKit'));
+  }
+});
+
+test("CallKit Answer waits for actual WebRTC connection before fulfillment", () => {
+  for (const path of [
+    "../apps/mobile/modules/sami-voip/ios/SaMiVoipCallManager.swift",
+    "../apps/runner/modules/sami-voip/ios/SaMiVoipCallManager.swift",
+  ]) {
+    const source = read(path);
+    const start = source.indexOf("func provider(_ provider: CXProvider, perform action: CXAnswerCallAction)");
+    const end = source.indexOf("func completeCallAnswer", start);
+    assert.ok(start >= 0 && end > start);
+    const handler = source.slice(start, end);
+    assert.ok(!handler.includes("action.fulfill()"));
+    assert.ok(source.includes("action.fulfill(withDateConnected: Date())"));
+    assert.ok(source.includes("func provider(_ provider: CXProvider, timedOutPerforming action: CXAction)"));
+  }
+  for (const path of [
+    "../apps/mobile/src/features/errands/customer-voice-call.ts",
+    "../apps/runner/app/(app)/errand/[id]/voice-call.tsx",
+  ]) {
+    const source = read(path);
+    assert.ok(source.includes("completeNativeVoipCallAnswer(pendingAnswer.actionId, true)"));
+    assert.ok(source.includes('if (state === "connected")'));
+  }
+});
+
+test("iOS ringing cancellation uses a signed native call-watch connection rather than extra VoIP pushes", () => {
+  const delivery = read("../lib/notifications/voice-call-invitation-delivery.ts");
+  const apns = read("../lib/notifications/apns-voip.ts");
+  const token = read("../lib/notifications/voice-call-watch-token.ts");
+  const route = read("../app/api/voice-call/native-watch/route.ts");
+  const customerNative = read("../apps/mobile/modules/sami-voip/ios/SaMiVoipCallManager.swift");
+  const runnerNative = read("../apps/runner/modules/sami-voip/ios/SaMiVoipCallManager.swift");
+  assert.ok(delivery.includes("watchUrl: createVoiceCallWatchUrl(call.id)"));
+  assert.ok(apns.includes("watchUrl: string"));
+  assert.ok(token.includes('createHmac("sha256"'));
+  assert.ok(token.includes("timingSafeEqual"));
+  assert.ok(route.includes("application/x-ndjson"));
+  assert.ok(route.includes("verifyVoiceCallWatchToken"));
+  for (const source of [customerNative, runnerNative]) {
+    assert.ok(source.includes("private func startCallWatch"));
+    assert.ok(source.includes('case "rejected", "ended":'));
+    assert.ok(source.includes("stopCallWatch(callId)"));
+  }
+  assert.ok(!read("../lib/notifications/voice-call-push.ts").includes("sendApnsVoipCallToAccount"));
+});
