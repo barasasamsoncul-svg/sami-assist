@@ -15,6 +15,7 @@ type PushInput = {
   categoryId?: string;
   dataOnly?: boolean;
   androidDataOnly?: boolean;
+  platform?: "android" | "ios";
 };
 
 type PushDevice = {
@@ -121,8 +122,9 @@ export async function sendExpoPushToAccount(
        WHERE account_type = $1
          AND account_id = $2::uuid
          AND is_active = true
+         AND ($3::text IS NULL OR device_platform = $3)
        ORDER BY last_seen_at DESC`,
-      [input.accountType, input.accountId],
+      [input.accountType, input.accountId, input.platform ?? null],
     );
 
     if (devices.rows.length === 0) {
