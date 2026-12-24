@@ -1,7 +1,10 @@
 
 import { after, NextResponse } from "next/server";
 import { sendExpoPushToAccount } from "@/lib/notifications/expo-push";
-import { notifyVoiceCallClearedToParticipants } from "@/lib/notifications/voice-call-push";
+import {
+  expireUnansweredVoiceCall,
+  notifyVoiceCallClearedToParticipants,
+} from "@/lib/notifications/voice-call-push";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import {
@@ -13,6 +16,7 @@ import { getCloudflareIceServers } from "@/lib/voice-call-turn";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 90;
 
 type RouteContext = {
   params: Promise<{ id: string }>;
@@ -546,24 +550,35 @@ export async function POST(
           );
         });
         after(async () => {
-  await sendExpoPushToAccount({
-    accountType: "customer",
-    accountId: customerId,
-    title: auth.runner.full_name?.trim() || "SaMi Runner",
-    body: "Incoming voice call",
-    ttlSeconds: 45,
-    channelId: "incoming-calls-v2",
-    categoryId: "incoming_voice_call",
-    androidDataOnly: true,
-    data: {
-      type: "incoming_voice_call",
-      callerName: auth.runner.full_name?.trim() || "SaMi Runner",
-      errandId: job.customer_errand_ref,
-      jobId: job.id,
-      callId: call.id,
-    },
-  });
-});
+          await Promise.all([
+            sendExpoPushToAccount({
+              accountType: "customer",
+              accountId: customerId,
+              title: auth.runner.full_name?.trim() || "SaMi Runner",
+              body: "Incoming voice call",
+              ttlSeconds: 45,
+              channelId: "incoming-calls-v2",
+              categoryId: "incoming_voice_call",
+              androidDataOnly: true,
+              data: {
+                type: "incoming_voice_call",
+                callerName: auth.runner.full_name?.trim() || "SaMi Runner",
+                errandId: job.customer_errand_ref,
+                jobId: job.id,
+                callId: call.id,
+              },
+            }),
+            expireUnansweredVoiceCall({
+              customerId,
+              runnerId: auth.runner.id,
+              callId: call.id,
+              errandId: job.customer_errand_ref,
+              jobId: job.id,
+              callerType: "runner",
+              callerRef: auth.runner.id,
+            }),
+          ]);
+        });
 
 return success(
   {
