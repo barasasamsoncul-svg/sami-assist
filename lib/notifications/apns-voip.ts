@@ -178,6 +178,7 @@ export async function sendApnsVoipCallToAccount(input: {
 
     const providerToken = getApnsProviderToken();
     const deliveryFailures: string[] = [];
+    let acceptedDevices = 0;
 
     for (const device of devices.rows) {
       let result: { status: number; reason: string } | null = null;
@@ -234,6 +235,11 @@ export async function sendApnsVoipCallToAccount(input: {
         continue;
       }
 
+      if (result.status >= 200 && result.status < 300) {
+        acceptedDevices += 1;
+        continue;
+      }
+
       if (result.status < 200 || result.status >= 300) {
         const message = `APNs rejected the call invitation (HTTP ${result.status}: ${result.reason || "unknown"}).`;
         console.error("[SaMi APNs VoIP] Apple rejected a call invitation.", {
@@ -245,8 +251,13 @@ export async function sendApnsVoipCallToAccount(input: {
       }
     }
 
-    if (input.throwOnError && deliveryFailures.length > 0) {
-      throw new Error(deliveryFailures.join("; ").slice(0, 1000));
+    // A platform delivery is only accepted if at least one APNs device
+    // returned 2xx. Expired / unregistered tokens cannot count as delivery.
+    if (input.throwOnError && acceptedDevices === 0) {
+      throw new Error(
+        deliveryFailures.join("; ").slice(0, 1000) ||
+        "APNs did not accept a notification for any registered device.",
+      );
     }
   } catch (cause) {
     console.error(
