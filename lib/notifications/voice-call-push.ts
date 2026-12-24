@@ -8,10 +8,15 @@ type VoiceCallParticipants = {
   callId: string;
   errandId: string;
   jobId: string;
+  callerType?: "customer" | "runner";
+  callerRef?: string;
+  status?: "ringing" | "active" | "rejected" | "ended" | "missed" | "failed";
 };
 
 /**
- * Clears the call alert on both participants' devices after a call state change.
+ * Removes the ringing alert from both participants. A missed call also
+ * creates a separate data event for the original caller so their device
+ * can present a normal, persistent notification-center entry.
  */
 export async function notifyVoiceCallClearedToParticipants(
   call: VoiceCallParticipants,
@@ -21,9 +26,10 @@ export async function notifyVoiceCallClearedToParticipants(
     callId: call.callId,
     errandId: call.errandId,
     jobId: call.jobId,
+    status: call.status ?? "ended",
   };
 
-  await Promise.all([
+  const clearAlerts = [
     sendExpoPushToAccount({
       accountType: "customer",
       accountId: call.customerId,
@@ -31,7 +37,7 @@ export async function notifyVoiceCallClearedToParticipants(
       body: "",
       data,
       dataOnly: true,
-      ttlSeconds: 30,
+      ttlSeconds: 60,
     }),
     sendExpoPushToAccount({
       accountType: "runner",
@@ -40,7 +46,27 @@ export async function notifyVoiceCallClearedToParticipants(
       body: "",
       data,
       dataOnly: true,
-      ttlSeconds: 30,
+      ttlSeconds: 60,
     }),
-  ]);
+  ];
+
+  const missedCallAlert =
+    call.status === "missed" && call.callerType && call.callerRef
+      ? sendExpoPushToAccount({
+          accountType: call.callerType,
+          accountId: call.callerRef,
+          title: "",
+          body: "",
+          data: {
+            type: "voice_call_missed",
+            callId: call.callId,
+            errandId: call.errandId,
+            jobId: call.jobId,
+          },
+          dataOnly: true,
+          ttlSeconds: 60,
+        })
+      : Promise.resolve();
+
+  await Promise.all([...clearAlerts, missedCallAlert]);
 }
