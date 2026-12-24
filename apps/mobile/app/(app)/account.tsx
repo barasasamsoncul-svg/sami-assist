@@ -3,6 +3,7 @@ import { useCallback, useState } from "react";
 import { useSaMiTheme } from "@/theme";
 import type { ComponentProps, ReactNode } from "react";
 import { unregisterCustomerPushToken } from "@/features/notifications/CustomerPushNotificationRegistration";
+import { getNativeVoipRegistration } from "@/modules/sami-voip/src";
 import {
   ActivityIndicator,
   Image,
@@ -259,6 +260,18 @@ async function signOut() {
     await unregisterCustomerPushToken().catch(
       () => undefined,
     );
+
+    const voipRegistration = getNativeVoipRegistration();
+    if (voipRegistration.token) {
+      await apiRequest("/api/notifications/voip-devices", {
+        method: "POST",
+        body: {
+          action: "unregister",
+          token: voipRegistration.token,
+          environment: voipRegistration.environment,
+        },
+      }).catch(() => undefined);
+    }
 
     await dispatchPost("logout");
   } catch {
