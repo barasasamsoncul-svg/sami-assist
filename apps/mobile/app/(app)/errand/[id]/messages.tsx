@@ -6,6 +6,7 @@ import {
   BackHandler,
   FlatList,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Linking,
   Modal,
@@ -203,6 +204,7 @@ export default function CustomerRunnerMessagesScreen() {
 
   const requestInFlightRef = useRef(false);
   const pendingMessageSubmissionRef = useRef<{ message: string; id: string } | null>(null);
+  const nearBottomRef = useRef(true);
 
   const returnToTracking = useCallback(() => {
     if (!errandId) {
@@ -344,14 +346,20 @@ return () => {
   );
 
   useEffect(() => {
-    if (messages.length === 0) return;
+    if (messages.length === 0 || !nearBottomRef.current) return;
 
     requestAnimationFrame(() => {
-      listRef.current?.scrollToEnd({
-        animated: true,
-      });
+      listRef.current?.scrollToEnd({ animated: true });
     });
   }, [messages.length]);
+
+  useEffect(() => {
+    const subscription = Keyboard.addListener("keyboardDidShow", () => {
+      if (!nearBottomRef.current) return;
+      requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
+    });
+    return () => subscription.remove();
+  }, []);
 
 const sendMessage = useCallback(async () => {
   const message = draft.trim();
@@ -968,7 +976,16 @@ return (
         {/* FULL CONVERSATION HISTORY */}
         <View style={{ flex: 1 }}>
           {loading && messages.length === 0 ? (
-            <View style={{ flex: 1 }} />
+            <View
+              accessibilityRole="progressbar"
+              accessibilityLabel="Loading conversation"
+              style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 10 }}
+            >
+              <ActivityIndicator color={colors.blue} size="large" />
+              <Text style={{ color: colors.textMuted, fontSize: 13 }}>
+                Loading conversation…
+              </Text>
+            </View>
           ) : chatError && messages.length === 0 ?  (
             <View
               style={{
@@ -1024,6 +1041,13 @@ return (
               }}
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+              onScroll={({ nativeEvent }) => {
+                const distanceFromBottom =
+                  nativeEvent.contentSize.height -
+                  (nativeEvent.contentOffset.y + nativeEvent.layoutMeasurement.height);
+                nearBottomRef.current = distanceFromBottom < 140;
+              }}
+              scrollEventThrottle={16}
               showsVerticalScrollIndicator={false}
               ListEmptyComponent={
                 <View
