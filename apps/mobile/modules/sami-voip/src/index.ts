@@ -44,6 +44,7 @@ type NativeVoipModule = EventEmitter<SaMiVoipEvents> & {
   acknowledgeCallAction(actionId: string): void;
   isCallKitAudioActive(): boolean;
   markCallConnected(callId: string): void;
+  completeCallAnswer(actionId: string, connected: boolean): void;
   endCall(callId: string, reason: string): void;
 };
 
@@ -86,6 +87,10 @@ export function isNativeCallKitAudioActive(): boolean {
 
 export function markNativeCallConnected(callId: string): void {
   if (native && callId) native.markCallConnected(callId);
+}
+
+export function completeNativeVoipCallAnswer(actionId: string, connected: boolean): void {
+  if (native && actionId) native.completeCallAnswer(actionId, connected);
 }
 
 export function endNativeCall(callId: string, reason = "remoteEnded"): void {
