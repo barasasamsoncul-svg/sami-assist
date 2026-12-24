@@ -1,6 +1,7 @@
 import "server-only";
 
 import { sendExpoPushToAccount } from "@/lib/notifications/expo-push";
+import { sendApnsVoipCallToAccount } from "@/lib/notifications/apns-voip";
 import { query as customerQuery } from "@/lib/db";
 import {
   databasePool as runnerDatabasePool,
@@ -23,9 +24,10 @@ type VoiceCallParticipants = {
 };
 
 /**
- * Removes the ringing alert from both participants. A missed call also
- * creates a separate data event for the original caller so their device
- * can present a normal, persistent notification-center entry.
+ * Reconcile both platform families independently:
+ * Android uses Expo data-only delivery; iOS uses the dedicated PushKit
+ * token, which remains registered even when ordinary notification permission
+ * is disabled. A missed call is also committed to the in-app inbox.
  */
 export async function notifyVoiceCallClearedToParticipants(
   call: VoiceCallParticipants,
@@ -41,78 +43,103 @@ export async function notifyVoiceCallClearedToParticipants(
     status,
   };
   const collapseId = `sami-call-state-${call.callId}-${status}`;
+  const calleeType = call.callerType === "customer" ? "runner" : "customer";
 
   const sendClearToAccount = async (
     accountType: "customer" | "runner",
     accountId: string,
   ): Promise<void> => {
-    const device = await customerQuery<{ id: string }>(
-      `SELECT id
-       FROM public.notification_push_devices
-       WHERE account_type = $1
-         AND account_id = $2::uuid
-         AND is_active = true
-       LIMIT 1`,
-      [accountType, accountId],
-    );
-    if (device.rows.length === 0) return;
+    const [androidDevice, voipDevice] = await Promise.all([
+      customerQuery<{ id: string }>(
+        `SELECT id
+         FROM public.notification_push_devices
+         WHERE account_type = $1
+           AND account_id = $2::uuid
+           AND device_platform = 'android'
+           AND is_active = true
+         LIMIT 1`,
+        [accountType, accountId],
+      ),
+      customerQuery<{ id: string }>(
+        `SELECT id
+         FROM public.voip_push_devices
+         WHERE account_type = $1
+           AND account_id = $2::uuid
+           AND is_active = true
+         LIMIT 1`,
+        [accountType, accountId],
+      ),
+    ]);
 
-    await sendExpoPushToAccount({
-      accountType,
-      accountId,
-      title: "",
-      body: "",
-      data,
-      dataOnly: true,
-      ttlSeconds: 60,
-      collapseId,
-      throwOnError: true,
-    });
+    const deliveries: Promise<unknown>[] = [];
+    if (androidDevice.rows.length > 0) {
+      deliveries.push(sendExpoPushToAccount({
+        accountType,
+        accountId,
+        platform: "android",
+        title: "",
+        body: "",
+        data,
+        dataOnly: true,
+        ttlSeconds: 60,
+        collapseId,
+        throwOnError: true,
+      }));
+    }
+
+    if (voipDevice.rows.length > 0) {
+      deliveries.push(sendApnsVoipCallToAccount({
+        accountType,
+        accountId,
+        throwOnError: true,
+        payload: {
+          ...data,
+          callerName: "SaMi contact",
+          callerType: call.callerType ?? "customer",
+          calleeType,
+        },
+      }));
+    }
+
+    await Promise.all(deliveries);
   };
 
-  const clearAlerts = [
+  const missedCallInbox = status === "missed" && call.callerType && call.callerRef
+    ? call.callerType === "customer"
+      ? customerQuery(
+          `INSERT INTO public.notifications (
+             user_id, kind, title, body, href, entity_type, entity_id, source_call_id
+           )
+           VALUES (
+             $1::uuid, 'voice_call_missed', 'Missed call',
+             'Your call was not answered.', $2, 'errand', $3::uuid, $4::uuid
+           )
+           ON CONFLICT (source_call_id) DO NOTHING`,
+          [
+            call.callerRef,
+            `/(app)/errand/${call.errandId}/messages`,
+            call.errandId,
+            call.callId,
+          ],
+        )
+      : customerQuery(
+          `INSERT INTO public.runner_notifications (
+             runner_id, kind, title, body, errand_id, runner_job_id, source_call_id
+           )
+           VALUES (
+             $1::uuid, 'voice_call_missed', 'Missed call',
+             'Your call was not answered.', $2::uuid, $3::uuid, $4::uuid
+           )
+           ON CONFLICT (source_call_id) DO NOTHING`,
+          [call.callerRef, call.errandId, call.jobId, call.callId],
+        )
+    : Promise.resolve();
+
+  const results = await Promise.allSettled([
     sendClearToAccount("customer", call.customerId),
     sendClearToAccount("runner", call.runnerId),
-  ];
-
-  const missedCallAlert =
-    status === "missed" && call.callerType && call.callerRef
-      ? (async () => {
-          // The generic clear alert is already sent to both participants
-          // above. Send only the separate missed-call entry here.
-          const device = await customerQuery<{ id: string }>(
-            `SELECT id
-             FROM public.notification_push_devices
-             WHERE account_type = $1
-               AND account_id = $2::uuid
-               AND is_active = true
-             LIMIT 1`,
-            [call.callerType, call.callerRef],
-          );
-          if (device.rows.length === 0) return;
-          await sendExpoPushToAccount({
-            accountType: call.callerType!,
-            accountId: call.callerRef!,
-            title: "Missed call",
-            body: "Your call was not answered.",
-            data: {
-              type: "voice_call_missed",
-              localCallAlert: "true",
-              callId: call.callId,
-              errandId: call.errandId,
-              jobId: call.jobId,
-            },
-            channelId: "missed-calls-v3",
-            ttlSeconds: 86400,
-            collapseId: `sami-missed-call-${call.callId}`,
-            throwOnError: true,
-          });
-        })()
-      : Promise.resolve();
-
-  // Settle every request before returning an error so the durable Queue can
-  // retry without leaving concurrent delivery requests running after failure.
-  const results = await Promise.allSettled([...clearAlerts, missedCallAlert]);
+    missedCallInbox,
+  ]);
   const failure = results.find((result) => result.status === "rejected");
   if (failure?.status === "rejected") {
     throw failure.reason instanceof Error
