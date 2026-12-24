@@ -8,8 +8,15 @@ on:
     paths:
       - "apps/mobile/**"
       - "app/api/customer/**"
+      - "app/api/dispatch/**"
+      - "app/api/notifications/**"
+      - "app/api/queues/**"
       - "apps/runner/**"
       - "app/api/runner/**"
+      - "database/migrations/**"
+      - "lib/notifications/**"
+      - "lib/voice-call-turn.ts"
+      - "vercel.json"
       - "tsconfig.json"
       - ".github/workflows/sami-runner-check.yml"
   pull_request:
@@ -18,8 +25,15 @@ on:
     paths:
       - "apps/mobile/**"
       - "app/api/customer/**"
+      - "app/api/dispatch/**"
+      - "app/api/notifications/**"
+      - "app/api/queues/**"
       - "apps/runner/**"
       - "app/api/runner/**"
+      - "database/migrations/**"
+      - "lib/notifications/**"
+      - "lib/voice-call-turn.ts"
+      - "vercel.json"
       - "tsconfig.json"
       - ".github/workflows/sami-runner-check.yml"
   workflow_dispatch:
@@ -168,6 +182,56 @@ jobs:
 
           ruby -c ios/Podfile
           ruby -c modules/sami-mapbox/ios/SaMiMapbox.podspec
+
+  ios-native-module-link:
+    name: iOS CocoaPods autolinking (Customer and Runner)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Customer dependencies
+        run: npm ci --no-audit --no-fund
+        working-directory: apps/mobile
+
+      - name: Generate Customer iOS native project
+        run: npx expo prebuild --platform ios --no-install
+        working-directory: apps/mobile
+
+      - name: Install Customer CocoaPods and verify SaMiVoip autolinking
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd ios
+          ruby -c Podfile
+          ruby -c modules/sami-voip/ios/SaMiVoip.podspec
+          pod install --repo-update
+          grep -q "SaMiVoip (" Podfile.lock
+          echo "Customer SaMiVoip pod linked successfully."
+
+      - name: Install Runner dependencies
+        run: npm ci --no-audit --no-fund
+        working-directory: apps/runner
+
+      - name: Generate Runner iOS native project
+        run: npx expo prebuild --platform ios --no-install
+        working-directory: apps/runner
+
+      - name: Install Runner CocoaPods and verify SaMiVoip autolinking
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd ios
+          ruby -c Podfile
+          ruby -c modules/sami-voip/ios/SaMiVoip.podspec
+          pod install --repo-update
+          grep -q "SaMiVoip (" Podfile.lock
+          echo "Runner SaMiVoip pod linked successfully."
 
   shared-vercel-app:
     name: Shared SaMi Next.js build (includes Runner API)
