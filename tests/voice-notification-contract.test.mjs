@@ -626,6 +626,31 @@ test("CallKit answer timeouts fail the backend call through a durable native act
 });
 
 
+test("CallKit timeout clears stale Answer actions and provider reset releases native resources", () => {
+  const customer = read("../apps/mobile/modules/sami-voip/ios/SaMiVoipCallManager.swift");
+  const runner = read("../apps/runner/modules/sami-voip/ios/SaMiVoipCallManager.swift");
+
+  for (const source of [customer, runner]) {
+    const timeoutStart = source.indexOf("func provider(_ provider: CXProvider, timedOutPerforming action: CXAction)");
+    const timeoutEnd = source.indexOf("func provider(_ provider: CXProvider, perform action: CXEndCallAction)", timeoutStart);
+    assert.ok(timeoutStart >= 0 && timeoutEnd > timeoutStart);
+    assert.match(source.slice(timeoutStart, timeoutEnd), /acknowledgeCallAction\(entry\.key\)/);
+
+    const resetStart = source.indexOf("func providerDidReset(_ provider: CXProvider)");
+    const resetEnd = source.indexOf("func provider(_ provider: CXProvider, didActivate audioSession:", resetStart);
+    assert.ok(resetStart >= 0 && resetEnd > resetStart);
+    const reset = source.slice(resetStart, resetEnd);
+    assert.match(reset, /stopCallWatch\(callId\)/);
+    assert.match(reset, /failPendingAnswerActions\(callId: callId\)/);
+    assert.match(reset, /removeCall\(callId\)/);
+    assert.match(reset, /callWatchRetries\.removeAll\(\)/);
+    assert.match(reset, /callKitAudioActive = false/);
+  }
+
+  assert.equal(customer, runner, "Customer and Runner native CallKit managers must remain identical.");
+});
+
+
 test("native call-watch URL prefers the current Vercel deployment over the production domain", () => {
   const token = read("../lib/notifications/voice-call-watch-token.ts");
   const explicit = token.indexOf("process.env.SAMI_PUBLIC_APP_URL?.trim()");
