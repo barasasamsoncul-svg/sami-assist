@@ -6,6 +6,7 @@ import {
   expireUnansweredVoiceCall,
   notifyVoiceCallClearedToParticipants,
 } from "@/lib/notifications/voice-call-push";
+import { enqueueVoiceCallExpiry } from "@/lib/notifications/voice-call-expiry-queue";
 
 import { getCurrentUser } from "@/lib/auth";
 import { query as customerQuery } from "@/lib/db";
@@ -566,6 +567,7 @@ export async function POST(
           ],
         );
 
+        await enqueueVoiceCallExpiry(call.id);
         await client.query("COMMIT");
         after(async () => {
           await Promise.all(
