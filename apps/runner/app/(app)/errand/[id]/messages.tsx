@@ -783,7 +783,7 @@ return (
 
       <KeyboardAvoidingView
         style={styles.screen}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
         keyboardVerticalOffset={Platform.OS === "ios" ? insets.top + 8 : 0}
       >
         <View
@@ -921,6 +921,7 @@ return (
               renderItem={renderMessage}
               contentContainerStyle={styles.messageList}
               keyboardShouldPersistTaps="handled"
+              keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
               showsVerticalScrollIndicator={false}
             />
           )}
@@ -953,6 +954,8 @@ return (
               multiline
               maxLength={4000}
               editable={!sending}
+              blurOnSubmit={false}
+              accessibilityLabel="Write a message to the customer"
               style={[styles.input, { color: colors.text }]}
               returnKeyType="default"
               textAlignVertical="center"
