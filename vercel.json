@@ -11,6 +11,12 @@
       "path": "/api/internal/runner-integration",
       "requestMethod": "POST",
       "timezone": "Africa/Nairobi"
+    },
+    "message-notification-recovery": {
+      "schedule": "*/2 * * * *",
+      "path": "/api/internal/message-notification-recovery",
+      "requestMethod": "POST",
+      "timezone": "Africa/Nairobi"
     }
   },
   "functions": {
@@ -37,6 +43,15 @@
         {
           "type": "queue/v2beta",
           "topic": "sami-voice-call-invitation",
+          "retryAfterSeconds": 5
+        }
+      ]
+    },
+    "app/api/queues/message-notification/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "sami-message-notification",
           "retryAfterSeconds": 5
         }
       ]
