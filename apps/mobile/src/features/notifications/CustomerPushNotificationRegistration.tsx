@@ -99,13 +99,24 @@ async function registerCustomerPushToken(
         },
       );
       await Notifications.setNotificationChannelAsync(
-        "calls",
+        "incoming-calls-v2",
         {
-          name: "Calls",
+          name: "Incoming calls",
+          description: "Voice calls from your Customer or Runner.",
           importance: Notifications.AndroidImportance.MAX,
           vibrationPattern: [0, 400, 200, 400],
           lightColor: "#000535",
           sound: "default",
+        },
+      );
+      await Notifications.setNotificationChannelAsync(
+        "incoming-calls-foreground-v2",
+        {
+          name: "Incoming calls while SaMi is open",
+          importance: Notifications.AndroidImportance.MAX,
+          vibrationPattern: [0, 400, 200, 400],
+          lightColor: "#000535",
+          sound: null,
         },
       );
     }
@@ -119,7 +130,7 @@ async function registerCustomerPushToken(
           options: {
             isAuthenticationRequired: false,
             isDestructive: true,
-            opensAppToForeground: false,
+            opensAppToForeground: true,
           },
         },
         {
