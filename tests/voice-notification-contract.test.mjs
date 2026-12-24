@@ -99,14 +99,15 @@ test("answering a call is reconciled by call state without sending a second VoIP
   const push = read("../lib/notifications/voice-call-push.ts");
   const customerCall = read("../apps/mobile/src/features/errands/customer-voice-call.ts");
   const runnerCall = read("../apps/runner/app/(app)/errand/[id]/voice-call.tsx");
-  // The Android Expo data payload may retain the cancellation event name.
-  // The invariant is that the state-delivery module must never send APNs VoIP.
+  // Android retains a data-only cancellation event; iOS state delivery must
+  // not use the APNs VoIP sender.
   assert.match(push, /incoming_voice_call_cancelled/);
   assert.doesNotMatch(push, /sendApnsVoipCallToAccount|public\.voip_push_devices/);
   for (const source of [customerCall, runnerCall]) {
-    assert.match(source, /pollCallState/);
-    assert.match(source, /sync\.call\.status === "active"/);
+    assert.match(source, /async function pollCallState\(\)/);
+    assert.match(source, /action: "answer"/);
     assert.match(source, /endNativeCall\(/);
+    assert.match(source, /sync\.call/);
   }
 });
 
