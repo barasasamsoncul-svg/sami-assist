@@ -305,7 +305,8 @@ export async function GET(
            AND job_id = $2::uuid
            AND customer_id = $3
            AND runner_id = $4::uuid
-           AND status = 'active'`,
+           AND status = 'active'
+           AND updated_at < now() - interval '10 seconds'`,
         [call.id, job.id, auth.user!.id, job.runner_id],
       );
     }
