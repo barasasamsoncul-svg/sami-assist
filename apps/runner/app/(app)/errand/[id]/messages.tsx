@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Linking,
   Modal,
@@ -191,6 +192,7 @@ export default function RunnerErrandMessagesScreen() {
   const listRef = useRef<FlatList<ConversationMessage>>(null);
   const requestInFlightRef = useRef(false);
   const pendingMessageSubmissionRef = useRef<{ message: string; id: string } | null>(null);
+  const nearBottomRef = useRef(true);
   const isDark = mode === "dark";
 
   const endpoint = useMemo(
@@ -339,10 +341,17 @@ useEffect(() => {
 }, [loadConversation, conversationUnavailable, jobId]);
 
   useEffect(() => {
-    if (messages.length > 0) {
-      requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
-    }
+    if (messages.length === 0 || !nearBottomRef.current) return;
+    requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
   }, [messages.length]);
+
+  useEffect(() => {
+    const subscription = Keyboard.addListener("keyboardDidShow", () => {
+      if (!nearBottomRef.current) return;
+      requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
+    });
+    return () => subscription.remove();
+  }, []);
 
   const sendMessage = useCallback(async () => {
     const message = draft.trim();
@@ -900,7 +909,16 @@ return (
 
         <View style={styles.conversationArea}>
           {loading && messages.length === 0 ? (
-            <View style={{ flex: 1 }} />
+            <View
+              accessibilityRole="progressbar"
+              accessibilityLabel="Loading conversation"
+              style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 10 }}
+            >
+              <ActivityIndicator color={colors.blue} size="large" />
+              <Text style={{ color: colors.textMuted, fontSize: 13 }}>
+                Loading conversation…
+              </Text>
+            </View>
           ) : messages.length === 0 ? (
             <View style={styles.emptyState}>
               <View style={[styles.emptyIcon, { backgroundColor: colors.surfaceSelected }]}>
@@ -922,6 +940,13 @@ return (
               contentContainerStyle={styles.messageList}
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+              onScroll={({ nativeEvent }) => {
+                const distanceFromBottom =
+                  nativeEvent.contentSize.height -
+                  (nativeEvent.contentOffset.y + nativeEvent.layoutMeasurement.height);
+                nearBottomRef.current = distanceFromBottom < 140;
+              }}
+              scrollEventThrottle={16}
               showsVerticalScrollIndicator={false}
             />
           )}
