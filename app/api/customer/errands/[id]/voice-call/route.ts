@@ -265,6 +265,9 @@ export async function GET(
               callId: call.id,
               errandId: call.customer_errand_ref,
               jobId: call.job_id,
+              callerType: call.caller_type,
+              callerRef: call.caller_ref,
+              status: call.status,
             }),
           ),
         );
@@ -458,7 +461,7 @@ export async function POST(
 
         // Clean up expired invitations and calls with no active heartbeat
         // before checking whether either participant is already on a call.
-        await client.query(
+        const expiredCalls = await client.query<VoiceCallRow>(
           `UPDATE public.runner_job_voice_calls
            SET
              status = CASE WHEN status = 'ringing' THEN 'missed' ELSE 'failed' END,
@@ -469,7 +472,8 @@ export async function POST(
                (status = 'ringing' AND created_at < now() - interval '45 seconds')
                OR
                (status = 'active' AND updated_at < now() - interval '3 minutes')
-             )`,
+             )
+           RETURNING *`,
           [auth.user!.id, job.runner_id],
         );
 
@@ -567,6 +571,9 @@ export async function POST(
                 callId: expiredCall.id,
                 errandId: expiredCall.customer_errand_ref,
                 jobId: expiredCall.job_id,
+                callerType: expiredCall.caller_type,
+                callerRef: expiredCall.caller_ref,
+                status: expiredCall.status,
               }),
             ),
           );
@@ -710,6 +717,9 @@ return success(
             callId: call.id,
             errandId: call.customer_errand_ref,
             jobId: call.job_id,
+            callerType: call.caller_type,
+            callerRef: call.caller_ref,
+            status: nextStatus,
           });
         });
 
