@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Notifications from "expo-notifications";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 import InCallManager from "react-native-incall-manager";
 
 import { useCustomerCallMiniPlayer } from "@/features/errands/customer-call-mini-player-state";
@@ -49,6 +49,8 @@ export default function CustomerIncomingVoiceCallListener() {
   const appStateRef = useRef(AppState.currentState);
 
   const pollIncomingCalls = useCallback(async () => {
+    // iOS incoming calls arrive through native PushKit and are presented by CallKit.
+    if (Platform.OS === "ios") return;
     if (pollBusyRef.current || appStateRef.current !== "active") return;
 
     // An active call already owns this device's audio session.
