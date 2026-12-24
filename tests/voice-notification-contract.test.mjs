@@ -86,3 +86,136 @@ test("Customer logout retains a server-side Expo token cleanup fallback", () => 
   assert.match(dispatch, /UPDATE public\.notification_push_devices/);
   assert.match(dispatch, /account_type = 'customer'/);
 });
+
+
+test("answering a call clears only the ringing alert and never ends an active CallKit call", () => {
+  const push = read("../lib/notifications/voice-call-push.ts");
+  assert.match(push, /call\.status === "active"[\s\S]{0,120}"incoming_voice_call_answered"/);
+  assert.match(push, /"incoming_voice_call_cancelled"/);
+  for (const path of [
+    "../apps/mobile/src/features/notifications/CustomerCallNotificationTask.ts",
+    "../apps/runner/src/features/notifications/RunnerCallNotificationTask.ts",
+    "../apps/mobile/src/features/errands/CustomerIncomingVoiceCallListener.tsx",
+    "../apps/runner/src/features/runner-voice-calls/RunnerIncomingVoiceCallListener.tsx",
+  ]) {
+    const source = read(path);
+    assert.match(source, /incoming_voice_call_answered/);
+    assert.match(source, /markNativeCallConnected\(callId\)/);
+    assert.match(source, /endNativeCall\(callId, "remoteEnded"\)/);
+  }
+});
+
+test("incoming call invitations use a durable per-platform delivery queue", () => {
+  const queue = read("../lib/notifications/voice-call-invitation-queue.ts");
+  const delivery = read("../lib/notifications/voice-call-invitation-delivery.ts");
+  const consumer = read("../app/api/queues/voice-call-invitation/route.ts");
+  const vercel = read("../vercel.json");
+  for (const path of [
+    "../app/api/customer/errands/[id]/voice-call/route.ts",
+    "../app/api/runner/jobs/[id]/voice-call/route.ts",
+  ]) {
+    const source = read(path);
+    assert.match(source, /enqueueVoiceCallInvitation\(call\.id, callerName\)/);
+    assert.match(source, /runner_job_voice_call_deliveries/);
+    assert.doesNotMatch(source, /sendExpoPushToAccount\(\{/);
+    assert.doesNotMatch(source, /sendApnsVoipCallToAccount\(\{/);
+  }
+  assert.match(queue, /sami-voice-call-invitation/);
+  assert.match(queue, /idempotencyKey/);
+  assert.match(delivery, /status = 'delivered'/);
+  assert.match(delivery, /status = 'failed'/);
+  assert.match(delivery, /status = 'unavailable'/);
+  assert.match(delivery, /throw new Error/);
+  assert.match(consumer, /deliverVoiceCallInvitation/);
+  assert.match(vercel, /sami-voice-call-invitation/);
+});
+
+test("strict incoming-call push delivery does not silently accept missing devices or APNs failures", () => {
+  const expo = read("../lib/notifications/expo-push.ts");
+  const apns = read("../lib/notifications/apns-voip.ts");
+  assert.match(expo, /if \(input\.throwOnError\)[\s\S]{0,120}No active Expo push device/);
+  assert.match(apns, /throwOnError\?: boolean/);
+  assert.match(apns, /No active APNs VoIP device/);
+  assert.match(apns, /if \(input\.throwOnError\) throw cause/);
+});
+
+test("both participants lose message and call access when either errand lifecycle closes", () => {
+  const customerMessages = read("../app/api/customer/errands/[id]/messages/route.ts");
+  const customerCalls = read("../app/api/customer/errands/[id]/voice-call/route.ts");
+  const runnerMessages = read("../app/api/runner/jobs/[id]/messages/route.ts");
+  const runnerCalls = read("../app/api/runner/jobs/[id]/voice-call/route.ts");
+  for (const source of [customerMessages, customerCalls, runnerMessages, runnerCalls]) {
+    assert.match(source, /status IN \('assigned', 'accepted', 'in_progress', 'completion_submitted'\)/);
+  }
+  assert.match(customerMessages, /status IN \('accepted', 'in_progress', 'completion_submitted'\)/);
+  assert.match(customerCalls, /status IN \([\s\S]{0,120}'completion_submitted'/);
+});
+
+test("message inboxes hide historical entries after either lifecycle record completes", () => {
+  const customerInbox = read("../app/api/dispatch/route.ts");
+  const runnerInbox = read("../app/api/runner/notifications/route.ts");
+  assert.match(customerInbox, /kind <> 'message'[\s\S]{0,180}entity_id = ANY/);
+  assert.match(customerInbox, /public\.runner_jobs[\s\S]{0,180}status IN/);
+  assert.match(runnerInbox, /kind <> 'message'[\s\S]{0,180}runner_job_id = ANY/);
+  assert.match(runnerInbox, /public\.errands[\s\S]{0,180}status IN/);
+});
+
+test("Customer and Runner notification entry points are connected", () => {
+  const customerHome = read("../apps/mobile/app/(app)/index.tsx");
+  const runnerChrome = read("../apps/runner/src/components/RunnerDashboardChrome.tsx");
+  const runnerNavigation = read("../apps/runner/src/features/runner-dashboard/useRunnerDashboard.ts");
+  assert.match(customerHome, /loadUnreadNotifications/);
+  assert.match(customerHome, /unreadNotifications=\{unreadNotifications\}/);
+  assert.match(runnerChrome, /title="Notifications"/);
+  assert.match(runnerNavigation, /section === "notifications"/);
+  assert.match(runnerNavigation, /router\.push\("\/\(app\)\/notifications"/);
+});
+
+test("message retries reuse a unique client message ID across the Runner database and inbox", () => {
+  const migration = read("../apps/runner/database/migrations/2026-12-24-runner-communication-reliability.sql");
+  const customerApi = read("../app/api/customer/errands/[id]/messages/route.ts");
+  const runnerApi = read("../app/api/runner/jobs/[id]/messages/route.ts");
+  const customerUi = read("../apps/mobile/app/(app)/errand/[id]/messages.tsx");
+  const runnerUi = read("../apps/runner/app/(app)/errand/[id]/messages.tsx");
+  const clientHelper = read("../apps/mobile/src/features/errands/customer-runner-messaging.ts");
+  assert.match(migration, /client_message_id text/);
+  assert.match(migration, /runner_job_messages_client_request_unique/);
+  for (const source of [customerApi, runnerApi]) {
+    assert.match(source, /payload\.clientMessageId/);
+    assert.match(source, /ON CONFLICT \([\s\S]{0,180}client_message_id/);
+    assert.match(source, /SELECT[\s\S]{0,260}client_message_id = \$3/);
+  }
+  assert.match(clientHelper, /clientMessageId: string/);
+  assert.match(customerUi, /pendingMessageSubmissionRef/);
+  assert.match(customerUi, /sendCustomerRunnerMessage\(errandId, message, clientMessageId\)/);
+  assert.match(runnerUi, /pendingMessageSubmissionRef/);
+  assert.match(runnerUi, /body: \{ message, clientMessageId \}/);
+});
+
+test("Android call decline is persisted before dismissing and retried on resume", () => {
+  for (const app of ["mobile", "runner"]) {
+    const store = read(`../apps/${app}/src/features/notifications/pending-call-declines.ts`);
+    const task = read(
+      app === "mobile"
+        ? "../apps/mobile/src/features/notifications/CustomerCallNotificationTask.ts"
+        : "../apps/runner/src/features/notifications/RunnerCallNotificationTask.ts",
+    );
+    const navigation = read(
+      app === "mobile"
+        ? "../apps/mobile/src/features/notifications/CustomerNotificationNavigation.tsx"
+        : "../apps/runner/src/features/notifications/RunnerNotificationNavigation.tsx",
+    );
+    assert.match(store, /SecureStore\.setItemAsync/);
+    assert.match(task, /await enqueuePendingCallDecline/);
+    assert.match(navigation, /getPendingCallDeclines/);
+    assert.match(navigation, /acknowledgePendingCallDecline/);
+    assert.match(navigation, /setTimeout/);
+    assert.match(navigation, /state === "active"/);
+  }
+});
+
+test("Runner Mapbox CocoaPods specification name matches its podspec filename", () => {
+  const podspec = read("../apps/runner/modules/sami-mapbox/ios/SaMiMapbox.podspec");
+  assert.match(podspec, /s\.name\s*=\s*'SaMiMapbox'/);
+  assert.doesNotMatch(podspec, /s\.name\s*=\s*'sami-mapbox'/);
+});
