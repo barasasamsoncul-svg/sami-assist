@@ -28,6 +28,7 @@ async function syncCustomerVoipDevice(
 export default function CustomerVoipCallBridge() {
   const processingRef = useRef(false);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const processActionsRef = useRef<() => Promise<void>>(async () => {});
 
   const processActions = useCallback(async () => {
     if (processingRef.current) return;
@@ -107,11 +108,13 @@ export default function CustomerVoipCallBridge() {
         if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
         retryTimerRef.current = setTimeout(() => {
           retryTimerRef.current = null;
-          void processActions();
+          void processActionsRef.current();
         }, 5000);
       }
     }
   }, []);
+
+  processActionsRef.current = processActions;
 
   const registerCurrentToken = useCallback(async () => {
     const registration = getNativeVoipRegistration();
