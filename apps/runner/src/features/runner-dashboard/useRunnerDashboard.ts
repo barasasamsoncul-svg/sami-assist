@@ -1675,6 +1675,11 @@ const shouldPollIncomingErrand = Boolean(
         return;
       }
 
+      if (section === "notifications") {
+        router.push("/(app)/notifications" as never);
+        return;
+      }
+
       router.push({
         pathname: "/(app)/runner-section",
         params: { section },
