@@ -7,9 +7,8 @@ export const voiceCallInvitationQueue = new Queue({
 });
 
 /**
- * Publish an incoming invitation before the ringing transaction commits.
- * A short delay lets the transaction commit before the worker reads the call.
- * If publishing fails, the surrounding call transaction must roll back.
+ * Publish an incoming invitation after the ringing transaction commits.
+ * A durable per-platform delivery row and recovery worker own retries.
  */
 export async function enqueueVoiceCallInvitation(
   callId: string,
@@ -28,9 +27,7 @@ export async function enqueueVoiceCallInvitation(
       callerName: callerName.trim().slice(0, 100) || "SaMi contact",
     },
     {
-      delaySeconds: 1,
       retentionSeconds: 24 * 60 * 60,
-      idempotencyKey: "sami-voice-call-invitation:" + callId,
     },
   );
 }
