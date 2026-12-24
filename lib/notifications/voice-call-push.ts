@@ -1,6 +1,7 @@
 import "server-only";
 
 import { sendExpoPushToAccount } from "@/lib/notifications/expo-push";
+import { query as runnerQuery } from "@/apps/runner/server/db";
 
 type VoiceCallParticipants = {
   customerId: string;
@@ -69,4 +70,44 @@ export async function notifyVoiceCallClearedToParticipants(
       : Promise.resolve();
 
   await Promise.all([...clearAlerts, missedCallAlert]);
+}
+ 
+const CALL_RING_TIMEOUT_MS = 45_000;
+
+function wait(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+/**
+ * Runs after the outgoing-call response. If the same call is still ringing
+ * after 45 seconds, records it as missed and notifies both participants.
+ * Answered, declined, ended, or already-expired calls are left untouched.
+ */
+export async function expireUnansweredVoiceCall(
+  call: VoiceCallParticipants & {
+    callerType: "customer" | "runner";
+    callerRef: string;
+  },
+): Promise<void> {
+  await wait(CALL_RING_TIMEOUT_MS);
+
+  const expired = await runnerQuery<{ id: string }>(
+    `UPDATE public.runner_job_voice_calls
+     SET
+       status = 'missed',
+       ended_at = COALESCE(ended_at, now()),
+       updated_at = now()
+     WHERE id = $1::uuid
+       AND status = 'ringing'
+       AND created_at <= now() - interval '45 seconds'
+     RETURNING id`,
+    [call.callId],
+  );
+
+  if (expired.rows.length === 0) return;
+
+  await notifyVoiceCallClearedToParticipants({
+    ...call,
+    status: "missed",
+  });
 }
