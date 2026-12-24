@@ -55,6 +55,25 @@ export default function RunnerVoipCallBridge() {
         }
 
         if (
+          action.action === "unanswered" &&
+          action.callId &&
+          action.jobId
+        ) {
+          await apiRequest(
+            "/api/runner/jobs/" +
+              encodeURIComponent(action.jobId) +
+              "/voice-call?callId=" +
+              encodeURIComponent(action.callId),
+          ).catch((cause) => {
+            console.warn(
+              "[SaMi Runner VoIP] Missed-call expiry could not be reconciled.",
+              cause instanceof Error ? cause.message : "Unknown error",
+            );
+          });
+          continue;
+        }
+
+        if (
           (action.action === "reject" || action.action === "end") &&
           action.callId &&
           action.jobId
