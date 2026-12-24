@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Notifications from "expo-notifications";
 import { AppState } from "react-native";
-import InCallManager from "react-native-incall-manager";
+import { router } from "expo-router";
 
 import { useCustomerCallMiniPlayer } from "@/features/errands/customer-call-mini-player-state";
 import { apiRequest, dispatchGet } from "@/api";
@@ -33,6 +33,9 @@ type IncomingCall = {
   errandTitle: string;
 };
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 const ELIGIBLE_ERRAND_STATUSES = new Set([
   "assigned",
   "accepted",
@@ -46,6 +49,7 @@ export default function CustomerIncomingVoiceCallListener() {
 
   const pollBusyRef = useRef(false);
   const handledCallIdsRef = useRef<Set<string>>(new Set());
+  const presentedCallIdRef = useRef("");
   const appStateRef = useRef(AppState.currentState);
 
   const pollIncomingCalls = useCallback(async () => {
@@ -65,7 +69,12 @@ export default function CustomerIncomingVoiceCallListener() {
           `/api/customer/errands/${encodeURIComponent(incomingCall.errandId)}/voice-call?callId=${encodeURIComponent(incomingCall.callId)}`,
         );
 
-        if (!sync.call || sync.call.status !== "ringing") {
+        if (
+          !sync.call ||
+          sync.call.status !== "ringing" ||
+          sync.call.callerType !== "runner" ||
+          sync.call.calleeType !== "customer"
+        ) {
           setIncomingCall(null);
         }
         return;
@@ -130,30 +139,67 @@ export default function CustomerIncomingVoiceCallListener() {
   }, [incomingCall, activeCallPlayer]);
 
   useEffect(() => {
-    const subscription =
-      Notifications.addNotificationResponseReceivedListener((response) => {
-        const data = response.notification.request.content.data;
+    const received = Notifications.addNotificationReceivedListener(
+      (notification) => {
+        const data = notification.request.content.data;
+        if (data?.type !== "incoming_voice_call" || activeCallPlayer) return;
+
+        const callId = typeof data.callId === "string" ? data.callId : "";
+        const errandId = typeof data.errandId === "string" ? data.errandId : "";
+        if (!UUID_PATTERN.test(callId) || !UUID_PATTERN.test(errandId)) return;
+
+        handledCallIdsRef.current.add(callId);
+        setIncomingCall({
+          callId,
+          errandId,
+          errandTitle: "Your active errand",
+        });
+      },
+    );
+
+    const response = Notifications.addNotificationResponseReceivedListener(
+      (notificationResponse) => {
+        const data = notificationResponse.notification.request.content.data;
         if (data?.type !== "incoming_voice_call") return;
 
         const callId = typeof data.callId === "string" ? data.callId : "";
-        const action = response.actionIdentifier;
-        if (
-          !callId ||
-          (action !== Notifications.DEFAULT_ACTION_IDENTIFIER &&
-            action !== "answer" &&
-            action !== "decline")
-        ) {
-          return;
-        }
+        if (!UUID_PATTERN.test(callId)) return;
 
         handledCallIdsRef.current.add(callId);
         setIncomingCall((current) =>
           current?.callId === callId ? null : current,
         );
-      });
+      },
+    );
 
-    return () => subscription.remove();
-  }, []);
+    return () => {
+      received.remove();
+      response.remove();
+    };
+  }, [activeCallPlayer]);
+
+  useEffect(() => {
+    if (!incomingCall) {
+      presentedCallIdRef.current = "";
+      return;
+    }
+    if (
+      activeCallPlayer ||
+      appStateRef.current !== "active" ||
+      presentedCallIdRef.current === incomingCall.callId
+    ) {
+      return;
+    }
+
+    presentedCallIdRef.current = incomingCall.callId;
+    router.push({
+      pathname: "/(app)/errand/[id]/incoming-call",
+      params: {
+        id: incomingCall.errandId,
+        callId: incomingCall.callId,
+      },
+    } as never);
+  }, [incomingCall, activeCallPlayer]);
 
   useEffect(() => {
     void pollIncomingCalls();
@@ -173,49 +219,5 @@ export default function CustomerIncomingVoiceCallListener() {
     };
   }, [pollIncomingCalls]);
 
-  // The in-app ringer is only for a call recipient while the app is
-  // foregrounded. The native notification channel handles background sound.
-  useEffect(() => {
-    if (!incomingCall) return;
-
-    const stopRingtone = () => {
-      try {
-        InCallManager.stopRingtone();
-      } catch {
-        // The ringtone may already have stopped after a state transition.
-      }
-    };
-
-    const startRingtone = () => {
-      if (appStateRef.current !== "active") return;
-      try {
-        InCallManager.startRingtone(
-          "_DEFAULT_",
-          [0, 400, 200, 400],
-          "playAndRecord",
-          60,
-        );
-      } catch (cause) {
-        console.warn(
-          "[SaMi Customer Voice] Incoming ringtone could not start.",
-          cause instanceof Error ? cause.message : "Unknown error",
-        );
-      }
-    };
-
-    startRingtone();
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") startRingtone();
-      else stopRingtone();
-    });
-
-    return () => {
-      subscription.remove();
-      stopRingtone();
-    };
-  }, [incomingCall?.callId]);
-
-  // Incoming-call UI is provided by the operating system notification.
-  // Answering that notification is handled by CustomerNotificationNavigation.
   return null;
 }
