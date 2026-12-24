@@ -405,8 +405,8 @@ if (!job) {
 
     const row = inserted.rows[0];
 
-    // Persist the chat event in the Customer notification inbox before
-    // dispatching the OS push. The message UUID makes retries idempotent.
+    // Persist one Customer inbox entry for this saved chat message.
+    // The unique message ID prevents duplicate entries for the same message.
     await customerQuery(
       `INSERT INTO public.notifications (
          user_id,
@@ -442,8 +442,8 @@ if (!job) {
   await sendExpoPushToAccount({
     accountType: "runner",
     accountId: job.runner_id,
-    title: "New message",
-    body: `${row.sender_name?.trim() || "Customer"}: ${row.message}`,
+    title: row.sender_name?.trim() || "Customer",
+    body: row.message,
     data: {
       type: "errand_message",
       errandId: id,
