@@ -39,7 +39,7 @@ for (const [name, path] of [
 
 test("missed-call push carries local visibility metadata and waits for all delivery attempts", () => {
   const source = read("../lib/notifications/voice-call-push.ts");
-  assert.match(source, /type: "voice_call_missed",[\s\S]{0,120}localCallAlert: true/);
+  assert.match(source, /type: "voice_call_missed",[\s\S]{0,120}localCallAlert: "true"/);
   assert.match(source, /throwOnError: true/);
   assert.match(source, /Promise\.allSettled\(\[\.\.\.clearAlerts, missedCallAlert\]\)/);
 });
