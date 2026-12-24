@@ -3,6 +3,7 @@ import { after, NextResponse } from "next/server";
 import { expireUnansweredVoiceCallAfterDelay } from "@/lib/notifications/voice-call-push";
 import { enqueueVoiceCallExpiry } from "@/lib/notifications/voice-call-expiry-queue";
 import { enqueueVoiceCallInvitation } from "@/lib/notifications/voice-call-invitation-queue";
+import { deliverVoiceCallInvitation } from "@/lib/notifications/voice-call-invitation-delivery";
 import { enqueueVoiceCallState } from "@/lib/notifications/voice-call-state-queue";
 
 import { getCurrentUser } from "@/lib/auth";
@@ -675,9 +676,43 @@ export async function POST(
         // Invitation delivery is published after commit. If Queue is
         // temporarily unavailable, the durable platform rows are recovered
         // by the scheduled invitation recovery worker.
-        await enqueueVoiceCallInvitation(call.id, callerName).catch((cause) => {
-          console.error("[SaMi Voice Call] Invitation publication deferred to recovery.", cause instanceof Error ? cause.message : "Unknown error");
-        });
+        try {
+          await enqueueVoiceCallInvitation(call.id, callerName);
+        } catch (queueCause) {
+          console.error(
+            "[SaMi Voice Call] Queue publication failed; using the durable invitation outbox directly.",
+            queueCause instanceof Error ? queueCause.message : "Unknown queue error",
+          );
+
+          try {
+            await deliverVoiceCallInvitation(call.id, callerName);
+          } catch (deliveryCause) {
+            console.error(
+              "[SaMi Voice Call] Direct invitation delivery failed; short retries are scheduled.",
+              deliveryCause instanceof Error ? deliveryCause.message : "Unknown delivery error",
+            );
+
+            // Do not wait for the two-minute cron when a call only rings for
+            // 45 seconds. Keep retrying the same per-platform durable rows
+            // while the call is in its active ringing window.
+            after(async () => {
+              for (let attempt = 0; attempt < 3; attempt += 1) {
+                await new Promise((resolve) =>
+                  setTimeout(resolve, 4000 * (attempt + 1)),
+                );
+                try {
+                  await deliverVoiceCallInvitation(call.id, callerName);
+                  return;
+                } catch (retryCause) {
+                  console.error(
+                    "[SaMi Voice Call] Durable invitation retry failed.",
+                    retryCause instanceof Error ? retryCause.message : "Unknown delivery error",
+                  );
+                }
+              }
+            });
+          }
+        }
         after(async () => {
           await expireUnansweredVoiceCallAfterDelay(call.id);
         });
