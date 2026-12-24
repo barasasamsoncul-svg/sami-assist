@@ -273,7 +273,11 @@ async function signOut() {
       }).catch(() => undefined);
     }
 
-    await dispatchPost("logout");
+    const voipRegistration = getNativeVoipRegistration();
+    await dispatchPost("logout", {
+      voipPushToken: voipRegistration.token || null,
+      voipEnvironment: voipRegistration.environment,
+    });
   } catch {
     // Continue sign-out even if the device is offline.
   }
