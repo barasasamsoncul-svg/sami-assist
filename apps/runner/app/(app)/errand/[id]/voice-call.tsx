@@ -325,7 +325,6 @@ const toggleSpeaker = useCallback(() => {
     try {
       if (
         activeCallId &&
-        currentStatus &&
         !isTerminal(currentStatus)
       ) {
         try {
