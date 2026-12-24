@@ -33,10 +33,13 @@ export async function notifyVoiceCallClearedToParticipants(
   call: VoiceCallParticipants,
 ): Promise<void> {
   const status = call.status ?? "ended";
-  const data = {
-    type: status === "active"
+  const stateEventType:
+    | "incoming_voice_call_answered"
+    | "incoming_voice_call_cancelled" = status === "active"
       ? "incoming_voice_call_answered"
-      : "incoming_voice_call_cancelled",
+      : "incoming_voice_call_cancelled";
+  const data = {
+    type: stateEventType,
     callId: call.callId,
     errandId: call.errandId,
     jobId: call.jobId,
@@ -93,7 +96,10 @@ export async function notifyVoiceCallClearedToParticipants(
         accountId,
         throwOnError: true,
         payload: {
-          ...data,
+          type: data.type,
+          callId: data.callId,
+          errandId: data.errandId,
+          jobId: data.jobId,
           callerName: "SaMi contact",
           callerType: call.callerType ?? "customer",
           calleeType,
