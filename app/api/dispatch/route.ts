@@ -992,11 +992,32 @@ if (dispatchHost && cronSecret) {
 
   if (action === "logout") {
     const user = await getCurrentUser(request).catch(() => null);
+    const expoPushToken = text(body.expoPushToken, 512);
     const voipPushToken = text(body.voipPushToken, 512);
     const voipEnvironment =
       body.voipEnvironment === "sandbox" || body.voipEnvironment === "production"
         ? body.voipEnvironment
         : null;
+
+    if (
+      user?.role === "customer" &&
+      /^(?:Expo|Exponent)PushToken\\[[A-Za-z0-9_-]{10,200}\\]$/.test(expoPushToken)
+    ) {
+      await query(
+        `UPDATE public.notification_push_devices
+         SET is_active = false, updated_at = now()
+         WHERE expo_push_token = $1
+           AND account_type = 'customer'
+           AND account_id = $2::uuid
+           AND is_active = true`,
+        [expoPushToken, user.id],
+      ).catch((cause) => {
+        console.error(
+          "[SaMi Customer logout] Expo push device cleanup failed.",
+          cause instanceof Error ? cause.message : "Unknown error",
+        );
+      });
+    }
 
     if (
       user?.role === "customer" &&
