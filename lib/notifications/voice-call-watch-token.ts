@@ -2,7 +2,6 @@ import "server-only";
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-const DEFAULT_APP_ORIGIN = "https://sami-assist.vercel.app";
 const WATCH_TTL_SECONDS = 75;
 
 function watchSecret(): string {
@@ -16,9 +15,11 @@ function watchSecret(): string {
 function appOrigin(): string {
   const configured =
     process.env.SAMI_PUBLIC_APP_URL?.trim() ||
-    process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim() ||
     process.env.VERCEL_URL?.trim() ||
-    DEFAULT_APP_ORIGIN;
+    process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  if (!configured) {
+    throw new Error("SAMI_PUBLIC_APP_URL or a Vercel deployment URL must be available to build native call-watch links.");
+  }
   const normalized = configured.replace(/\/+$/, "");
   return normalized.includes("://") ? normalized : `https://${normalized}`;
 }
