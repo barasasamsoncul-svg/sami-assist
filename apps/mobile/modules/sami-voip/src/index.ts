@@ -29,6 +29,7 @@ type NativeVoipModule = EventEmitter<SaMiVoipEvents> & {
   register(): void;
   getVoipRegistration(): SaMiVoipRegistration;
   getPendingCallActions(): SaMiVoipCallAction[];
+  getActiveCalls(): SaMiVoipCallAction[];
   acknowledgeCallAction(actionId: string): void;
   isCallKitAudioActive(): boolean;
   markCallConnected(callId: string): void;
@@ -57,6 +58,11 @@ export function getNativeVoipRegistration(): SaMiVoipRegistration {
 export function getPendingVoipCallActions(): SaMiVoipCallAction[] {
   if (!native) return [];
   return native.getPendingCallActions();
+}
+
+export function getActiveNativeCalls(): SaMiVoipCallAction[] {
+  if (!native) return [];
+  return native.getActiveCalls();
 }
 
 export function acknowledgeNativeVoipCallAction(actionId: string): void {
