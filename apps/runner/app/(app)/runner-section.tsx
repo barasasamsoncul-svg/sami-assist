@@ -118,7 +118,10 @@ void (async () => {
     }).catch(() => undefined);
   }
 
-  await clearRunnerSession();
+  await clearRunnerSession({
+    voipPushToken: voipRegistration.token,
+    voipEnvironment: voipRegistration.environment,
+  });
 })().finally(() => {
               setSigningOut(false);
               router.dismissAll();
