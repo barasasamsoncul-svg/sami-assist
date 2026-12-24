@@ -13,6 +13,7 @@ type PushInput = {
   ttlSeconds?: number;
   channelId?: string;
   categoryId?: string;
+  collapseId?: string;
   dataOnly?: boolean;
   androidDataOnly?: boolean;
   platform?: "android" | "ios";
@@ -164,6 +165,7 @@ export async function sendExpoPushToAccount(
           priority: "high",
           ttl: ttlSeconds,
           data: input.data,
+          ...(input.collapseId ? { collapseId: input.collapseId } : {}),
           ...(dataOnly
             ? device.device_platform === "ios"
               ? { contentAvailable: true }
