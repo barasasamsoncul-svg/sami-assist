@@ -1,7 +1,15 @@
 import "server-only";
 
 import { sendExpoPushToAccount } from "@/lib/notifications/expo-push";
-import { databasePool as runnerDatabasePool } from "@/apps/runner/server/db";
+import { query as customerQuery } from "@/lib/db";
+import {
+  databasePool as runnerDatabasePool,
+  query as runnerQuery,
+} from "@/apps/runner/server/db";
+import {
+  enqueueVoiceCallState,
+  type VoiceCallState,
+} from "@/lib/notifications/voice-call-state-queue";
 
 type VoiceCallParticipants = {
   customerId: string;
@@ -22,71 +30,142 @@ type VoiceCallParticipants = {
 export async function notifyVoiceCallClearedToParticipants(
   call: VoiceCallParticipants,
 ): Promise<void> {
+  const status = call.status ?? "ended";
   const data = {
-    type: call.status === "active"
+    type: status === "active"
       ? "incoming_voice_call_answered"
       : "incoming_voice_call_cancelled",
     callId: call.callId,
     errandId: call.errandId,
     jobId: call.jobId,
-    status: call.status ?? "ended",
+    status,
+  };
+  const collapseId = `sami-call-state-${call.callId}-${status}`;
+
+  const sendClearToAccount = async (
+    accountType: "customer" | "runner",
+    accountId: string,
+  ): Promise<void> => {
+    const device = await customerQuery<{ id: string }>(
+      `SELECT id
+       FROM public.notification_push_devices
+       WHERE account_type = $1
+         AND account_id = $2::uuid
+         AND is_active = true
+       LIMIT 1`,
+      [accountType, accountId],
+    );
+    if (device.rows.length === 0) return;
+
+    await sendExpoPushToAccount({
+      accountType,
+      accountId,
+      title: "",
+      body: "",
+      data,
+      dataOnly: true,
+      ttlSeconds: 60,
+      collapseId,
+      throwOnError: true,
+    });
   };
 
   const clearAlerts = [
-    sendExpoPushToAccount({
-      accountType: "customer",
-      accountId: call.customerId,
-      title: "",
-      body: "",
-      data,
-      dataOnly: true,
-      ttlSeconds: 60,
-      throwOnError: call.status === "missed",
-    }),
-    sendExpoPushToAccount({
-      accountType: "runner",
-      accountId: call.runnerId,
-      title: "",
-      body: "",
-      data,
-      dataOnly: true,
-      ttlSeconds: 60,
-      throwOnError: call.status === "missed",
-    }),
+    sendClearToAccount("customer", call.customerId),
+    sendClearToAccount("runner", call.runnerId),
   ];
 
   const missedCallAlert =
-    call.status === "missed" && call.callerType && call.callerRef
-      ? sendExpoPushToAccount({
-          accountType: call.callerType,
-          accountId: call.callerRef,
-          title: "Missed call",
-          body: "Your call was not answered.",
-          data: {
-            type: "voice_call_missed",
-            localCallAlert: "true",
-            callId: call.callId,
-            errandId: call.errandId,
-            jobId: call.jobId,
-          },
-          channelId: "missed-calls-v3",
-          ttlSeconds: 86400,
-          throwOnError: true,
+    status === "missed" && call.callerType && call.callerRef
+      ? sendClearToAccount(call.callerType, call.callerRef).then(async () => {
+          const device = await customerQuery<{ id: string }>(
+            `SELECT id
+             FROM public.notification_push_devices
+             WHERE account_type = $1
+               AND account_id = $2::uuid
+               AND is_active = true
+             LIMIT 1`,
+            [call.callerType, call.callerRef],
+          );
+          if (device.rows.length === 0) return;
+          await sendExpoPushToAccount({
+            accountType: call.callerType!,
+            accountId: call.callerRef!,
+            title: "Missed call",
+            body: "Your call was not answered.",
+            data: {
+              type: "voice_call_missed",
+              localCallAlert: "true",
+              callId: call.callId,
+              errandId: call.errandId,
+              jobId: call.jobId,
+            },
+            channelId: "missed-calls-v3",
+            ttlSeconds: 86400,
+            collapseId: `sami-missed-call-${call.callId}`,
+            throwOnError: true,
+          });
         })
       : Promise.resolve();
 
-  // Wait for every push request to settle before throwing. This prevents
-  // one failed ticket batch from rolling back while sibling sends are still
-  // in flight and potentially creating duplicate alerts on queue retry.
+  // Settle every request before returning an error so the durable Queue can
+  // retry without leaving concurrent delivery requests running after failure.
   const results = await Promise.allSettled([...clearAlerts, missedCallAlert]);
   const failure = results.find((result) => result.status === "rejected");
   if (failure?.status === "rejected") {
     throw failure.reason instanceof Error
       ? failure.reason
-      : new Error("Critical missed-call notification delivery failed.");
+      : new Error("Voice-call state notification delivery failed.");
   }
 }
- 
+
+/**
+ * Queue consumer entry point. A stale state event is ignored if a newer state
+ * already won the race (for example, an answer event arriving after hang-up).
+ */
+export async function deliverVoiceCallStateNotification(
+  callId: string,
+  status: VoiceCallState,
+): Promise<void> {
+  const result = await runnerQuery<{
+    id: string;
+    job_id: string;
+    customer_errand_ref: string;
+    customer_id: string;
+    runner_id: string;
+    caller_type: "customer" | "runner";
+    caller_ref: string;
+    status: VoiceCallState;
+  }>(
+    `SELECT
+       id,
+       job_id,
+       customer_errand_ref,
+       customer_id,
+       runner_id,
+       caller_type,
+       caller_ref,
+       status
+     FROM public.runner_job_voice_calls
+     WHERE id = $1::uuid
+     LIMIT 1`,
+    [callId],
+  );
+  const call = result.rows[0];
+  if (!call || call.status !== status) return;
+
+  await notifyVoiceCallClearedToParticipants({
+    customerId: call.customer_id,
+    runnerId: call.runner_id,
+    callId: call.id,
+    errandId: call.customer_errand_ref,
+    jobId: call.job_id,
+    callerType: call.caller_type,
+    callerRef: call.caller_ref,
+    status: call.status,
+  });
+}
+
 type ExpiredVoiceCallRow = {
   id: string;
   job_id: string;
@@ -150,16 +229,9 @@ export async function expireUnansweredVoiceCall(
     const call = expired.rows[0];
 
     if (call) {
-      await notifyVoiceCallClearedToParticipants({
-        customerId: call.customer_id,
-        runnerId: call.runner_id,
-        callId: call.id,
-        errandId: call.customer_errand_ref,
-        jobId: call.job_id,
-        callerType: call.caller_type,
-        callerRef: call.caller_ref,
-        status: "missed",
-      });
+      // Publish the state event before committing the expiry. If queue
+      // publication fails, the expiry transaction rolls back for retry.
+      await enqueueVoiceCallState(call.id, "missed");
     }
 
     await client.query("COMMIT");
