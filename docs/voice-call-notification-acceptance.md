@@ -6,13 +6,13 @@ This checklist distinguishes implementation changes from runtime verification. A
 
 ## Communication access policy
 
-Customer ↔ Runner messages and calls exist only while an errand is active and assigned. The allowed lifecycle states are `assigned`, `accepted`, `in_progress`, and `completion_submitted`. `requested`, `completed`, `cancelled`, and any other terminal or unassigned state do not provide messaging or calling access.
+Customer ↔ Runner messages and calls exist only while the Customer errand is `assigned`, `accepted`, or `in_progress`, and the Runner job is `accepted` or `in_progress`. `requested`, Runner `completed`, Customer `completion_submitted` / `completed`, `cancelled`, `disputed`, and any other terminal or unassigned state do not provide messaging or calling access.
 
-When either the Customer errand or Runner job leaves the active lifecycle, the server denies both message and call access. Completed-errand conversation history is not a read-only feature and must not be reachable from global Messages, notification inboxes, push taps, or old deep links. If a call is already ringing or connected when the errand closes, the next participant poll ends the call and sends a cancellation event to both devices.
+The Runner's `submit_completion` action marks the Runner job `completed`. That closes communication immediately, even while the Customer's separate completion confirmation screen remains open. Confirmation or dispute continues through the dedicated completion flow; it does not reopen chat or calling. Completed conversation history is not a read-only feature and must not be reachable from global Messages, notification inboxes, push taps, or old deep links. If a call is already ringing or connected when the errand closes, the next participant poll ends the call and sends a cancellation event to both devices.
 
 ## Implemented in this branch
 
-- [x] The active-errand policy is enforced on both Customer and Runner message APIs and voice-call APIs. Both the Customer errand and Runner job must be in an active lifecycle state; completed errands have no read-only chat access.
+- [x] The active-errand policy is enforced on both Customer and Runner message APIs and voice-call APIs. Customer errand must be `assigned`, `accepted`, or `in_progress`; Runner job must be `accepted` or `in_progress`. Runner `submit_completion` immediately closes communication, before Customer confirmation.
 - [x] Customer and Runner message inbox APIs hide message notifications unless both lifecycle records remain active. The legacy Customer Messages page also filters completed errands.
 - [x] Push taps for old message / missed-call alerts revalidate active message access before navigation; completed conversations are dismissed instead of opened.
 - [x] Customer home unread notification count is connected to the real filtered inbox count, and Runner dashboard Quick Access links to the Runner notification inbox.
