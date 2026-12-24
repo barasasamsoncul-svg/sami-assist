@@ -357,9 +357,7 @@ if (!job) {
     await sendExpoPushToAccount({
       accountType: "customer",
       accountId: customerId,
-      title: `New message from ${
-        row.sender_name || "SaMi Runner"
-      }`,
+      title: row.sender_name?.trim() || "SaMi Runner",
       body: row.message,
       data: {
         type: "errand_message",
