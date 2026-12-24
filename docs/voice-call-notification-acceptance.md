@@ -84,11 +84,10 @@ The Runner's `submit_completion` action marks the Runner job `completed`. That c
 - [ ] A missed-call notification opens the related Customer ↔ Runner conversation when tapped.
 - [ ] Customer-to-Runner message notifications show `New message`, sender, and message preview.
 - [ ] Runner-to-Customer message notifications show the same professional format.
-- [ ] Latest Customer and Runner TypeScript / native-prebuild checks are pending for the current PR head.
-- [x] Latest shared Next.js production build and all 45 regression tests passed on PR head `879602dd4916653ebd06f87b2a14025eb1cda6e2` (GitHub Actions run `51637508194`).
-- [x] Customer and Runner export, TypeScript and native-prebuild jobs passed on the same PR head (run `51637508194`).
-- [ ] The macOS CocoaPods autolinking job for Customer and Runner remains queued in run `51637508194`; neither current-head `Podfile.lock` has yet been verified.
-- [ ] Customer and Runner macOS CocoaPods autolinking checks must both pass on the current PR head. The earlier Customer pod installation passed; Runner was blocked by the Mapbox podspec-name mismatch, which is now corrected.
+- [x] On PR head `7d351c741aa3677ea6ffad7547cb956f1d54c342`, shared Next.js production build and all 46 regression tests passed (GitHub Actions run `51639199677`).
+- [x] Customer Android export, TypeScript check, and native prebuild passed on the same head (run `51639199677`).
+- [x] Runner Android export, TypeScript check, and native prebuild passed on the same head (run `51639199677`).
+- [ ] Customer and Runner macOS CocoaPods autolinking checks remain queued in run `51639199677`; current-head `SaMiVoip` linkage is not yet verified.
 - [ ] Vercel Preview deployment and live queue / TURN runtime verification have not been confirmed for the current PR head.
 - [ ] The new Runner migration must be applied before releasing the updated call/message APIs. `.github/workflows/sami-production-migrations.yml` applies Runner migrations on a Vercel production deployment of `main`; it has not run for this draft PR.
 - [ ] Verify Customer and Runner iOS sign-out deactivate their VoIP device tokens in the Customer database, then sign in again and confirm re-registration.
