@@ -218,8 +218,10 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
       guard let self else { return }
       let call = self.storedCalls()[callId] ?? [:]
       guard call["answered"] != "true" else { return }
-      self.endCall(callId, reason: "unanswered")
+      // Queue while the native call context is still available so JS
+      // can reconcile the missed state with the authenticated call API.
       self.enqueueAction("unanswered", callId: callId)
+      self.endCall(callId, reason: "unanswered")
     }
   }
 
