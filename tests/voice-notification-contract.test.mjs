@@ -40,11 +40,17 @@ for (const [name, path] of [
   });
 }
 
-test("missed-call push carries local visibility metadata and waits for all delivery attempts", () => {
+test("missed calls create durable in-app inbox entries and use PushKit for iOS clearing", () => {
   const source = read("../lib/notifications/voice-call-push.ts");
-  assert.match(source, /type: "voice_call_missed",[\s\S]{0,120}localCallAlert: "true"/);
+  const migration = read("../database/migrations/2026-12-24-voice-call-missed-inbox.sql");
+  assert.match(source, /public\.notifications[\s\S]{0,320}source_call_id/);
+  assert.match(source, /public\.runner_notifications[\s\S]{0,320}source_call_id/);
+  assert.match(source, /public\.voip_push_devices/);
+  assert.match(source, /sendApnsVoipCallToAccount/);
   assert.match(source, /throwOnError: true/);
-  assert.match(source, /Promise\.allSettled\(\[\.\.\.clearAlerts, missedCallAlert\]\)/);
+  assert.match(source, /Promise\.allSettled\(\[\s*sendClearToAccount\("customer"/);
+  assert.match(migration, /notifications_source_call_id_unique/);
+  assert.match(migration, /runner_notifications_source_call_id_unique/);
 });
 
 for (const app of ["mobile", "runner"]) {
@@ -126,7 +132,7 @@ test("incoming call invitations use a durable per-platform delivery queue", () =
     assert.doesNotMatch(source, /sendApnsVoipCallToAccount\(\{/);
   }
   assert.match(queue, /sami-voice-call-invitation/);
-  assert.match(queue, /idempotencyKey/);
+  assert.doesNotMatch(queue, /idempotencyKey/);
   assert.match(delivery, /updateDelivery\(callId, platform, "delivered"\)/);
   assert.match(delivery, /updateDelivery\(callId, platform, "failed", message\)/);
   assert.match(delivery, /"unavailable"/);
@@ -495,8 +501,8 @@ test("terminal CallKit Answer actions are acknowledged and malformed stored acti
     "../apps/runner/src/features/notifications/RunnerVoipCallBridge.tsx",
   ]) {
     const bridge = read(path);
-    assert.match(bridge, /incoming call details are incomplete[\s\S]{0,220}acknowledgeNativeVoipCallAction/);
-    assert.match(bridge, /call action details are incomplete[\s\S]{0,220}acknowledgeNativeVoipCallAction/);
+    assert.match(bridge, /if \(!action\.callId \|\| !action\.(?:errandId|jobId)\)[\s\S]{0,260}acknowledgeNativeVoipCallAction\(action\.actionId\)/);
+    assert.match(bridge, /if \(!action\.callId \|\| !action\.(?:errandId|jobId)\)[\s\S]{0,260}acknowledgeNativeVoipCallAction\(action\.actionId\)/);
   }
 });
 
