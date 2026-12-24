@@ -493,7 +493,7 @@ export async function GET(request: Request) {
             `SELECT customer_errand_ref
              FROM public.runner_jobs
              WHERE customer_errand_ref = ANY($1::text[])
-               AND status IN ('accepted', 'in_progress', 'completion_submitted')
+               AND status IN ('accepted', 'in_progress')
                AND accepted_runner_id IS NOT NULL`,
             [candidateErrandIds],
           )
