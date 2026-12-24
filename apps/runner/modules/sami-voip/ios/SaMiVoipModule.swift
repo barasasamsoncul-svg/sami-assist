@@ -39,7 +39,7 @@ public final class SaMiVoipModule: Module {
         queue: .main
       ) { [weak self] note in
         let payload = note.object as? [String: String] ?? [:]
-        self?.sendEvent("onVoipToken", payload)
+        self?.sendEvent("onVoipToken", ["token": payload["token"], "environment": payload["environment"]])
       }
 
       let invalidationObserver = NotificationCenter.default.addObserver(
@@ -48,7 +48,7 @@ public final class SaMiVoipModule: Module {
         queue: .main
       ) { [weak self] note in
         let payload = note.object as? [String: String] ?? [:]
-        self?.sendEvent("onVoipTokenInvalidated", payload)
+        self?.sendEvent("onVoipTokenInvalidated", ["token": payload["token"], "environment": payload["environment"]])
       }
 
       let actionObserver = NotificationCenter.default.addObserver(
