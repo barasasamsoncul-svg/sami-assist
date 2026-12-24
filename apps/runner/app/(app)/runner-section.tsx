@@ -10,7 +10,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { unregisterRunnerPushToken } from "@/features/notifications/RunnerPushNotificationRegistration";
-import { getNativeVoipRegistration } from "@/modules/sami-voip/src";
+import { getNativeVoipRegistration } from "@/features/notifications/sami-voip-native";
 import {
   runnerRadii,
   runnerSpacing,
