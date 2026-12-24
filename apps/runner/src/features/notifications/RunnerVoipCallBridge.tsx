@@ -50,7 +50,10 @@ export default function RunnerVoipCallBridge() {
           try {
             if (action.action === "answer") {
               if (!action.callId || !action.jobId) {
-                throw new Error("The incoming call details are incomplete.");
+                // Corrupt persisted native actions cannot be retried. Remove
+                // them instead of scheduling an endless retry loop.
+                acknowledgeNativeVoipCallAction(action.actionId);
+                continue;
               }
 
               router.push({
@@ -66,7 +69,8 @@ export default function RunnerVoipCallBridge() {
               continue;
             } else if (action.action === "unanswered") {
               if (!action.callId || !action.jobId) {
-                throw new Error("The missed-call details are incomplete.");
+                acknowledgeNativeVoipCallAction(action.actionId);
+                continue;
               }
 
               await apiRequest(
@@ -77,7 +81,8 @@ export default function RunnerVoipCallBridge() {
               );
             } else if (action.action === "reject" || action.action === "end") {
               if (!action.callId || !action.jobId) {
-                throw new Error("The call action details are incomplete.");
+                acknowledgeNativeVoipCallAction(action.actionId);
+                continue;
               }
 
               await apiRequest(
