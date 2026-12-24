@@ -22,6 +22,7 @@ When either the Customer errand or Runner job leaves the active lifecycle, the s
 - [x] If the errand becomes inactive during a ringing or active call, the next authenticated poll marks the call ended and notifies both participants.
 - [x] Android notification Decline is persisted in SecureStore before dismissal and retried through the authenticated API on app launch/resume until confirmed or the call is terminal.
 - [x] Customer and Runner chat submissions include client message IDs. The Runner database unique key makes retried sends return the original message and retry the cross-database inbox insert rather than duplicating the chat message.
+- [x] Added Runner migration `2026-12-24-runner-communication-reliability.sql` for the message idempotency key and per-platform call invitation delivery table.
 - [x] Runner Mapbox podspec declaration now matches its SaMiMapbox podspec filename so Runner CocoaPods can proceed to the SaMiVoip pod.
 
 - [x] Customer → Runner messages are written to `public.runner_notifications` and addressed to the receiving `job.runner_id`.
@@ -84,9 +85,12 @@ When either the Customer errand or Runner job leaves the active lifecycle, the s
 - [ ] Customer-to-Runner message notifications show `New message`, sender, and message preview.
 - [ ] Runner-to-Customer message notifications show the same professional format.
 - [ ] Latest Customer and Runner TypeScript / native-prebuild checks are pending for the current PR head.
-- [ ] Latest shared Next.js build and regression tests are pending for the current PR head. Earlier runs verified Customer and Runner Android export / prebuild, but the new API, message idempotency, and completion-revocation changes require a fresh successful run.
+- [x] Latest shared Next.js production build and all 45 regression tests passed on PR head `879602dd4916653ebd06f87b2a14025eb1cda6e2` (GitHub Actions run `51637508194`).
+- [x] Customer and Runner export, TypeScript and native-prebuild jobs passed on the same PR head (run `51637508194`).
+- [ ] The macOS CocoaPods autolinking job for Customer and Runner remains queued in run `51637508194`; neither current-head `Podfile.lock` has yet been verified.
 - [ ] Customer and Runner macOS CocoaPods autolinking checks must both pass on the current PR head. The earlier Customer pod installation passed; Runner was blocked by the Mapbox podspec-name mismatch, which is now corrected.
 - [ ] Vercel Preview deployment and live queue / TURN runtime verification have not been confirmed for the current PR head.
+- [ ] The new Runner migration must be applied before releasing the updated call/message APIs. `.github/workflows/sami-production-migrations.yml` applies Runner migrations on a Vercel production deployment of `main`; it has not run for this draft PR.
 - [ ] Verify Customer and Runner iOS sign-out deactivate their VoIP device tokens in the Customer database, then sign in again and confirm re-registration.
 - [ ] Enable Push Notifications capability for both bundle identifiers, configure the APNs .p8 secrets in Vercel, and refresh EAS provisioning profiles.
 - [ ] Add APNS_VOIP_KEY_ID, APNS_VOIP_TEAM_ID, and APNS_VOIP_PRIVATE_KEY to the Vercel project. A read-only environment-name check found none of these keys configured yet.
@@ -100,6 +104,7 @@ When either the Customer errand or Runner job leaves the active lifecycle, the s
 - [ ] A missed-call notification is visible and tapping it opens the correct Customer ↔ Runner conversation.
 - [ ] Verify the delayed queue delivery, missed-call notification, and retry behavior on a deployed Vercel Preview, including a caller/recipient pair with both apps closed.
 - [ ] Confirm the Cloudflare TURN key ID and API token values are valid in Production, Preview, and Development by requesting ICE servers from each deployed environment; Vercel secret values are not readable through this audit.
+- [ ] After the production migration workflow runs, verify `runner_job_messages_client_request_unique` and `runner_job_voice_call_deliveries` exist in the Runner database before enabling the new APIs.
 
 ## Platform scope and remaining verification
 
