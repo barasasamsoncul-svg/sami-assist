@@ -33,9 +33,14 @@ export default function RunnerNotificationNavigation() {
             console.warn("[SaMi Runner Notifications] Incoming call could not be declined.",
               cause instanceof Error ? cause.message : "Unknown error");
           });
-        } else {
+        } else if (action === "answer") {
           router.push({
             pathname: "/(app)/errand/[id]/voice-call",
+            params: { id: jobId, callId },
+          } as never);
+        } else {
+          router.push({
+            pathname: "/(app)/errand/[id]/incoming-call",
             params: { id: jobId, callId },
           } as never);
         }
