@@ -68,8 +68,7 @@ Notifications.setNotificationHandler({
     const data = notification.request.content.data;
     const isCallControlPush =
       data?.type === "incoming_voice_call" ||
-      data?.type === "incoming_voice_call_cancelled" ||
-      data?.type === "voice_call_missed";
+      data?.type === "incoming_voice_call_cancelled";
 
     // Data-only call pushes are converted into one stable, call-specific
     // local notification by CustomerCallNotificationTask.
