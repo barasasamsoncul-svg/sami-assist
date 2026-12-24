@@ -203,6 +203,39 @@ export async function GET(
     const job = await getAssignedJob(jobId, auth.runner.id);
 
     if (!job) {
+      // If the Customer completed or otherwise closed the errand, end any
+      // call still attached to this Runner job and notify both participants.
+      const revokedCalls = await runnerQuery<VoiceCallRow>(
+        `UPDATE public.runner_job_voice_calls
+         SET status = 'ended',
+             ended_at = COALESCE(ended_at, now()),
+             updated_at = now()
+         WHERE job_id = $1::uuid
+           AND runner_id = $2::uuid
+           AND status IN ('ringing', 'active')
+         RETURNING *`,
+        [jobId, auth.runner.id],
+      );
+
+      if (revokedCalls.rows.length > 0) {
+        after(async () => {
+          await Promise.all(
+            revokedCalls.rows.map((call) =>
+              notifyVoiceCallClearedToParticipants({
+                customerId: call.customer_id,
+                runnerId: call.runner_id,
+                callId: call.id,
+                errandId: call.customer_errand_ref,
+                jobId: call.job_id,
+                callerType: call.caller_type,
+                callerRef: call.caller_ref,
+                status: "ended",
+              }),
+            ),
+          );
+        });
+      }
+
       return error(
         "This call couldn't be started right now.",
         403,
