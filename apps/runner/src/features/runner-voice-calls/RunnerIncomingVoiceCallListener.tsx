@@ -130,7 +130,24 @@ export default function RunnerIncomingVoiceCallListener() {
         );
       });
 
-    return () => subscription.remove();
+    const cancellationSubscription =
+      Notifications.addNotificationReceivedListener((notification) => {
+        const data = notification.request.content.data;
+        if (data?.type !== "incoming_voice_call_cancelled") return;
+
+        const callId = typeof data.callId === "string" ? data.callId : "";
+        if (!callId) return;
+
+        handledCallIdsRef.current.add(callId);
+        setIncomingCall((current) =>
+          current?.callId === callId ? null : current,
+        );
+      });
+
+    return () => {
+      subscription.remove();
+      cancellationSubscription.remove();
+    };
   }, []);
 
   useEffect(() => {
