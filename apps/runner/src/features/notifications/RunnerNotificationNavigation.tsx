@@ -39,6 +39,20 @@ export default function RunnerNotificationNavigation() {
             params: { id: jobId, callId },
           } as never);
         }
+        void Notifications.dismissNotificationAsync(responseId).catch(() => undefined);
+        void Notifications.clearLastNotificationResponseAsync().catch(() => undefined);
+        return;
+      }
+
+      if (action === Notifications.DEFAULT_ACTION_IDENTIFIER && data?.type === "voice_call_missed") {
+        const jobId = typeof data.jobId === "string" ? data.jobId : "";
+        if (!UUID_PATTERN.test(jobId)) return;
+        handledRef.current.add(responseId);
+                router.push({
+          pathname: "/(app)/errand/[id]",
+          params: { id: jobId },
+        } as never);
+        void Notifications.dismissNotificationAsync(responseId).catch(() => undefined);
         void Notifications.clearLastNotificationResponseAsync().catch(() => undefined);
         return;
       }
