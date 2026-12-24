@@ -14,7 +14,7 @@ import {
 
 import { apiRequest } from "@/api";
 import InCallManager from "react-native-incall-manager";
-import { endNativeCall } from "@/modules/sami-voip/src";
+import { endNativeCall } from "@/features/notifications/sami-voip-native";
 
 type CallStatus =
   | "ringing"
