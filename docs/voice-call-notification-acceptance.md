@@ -36,8 +36,10 @@ This checklist distinguishes implementation changes from runtime verification. A
 - [ ] A missed-call notification opens the related Customer ↔ Runner conversation when tapped.
 - [ ] Customer-to-Runner message notifications show `New message`, sender, and message preview.
 - [ ] Runner-to-Customer message notifications show the same professional format.
-- [ ] Customer and Runner Android exports and TypeScript checks pass.
-- [ ] Shared Next.js build and tests pass.
+- [x] Customer and Runner Android exports and TypeScript checks pass (GitHub Actions run 51602722659).
+- [x] Customer and Runner native prebuilds pass and verify the packaged Android/iOS ringback resource (GitHub Actions run 51602722659).
+- [x] Shared Next.js build and tests pass (GitHub Actions run 51602722659).
+- [x] Vercel preview deployment check passes for this branch.
 - [ ] Verify a 45-second missed-call expiry callback on a deployed Vercel preview, including a caller/recipient pair with both apps closed.
 
 ## Platform scope and remaining verification
