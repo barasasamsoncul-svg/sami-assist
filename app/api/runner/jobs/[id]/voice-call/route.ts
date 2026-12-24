@@ -204,18 +204,20 @@ export async function GET(
       return error("A valid call identifier is required.", 400);
     }
 
-    // Mark unanswered calls as missed after 45 seconds.
+    // Expire abandoned invitations and calls across this Runner's errands.
     await runnerQuery(
       `UPDATE public.runner_job_voice_calls
        SET
-         status = 'missed',
-         ended_at = now(),
+         status = CASE WHEN status = 'ringing' THEN 'missed' ELSE 'failed' END,
+         ended_at = COALESCE(ended_at, now()),
          updated_at = now()
-       WHERE job_id = $1::uuid
-         AND runner_id = $2::uuid
-         AND status = 'ringing'
-         AND created_at < now() - interval '45 seconds'`,
-      [job.id, auth.runner.id],
+       WHERE runner_id = $1::uuid
+         AND (
+           (status = 'ringing' AND created_at < now() - interval '45 seconds')
+           OR
+           (status = 'active' AND updated_at < now() - interval '3 minutes')
+         )`,
+      [auth.runner.id],
     );
 
     let callResult: { rows: VoiceCallRow[] };
@@ -249,6 +251,20 @@ export async function GET(
     }
 
 const call = callResult.rows[0] ?? null;
+
+    // An active call stays live while the Runner app keeps polling. Calls
+    // abandoned by both devices expire after the three-minute lease window.
+    if (call?.status === "active") {
+      await runnerQuery(
+        `UPDATE public.runner_job_voice_calls
+         SET updated_at = now()
+         WHERE id = $1::uuid
+           AND job_id = $2::uuid
+           AND runner_id = $3::uuid
+           AND status = 'active'`,
+        [call.id, job.id, auth.runner.id],
+      );
+    }
 
 const includeIceServers =
   params.get("includeIceServers") === "1";
@@ -388,6 +404,23 @@ export async function POST(
             [participantKey],
           );
         }
+
+        // Release old calls for either participant before enforcing the
+        // one-live-call-per-participant rule across all active errands.
+        await client.query(
+          `UPDATE public.runner_job_voice_calls
+           SET
+             status = CASE WHEN status = 'ringing' THEN 'missed' ELSE 'failed' END,
+             ended_at = COALESCE(ended_at, now()),
+             updated_at = now()
+           WHERE (customer_id = $1 OR runner_id = $2::uuid)
+             AND (
+               (status = 'ringing' AND created_at < now() - interval '45 seconds')
+               OR
+               (status = 'active' AND updated_at < now() - interval '3 minutes')
+             )`,
+          [customerId, auth.runner.id],
+        );
 
         const activeCallResult = await client.query<{
           customer_id: string;
