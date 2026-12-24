@@ -190,6 +190,25 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
       return
     }
 
+    // PushKit delivery is at-least-once. Preserve the original native
+    // context for a UUID already known to this device. In particular, never
+    // overwrite an Answered CallKit record or reset its connection flags.
+    if let existing = storedCalls()[normalizedCallId] {
+      if existing["errandId"] == errandId && existing["jobId"] == jobId {
+        // The context is already available to the JS bridge. Do not report
+        // the same UUID to CallKit again; duplicate UUID errors must not
+        // delete the record needed to process the Answer action.
+        completion()
+        return
+      }
+
+      // A UUID collision with different resource context is invalid. Keep
+      // the original record and refuse to replace it.
+      NSLog("[SaMi VoIP] Duplicate call UUID arrived with mismatched context.")
+      completion()
+      return
+    }
+
     let call = [
       "callId": normalizedCallId,
       "errandId": errandId,
@@ -219,9 +238,11 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
     provider.reportNewIncomingCall(with: uuid, update: update) { error in
       if let error {
         NSLog("[SaMi VoIP] CallKit could not present the incoming call: %@", error.localizedDescription)
-        self.removeCall(callId)
+        // Keep the saved call context. The error may be a duplicate UUID
+        // caused by an APNs retry after CallKit already accepted the call.
+        // The existing CallKit UI can still issue Answer/End actions.
       } else {
-        self.scheduleExpiry(callId)
+        self.scheduleExpiry(normalizedCallId)
       }
       completion()
     }
