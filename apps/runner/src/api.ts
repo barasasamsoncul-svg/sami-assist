@@ -702,7 +702,10 @@ export async function saveRunnerSession(
  * Normal navigation and screen changes must not call this function.
  * Local credentials are cleared even if the device is offline.
  */
-export async function clearRunnerSession(): Promise<void> {
+export async function clearRunnerSession(options: {
+  voipPushToken?: string;
+  voipEnvironment?: "sandbox" | "production";
+} = {}): Promise<void> {
   try {
     // Read both credentials before revoking the session. The push token is
     // persisted so sign-out can deactivate this device even after an app restart.
@@ -724,6 +727,8 @@ export async function clearRunnerSession(): Promise<void> {
           },
           body: JSON.stringify({
             expoPushToken: pushToken,
+            voipPushToken: options.voipPushToken || null,
+            voipEnvironment: options.voipEnvironment || null,
           }),
         },
       );
