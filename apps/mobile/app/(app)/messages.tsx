@@ -33,7 +33,12 @@ export default function MessagesScreen() {
         dispatchGet<{ errands: Errand[] }>("errands"),
       ]);
       setUser(me.user);
-      setItems((result.errands || []).filter((item) => Boolean(item.provider_id)));
+      setItems(
+        (result.errands || []).filter((item) =>
+          Boolean(item.provider_id) &&
+          ["assigned", "accepted", "in_progress", "completion_submitted"].includes(item.status),
+        ),
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Messages could not be loaded.");
     } finally {
