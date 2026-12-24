@@ -14,6 +14,7 @@ import {
 
 import { apiRequest } from "@/api";
 import InCallManager from "react-native-incall-manager";
+import { acknowledgeNativeVoipCallAction, getPendingVoipCallActions } from "@/features/notifications/sami-voip-native";
 import {
   endNativeCall,
   isNativeCallKitAudioActive,
@@ -769,6 +770,13 @@ const toggleSpeaker = useCallback(() => {
                 answer.toJSON(),
             },
           });
+
+          // Only remove the native CallKit answer after the server has accepted it.
+          for (const action of getPendingVoipCallActions()) {
+            if (action.action === "answer" && action.callId === activeIncomingCallId) {
+              acknowledgeNativeVoipCallAction(action.actionId);
+            }
+          }
 
           if (cancelled) return;
 
