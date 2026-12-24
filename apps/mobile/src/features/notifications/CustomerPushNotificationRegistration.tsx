@@ -78,10 +78,8 @@ Notifications.setNotificationHandler({
 async function registerCustomerPushToken(
   requestPermission: boolean,
 ): Promise<void> {
-  if (
-    Platform.OS !== "android" &&
-    Platform.OS !== "ios"
-  ) {
+  const platform = Platform.OS;
+  if (platform !== "android" && platform !== "ios") {
     return;
   }
 
@@ -90,7 +88,7 @@ async function registerCustomerPushToken(
   }
 
   registrationInFlight = (async () => {
-    if (Platform.OS === "android") {
+    if (platform === "android") {
       await Notifications.setNotificationChannelAsync(
         "messages-v2",
         {
@@ -170,7 +168,7 @@ async function registerCustomerPushToken(
 
     // Re-register on app resume even when the Expo token is unchanged.
     // This also reassigns a shared device token after an account switch.
-    await persistPushToken(token, Platform.OS);
+    await persistPushToken(token, platform);
   })().finally(() => {
     registrationInFlight = null;
   });
