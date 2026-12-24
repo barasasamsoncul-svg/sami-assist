@@ -9,7 +9,7 @@ import {
   getNativeVoipRegistration,
   registerNativeVoip,
   type SaMiVoipCallAction,
-} from "@/modules/sami-voip/src";
+} from "@/features/notifications/sami-voip-native";
 
 async function syncCustomerVoipDevice(
   action: "register" | "unregister",
