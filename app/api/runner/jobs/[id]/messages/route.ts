@@ -335,6 +335,38 @@ if (!job) {
     );
 
     const row = inserted.rows[0];
+
+    // Runner notifications live in the Customer database, where the
+    // Runner inbox API reads them. The message UUID prevents duplicates.
+    await customerQuery(
+      `INSERT INTO public.runner_notifications (
+         runner_id,
+         kind,
+         title,
+         body,
+         errand_id,
+         runner_job_id,
+         source_message_id
+       )
+       VALUES (
+         $1::uuid,
+         'message',
+         'New message',
+         $2,
+         $3::uuid,
+         $4::uuid,
+         $5::uuid
+       )
+       ON CONFLICT (source_message_id) DO NOTHING`,
+      [
+        auth.runner.id,
+        `${row.sender_name?.trim() || "SaMi Runner"}: ${row.message}`.slice(0, 1000),
+        job.customer_errand_ref,
+        id,
+        row.id,
+      ],
+    );
+
     after(async () => {
   try {
     const customerResult = await customerQuery<{
