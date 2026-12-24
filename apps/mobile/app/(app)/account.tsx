@@ -273,7 +273,6 @@ async function signOut() {
       }).catch(() => undefined);
     }
 
-    const voipRegistration = getNativeVoipRegistration();
     await dispatchPost("logout", {
       voipPushToken: voipRegistration.token || null,
       voipEnvironment: voipRegistration.environment,
