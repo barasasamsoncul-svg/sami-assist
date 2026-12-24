@@ -219,3 +219,26 @@ test("Runner Mapbox CocoaPods specification name matches its podspec filename", 
   assert.match(podspec, /s\.name\s*=\s*'SaMiMapbox'/);
   assert.doesNotMatch(podspec, /s\.name\s*=\s*'sami-mapbox'/);
 });
+
+
+test("completion revokes live calls and sends cancellation to both participants", () => {
+  const customer = read("../app/api/customer/errands/[id]/voice-call/route.ts");
+  const runner = read("../app/api/runner/jobs/[id]/voice-call/route.ts");
+  for (const source of [customer, runner]) {
+    assert.match(source, /SET status = 'ended'[\s\S]{0,260}status IN \('ringing', 'active'\)/);
+    assert.match(source, /notifyVoiceCallClearedToParticipants\(/);
+    assert.match(source, /status: "ended"/);
+  }
+});
+
+test("legacy Customer Messages page lists only active assigned errands", () => {
+  const source = read("../apps/mobile/app/(app)/messages.tsx");
+  assert.match(source, /"assigned", "accepted", "in_progress", "completion_submitted"/);
+  assert.match(source, /Boolean\(item\.provider_id\)/);
+});
+
+test("Customer live-tracking quick-message composer sends an idempotency key", () => {
+  const source = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
+  assert.match(source, /pendingRunnerQuickMessageRef/);
+  assert.match(source, /sendCustomerRunnerMessage\(id, message, submission\.id\)/);
+});
