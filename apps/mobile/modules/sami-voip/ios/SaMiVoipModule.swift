@@ -20,8 +20,16 @@ public final class SaMiVoipModule: Module {
       ]
     }
 
-    Function("consumePendingCallActions") {
-      return SaMiVoipCallManager.shared.consumePendingCallActions()
+    Function("getPendingCallActions") {
+      return SaMiVoipCallManager.shared.pendingCallActions()
+    }
+
+    Function("acknowledgeCallAction") { (actionId: String) in
+      SaMiVoipCallManager.shared.acknowledgeCallAction(actionId)
+    }
+
+    Function("isCallKitAudioActive") {
+      return SaMiVoipCallManager.shared.isCallKitAudioActive
     }
 
     Function("markCallConnected") { (callId: String) in
