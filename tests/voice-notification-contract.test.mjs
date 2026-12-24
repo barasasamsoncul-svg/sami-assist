@@ -241,11 +241,16 @@ test("completion and lifecycle revocation persist call-state work for retry", ()
   assert.match(completion, /enqueueVoiceCallState\(call\.id, "ended"/);
   assert.match(completion, /runner_job_voice_call_state_outbox/);
 });
-test("legacy Customer Messages page lists only active assigned errands", () => {
+test("Customer global Messages includes active automatic SaMi Runner assignments", () => {
   const source = read("../apps/mobile/app/(app)/messages.tsx");
+  const dispatch = read("../app/api/dispatch/route.ts");
   assert.match(source, /"assigned", "accepted", "in_progress"/);
   assert.doesNotMatch(source, /"completion_submitted"\]\.includes\(item\.status\)/);
-  assert.match(source, /Boolean\(item\.provider_id\)/);
+  assert.match(source, /hasActiveSaMiRunner/);
+  assert.match(source, /item\.runner_ref/);
+  assert.match(source, /item\.runner_job_status/);
+  assert.match(source, /runner_name \|\| item\.provider_name/);
+  assert.match(dispatch, /customer_runner_assignment_projection/);
 });
 
 test("Customer live-tracking quick-message composer sends an idempotency key", () => {
@@ -406,3 +411,99 @@ test("Customer notifications use the saved theme palette and StatusBar style", (
   assert.match(source, /backgroundColor:item\.read_at\?colors\.white:colors\.blueSoft/);
   assert.doesNotMatch(source, /"#F1F5FF"/);
 });
+
+test("legacy Customer dispatch communication is restricted to active errand lifecycle", () => {
+  const dispatch = read("../app/api/dispatch/route.ts");
+  assert.match(dispatch, /if \(action === "callSync"\)[\s\S]{0,2400}\["assigned", "accepted", "in_progress"\]/);
+  assert.match(dispatch, /if \(action === "errandDetail"\)[\s\S]{0,1600}\["assigned", "accepted", "in_progress"\][\s\S]{0,500}Promise\.resolve\(\{ rows: \[\] \}\)/);
+  assert.match(dispatch, /JOIN errands e ON e\.id=c\.errand_id WHERE c\.id=\$1/);
+  assert.match(dispatch, /errand_status\)\) return error\("This errand is no longer active for messaging or calling\."/);
+  assert.match(dispatch, /const canParticipate = Boolean\(row &&\s*\["assigned", "accepted", "in_progress"\]/);
+  assert.doesNotMatch(dispatch, /completion_submitted.*includes\(row\.status\)/);
+});
+
+test("incoming call invitation is published after commit and has durable retry recovery", () => {
+  for (const path of [
+    "../app/api/customer/errands/[id]/voice-call/route.ts",
+    "../app/api/runner/jobs/[id]/voice-call/route.ts",
+  ]) {
+    const source = read(path);
+    const commit = source.indexOf('await client.query("COMMIT")');
+    const invitation = source.indexOf("await enqueueVoiceCallInvitation(call.id, callerName)");
+    assert.ok(commit >= 0 && invitation > commit, path + " must publish after commit");
+    assert.match(source, /runner_job_voice_call_deliveries \(call_id, platform, caller_name\)/);
+  }
+  const delivery = read("../lib/notifications/voice-call-invitation-delivery.ts");
+  const recovery = read("../app/api/internal/voice-call-invitation-recovery/route.ts");
+  const config = read("../vercel.json");
+  assert.match(delivery, /The committed voice call is not visible/);
+  assert.match(delivery, /SET status = 'processing'/);
+  assert.match(delivery, /locked_until = now\(\) \+ interval '2 minutes'/);
+  assert.match(delivery, /status IN \('pending', 'failed'\)/);
+  assert.match(recovery, /enqueueVoiceCallInvitation/);
+  assert.match(config, /voice-call-invitation-recovery/);
+});
+
+test("failed in-app End actions are durably stored and retried on foreground", () => {
+  const customer = read("../apps/mobile/src/features/errands/customer-voice-call.ts");
+  const runner = read("../apps/runner/app/(app)/errand/[id]/voice-call.tsx");
+  for (const source of [customer, runner]) {
+    assert.match(source, /enqueuePendingCallEnd/);
+    assert.match(source, /acknowledgePendingCallEnd/);
+    assert.match(source, /Call end queued for retry/);
+    assert.match(source, /could not confirm that the call ended/);
+  }
+  for (const path of [
+    "../apps/mobile/src/features/notifications/CustomerNotificationNavigation.tsx",
+    "../apps/runner/src/features/notifications/RunnerNotificationNavigation.tsx",
+  ]) {
+    const navigation = read(path);
+    assert.match(navigation, /getPendingCallEnds/);
+    assert.match(navigation, /CALL_NOT_ACTIVE/);
+    assert.match(navigation, /processPendingCallEnds\(\)/);
+    assert.match(navigation, /state === "active"/);
+  }
+});
+
+test("iOS call-state clearing uses PushKit and missed calls create inbox rows", () => {
+  const push = read("../lib/notifications/voice-call-push.ts");
+  const migration = read("../database/migrations/2026-12-24-voice-call-missed-inbox.sql");
+  assert.match(push, /sendApnsVoipCallToAccount/);
+  assert.match(push, /public\.voip_push_devices/);
+  assert.match(push, /public\.notifications[\s\S]{0,320}source_call_id/);
+  assert.match(push, /public\.runner_notifications[\s\S]{0,320}source_call_id/);
+  assert.match(migration, /notifications_source_call_id_unique/);
+  assert.match(migration, /runner_notifications_source_call_id_unique/);
+  for (const app of ["mobile", "runner"]) {
+    const native = read(`../apps/${app}/modules/sami-voip/ios/SaMiVoipCallManager.swift`);
+    assert.match(native, /payloadType == "incoming_voice_call_answered"/);
+    assert.match(native, /payloadType == "incoming_voice_call_cancelled"/);
+  }
+});
+
+test("terminal CallKit Answer actions are acknowledged and malformed stored actions do not loop", () => {
+  for (const path of [
+    "../apps/mobile/src/features/errands/customer-voice-call.ts",
+    "../apps/runner/app/(app)/errand/[id]/voice-call.tsx",
+  ]) {
+    const screen = read(path);
+    assert.match(screen, /if \(isCallUnavailable\(cause\)\)[\s\S]{0,800}acknowledgeNativeVoipCallAction/);
+    assert.match(screen, /if \(rejectConfirmed\)[\s\S]{0,600}acknowledgeNativeVoipCallAction/);
+  }
+  for (const path of [
+    "../apps/mobile/src/features/notifications/CustomerVoipCallBridge.tsx",
+    "../apps/runner/src/features/notifications/RunnerVoipCallBridge.tsx",
+  ]) {
+    const bridge = read(path);
+    assert.match(bridge, /incoming call details are incomplete[\s\S]{0,220}acknowledgeNativeVoipCallAction/);
+    assert.match(bridge, /call action details are incomplete[\s\S]{0,220}acknowledgeNativeVoipCallAction/);
+  }
+});
+
+test("active call mini-player remains reachable when either participant opens chat", () => {
+  const customer = read("../apps/mobile/src/features/errands/CustomerCallMiniPlayer.tsx");
+  const runnerScreen = read("../apps/runner/app/(app)/errand/[id]/voice-call.tsx");
+  assert.match(customer, /pathname === `\/errand\/\$\{player\.errandId\}\/messages`/);
+  assert.match(runnerScreen, /const openMessages = useCallback[\s\S]{0,500}setRunnerCallMiniPlayer\(\{ \.\.\.currentCall, minimized: true \}\)/);
+});
+
