@@ -418,6 +418,15 @@ export async function GET(
         errand.runner_job_status ?? "",
       );
 
+    // Runner submit_completion ends the Runner side of the errand even
+    // while Customer confirmation is still pending. Keep profile details
+    // available for the completion flow, but close communication channels.
+    const canContactRunner =
+      canViewRunnerProfile &&
+      typedStatus !== "completion_submitted" &&
+      errand.runner_job_status !== "completion_submitted" &&
+      errand.runner_job_status !== "completed";
+
     const runner =
       canViewRunnerProfile
         ? projectedRunner
@@ -450,8 +459,8 @@ export async function GET(
 
       access: {
         canViewRunnerProfile,
-        canMessage: canViewRunnerProfile,
-        canCall: canViewRunnerProfile,
+        canMessage: canContactRunner,
+        canCall: canContactRunner,
         canCancel,
 
         runnerProfileVisibleUntil: null,
