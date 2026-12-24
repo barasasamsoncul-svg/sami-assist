@@ -623,18 +623,25 @@ export async function POST(
           ],
         );
 
-        await client.query(
-          `INSERT INTO public.runner_job_voice_call_deliveries (call_id, platform)
-           VALUES ($1::uuid, 'android'), ($1::uuid, 'ios')
-           ON CONFLICT (call_id, platform) DO NOTHING`,
-          [call.id],
-        );
-
         const callerName =
           auth.runner.full_name?.trim() || "SaMi Runner";
+
+        await client.query(
+          `INSERT INTO public.runner_job_voice_call_deliveries (call_id, platform, caller_name)
+           VALUES ($1::uuid, 'android', $2), ($1::uuid, 'ios', $2)
+           ON CONFLICT (call_id, platform) DO NOTHING`,
+          [call.id, callerName],
+        );
+
         await enqueueVoiceCallExpiry(call.id);
-        await enqueueVoiceCallInvitation(call.id, callerName);
         await client.query("COMMIT");
+
+        // Invitation delivery is published after commit. If Queue is
+        // temporarily unavailable, the durable platform rows are recovered
+        // by the scheduled invitation recovery worker.
+        await enqueueVoiceCallInvitation(call.id, callerName).catch((cause) => {
+          console.error("[SaMi Voice Call] Invitation publication deferred to recovery.", cause instanceof Error ? cause.message : "Unknown error");
+        });
         after(async () => {
           await expireUnansweredVoiceCallAfterDelay(call.id);
         });
