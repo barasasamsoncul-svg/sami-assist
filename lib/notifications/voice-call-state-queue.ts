@@ -16,12 +16,17 @@ export const voiceCallStateQueue = new Queue({
 export async function enqueueVoiceCallState(
   callId: string,
   status: VoiceCallState,
+  persistOutbox: () => Promise<unknown>,
 ): Promise<void> {
   if (
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(callId)
   ) {
     throw new Error("A valid voice-call identifier is required.");
   }
+
+  // Call this inside the transaction that changes the voice-call row. If
+  // either persistence or queue publication fails, the transaction rolls back.
+  await persistOutbox();
 
   await voiceCallStateQueue.send(
     VOICE_CALL_STATE_TOPIC,
