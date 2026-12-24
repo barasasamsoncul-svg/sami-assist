@@ -366,7 +366,7 @@ if (!job) {
 
     // Normal Customer message sending continues below.
     const message = safeText(payload.message, 4000);
-    if (!message) return error("Enter a message before sending.", 4000);
+    if (!message) return error("Enter a message before sending.", 400);
 
     const clientMessageId = safeText(payload.clientMessageId, 100);
     if (!/^[A-Za-z0-9_-]{10,100}$/.test(clientMessageId)) {
