@@ -203,12 +203,6 @@ export async function sendExpoPushToAccount(
         );
       }
 
-      const retryableTicketFailures = tickets.filter(
-        (ticket) =>
-          ticket.status !== "ok" &&
-          ticket.details?.error !== "DeviceNotRegistered",
-      );
-
       const acceptedTickets = tickets.filter((ticket) => ticket.status === "ok").length;
 
       const invalidDeviceIds = tickets.reduce<string[]>((ids, ticket, index) => {
