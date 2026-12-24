@@ -1,6 +1,7 @@
 
 import { after, NextResponse } from "next/server";
 import { sendExpoPushToAccount } from "@/lib/notifications/expo-push";
+import { sendApnsVoipCallToAccount } from "@/lib/notifications/apns-voip";
 import {
   expireUnansweredVoiceCall,
   notifyVoiceCallClearedToParticipants,
@@ -554,6 +555,7 @@ export async function POST(
             sendExpoPushToAccount({
               accountType: "customer",
               accountId: customerId,
+              platform: "android",
               title: auth.runner.full_name?.trim() || "SaMi Runner",
               body: "Incoming voice call",
               ttlSeconds: 45,
@@ -566,6 +568,19 @@ export async function POST(
                 errandId: job.customer_errand_ref,
                 jobId: job.id,
                 callId: call.id,
+              },
+            }),
+            sendApnsVoipCallToAccount({
+              accountType: "customer",
+              accountId: customerId,
+              payload: {
+                type: "incoming_voice_call",
+                callId: call.id,
+                errandId: job.customer_errand_ref,
+                jobId: job.id,
+                callerName: auth.runner.full_name?.trim() || "SaMi Runner",
+                callerType: "runner",
+                calleeType: "customer",
               },
             }),
             expireUnansweredVoiceCall({
