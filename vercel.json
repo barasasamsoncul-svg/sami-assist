@@ -13,19 +13,19 @@
       "timezone": "Africa/Nairobi"
     },
     "message-notification-recovery": {
-      "schedule": "*/2 * * * *",
+      "schedule": "*/15 * * * *",
       "path": "/api/internal/message-notification-recovery",
       "requestMethod": "POST",
       "timezone": "Africa/Nairobi"
     },
     "voice-call-state-recovery": {
-      "schedule": "*/2 * * * *",
+      "schedule": "*/15 * * * *",
       "path": "/api/internal/voice-call-state-recovery",
       "requestMethod": "POST",
       "timezone": "Africa/Nairobi"
     },
     "voice-call-invitation-recovery": {
-      "schedule": "*/2 * * * *",
+      "schedule": "*/15 * * * *",
       "path": "/api/internal/voice-call-invitation-recovery",
       "requestMethod": "POST",
       "timezone": "Africa/Nairobi"
