@@ -243,7 +243,7 @@ const toggleSpeaker = useCallback(() => {
     return () => clearInterval(timer);
   }, [peerState]);
 
-  const finishCall = useCallback(async () => {
+  const finishCall = useCallback(async (): Promise<boolean> => {
     if (finishingRef.current) return;
 
     finishingRef.current = true;
@@ -320,6 +320,10 @@ const toggleSpeaker = useCallback(() => {
         setFinishing(false);
       }
     }
+
+    // The caller may navigate away only when resources were safely closed or
+    // the end request was durably queued. False means keep the call visible.
+    return canCloseLocally;
   }, [endpoint, errandId, stopAudioSession]);
 
   useEffect(() => {
