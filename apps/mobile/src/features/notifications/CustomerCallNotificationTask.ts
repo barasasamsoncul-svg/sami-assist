@@ -5,6 +5,7 @@ import {
   endNativeCall,
   markNativeCallConnected,
 } from "@/features/notifications/sami-voip-native";
+import { enqueuePendingCallDecline } from "@/features/notifications/pending-call-declines";
 
 const TASK_NAME = "SAMI_CUSTOMER_CALL_NOTIFICATION_TASK";
 const INCOMING_CALL_CHANNEL = "incoming-calls-v3";
@@ -189,6 +190,25 @@ TaskManager.defineTask<Notifications.NotificationTaskPayload>(
     if (!task.data) return;
 
     if (task.actionIdentifier) {
+      if (
+        task.actionIdentifier === "decline" &&
+        task.data.type === "incoming_voice_call" &&
+        callId
+      ) {
+        const resourceId =
+          typeof task.data.errandId === "string"
+            ? task.data.errandId
+            : "";
+        if (/^[0-9a-f-]{36}$/i.test(resourceId)) {
+          // Persist before dismissing. The foreground bridge retries until
+          // the authenticated API confirms the rejection.
+          await enqueuePendingCallDecline({
+            callId,
+            resourceId,
+          });
+        }
+      }
+
       if (task.notificationId) {
         await Notifications.dismissNotificationAsync(
           task.notificationId,
