@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "356353941686",
+    "project_id": "sami-notifications",
+    "storage_bucket": "sami-notifications.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:356353941686:android:9608b953da35dd24560617",
+        "android_client_info": {
+          "package_name": "com.sami.errands"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBbyVgweFNb4aMwQPDYaa_5cUYsjLbR9TQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:356353941686:android:0586c0fa4471969d560617",
+        "android_client_info": {
+          "package_name": "com.sami.runner"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBbyVgweFNb4aMwQPDYaa_5cUYsjLbR9TQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

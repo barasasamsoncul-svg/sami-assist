@@ -9,18 +9,21 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   // Google Maps embeds this key in the APK, so its Android package/certificate restrictions are required.
   const googleMapsApiKey = process.env.GOOGLE_MAPS_API_KEY?.trim();
 
-  const android = googleMapsApiKey
-    ? {
-        ...config.android,
-        config: {
-          ...config.android?.config,
-          googleMaps: {
-            ...config.android?.config?.googleMaps,
-            apiKey: googleMapsApiKey,
+  const android = {
+    ...config.android,
+    googleServicesFile: "./google-services.json",
+    ...(googleMapsApiKey
+      ? {
+          config: {
+            ...config.android?.config,
+            googleMaps: {
+              ...config.android?.config?.googleMaps,
+              apiKey: googleMapsApiKey,
+            },
           },
-        },
-      }
-    : config.android;
+        }
+      : {}),
+  };
 
   const updateUrl =
     process.env.EXPO_UPDATE_URL?.trim() ||
