@@ -233,7 +233,8 @@ test("completion revokes live calls and sends cancellation to both participants"
 
 test("legacy Customer Messages page lists only active assigned errands", () => {
   const source = read("../apps/mobile/app/(app)/messages.tsx");
-  assert.match(source, /"assigned", "accepted", "in_progress", "completion_submitted"/);
+  assert.match(source, /"assigned", "accepted", "in_progress"/);
+  assert.doesNotMatch(source, /"completion_submitted"\]\.includes\(item\.status\)/);
   assert.match(source, /Boolean\(item\.provider_id\)/);
 });
 
