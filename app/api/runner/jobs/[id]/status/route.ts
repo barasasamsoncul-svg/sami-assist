@@ -4,7 +4,7 @@ import { query as customerQuery } from "@/lib/db";
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import { databasePool } from "@/apps/runner/server/db";
 import { scheduleRunnerIntegrationWake } from "@/apps/runner/server/integration-wake";
-import { notifyVoiceCallClearedToParticipants } from "@/lib/notifications/voice-call-push";
+import { enqueueVoiceCallState } from "@/lib/notifications/voice-call-state-queue";
 import {
   errorResponse,
   isRecord,
@@ -716,26 +716,21 @@ export async function POST(
   );
 }
 
-    await client.query("COMMIT");
-
-    if (endedVoiceCalls.length > 0) {
-      after(async () => {
-        await Promise.all(
-          endedVoiceCalls.map((call) =>
-            notifyVoiceCallClearedToParticipants({
-              customerId: call.customer_id,
-              runnerId: call.runner_id,
-              callId: call.id,
-              errandId: call.customer_errand_ref,
-              jobId: call.job_id,
-              callerType: call.caller_type,
-              callerRef: call.caller_ref,
-              status: "ended",
-            }),
-          ),
-        );
-      });
+    // The call-state outbox rows commit atomically with completion. Publish
+    // each queue wake before the transaction commits, so no completed errand
+    // can be left with a ringing CallKit alert and no recovery record.
+    for (const call of endedVoiceCalls) {
+      await enqueueVoiceCallState(call.id, "ended", () =>
+        client.query(
+          `INSERT INTO public.runner_job_voice_call_state_outbox (call_id, status)
+           VALUES ($1::uuid, 'ended')
+           ON CONFLICT (call_id, status) DO NOTHING`,
+          [call.id],
+        ),
+      );
     }
+
+    await client.query("COMMIT");
 
     /*
      * Wake the Customer projection worker only after the Runner
