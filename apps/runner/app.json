@@ -65,6 +65,7 @@
                                          "microphonePermission":  "SaMi Runner uses the microphone when you choose to use in-app voice or video calling."
                                      }
                                  ],
+                                 "../../plugins/withSamiCallAudio",
                                  [
                                      "expo-notifications",
                                      {
