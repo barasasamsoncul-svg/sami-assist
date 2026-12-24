@@ -23,6 +23,12 @@
       "path": "/api/internal/voice-call-state-recovery",
       "requestMethod": "POST",
       "timezone": "Africa/Nairobi"
+    },
+    "voice-call-invitation-recovery": {
+      "schedule": "*/2 * * * *",
+      "path": "/api/internal/voice-call-invitation-recovery",
+      "requestMethod": "POST",
+      "timezone": "Africa/Nairobi"
     }
   },
   "functions": {
