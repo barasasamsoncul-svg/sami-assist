@@ -12,6 +12,11 @@ const UUID_PATTERN =
 
 export default function CustomerNotificationNavigation() {
   const handledRef = useRef(new Set<string>());
+  const pathname = usePathname();
+  const routeParams = useGlobalSearchParams<{
+    id?: string | string[];
+    callId?: string | string[];
+  }>();
   useEffect(() => {
     let active = true;
     const handleResponse = (response: Notifications.NotificationResponse) => {
