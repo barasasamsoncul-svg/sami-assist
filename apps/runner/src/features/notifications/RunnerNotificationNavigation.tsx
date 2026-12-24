@@ -1,7 +1,11 @@
 import { useEffect, useRef } from "react";
 import * as Notifications from "expo-notifications";
-import { router } from "expo-router";
+import { router, useGlobalSearchParams, usePathname } from "expo-router";
 import { apiRequest } from "@/api";
+
+function paramValue(value: string | string[] | undefined): string {
+  return Array.isArray(value) ? value[0] ?? "" : value ?? "";
+}
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -39,10 +43,16 @@ export default function RunnerNotificationNavigation() {
             params: { id: jobId, callId },
           } as never);
         } else {
-          router.push({
-            pathname: "/(app)/errand/[id]/incoming-call",
-            params: { id: jobId, callId },
-          } as never);
+          const alreadyShowingIncomingCall =
+            pathname.endsWith("/incoming-call") &&
+            paramValue(routeParams.id) === jobId &&
+            paramValue(routeParams.callId) === callId;
+          if (!alreadyShowingIncomingCall) {
+            router.push({
+              pathname: "/(app)/errand/[id]/incoming-call",
+              params: { id: jobId, callId },
+            } as never);
+          }
         }
         void Notifications.clearLastNotificationResponseAsync().catch(() => undefined);
         return;
