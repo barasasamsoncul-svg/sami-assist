@@ -1,8 +1,9 @@
 import { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, RefreshControl, SafeAreaView, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StatusBar, Text, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useFocusEffect } from "expo-router";
 import { dispatchGet, dispatchPost } from "@/api";
-import { colors, common } from "@/theme";
+import { useSaMiTheme } from "@/theme";
 import { getCustomerRunnerUnreadCount } from "@/features/errands/customer-runner-messaging";
 
 type Notice={id:string;kind:string;title:string;body:string;href?:string|null;entity_type?:string|null;entity_id?:string|null;read_at?:string|null;created_at:string};
@@ -10,7 +11,8 @@ type Result={notifications:Notice[];unread:number};
 const readable=(v:string)=>(v||"").replaceAll("_"," ").replace(/\b\w/g,c=>c.toUpperCase());
 
 export default function NotificationsScreen(){
-  const [items,setItems]=useState<Notice[]>([]);
+  const { colors, common, mode } = useSaMiTheme();
+  const [items,setItems=useState<Notice[]>([]);
   const [unread,setUnread]=useState(0);
   const [busy,setBusy]=useState(true);
   const [refreshing,setRefreshing]=useState(false);
@@ -125,6 +127,7 @@ export default function NotificationsScreen(){
     finally{setWorking("");}
   }
   return <SafeAreaView style={common.screen}>
+    <StatusBar barStyle={mode === "dark" ? "light-content" : "dark-content"} />
     <ScrollView contentContainerStyle={common.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={()=>void load(true)} tintColor={colors.blue}/>}>
       <View style={{flexDirection:"row",alignItems:"center",gap:12}}>
         <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={()=>router.back()} style={{width:42,height:42,borderRadius:14,backgroundColor:colors.white,alignItems:"center",justifyContent:"center",borderWidth:1,borderColor:colors.border}}><Text style={{color:colors.navy,fontSize:23}}>‹</Text></Pressable>
@@ -138,15 +141,15 @@ export default function NotificationsScreen(){
           <Text style={common.secondaryButtonText}>Try again</Text>
         </Pressable>
       </View>:null}
-      {busy&&items.length===0?<ActivityIndicator color={colors.blue}/>:null}
-      {!busy&&items.length===0&&!error?<View style={[common.card,{alignItems:"center",paddingVertical:28}]}><Text style={{color:colors.navy,fontSize:18,fontWeight:"800"}}>You’re all caught up</Text><Text style={[common.subtitle,{textAlign:"center"}]}>New assignments, messages and errand updates will appear here.</Text></View>:null}
-      {items.map(item=><Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`Open notification: ${item.title}`} disabled={Boolean(working)} onPress={()=>openNotice(item)} style={[common.card,{borderColor:item.read_at?colors.border:colors.blue,backgroundColor:item.read_at?colors.white:"#F1F5FF"}]}>
+      {busy&&items.length===0?<View accessibilityRole="progressbar" accessibilityLabel="Loading notifications" style={{paddingVertical:24,alignItems:"center",gap:8}}><ActivityIndicator color={colors.blue}/><Text style={common.subtitle}>Loading notifications…</Text></View>:null}
+      {!busy&&items.length===0&&!error?<View style={[common.card,{alignItems:"center",paddingVertical:28}]}><Text style={{color:colors.text,fontSize:18,fontWeight:"800"}}>You’re all caught up</Text><Text style={[common.subtitle,{textAlign:"center"}]}>New assignments, messages and errand updates will appear here.</Text></View>:null}
+      {items.map(item=><Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`Open notification: ${item.title}`} disabled={Boolean(working)} onPress={()=>openNotice(item)} style={[common.card,{borderColor:item.read_at?colors.border:colors.blue,backgroundColor:item.read_at?colors.white:colors.blueSoft}]}>
         <View style={{flexDirection:"row",alignItems:"flex-start",gap:10}}>
           <View style={{width:40,height:40,borderRadius:13,backgroundColor:item.read_at?colors.paper:colors.blueSoft,alignItems:"center",justifyContent:"center"}}><Text style={{color:colors.blue,fontSize:18,fontWeight:"900"}}>{item.kind==="message"?"✉":item.kind==="assignment"?"↗":"•"}</Text></View>
           <View style={{flex:1,gap:5}}>
-            <Text style={{color:colors.navy,fontSize:15,fontWeight:item.read_at?"700":"900"}}>{item.title}</Text>
-            <Text style={{color:colors.ink,fontSize:13,lineHeight:19}}>{item.body}</Text>
-            <Text style={{color:colors.muted,fontSize:11}}>{new Date(item.created_at).toLocaleString()} · {readable(item.kind)}</Text>
+            <Text style={{color:colors.text,fontSize:15,fontWeight:item.read_at?"700":"900"}}>{item.title}</Text>
+            <Text style={{color:colors.text,fontSize:13,lineHeight:19}}>{item.body}</Text>
+            <Text style={{color:colors.textMuted,fontSize:11}}>{new Date(item.created_at).toLocaleString()} · {readable(item.kind)}</Text>
           </View>
           {!item.read_at?<View style={{width:8,height:8,borderRadius:4,backgroundColor:colors.blue,marginTop:6}}/>:null}
         </View>
