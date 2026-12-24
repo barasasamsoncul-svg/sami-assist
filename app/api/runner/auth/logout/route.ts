@@ -78,7 +78,7 @@ export async function POST(request: Request) {
 
     if (expoPushToken) {
       const validPushToken =
-        /^(?:Expo|Exponent)PushToken\\[[A-Za-z0-9_-]{10,200}\\]$/.test(
+        /^(?:Expo|Exponent)PushToken\[[A-Za-z0-9_-]{10,200}\]$/.test(
           expoPushToken,
         );
 
