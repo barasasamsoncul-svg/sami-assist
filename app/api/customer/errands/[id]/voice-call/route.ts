@@ -163,8 +163,7 @@ async function getActiveRunnerJob(
      WHERE customer_errand_ref = $1
        AND status IN (
          'accepted',
-         'in_progress',
-         'completion_submitted'
+         'in_progress'
        )
        AND accepted_runner_id IS NOT NULL
      LIMIT 1`,
