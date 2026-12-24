@@ -90,6 +90,23 @@ type ExpiredVoiceCallRow = {
  * in the same database transaction. If notification delivery fails, the
  * status change rolls back so a durable Queue delivery can retry it.
  */
+const CALL_RING_TIMEOUT_MS = 45_000;
+
+function wait(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+/**
+ * Best-effort in-process fallback. The durable delayed queue remains the
+ * source of truth if this request lifecycle is interrupted.
+ */
+export async function expireUnansweredVoiceCallAfterDelay(
+  callId: string,
+): Promise<void> {
+  await wait(CALL_RING_TIMEOUT_MS);
+  await expireUnansweredVoiceCall(callId);
+}
+
 export async function expireUnansweredVoiceCall(
   callId: string,
 ): Promise<void> {
