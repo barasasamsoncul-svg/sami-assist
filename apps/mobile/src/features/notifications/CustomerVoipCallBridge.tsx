@@ -27,6 +27,7 @@ async function syncCustomerVoipDevice(
 
 export default function CustomerVoipCallBridge() {
   const processingRef = useRef(false);
+  const routedAnswerActionsRef = useRef(new Set<string>());
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const processActionsRef = useRef<() => Promise<void>>(async () => {});
 
@@ -39,7 +40,11 @@ export default function CustomerVoipCallBridge() {
       // Native actions remain persisted until this bridge acknowledges them.
       // A network failure therefore leaves Reject / End available for retry.
       while (true) {
-        const actions = getPendingVoipCallActions();
+        // An answer remains in native storage until the call screen confirms
+        // the server-side answer. Do not route it repeatedly while it is pending.
+        const actions = getPendingVoipCallActions().filter(
+          (item) => item.action !== "answer" || !routedAnswerActionsRef.current.has(item.actionId),
+        );
         if (actions.length === 0) break;
 
         for (const action of actions) {
@@ -57,6 +62,9 @@ export default function CustomerVoipCallBridge() {
                   runnerName: action.callerName || "Your Runner",
                 },
               } as never);
+              routedAnswerActionsRef.current.add(action.actionId);
+              // The call screen acknowledges this only after the answer API succeeds.
+              continue;
             } else if (action.action === "unanswered") {
               if (!action.callId || !action.errandId) {
                 throw new Error("The missed-call details are incomplete.");
