@@ -132,27 +132,32 @@ export default function RunnerNotificationsScreen() {
       setWorkingId(item.id);
 
       try {
-        if (
-          item.kind !== "message" ||
-          !item.jobId ||
-          !UUID_PATTERN.test(item.jobId)
-        ) {
-          setError(
-            "We couldn't open this conversation right now.",
-          );
+        if (!item.jobId || !UUID_PATTERN.test(item.jobId)) {
+          setError("This update is no longer available.");
           return;
         }
 
-        // Verify that the Runner can still access this
-        // conversation before changing its read state.
-        await apiRequest<{
-          messages: unknown[];
-          unreadCount: number;
-        }>(
-          `/api/runner/jobs/${encodeURIComponent(
-            item.jobId,
-          )}/messages?view=messages`,
-        );
+        if (item.kind === "message") {
+          // Verify active message access before changing the read state.
+          await apiRequest<{
+            messages: unknown[];
+            unreadCount: number;
+          }>(
+            `/api/runner/jobs/${encodeURIComponent(
+              item.jobId,
+            )}/messages?view=messages`,
+          );
+        } else {
+          // Non-message updates open the actual errand rather than being
+          // rejected as an unsupported notification type.
+          const jobs = await apiRequest<{ active: Array<{ id: string }> }>(
+            "/api/runner/jobs",
+          );
+          if (!Array.isArray(jobs.active) || !jobs.active.some((job) => job.id === item.jobId)) {
+            setError("This errand update is no longer available.");
+            return;
+          }
+        }
 
         if (!item.readAt) {
           try {
@@ -180,18 +185,22 @@ export default function RunnerNotificationsScreen() {
 
             setUnread((current) => Math.max(0, current - 1));
           } catch {
-            // Opening the conversation should still work
-            // when the notification read receipt fails.
+            // Opening the destination should still work when the read receipt
+            // cannot be saved temporarily.
           }
         }
 
         router.push({
-          pathname: "/(app)/errand/[id]/messages",
+          pathname: item.kind === "message"
+            ? "/(app)/errand/[id]/messages"
+            : "/(app)/errand/[id]",
           params: { id: item.jobId },
         } as never);
       } catch {
         setError(
-          "We couldn't open this conversation right now.",
+          item.kind === "message"
+            ? "We couldn't open this conversation right now."
+            : "This errand update is no longer available.",
         );
       } finally {
         setWorkingId("");
@@ -410,6 +419,7 @@ export default function RunnerNotificationsScreen() {
               backgroundColor: colors.dangerSoft,
               borderWidth: 1,
               borderColor: colors.danger,
+              gap: 10,
             }}
           >
             <Text
@@ -422,6 +432,16 @@ export default function RunnerNotificationsScreen() {
             >
               {error}
             </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading notifications"
+              onPress={() => void loadNotifications(true)}
+              style={{ alignSelf: "flex-start", paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: colors.surface }}
+            >
+              <Text style={{ color: colors.blue, fontSize: 12, fontWeight: "800" }}>
+                Try again
+              </Text>
+            </Pressable>
           </View>
         ) : null}
 
