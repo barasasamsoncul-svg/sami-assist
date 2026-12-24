@@ -215,6 +215,12 @@ export async function GET(
       return error("A valid errand is required.", 400);
     }
 
+    const params = new URL(request.url).searchParams;
+    const callId = safeText(params.get("callId"), 80);
+    if (callId && !validUuid(callId)) {
+      return error("A valid call identifier is required.", 400);
+    }
+
     const job = await getActiveRunnerJob(
       errandId,
       auth.user!.id,
@@ -255,24 +261,51 @@ export async function GET(
         cleanupClient.release();
       }
 
+      if (callId) {
+        const ownedErrand = await customerQuery<{ id: string }>(
+          `SELECT id
+           FROM public.errands
+           WHERE id::text = $1
+             AND customer_id = $2::uuid
+           LIMIT 1`,
+          [errandId, auth.user!.id],
+        );
+        if (!ownedErrand.rows[0]) {
+          return error("This call couldn't be started right now.", 404);
+        }
+
+        const endedCall = await runnerQuery<VoiceCallRow>(
+          `SELECT *
+           FROM public.runner_job_voice_calls
+           WHERE id = $1::uuid
+             AND customer_errand_ref = $2
+             AND customer_id = $3
+             AND (
+               (caller_type = 'customer' AND caller_ref = $3)
+               OR
+               (callee_type = 'customer' AND callee_ref = $3)
+             )
+           LIMIT 1`,
+          [callId, errandId, auth.user!.id],
+        );
+
+        return success({
+          call: endedCall.rows[0] ? serializeCall(endedCall.rows[0]) : null,
+          signals: [],
+        });
+      }
+
       return error(
         "This call couldn't be started right now.",
         409,
       );
     }
 
-    const params = new URL(request.url).searchParams;
-    const callId = safeText(params.get("callId"), 80);
-
     const afterValue = Number(params.get("after") || 0);
     const afterSignalId =
       Number.isSafeInteger(afterValue) && afterValue >= 0
         ? afterValue
         : 0;
-
-    if (callId && !validUuid(callId)) {
-      return error("A valid call identifier is required.", 400);
-    }
 
     // Recover abandoned calls involving either participant, even when the
     // previous call belonged to a different errand.
