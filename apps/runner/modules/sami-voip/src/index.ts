@@ -2,6 +2,7 @@ import { requireNativeModule, type EventEmitter } from "expo-modules-core";
 import { Platform } from "react-native";
 
 export type SaMiVoipCallAction = {
+  actionId: string;
   action: "answer" | "reject" | "end" | "unanswered" | "audio_activated" | "audio_deactivated" | "provider_reset";
   callId: string;
   errandId?: string;
@@ -27,7 +28,9 @@ type SaMiVoipEvents = {
 type NativeVoipModule = EventEmitter<SaMiVoipEvents> & {
   register(): void;
   getVoipRegistration(): SaMiVoipRegistration;
-  consumePendingCallActions(): SaMiVoipCallAction[];
+  getPendingCallActions(): SaMiVoipCallAction[];
+  acknowledgeCallAction(actionId: string): void;
+  isCallKitAudioActive(): boolean;
   markCallConnected(callId: string): void;
   endCall(callId: string, reason: string): void;
 };
@@ -51,9 +54,17 @@ export function getNativeVoipRegistration(): SaMiVoipRegistration {
   return native.getVoipRegistration();
 }
 
-export function consumePendingVoipCallActions(): SaMiVoipCallAction[] {
+export function getPendingVoipCallActions(): SaMiVoipCallAction[] {
   if (!native) return [];
-  return native.consumePendingCallActions();
+  return native.getPendingCallActions();
+}
+
+export function acknowledgeNativeVoipCallAction(actionId: string): void {
+  if (native && actionId) native.acknowledgeCallAction(actionId);
+}
+
+export function isNativeCallKitAudioActive(): boolean {
+  return native?.isCallKitAudioActive() ?? false;
 }
 
 export function markNativeCallConnected(callId: string): void {
