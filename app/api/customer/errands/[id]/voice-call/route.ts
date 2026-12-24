@@ -139,11 +139,12 @@ async function getActiveRunnerJob(
   errandId: string,
   customerId: string,
 ): Promise<ActiveRunnerJob | null> {
-  const ownership = await customerQuery<{ id: string }>(
-    `SELECT id
+  const ownership = await customerQuery<{ id: string; status: string }>(
+    `SELECT id, status
      FROM public.errands
      WHERE id::text = $1
        AND customer_id = $2::uuid
+       AND status IN ('assigned', 'accepted', 'in_progress', 'completion_submitted')
      LIMIT 1`,
     [errandId, customerId],
   );
