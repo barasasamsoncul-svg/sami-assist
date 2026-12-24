@@ -1,7 +1,6 @@
 import "server-only";
 
 import { sendExpoPushToAccount } from "@/lib/notifications/expo-push";
-import { sendApnsVoipCallToAccount } from "@/lib/notifications/apns-voip";
 import { query as customerQuery } from "@/lib/db";
 import {
   databasePool as runnerDatabasePool,
@@ -25,89 +24,53 @@ type VoiceCallParticipants = {
 
 /**
  * Reconcile both platform families independently:
- * Android uses Expo data-only delivery; iOS uses the dedicated PushKit
- * token, which remains registered even when ordinary notification permission
- * is disabled. A missed call is also committed to the in-app inbox.
+ * Android receives Expo data-only state delivery. iOS state is reconciled
+ * through the authenticated call API / signalling connection; PushKit is
+ * reserved exclusively for incoming-call invitations. A missed call is also
+ * committed to the in-app inbox.
  */
 export async function notifyVoiceCallClearedToParticipants(
   call: VoiceCallParticipants,
 ): Promise<void> {
   const status = call.status ?? "ended";
-  const stateEventType:
-    | "incoming_voice_call_answered"
-    | "incoming_voice_call_cancelled" = status === "active"
-      ? "incoming_voice_call_answered"
-      : "incoming_voice_call_cancelled";
   const data = {
-    type: stateEventType,
+    type: "incoming_voice_call_cancelled" as const,
     callId: call.callId,
     errandId: call.errandId,
     jobId: call.jobId,
     status,
   };
   const collapseId = `sami-call-state-${call.callId}-${status}`;
-  const calleeType = call.callerType === "customer" ? "runner" : "customer";
 
-  const sendClearToAccount = async (
+  const sendAndroidStateToAccount = async (
     accountType: "customer" | "runner",
     accountId: string,
   ): Promise<void> => {
-    const [androidDevice, voipDevice] = await Promise.all([
-      customerQuery<{ id: string }>(
-        `SELECT id
-         FROM public.notification_push_devices
-         WHERE account_type = $1
-           AND account_id = $2::uuid
-           AND device_platform = 'android'
-           AND is_active = true
-         LIMIT 1`,
-        [accountType, accountId],
-      ),
-      customerQuery<{ id: string }>(
-        `SELECT id
-         FROM public.voip_push_devices
-         WHERE account_type = $1
-           AND account_id = $2::uuid
-           AND is_active = true
-         LIMIT 1`,
-        [accountType, accountId],
-      ),
-    ]);
+    const androidDevice = await customerQuery<{ id: string }>(
+      `SELECT id
+       FROM public.notification_push_devices
+       WHERE account_type = $1
+         AND account_id = $2::uuid
+         AND device_platform = 'android'
+         AND is_active = true
+       LIMIT 1`,
+      [accountType, accountId],
+    );
 
-    const deliveries: Promise<unknown>[] = [];
-    if (androidDevice.rows.length > 0) {
-      deliveries.push(sendExpoPushToAccount({
-        accountType,
-        accountId,
-        platform: "android",
-        title: "",
-        body: "",
-        data,
-        dataOnly: true,
-        ttlSeconds: 60,
-        collapseId,
-        throwOnError: true,
-      }));
-    }
+    if (androidDevice.rows.length === 0) return;
 
-    if (voipDevice.rows.length > 0) {
-      deliveries.push(sendApnsVoipCallToAccount({
-        accountType,
-        accountId,
-        throwOnError: true,
-        payload: {
-          type: data.type,
-          callId: data.callId,
-          errandId: data.errandId,
-          jobId: data.jobId,
-          callerName: "SaMi contact",
-          callerType: call.callerType ?? "customer",
-          calleeType,
-        },
-      }));
-    }
-
-    await Promise.all(deliveries);
+    await sendExpoPushToAccount({
+      accountType,
+      accountId,
+      platform: "android",
+      title: "",
+      body: "",
+      data,
+      dataOnly: true,
+      ttlSeconds: 60,
+      collapseId,
+      throwOnError: true,
+    });
   };
 
   const missedCallInbox = status === "missed" && call.callerType && call.callerRef
@@ -142,8 +105,8 @@ export async function notifyVoiceCallClearedToParticipants(
     : Promise.resolve();
 
   const results = await Promise.allSettled([
-    sendClearToAccount("customer", call.customerId),
-    sendClearToAccount("runner", call.runnerId),
+    sendAndroidStateToAccount("customer", call.customerId),
+    sendAndroidStateToAccount("runner", call.runnerId),
     missedCallInbox,
   ]);
   const failure = results.find((result) => result.status === "rejected");

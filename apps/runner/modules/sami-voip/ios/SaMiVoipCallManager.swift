@@ -15,6 +15,8 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
   private let tokenDefaultsKey = "sami.voip.push-token"
   private let pendingActionsDefaultsKey = "sami.voip.pending-call-actions"
   private let callsDefaultsKey = "sami.voip.calls"
+  private let terminalCallsDefaultsKey = "sami.voip.terminal-calls"
+  private let terminalCallRetention: TimeInterval = 24 * 60 * 60
 
   private var registry: PKPushRegistry?
   private var provider: CXProvider?
@@ -104,6 +106,7 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
       endedAt: Date(),
       reason: reason == "unanswered" ? .unanswered : .remoteEnded
     )
+    markCallTerminal(callId)
     removeCall(callId)
   }
 
@@ -150,32 +153,9 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
       return
     }
 
-    // These state events use the PushKit token directly. They must work even
-    // when the user has disabled ordinary Expo notification permission.
-    if payloadType == "incoming_voice_call_answered" {
-      expiryTimers[normalizedCallId]?.invalidate()
-      expiryTimers.removeValue(forKey: normalizedCallId)
-      updateCall(normalizedCallId) { call in
-        call["connected"] = "true"
-        return call
-      }
-      completion()
-      return
-    }
-
-    if payloadType == "incoming_voice_call_cancelled" {
-      expiryTimers[normalizedCallId]?.invalidate()
-      expiryTimers.removeValue(forKey: normalizedCallId)
-      provider?.reportCall(
-        with: uuid,
-        endedAt: Date(),
-        reason: .remoteEnded
-      )
-      removeCall(normalizedCallId)
-      completion()
-      return
-    }
-
+    // PushKit VoIP notifications are reserved exclusively for presenting
+    // an actual incoming call. Call-state changes are reconciled through the
+    // authenticated call API and the active signalling/polling connection.
     guard payloadType == "incoming_voice_call" else {
       completion()
       return
@@ -193,6 +173,11 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
     // PushKit delivery is at-least-once. Preserve the original native
     // context for a UUID already known to this device. In particular, never
     // overwrite an Answered CallKit record or reset its connection flags.
+    if isTerminalCall(normalizedCallId) {
+      completion()
+      return
+    }
+
     if let existing = storedCalls()[normalizedCallId] {
       if existing["errandId"] == errandId && existing["jobId"] == jobId {
         // The context is already available to the JS bridge. Do not report
@@ -267,6 +252,7 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
     enqueueAction(wasAnswered ? "end" : "reject", callId: callId)
     expiryTimers[callId]?.invalidate()
     expiryTimers.removeValue(forKey: callId)
+    markCallTerminal(callId)
     removeCall(callId)
     action.fulfill()
   }
@@ -274,6 +260,7 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
   func providerDidReset(_ provider: CXProvider) {
     for timer in expiryTimers.values { timer.invalidate() }
     expiryTimers.removeAll()
+    for callId in storedCalls().keys { markCallTerminal(callId) }
     UserDefaults.standard.removeObject(forKey: callsDefaultsKey)
     enqueueAction("provider_reset", callId: "")
   }
@@ -315,6 +302,27 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
     pending.append(event)
     UserDefaults.standard.set(pending, forKey: pendingActionsDefaultsKey)
     NotificationCenter.default.post(name: .samiVoipCallActionAvailable, object: nil)
+  }
+
+  private func terminalCalls() -> [String: Date] {
+    let stored = UserDefaults.standard.dictionary(forKey: terminalCallsDefaultsKey) as? [String: Date] ?? [:]
+    let now = Date()
+    let active = stored.filter { now.timeIntervalSince($0.value) < terminalCallRetention }
+    if active.count != stored.count {
+      UserDefaults.standard.set(active, forKey: terminalCallsDefaultsKey)
+    }
+    return active
+  }
+
+  private func isTerminalCall(_ callId: String) -> Bool {
+    terminalCalls()[callId] != nil
+  }
+
+  private func markCallTerminal(_ callId: String) {
+    guard !callId.isEmpty else { return }
+    var terminal = terminalCalls()
+    terminal[callId] = Date()
+    UserDefaults.standard.set(terminal, forKey: terminalCallsDefaultsKey)
   }
 
   private func storedCalls() -> [String: [String: String]] {

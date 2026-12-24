@@ -473,19 +473,27 @@ test("failed in-app End actions are durably stored and retried on foreground", (
   }
 });
 
-test("iOS call-state clearing uses PushKit and missed calls create inbox rows", () => {
+test("iOS PushKit is reserved for invitations; call-state reconciliation avoids VoIP pushes", () => {
   const push = read("../lib/notifications/voice-call-push.ts");
+  const invitation = read("../lib/notifications/voice-call-invitation-delivery.ts");
   const migration = read("../database/migrations/2026-12-24-voice-call-missed-inbox.sql");
-  assert.match(push, /sendApnsVoipCallToAccount/);
-  assert.match(push, /public\.voip_push_devices/);
+  assert.doesNotMatch(push, /sendApnsVoipCallToAccount/);
+  assert.match(push, /sendAndroidStateToAccount/);
+  assert.match(push, /sendExpoPushToAccount/);
   assert.match(push, /public\.notifications[\s\S]{0,320}source_call_id/);
   assert.match(push, /public\.runner_notifications[\s\S]{0,320}source_call_id/);
+  assert.match(invitation, /sendApnsVoipCallToAccount/);
+  assert.match(invitation, /incoming_voice_call/);
+  assert.doesNotMatch(invitation, /incoming_voice_call_answered|incoming_voice_call_cancelled/);
   assert.match(migration, /notifications_source_call_id_unique/);
   assert.match(migration, /runner_notifications_source_call_id_unique/);
   for (const app of ["mobile", "runner"]) {
     const native = read(`../apps/${app}/modules/sami-voip/ios/SaMiVoipCallManager.swift`);
-    assert.match(native, /payloadType == "incoming_voice_call_answered"/);
-    assert.match(native, /payloadType == "incoming_voice_call_cancelled"/);
+    assert.doesNotMatch(native, /incoming_voice_call_answered|incoming_voice_call_cancelled/);
+    assert.match(native, /isTerminalCall\(normalizedCallId\)/);
+    assert.match(native, /terminalCallsDefaultsKey/);
+    assert.match(native, /terminalCallRetention: TimeInterval = 24 \* 60 \* 60/);
+    assert.match(native, /markCallTerminal\(callId\)/);
   }
 });
 
