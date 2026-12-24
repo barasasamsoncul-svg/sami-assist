@@ -16,6 +16,7 @@ type PushInput = {
   dataOnly?: boolean;
   androidDataOnly?: boolean;
   platform?: "android" | "ios";
+  throwOnError?: boolean;
 };
 
 type PushDevice = {
@@ -197,6 +198,12 @@ export async function sendExpoPushToAccount(
         );
       }
 
+      const retryableTicketFailures = tickets.filter(
+        (ticket) =>
+          ticket.status === "error" &&
+          ticket.details?.error !== "DeviceNotRegistered",
+      );
+
       const invalidDeviceIds = tickets.reduce<string[]>((ids, ticket, index) => {
         if (
           ticket.status === "error" &&
@@ -229,6 +236,19 @@ export async function sendExpoPushToAccount(
           [invalidDeviceIds],
         );
       }
+
+      if (
+        input.throwOnError &&
+        (
+          tickets.length !== batch.length ||
+          retryableTicketFailures.length > 0 ||
+          (result?.errors?.length ?? 0) > 0
+        )
+      ) {
+        throw new Error(
+          "Expo did not accept every missed-call notification.",
+        );
+      }
     }
   } catch (cause) {
     // Push delivery must never undo a successfully saved message.
@@ -238,5 +258,9 @@ export async function sendExpoPushToAccount(
         ? cause.message
         : "Unknown error",
     );
+
+    if (input.throwOnError) {
+      throw cause;
+    }
   }
 }
