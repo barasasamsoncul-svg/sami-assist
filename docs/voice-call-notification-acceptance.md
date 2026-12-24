@@ -4,7 +4,25 @@ Branch: `fix/voice-call-notification-lifecycle-2026-12-24`
 
 This checklist distinguishes implementation changes from runtime verification. A checked implementation item does not mean it has passed on a physical device.
 
+## Communication access policy
+
+Customer ↔ Runner messages and calls exist only while an errand is active and assigned. The allowed lifecycle states are `assigned`, `accepted`, `in_progress`, and `completion_submitted`. `requested`, `completed`, `cancelled`, and any other terminal or unassigned state do not provide messaging or calling access.
+
+When either the Customer errand or Runner job leaves the active lifecycle, the server denies both message and call access. Completed-errand conversation history is not a read-only feature and must not be reachable from global Messages, notification inboxes, push taps, or old deep links. If a call is already ringing or connected when the errand closes, the next participant poll ends the call and sends a cancellation event to both devices.
+
 ## Implemented in this branch
+
+- [x] The active-errand policy is enforced on both Customer and Runner message APIs and voice-call APIs. Both the Customer errand and Runner job must be in an active lifecycle state; completed errands have no read-only chat access.
+- [x] Customer and Runner message inbox APIs hide message notifications unless both lifecycle records remain active. The legacy Customer Messages page also filters completed errands.
+- [x] Push taps for old message / missed-call alerts revalidate active message access before navigation; completed conversations are dismissed instead of opened.
+- [x] Customer home unread notification count is connected to the real filtered inbox count, and Runner dashboard Quick Access links to the Runner notification inbox.
+- [x] Both call-start APIs insert per-platform delivery records and enqueue an idempotent Vercel Queue invitation before committing the ringing call. Queue delivery tracks Android Expo and iOS PushKit separately as delivered, unavailable, failed or cancelled.
+- [x] Strict incoming invitation delivery propagates Expo ticket, APNs response and missing-device errors to the durable queue retry path instead of silently swallowing them.
+- [x] Answered calls use a distinct `incoming_voice_call_answered` event. Both apps dismiss only the incoming alert and mark CallKit connected; they do not report the active call as remotely ended.
+- [x] If the errand becomes inactive during a ringing or active call, the next authenticated poll marks the call ended and notifies both participants.
+- [x] Android notification Decline is persisted in SecureStore before dismissal and retried through the authenticated API on app launch/resume until confirmed or the call is terminal.
+- [x] Customer and Runner chat submissions include client message IDs. The Runner database unique key makes retried sends return the original message and retry the cross-database inbox insert rather than duplicating the chat message.
+- [x] Runner Mapbox podspec declaration now matches its SaMiMapbox podspec filename so Runner CocoaPods can proceed to the SaMiVoip pod.
 
 - [x] Customer → Runner messages are written to `public.runner_notifications` and addressed to the receiving `job.runner_id`.
 - [x] Runner → Customer messages are written to `public.notifications` and addressed to the errand's resolved `customerId`.
@@ -57,17 +75,18 @@ This checklist distinguishes implementation changes from runtime verification. A
 - [ ] Decline from the notification removes the alert immediately on the declining device and on the caller's device; both incoming ringtones stop.
 - [ ] Answer from the notification removes the ringing alert and the caller hears ringback only until the call connects.
 - [ ] Connected call audio replaces ringback; no ringtone or ringback continues over the conversation.
+- [ ] Marking an errand completed during an active call ends the call on both devices and clears CallKit / Android ringing UI.
+- [ ] Completed errands disappear from both inboxes and global Messages; old message and missed-call notifications cannot reopen their conversation.
 - [ ] Ending a connected call removes the call notification and stops call audio on both devices.
 - [ ] An unanswered call expires and the caller sees `Missed call`; the recipient's incoming alert is removed.
 - [ ] A declined call is shown as declined / rejected, not missed.
 - [ ] A missed-call notification opens the related Customer ↔ Runner conversation when tapped.
 - [ ] Customer-to-Runner message notifications show `New message`, sender, and message preview.
 - [ ] Runner-to-Customer message notifications show the same professional format.
-- [x] Customer Android export, TypeScript check, and native prebuild pass (GitHub Actions run 51628065667).
-- [x] Runner Android export, TypeScript check, and native prebuild pass (GitHub Actions run 51628065667).
-- [x] Shared Next.js production build and all 33 tests pass, including the new notification contract tests (GitHub Actions run 51628065667).
-- [ ] The macOS CocoaPods autolinking job for Customer and Runner is queued in run 51628065667; pod installation and `SaMiVoip` entries in both `Podfile.lock` files are not yet verified.
-- [ ] Vercel returned no deployment for the current code SHA `d6c795cdfdaf8d4fe44f861fcdfe3ca944948703`; the earlier Preview attempt was blocked by the team's build-rate limit.
+- [ ] Latest Customer and Runner TypeScript / native-prebuild checks are pending for the current PR head.
+- [ ] Latest shared Next.js build and regression tests are pending for the current PR head. Earlier runs verified Customer and Runner Android export / prebuild, but the new API, message idempotency, and completion-revocation changes require a fresh successful run.
+- [ ] Customer and Runner macOS CocoaPods autolinking checks must both pass on the current PR head. The earlier Customer pod installation passed; Runner was blocked by the Mapbox podspec-name mismatch, which is now corrected.
+- [ ] Vercel Preview deployment and live queue / TURN runtime verification have not been confirmed for the current PR head.
 - [ ] Verify Customer and Runner iOS sign-out deactivate their VoIP device tokens in the Customer database, then sign in again and confirm re-registration.
 - [ ] Enable Push Notifications capability for both bundle identifiers, configure the APNs .p8 secrets in Vercel, and refresh EAS provisioning profiles.
 - [ ] Add APNS_VOIP_KEY_ID, APNS_VOIP_TEAM_ID, and APNS_VOIP_PRIVATE_KEY to the Vercel project. A read-only environment-name check found none of these keys configured yet.
