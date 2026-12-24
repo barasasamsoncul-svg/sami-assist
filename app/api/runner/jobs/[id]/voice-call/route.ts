@@ -1,6 +1,7 @@
 
 import { after, NextResponse } from "next/server";
 import { sendExpoPushToAccount } from "@/lib/notifications/expo-push";
+import { notifyVoiceCallClearedToParticipants } from "@/lib/notifications/voice-call-push";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import {
@@ -205,7 +206,7 @@ export async function GET(
     }
 
     // Expire abandoned invitations and calls across this Runner's errands.
-    await runnerQuery(
+    const expiredCalls = await runnerQuery<VoiceCallRow>(
       `UPDATE public.runner_job_voice_calls
        SET
          status = CASE WHEN status = 'ringing' THEN 'missed' ELSE 'failed' END,
@@ -216,9 +217,26 @@ export async function GET(
            (status = 'ringing' AND created_at < now() - interval '45 seconds')
            OR
            (status = 'active' AND updated_at < now() - interval '3 minutes')
-         )`,
+         )
+       RETURNING *`,
       [auth.runner.id],
     );
+
+    if (expiredCalls.rows.length > 0) {
+      after(async () => {
+        await Promise.all(
+          expiredCalls.rows.map((call) =>
+            notifyVoiceCallClearedToParticipants({
+              customerId: call.customer_id,
+              runnerId: call.runner_id,
+              callId: call.id,
+              errandId: call.customer_errand_ref,
+              jobId: call.job_id,
+            }),
+          ),
+        );
+      });
+    }
 
     let callResult: { rows: VoiceCallRow[] };
 
@@ -509,16 +527,31 @@ export async function POST(
 
         await client.query("COMMIT");
         after(async () => {
+          await Promise.all(
+            expiredCalls.rows.map((expiredCall) =>
+              notifyVoiceCallClearedToParticipants({
+                customerId: expiredCall.customer_id,
+                runnerId: expiredCall.runner_id,
+                callId: expiredCall.id,
+                errandId: expiredCall.customer_errand_ref,
+                jobId: expiredCall.job_id,
+              }),
+            ),
+          );
+        });
+        after(async () => {
   await sendExpoPushToAccount({
     accountType: "customer",
     accountId: customerId,
-    title: "Incoming SaMi call",
-    body: "Your Runner is calling you.",
+    title: (auth.runner.full_name?.trim() || "SaMi Runner") + " is calling",
+    body: "SaMi Errands · Voice call",
     ttlSeconds: 45,
-    channelId: "calls",
+    channelId: "incoming-calls-v2",
     categoryId: "incoming_voice_call",
+    androidDataOnly: true,
     data: {
       type: "incoming_voice_call",
+      callerName: auth.runner.full_name?.trim() || "SaMi Runner",
       errandId: job.customer_errand_ref,
       jobId: job.id,
       callId: call.id,
@@ -630,6 +663,15 @@ return success(
         );
 
         await client.query("COMMIT");
+        after(async () => {
+          await notifyVoiceCallClearedToParticipants({
+            customerId: call.customer_id,
+            runnerId: call.runner_id,
+            callId: call.id,
+            errandId: call.customer_errand_ref,
+            jobId: call.job_id,
+          });
+        });
 
         return success({
           ok: true,
@@ -790,6 +832,15 @@ return success(
         );
 
         await client.query("COMMIT");
+        after(async () => {
+          await notifyVoiceCallClearedToParticipants({
+            customerId: call.customer_id,
+            runnerId: call.runner_id,
+            callId: call.id,
+            errandId: call.customer_errand_ref,
+            jobId: call.job_id,
+          });
+        });
 
         return success({
           ok: true,
