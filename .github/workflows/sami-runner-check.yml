@@ -54,6 +54,16 @@ jobs:
       - name: Type-check Customer mobile app
         run: npx tsc --noEmit
 
+      - name: Generate Customer Android and iOS native projects with CNG
+        run: npx expo prebuild --no-install
+
+      - name: Verify Customer ringback audio resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s android/app/src/main/res/raw/incallmanager_ringback.mp3
+          test -s ios/incallmanager_ringback.mp3
+
   runner-mobile:
     name: Runner mobile export, type-check, and native prebuild
     runs-on: ubuntu-latest
@@ -99,6 +109,16 @@ jobs:
           const podspec = fs.readFileSync(
             "modules/sami-mapbox/ios/SaMiMapbox.podspec",
             "utf8"
+          );
+
+          assert.ok(
+            fs.existsSync("android/app/src/main/res/raw/incallmanager_ringback.mp3"),
+            "Runner Android outgoing ringback audio resource is missing"
+          );
+
+          assert.ok(
+            fs.existsSync("ios/incallmanager_ringback.mp3"),
+            "Runner iOS outgoing ringback audio resource is missing"
           );
 
           assert.ok(
