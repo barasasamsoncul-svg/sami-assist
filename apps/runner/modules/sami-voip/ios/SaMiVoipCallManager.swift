@@ -9,7 +9,7 @@ extension Notification.Name {
   static let samiVoipCallActionAvailable = Notification.Name("SamiVoipCallActionAvailable")
 }
 
-final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
+final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDelegate, URLSessionDataDelegate {
   static let shared = SaMiVoipCallManager()
 
   private let tokenDefaultsKey = "sami.voip.push-token"
@@ -23,6 +23,17 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
   private var expiryTimers: [String: Timer] = [:]
   private var started = false
   private var callKitAudioActive = false
+  private var pendingAnswerActions: [String: CXAnswerCallAction] = [:]
+  private var pendingAnswerCallIds: [String: String] = [:]
+  private var callWatchTasks: [String: URLSessionDataTask] = [:]
+  private var callWatchCallIdsByTask: [Int: String] = [:]
+  private var callWatchBuffers: [Int: String] = [:]
+  private var callWatchRetries: [String: Int] = [:]
+  private lazy var callWatchSession: URLSession = URLSession(
+    configuration: .ephemeral,
+    delegate: self,
+    delegateQueue: OperationQueue.main
+  )
 
   var isCallKitAudioActive: Bool {
     callKitAudioActive
@@ -49,7 +60,7 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
   }
 
   func start() {
-    DispatchQueue.main.async {
+    let configure = {
       guard !self.started else { return }
       self.started = true
 
@@ -68,6 +79,14 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
       registry.delegate = self
       registry.desiredPushTypes = [.voIP]
       self.registry = registry
+    }
+
+    // PushKit can wake the process before JavaScript starts. Create CallKit
+    // synchronously when already on the main queue.
+    if Thread.isMainThread {
+      configure()
+    } else {
+      DispatchQueue.main.async(execute: configure)
     }
   }
 
@@ -101,11 +120,12 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
     guard let uuid = UUID(uuidString: callId) else { return }
     expiryTimers[callId]?.invalidate()
     expiryTimers.removeValue(forKey: callId)
-    provider?.reportCall(
-      with: uuid,
-      endedAt: Date(),
-      reason: reason == "unanswered" ? .unanswered : .remoteEnded
-    )
+    failPendingAnswerActions(callId: callId)
+    stopCallWatch(callId)
+    let callReason: CXCallEndedReason = reason == "unanswered"
+      ? .unanswered
+      : (reason == "failed" ? .failed : .remoteEnded)
+    provider?.reportCall(with: uuid, endedAt: Date(), reason: callReason)
     markCallTerminal(callId)
     removeCall(callId)
   }
@@ -136,75 +156,154 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
     _ registry: PKPushRegistry,
     didReceiveIncomingPushWith payload: PKPushPayload,
     for type: PKPushType,
-    completion: @escaping () -> Void
+    completion: @escaping @Sendable () -> Void
   ) {
     guard type == .voIP else {
       completion()
       return
     }
+    handleIncomingVoipPush(payload, mustReport: true, completion: completion)
+  }
 
+  // iOS 26 exposes whether this particular VoIP delivery must be reported.
+  @available(iOS 26.0, *)
+  func pushRegistry(
+    _ registry: PKPushRegistry,
+    didReceiveIncomingVoIPPushWith payload: PKPushPayload,
+    metadata: PKVoIPPushMetadata,
+    withCompletionHandler completion: @escaping @Sendable () -> Void
+  ) {
+    handleIncomingVoipPush(payload, mustReport: metadata.mustReport, completion: completion)
+  }
+
+  private func handleIncomingVoipPush(
+    _ payload: PKPushPayload,
+    mustReport: Bool,
+    completion: @escaping @Sendable () -> Void
+  ) {
     let raw = payload.dictionaryPayload
     let payloadType = raw["type"] as? String ?? "incoming_voice_call"
-    let callId = raw["callId"] as? String ?? ""
-    let normalizedCallId = callId.lowercased()
+    let callId = (raw["callId"] as? String ?? "").lowercased()
 
-    guard let uuid = UUID(uuidString: callId) else {
-      completion()
-      return
-    }
-
-    // PushKit VoIP notifications are reserved exclusively for presenting
-    // an actual incoming call. Call-state changes are reconciled through the
-    // authenticated call API and the active signalling/polling connection.
-    guard payloadType == "incoming_voice_call" else {
-      completion()
+    guard payloadType == "incoming_voice_call",
+          let uuid = UUID(uuidString: callId) else {
+      if mustReport { reportMalformedIncomingPush(completion: completion) }
+      else { completion() }
       return
     }
 
     let errandId = raw["errandId"] as? String ?? ""
     let jobId = raw["jobId"] as? String ?? ""
     let callerName = raw["callerName"] as? String ?? "SaMi contact"
+    let watchUrl = raw["watchUrl"] as? String ?? ""
 
     guard !errandId.isEmpty, !jobId.isEmpty else {
+      if mustReport { reportMalformedIncomingPush(completion: completion) }
+      else { completion() }
+      return
+    }
+
+    let terminal = isTerminalCall(callId)
+    let existing = storedCalls()[callId]
+
+    // A delayed duplicate that Apple explicitly marks as not requiring a
+    // report must not recreate an ended call or duplicate CallKit UI.
+    if !mustReport && (terminal || existing?["reportedToCallKit"] == "true") {
       completion()
       return
     }
 
-    // PushKit delivery is at-least-once. Preserve the original native
-    // context for a UUID already known to this device. In particular, never
-    // overwrite an Answered CallKit record or reset its connection flags.
-    if isTerminalCall(normalizedCallId) {
-      completion()
-      return
-    }
-
-    if let existing = storedCalls()[normalizedCallId] {
-      if existing["errandId"] == errandId && existing["jobId"] == jobId {
-        // The context is already available to the JS bridge. Do not report
-        // the same UUID to CallKit again; duplicate UUID errors must not
-        // delete the record needed to process the Answer action.
-        completion()
+    if let existing {
+      if existing["errandId"] != errandId || existing["jobId"] != jobId {
+        NSLog("[SaMi VoIP] Duplicate call UUID arrived with mismatched context.")
+        if mustReport {
+          reportIncomingCall(
+            uuid: uuid,
+            callId: callId,
+            callerName: callerName,
+            watchUrl: "",
+            shouldEndImmediately: true,
+            completion: completion
+          )
+        } else {
+          completion()
+        }
         return
       }
+    } else if !terminal {
+      saveCall([
+        "callId": callId,
+        "errandId": errandId,
+        "jobId": jobId,
+        "callerName": callerName,
+        "callerType": raw["callerType"] as? String ?? "",
+        "calleeType": raw["calleeType"] as? String ?? "",
+        "connected": "false",
+        "answered": "false",
+        "reportedToCallKit": "false",
+        "watchUrl": watchUrl
+      ])
+    }
 
-      // A UUID collision with different resource context is invalid. Keep
-      // the original record and refuse to replace it.
-      NSLog("[SaMi VoIP] Duplicate call UUID arrived with mismatched context.")
+    if !terminal, !watchUrl.isEmpty {
+      updateCall(callId) { call in
+        if call["watchUrl"] == nil { call["watchUrl"] = watchUrl }
+        return call
+      }
+    }
+
+    // The legacy callback treats all VoIP deliveries as mandatory. With the
+    // metadata callback, stale duplicates can safely be ignored when mustReport is false.
+    reportIncomingCall(
+      uuid: uuid,
+      callId: callId,
+      callerName: callerName,
+      watchUrl: terminal ? "" : watchUrl,
+      shouldEndImmediately: terminal,
+      completion: completion
+    )
+  }
+
+  private func reportMalformedIncomingPush(
+    completion: @escaping @Sendable () -> Void
+  ) {
+    guard let provider else {
+      start()
       completion()
       return
     }
 
-    let call = [
-      "callId": normalizedCallId,
-      "errandId": errandId,
-      "jobId": jobId,
-      "callerName": callerName,
-      "callerType": raw["callerType"] as? String ?? "",
-      "calleeType": raw["calleeType"] as? String ?? "",
-      "connected": "false",
-      "answered": "false"
-    ]
-    saveCall(call)
+    // A malformed mandatory VoIP payload cannot be mapped to a SaMi call.
+    // Report a temporary call to satisfy PushKit, then immediately fail it.
+    let uuid = UUID()
+    let update = CXCallUpdate()
+    update.remoteHandle = CXHandle(type: .generic, value: "SaMi call")
+    update.localizedCallerName = "SaMi call"
+    update.hasVideo = false
+
+    provider.reportNewIncomingCall(with: uuid, update: update) { error in
+      if let error {
+        NSLog("[SaMi VoIP] Malformed mandatory push report failed: %@", error.localizedDescription)
+      } else {
+        provider.reportCall(with: uuid, endedAt: Date(), reason: .failed)
+      }
+      completion()
+    }
+  }
+
+  private func reportIncomingCall(
+    uuid: UUID,
+    callId: String,
+    callerName: String,
+    watchUrl: String,
+    shouldEndImmediately: Bool,
+    completion: @escaping @Sendable () -> Void
+  ) {
+    guard let provider else {
+      start()
+      completion()
+      return
+    }
 
     let update = CXCallUpdate()
     update.remoteHandle = CXHandle(type: .generic, value: callerName)
@@ -215,19 +314,30 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
     update.supportsUngrouping = false
     update.supportsDTMF = false
 
-    guard let provider else {
-      completion()
-      return
-    }
-
     provider.reportNewIncomingCall(with: uuid, update: update) { error in
       if let error {
-        NSLog("[SaMi VoIP] CallKit could not present the incoming call: %@", error.localizedDescription)
-        // Keep the saved call context. The error may be a duplicate UUID
-        // caused by an APNs retry after CallKit already accepted the call.
-        // The existing CallKit UI can still issue Answer/End actions.
-      } else {
-        self.scheduleExpiry(normalizedCallId)
+        // Preserve context so the next at-least-once delivery retries the
+        // CallKit report. Do not treat a failed report as a successful invite.
+        NSLog("[SaMi VoIP] CallKit could not present incoming call: %@", error.localizedDescription)
+      } else if !shouldEndImmediately {
+        self.updateCall(callId) { call in
+          call["reportedToCallKit"] = "true"
+          return call
+        }
+        self.scheduleExpiry(callId)
+      }
+
+      if shouldEndImmediately {
+        if error == nil {
+          provider.reportCall(with: uuid, endedAt: Date(), reason: .remoteEnded)
+        }
+        self.stopCallWatch(callId)
+        self.markCallTerminal(callId)
+        self.removeCall(callId)
+      } else if !watchUrl.isEmpty {
+        // A short-lived native HTTPS stream receives remote hang-up and
+        // missed-call state while React Native JavaScript is suspended.
+        self.startCallWatch(callId, watchUrl: watchUrl)
       }
       completion()
     }
@@ -237,21 +347,63 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
     let callId = action.callUUID.uuidString.lowercased()
     expiryTimers[callId]?.invalidate()
     expiryTimers.removeValue(forKey: callId)
+    stopCallWatch(callId)
     updateCall(callId) { call in
       call["answered"] = "true"
       return call
     }
-    enqueueAction("answer", callId: callId)
-    action.fulfill()
+    // CallKit remains in "connecting" until WebRTC confirms peer connection.
+    enqueueAction("answer", callId: callId, answerAction: action)
+  }
+
+  func completeCallAnswer(_ actionId: String, connected: Bool) {
+    guard let action = pendingAnswerActions.removeValue(forKey: actionId) else {
+      acknowledgeCallAction(actionId)
+      return
+    }
+    let callId = pendingAnswerCallIds.removeValue(forKey: actionId) ?? ""
+    acknowledgeCallAction(actionId)
+
+    if connected {
+      updateCall(callId) { call in
+        call["connected"] = "true"
+        call["answered"] = "true"
+        return call
+      }
+      action.fulfill(withDateConnected: Date())
+      return
+    }
+
+    action.fail()
+    if let uuid = UUID(uuidString: callId) {
+      provider?.reportCall(with: uuid, endedAt: Date(), reason: .failed)
+    }
+    stopCallWatch(callId)
+    markCallTerminal(callId)
+    removeCall(callId)
+  }
+
+  func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) {
+    guard let entry = pendingAnswerActions.first(where: { $0.value === action }) else {
+      return
+    }
+    pendingAnswerActions.removeValue(forKey: entry.key)
+    let callId = pendingAnswerCallIds.removeValue(forKey: entry.key) ?? ""
+    acknowledgeCallAction(entry.key)
+    stopCallWatch(callId)
+    markCallTerminal(callId)
+    removeCall(callId)
   }
 
   func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
     let callId = action.callUUID.uuidString.lowercased()
     let call = storedCalls()[callId] ?? [:]
     let wasAnswered = call["answered"] == "true"
+    failPendingAnswerActions(callId: callId)
     enqueueAction(wasAnswered ? "end" : "reject", callId: callId)
     expiryTimers[callId]?.invalidate()
     expiryTimers.removeValue(forKey: callId)
+    stopCallWatch(callId)
     markCallTerminal(callId)
     removeCall(callId)
     action.fulfill()
@@ -288,20 +440,127 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
     }
   }
 
-  private func enqueueAction(_ action: String, callId: String) {
+  private func enqueueAction(
+    _ action: String,
+    callId: String,
+    answerAction: CXAnswerCallAction? = nil
+  ) {
+    let actionId = UUID().uuidString.lowercased()
     var event: [String: String] = [
-      "actionId": UUID().uuidString.lowercased(),
+      "actionId": actionId,
       "action": action,
       "callId": callId
     ]
     if let call = storedCalls()[callId] {
       event.merge(call) { _, new in new }
     }
+    if let answerAction {
+      pendingAnswerActions[actionId] = answerAction
+      pendingAnswerCallIds[actionId] = callId
+    }
 
     var pending = UserDefaults.standard.array(forKey: pendingActionsDefaultsKey) as? [[String: String]] ?? []
     pending.append(event)
     UserDefaults.standard.set(pending, forKey: pendingActionsDefaultsKey)
     NotificationCenter.default.post(name: .samiVoipCallActionAvailable, object: nil)
+  }
+
+  private func failPendingAnswerActions(callId: String) {
+    let matching = pendingAnswerCallIds.filter { $0.value == callId }.map(\.key)
+    for actionId in matching {
+      pendingAnswerActions.removeValue(forKey: actionId)?.fail()
+      pendingAnswerCallIds.removeValue(forKey: actionId)
+      acknowledgeCallAction(actionId)
+    }
+  }
+
+  private func startCallWatch(_ callId: String, watchUrl: String) {
+    guard !callId.isEmpty, let url = URL(string: watchUrl) else { return }
+    stopCallWatch(callId)
+    var request = URLRequest(url: url)
+    request.timeoutInterval = 60
+    request.setValue("application/x-ndjson", forHTTPHeaderField: "Accept")
+
+    let task = callWatchSession.dataTask(with: request)
+    task.taskDescription = callId
+    callWatchTasks[callId] = task
+    callWatchCallIdsByTask[task.taskIdentifier] = callId
+    callWatchBuffers[task.taskIdentifier] = ""
+    task.resume()
+  }
+
+  private func stopCallWatch(_ callId: String) {
+    guard let task = callWatchTasks.removeValue(forKey: callId) else { return }
+    callWatchCallIdsByTask.removeValue(forKey: task.taskIdentifier)
+    callWatchBuffers.removeValue(forKey: task.taskIdentifier)
+    task.cancel()
+  }
+
+  private func handleCallWatchStatus(_ status: String, callId: String) {
+    switch status {
+    case "ringing":
+      return
+    case "active":
+      stopCallWatch(callId)
+    case "missed":
+      endCall(callId, reason: "unanswered")
+    case "failed":
+      endCall(callId, reason: "failed")
+    case "rejected", "ended":
+      endCall(callId, reason: "remoteEnded")
+    default:
+      NSLog("[SaMi VoIP] Ignoring unknown native call-watch state: %@", status)
+    }
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    dataTask: URLSessionDataTask,
+    didReceive response: URLResponse,
+    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+  ) {
+    if let response = response as? HTTPURLResponse,
+       (200..<300).contains(response.statusCode) {
+      completionHandler(.allow)
+    } else {
+      completionHandler(.cancel)
+    }
+  }
+
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    guard let callId = callWatchCallIdsByTask[dataTask.taskIdentifier],
+          let chunk = String(data: data, encoding: .utf8) else { return }
+    var buffer = (callWatchBuffers[dataTask.taskIdentifier] ?? "") + chunk
+    while let newline = buffer.firstIndex(of: "\n") {
+      let line = String(buffer[..<newline]).trimmingCharacters(in: .whitespacesAndNewlines)
+      buffer = String(buffer[buffer.index(after: newline)...])
+      guard !line.isEmpty,
+            let bytes = line.data(using: .utf8),
+            let value = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+            let status = value["status"] as? String else { continue }
+      handleCallWatchStatus(status, callId: callId)
+    }
+    callWatchBuffers[dataTask.taskIdentifier] = buffer
+  }
+
+  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    let taskId = task.taskIdentifier
+    guard let callId = callWatchCallIdsByTask.removeValue(forKey: taskId) else { return }
+    callWatchBuffers.removeValue(forKey: taskId)
+    callWatchTasks.removeValue(forKey: callId)
+
+    guard error != nil,
+          !isTerminalCall(callId),
+          let call = storedCalls()[callId],
+          call["answered"] != "true",
+          let watchUrl = call["watchUrl"],
+          (callWatchRetries[callId] ?? 0) < 3 else { return }
+
+    callWatchRetries[callId, default: 0] += 1
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+      guard let self, !self.isTerminalCall(callId) else { return }
+      self.startCallWatch(callId, watchUrl: watchUrl)
+    }
   }
 
   private func terminalCalls() -> [String: Date] {
