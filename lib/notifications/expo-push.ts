@@ -207,6 +207,8 @@ export async function sendExpoPushToAccount(
           ticket.details?.error !== "DeviceNotRegistered",
       );
 
+      const acceptedTickets = tickets.filter((ticket) => ticket.status === "ok").length;
+
       const invalidDeviceIds = tickets.reduce<string[]>((ids, ticket, index) => {
         if (
           ticket.status === "error" &&
@@ -240,16 +242,12 @@ export async function sendExpoPushToAccount(
         );
       }
 
-      if (
-        input.throwOnError &&
-        (
-          tickets.length !== batch.length ||
-          retryableTicketFailures.length > 0 ||
-          (result?.errors?.length ?? 0) > 0
-        )
-      ) {
+      // A platform is considered accepted only when at least one registered
+      // device receives an OK ticket. DeviceNotRegistered for every token must
+      // not be recorded as a successful invitation or call-state delivery.
+      if (input.throwOnError && acceptedTickets === 0) {
         throw new Error(
-          "Expo did not accept every missed-call notification.",
+          "Expo did not accept a notification for any registered device.",
         );
       }
     }
