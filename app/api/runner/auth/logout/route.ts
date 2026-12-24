@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 
 import { query } from "@/apps/runner/server/db";
+import { query as customerQuery } from "@/lib/db";
 import { errorResponse } from "@/apps/runner/server/http";
 
 export const runtime = "nodejs";
@@ -44,19 +45,81 @@ export async function POST(request: Request) {
   try {
     const tokenDigest = hashToken(match[1]);
 
-    // Revoke only the session represented by this token.
-    // Do not revoke other devices belonging to the Runner.
+    // Resolve this exact session before touching its device registration.
+    const session = await query<{ runner_id: string }>(
+      `SELECT runner_id
+       FROM public.runner_sessions
+       WHERE token_hash = $1
+         AND revoked_at IS NULL
+         AND expires_at > now()
+       LIMIT 1`,
+      [tokenDigest],
+    );
+
+    const runnerId = session.rows[0]?.runner_id;
+    if (!runnerId) {
+      return errorResponse(
+        "This Runner session is no longer active. Sign in again.",
+        401,
+      );
+    }
+
+    const payload: unknown = await request.json().catch(() => null);
+    const expoPushToken =
+      payload !== null &&
+      typeof payload === "object" &&
+      !Array.isArray(payload) &&
+      "expoPushToken" in payload &&
+      typeof payload.expoPushToken === "string"
+        ? payload.expoPushToken.trim()
+        : "";
+
+    let pushDeviceDeactivated = false;
+
+    if (expoPushToken) {
+      const validPushToken =
+        /^(?:Expo|Exponent)PushToken\\[[A-Za-z0-9_-]{10,200}\\]$/.test(
+          expoPushToken,
+        );
+
+      if (!validPushToken) {
+        return errorResponse(
+          "The Runner notification device could not be verified.",
+          400,
+        );
+      }
+
+      // This table is in the Customer database. The account scope makes it
+      // impossible for a Runner session to deactivate another account's token.
+      const deactivated = await customerQuery<{ id: string }>(
+        `UPDATE public.notification_push_devices
+         SET is_active = false, updated_at = now()
+         WHERE expo_push_token = $1
+           AND account_type = 'runner'
+           AND account_id = $2::uuid
+           AND is_active = true
+         RETURNING id`,
+        [expoPushToken, runnerId],
+      );
+
+      pushDeviceDeactivated = deactivated.rows.length > 0;
+    }
+
+    // Revoke only the session represented by this token. Do not revoke
+    // other devices belonging to the Runner.
     await query(
       `UPDATE public.runner_sessions
        SET revoked_at = now()
        WHERE token_hash = $1
+         AND runner_id = $2::uuid
          AND revoked_at IS NULL`,
-      [tokenDigest],
+      [tokenDigest, runnerId],
     );
 
     return NextResponse.json(
       {
         ok: true,
+        pushDeviceDeactivated,
         message: "You have been signed out.",
       },
       {
