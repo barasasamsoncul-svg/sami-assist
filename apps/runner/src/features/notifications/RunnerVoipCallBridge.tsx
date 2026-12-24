@@ -79,6 +79,21 @@ export default function RunnerVoipCallBridge() {
                   "/voice-call?callId=" +
                   encodeURIComponent(action.callId),
               );
+            } else if (action.action === "answer_timeout") {
+              if (!action.callId || !action.jobId) {
+                acknowledgeNativeVoipCallAction(action.actionId);
+                continue;
+              }
+
+              await apiRequest(
+                "/api/runner/jobs/" +
+                  encodeURIComponent(action.jobId) +
+                  "/voice-call",
+                {
+                  method: "POST",
+                  body: { action: "fail", callId: action.callId },
+                },
+              );
             } else if (action.action === "reject" || action.action === "end") {
               if (!action.callId || !action.jobId) {
                 acknowledgeNativeVoipCallAction(action.actionId);
