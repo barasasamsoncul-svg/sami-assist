@@ -438,13 +438,15 @@ test("incoming call invitation is published after commit and has durable retry r
   }
   const delivery = read("../lib/notifications/voice-call-invitation-delivery.ts");
   const recovery = read("../app/api/internal/voice-call-invitation-recovery/route.ts");
+  const platformRecovery = read("../app/api/internal/platform-recovery/route.ts");
   const config = read("../vercel.json");
   assert.match(delivery, /The committed voice call is not visible/);
   assert.match(delivery, /SET status = 'processing'/);
   assert.match(delivery, /locked_until = now\(\) \+ interval '2 minutes'/);
   assert.match(delivery, /status IN \('pending', 'failed'\)/);
   assert.match(recovery, /enqueueVoiceCallInvitation/);
-  assert.match(config, /voice-call-invitation-recovery/);
+  assert.match(platformRecovery, /recoverVoiceCallInvitations/);
+  assert.match(config, /platform-recovery/);
 });
 
 test("failed in-app End actions are durably stored and retried on foreground", () => {
