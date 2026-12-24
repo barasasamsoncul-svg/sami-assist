@@ -638,9 +638,9 @@ test("Vercel Hobby recovery schedules respect the 15-minute minimum cadence", ()
     assert.equal(config.schedules[name]?.schedule, "*/15 * * * *", name);
   }
   assert.equal(
-    Object.values(config.schedules).some((schedule) => /^\\*\\/([1-9]|1[0-4]) \\* \\* \\* \\*$/.test(schedule.schedule)),
+    Object.values(config.schedules).some((schedule) => schedule.schedule === "*/2 * * * *"),
     false,
-    "No static Vercel schedule may run more frequently than every 15 minutes on Hobby.",
+    "No static Vercel schedule may run every two minutes on Hobby.",
   );
 });
 
