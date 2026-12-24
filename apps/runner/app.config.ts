@@ -166,6 +166,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
 
   const android = {
     ...config.android,
+    googleServicesFile: "./google-services.json",
     softwareKeyboardLayoutMode: "resize" as const,
   };
 
