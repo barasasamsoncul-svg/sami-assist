@@ -582,8 +582,8 @@ export async function POST(
   await sendExpoPushToAccount({
     accountType: "runner",
     accountId: job.runner_id,
-    title: (auth.user!.full_name?.trim() || "SaMi Customer") + " is calling",
-    body: "SaMi Errands · Voice call",
+    title: auth.user!.full_name?.trim() || "SaMi Customer",
+    body: "Incoming voice call",
     ttlSeconds: 45,
     channelId: "incoming-calls-v2",
     categoryId: "incoming_voice_call",
