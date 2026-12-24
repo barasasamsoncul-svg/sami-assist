@@ -1,7 +1,7 @@
 import "server-only";
 
 import { sendExpoPushToAccount } from "@/lib/notifications/expo-push";
-import { query as runnerQuery } from "@/apps/runner/server/db";
+import { databasePool as runnerDatabasePool } from "@/apps/runner/server/db";
 
 type VoiceCallParticipants = {
   customerId: string;
@@ -72,42 +72,69 @@ export async function notifyVoiceCallClearedToParticipants(
   await Promise.all([...clearAlerts, missedCallAlert]);
 }
  
-const CALL_RING_TIMEOUT_MS = 45_000;
-
-function wait(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
-}
+type ExpiredVoiceCallRow = {
+  id: string;
+  job_id: string;
+  customer_errand_ref: string;
+  customer_id: string;
+  runner_id: string;
+  caller_type: "customer" | "runner";
+  caller_ref: string;
+};
 
 /**
- * Runs after the outgoing-call response. If the same call is still ringing
- * after 45 seconds, records it as missed and notifies both participants.
- * Answered, declined, ended, or already-expired calls are left untouched.
+ * Expires an unanswered call and sends its clear / missed-call notifications
+ * in the same database transaction. If notification delivery fails, the
+ * status change rolls back so a durable Queue delivery can retry it.
  */
 export async function expireUnansweredVoiceCall(
-  call: VoiceCallParticipants & {
-    callerType: "customer" | "runner";
-    callerRef: string;
-  },
+  callId: string,
 ): Promise<void> {
-  await wait(CALL_RING_TIMEOUT_MS);
+  const client = await runnerDatabasePool().connect();
 
-  const expired = await runnerQuery<{ id: string }>(
-    `UPDATE public.runner_job_voice_calls
-     SET
-       status = 'missed',
-       ended_at = COALESCE(ended_at, now()),
-       updated_at = now()
-     WHERE id = $1::uuid
-       AND status = 'ringing'
-       AND created_at <= now() - interval '45 seconds'
-     RETURNING id`,
-    [call.callId],
-  );
+  try {
+    await client.query("BEGIN");
 
-  if (expired.rows.length === 0) return;
+    const expired = await client.query<ExpiredVoiceCallRow>(
+      `UPDATE public.runner_job_voice_calls
+       SET
+         status = 'missed',
+         ended_at = COALESCE(ended_at, now()),
+         updated_at = now()
+       WHERE id = $1::uuid
+         AND status = 'ringing'
+         AND created_at <= now() - interval '45 seconds'
+       RETURNING
+         id,
+         job_id,
+         customer_errand_ref,
+         customer_id,
+         runner_id,
+         caller_type,
+         caller_ref`,
+      [callId],
+    );
 
-  await notifyVoiceCallClearedToParticipants({
-    ...call,
-    status: "missed",
-  });
+    const call = expired.rows[0];
+
+    if (call) {
+      await notifyVoiceCallClearedToParticipants({
+        customerId: call.customer_id,
+        runnerId: call.runner_id,
+        callId: call.id,
+        errandId: call.customer_errand_ref,
+        jobId: call.job_id,
+        callerType: call.caller_type,
+        callerRef: call.caller_ref,
+        status: "missed",
+      });
+    }
+
+    await client.query("COMMIT");
+  } catch (cause) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw cause;
+  } finally {
+    client.release();
+  }
 }
