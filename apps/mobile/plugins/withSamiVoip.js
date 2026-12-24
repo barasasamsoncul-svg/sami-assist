@@ -1,4 +1,4 @@
-const { withInfoPlist } = require("@expo/config-plugins");
+const { withInfoPlist, withEntitlementsPlist } = require("@expo/config-plugins");
 
 function withSamiVoip(config) {
   return withInfoPlist(config, (modConfig) => {
@@ -25,6 +25,14 @@ function withSamiVoip(config) {
     modConfig.modResults.SAMI_APNS_ENVIRONMENT = environment;
     return modConfig;
   });
+
+  config = withEntitlementsPlist(config, (modConfig) => {
+    modConfig.modResults["aps-environment"] =
+      environment === "sandbox" ? "development" : "production";
+    return modConfig;
+  });
+
+  return config;
 }
 
 module.exports = withSamiVoip;
