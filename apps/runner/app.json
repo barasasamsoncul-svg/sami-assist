@@ -66,6 +66,7 @@
                                      }
                                  ],
                                  "./plugins/withSamiCallAudio",
+                                 "./plugins/withSamiVoip",
                                  [
                                      "expo-notifications",
                                      {
