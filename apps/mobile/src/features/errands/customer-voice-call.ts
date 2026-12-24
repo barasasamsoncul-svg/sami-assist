@@ -14,7 +14,10 @@ import {
 
 import { apiRequest } from "@/api";
 import InCallManager from "react-native-incall-manager";
-import { endNativeCall } from "@/features/notifications/sami-voip-native";
+import {
+  endNativeCall,
+  isNativeCallKitAudioActive,
+} from "@/features/notifications/sami-voip-native";
 
 type CallStatus =
   | "ringing"
@@ -153,10 +156,14 @@ const speakerEnabledRef = useRef(false);
   const startAudioSession = useCallback((withRingback = false) => {
     if (audioSessionStartedRef.current) return;
 
-    InCallManager.start({
-      media: "audio",
-      ...(withRingback ? { ringback: "_BUNDLE_" } : {}),
-    });
+    // CallKit owns AVAudioSession after didActivate. Do not start a
+    // competing native audio session while the system call is active.
+    if (!(Platform.OS === "ios" && isNativeCallKitAudioActive())) {
+      InCallManager.start({
+        media: "audio",
+        ...(withRingback ? { ringback: "_BUNDLE_" } : {}),
+      });
+    }
 
     audioSessionStartedRef.current = true;
     ringbackActiveRef.current = withRingback;
