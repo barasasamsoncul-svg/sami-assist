@@ -24,7 +24,10 @@ CREATE TABLE IF NOT EXISTS public.runner_job_voice_call_deliveries (
   platform text NOT NULL
     CHECK (platform IN ('android', 'ios')),
   status text NOT NULL DEFAULT 'pending'
-    CHECK (status IN ('pending', 'delivered', 'unavailable', 'failed', 'cancelled')),
+    CHECK (status IN ('pending', 'processing', 'delivered', 'unavailable', 'failed', 'cancelled')),
+  caller_name text NOT NULL DEFAULT 'SaMi contact',
+  available_at timestamptz NOT NULL DEFAULT now(),
+  locked_until timestamptz,
   attempt_count integer NOT NULL DEFAULT 0
     CHECK (attempt_count >= 0),
   last_attempt_at timestamptz,
@@ -35,9 +38,23 @@ CREATE TABLE IF NOT EXISTS public.runner_job_voice_call_deliveries (
   UNIQUE (call_id, platform)
 );
 
+-- Make this migration safe for a database that applied an earlier draft of
+-- the communication migration before the invitation outbox was finalized.
+ALTER TABLE public.runner_job_voice_call_deliveries
+  ADD COLUMN IF NOT EXISTS caller_name text NOT NULL DEFAULT 'SaMi contact',
+  ADD COLUMN IF NOT EXISTS available_at timestamptz NOT NULL DEFAULT now(),
+  ADD COLUMN IF NOT EXISTS locked_until timestamptz;
+
+ALTER TABLE public.runner_job_voice_call_deliveries
+  DROP CONSTRAINT IF EXISTS runner_job_voice_call_deliveries_status_check;
+
+ALTER TABLE public.runner_job_voice_call_deliveries
+  ADD CONSTRAINT runner_job_voice_call_deliveries_status_check
+  CHECK (status IN ('pending', 'processing', 'delivered', 'unavailable', 'failed', 'cancelled'));
+
 CREATE INDEX IF NOT EXISTS runner_job_voice_call_deliveries_pending_idx
-  ON public.runner_job_voice_call_deliveries (status, updated_at)
-  WHERE status IN ('pending', 'failed');
+  ON public.runner_job_voice_call_deliveries (status, available_at, updated_at)
+  WHERE status IN ('pending', 'processing', 'failed');
 
 -- Every committed chat message gets a durable notification outbox row in the
 -- same SQL statement as the message insert. Queue publication can be recovered
