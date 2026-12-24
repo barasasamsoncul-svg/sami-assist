@@ -197,6 +197,12 @@ export async function GET(
       return error("A valid Runner job is required.", 400);
     }
 
+    const params = new URL(request.url).searchParams;
+    const callId = safeText(params.get("callId"), 80);
+    if (callId && !validUuid(callId)) {
+      return error("A valid call identifier is required.", 400);
+    }
+
     const job = await getAssignedJob(jobId, auth.runner.id);
 
     if (!job) {
@@ -233,24 +239,39 @@ export async function GET(
         cleanupClient.release();
       }
 
+      if (callId) {
+        const endedCall = await runnerQuery<VoiceCallRow>(
+          `SELECT *
+           FROM public.runner_job_voice_calls
+           WHERE id = $1::uuid
+             AND job_id = $2::uuid
+             AND runner_id = $3::uuid
+             AND (
+               (caller_type = 'runner' AND caller_ref = $3::text)
+               OR
+               (callee_type = 'runner' AND callee_ref = $3::text)
+             )
+           LIMIT 1`,
+          [callId, jobId, auth.runner.id],
+        );
+
+        return success({
+          call: endedCall.rows[0] ? serializeCall(endedCall.rows[0]) : null,
+          signals: [],
+        });
+      }
+
       return error(
         "This call couldn't be started right now.",
         403,
       );
     }
 
-    const params = new URL(request.url).searchParams;
-    const callId = safeText(params.get("callId"), 80);
-
     const afterValue = Number(params.get("after") || 0);
     const afterSignalId =
       Number.isSafeInteger(afterValue) && afterValue >= 0
         ? afterValue
         : 0;
-
-    if (callId && !validUuid(callId)) {
-      return error("A valid call identifier is required.", 400);
-    }
 
     // Expire abandoned calls transactionally and keep their notification
     // state in the durable outbox for background retry.
