@@ -382,6 +382,11 @@ const toggleSpeaker = useCallback(() => {
         let callAccessUnavailable = false;
 
     function stopLocalCallResources() {
+      const activeCallId = callIdRef.current;
+      if (activeCallId) {
+        endNativeCall(activeCallId, "remoteEnded");
+      }
+
       stopAudioSession();
 
       const peer = localPeer ?? peerRef.current;
