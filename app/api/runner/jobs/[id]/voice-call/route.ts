@@ -163,7 +163,7 @@ async function getAssignedJob(
     `SELECT status
      FROM public.errands
      WHERE id::text = $1
-       AND status IN ('assigned', 'accepted', 'in_progress', 'completion_submitted')
+       AND status IN ('assigned', 'accepted', 'in_progress')
      LIMIT 1`,
     [job.customer_errand_ref],
   );
