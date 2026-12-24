@@ -283,9 +283,16 @@ export async function expireUnansweredVoiceCall(
     const call = expired.rows[0];
 
     if (call) {
-      // Publish the state event before committing the expiry. If queue
-      // publication fails, the expiry transaction rolls back for retry.
-      await enqueueVoiceCallState(call.id, "missed");
+      // Persist the state event in the same Runner transaction as the missed
+      // status change, then publish its queue wake before committing.
+      await enqueueVoiceCallState(call.id, "missed", () =>
+        client.query(
+          `INSERT INTO public.runner_job_voice_call_state_outbox (call_id, status)
+           VALUES ($1::uuid, 'missed')
+           ON CONFLICT (call_id, status) DO NOTHING`,
+          [call.id],
+        ),
+      );
     }
 
     await client.query("COMMIT");
