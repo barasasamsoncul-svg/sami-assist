@@ -24,6 +24,7 @@ import {
 
 import { apiRequest } from "@/api";
 import InCallManager from "react-native-incall-manager";
+import { acknowledgeNativeVoipCallAction, getPendingVoipCallActions } from "@/features/notifications/sami-voip-native";
 import {
   endNativeCall,
   isNativeCallKitAudioActive,
@@ -851,6 +852,13 @@ if (cancelled) return;
               },
             },
           );
+
+          // Keep the native answer action until the server confirms this answer.
+          for (const action of getPendingVoipCallActions()) {
+            if (action.action === "answer" && action.callId === incomingCallId) {
+              acknowledgeNativeVoipCallAction(action.actionId);
+            }
+          }
 
           if (cancelled) return;
 
