@@ -24,6 +24,10 @@ public final class SaMiVoipModule: Module {
       return SaMiVoipCallManager.shared.pendingCallActions()
     }
 
+    Function("getActiveCalls") {
+      return SaMiVoipCallManager.shared.activeCalls()
+    }
+
     Function("acknowledgeCallAction") { (actionId: String) in
       SaMiVoipCallManager.shared.acknowledgeCallAction(actionId)
     }
