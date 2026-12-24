@@ -56,6 +56,25 @@ export default function CustomerVoipCallBridge() {
         }
 
         if (
+          action.action === "unanswered" &&
+          action.callId &&
+          action.errandId
+        ) {
+          await apiRequest(
+            "/api/customer/errands/" +
+              encodeURIComponent(action.errandId) +
+              "/voice-call?callId=" +
+              encodeURIComponent(action.callId),
+          ).catch((cause) => {
+            console.warn(
+              "[SaMi Customer VoIP] Missed-call expiry could not be reconciled.",
+              cause instanceof Error ? cause.message : "Unknown error",
+            );
+          });
+          continue;
+        }
+
+        if (
           (action.action === "reject" || action.action === "end") &&
           action.callId &&
           action.errandId
