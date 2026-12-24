@@ -362,6 +362,14 @@ const toggleSpeaker = useCallback(() => {
     setRunnerCallMiniPlayer({...current,minimized:true});
   },[jobId]);
 
+  const openMessages = useCallback(() => {
+    if (!jobId || finishing) return;
+    router.push({
+      pathname: "/(app)/errand/[id]/messages",
+      params: { id: jobId },
+    } as never);
+  }, [jobId, finishing]);
+
   // A covered call screen must not intercept Back presses from the screen above it.
   useFocusEffect(useCallback(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -1447,9 +1455,9 @@ const statusLabel = connected
           <View
             style={{
               flexDirection: "row",
-              justifyContent: "center",
+              justifyContent: "space-evenly",
               alignItems: "flex-start",
-              gap: 42,
+              gap: 8,
             }}
           >
             <View style={{ alignItems: "center", gap: 9 }}>
@@ -1574,6 +1582,41 @@ const statusLabel = connected
                 }}
               >
                 End call
+              </Text>
+            </View>
+
+            <View style={{ alignItems: "center", gap: 9 }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open Customer messages"
+                disabled={!jobId || finishing}
+                onPress={openMessages}
+                style={{
+                  width: 60,
+                  height: 60,
+                  borderRadius: 30,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: colors.blueSoft,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                  opacity: !jobId || finishing ? 0.5 : 1,
+                }}
+              >
+                <Ionicons
+                  name="chatbubble-ellipses-outline"
+                  size={23}
+                  color={colors.blue}
+                />
+              </Pressable>
+              <Text
+                style={{
+                  color: colors.textMuted,
+                  fontSize: 12,
+                  fontWeight: "800",
+                }}
+              >
+                Messages
               </Text>
             </View>
           </View>
