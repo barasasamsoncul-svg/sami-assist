@@ -601,6 +601,13 @@ const panelPanResponder = useMemo(
   // The layout callbacks will update them if dimensions change.
 }, [job?.id]);
 
+  useEffect(() => {
+    if (pendingRouteChange?.status === "awaiting_runner") {
+      // Bring the approval controls into view as soon as the proposal arrives.
+      setExpanded(true);
+    }
+  }, [pendingRouteChange?.id, pendingRouteChange?.status]);
+
   useFocusEffect(
     useCallback(() => {
       const subscription = BackHandler.addEventListener(
