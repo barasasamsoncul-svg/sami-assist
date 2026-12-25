@@ -108,7 +108,6 @@ export async function GET(
                SELECT 1
                FROM public.payment_records AS pr
                WHERE pr.errand_id = public.errands.id
-                 AND pr.runner_ref = $2
                  AND pr.record_type = 'service_payment'
                  AND pr.method = 'Cash'
                  AND pr.status IN ('recorded', 'reconciled')
@@ -118,7 +117,7 @@ export async function GET(
          FROM public.errands AS e
          WHERE e.id = $1
          LIMIT 1`,
-        [runnerJob.customer_errand_ref, auth.runner.id],
+        [runnerJob.customer_errand_ref],
       );
 
     const errand = result.rows[0];
@@ -327,6 +326,55 @@ export async function POST(
 
         return errorResponse(
           "The saved customer service fee is invalid.",
+          409,
+        );
+      }
+
+      const existingCashResult = await customerClient.query<{
+        amount: number | string;
+        record_count: number;
+      }>(
+        `SELECT
+           COALESCE(SUM(amount), 0)::numeric AS amount,
+           COUNT(*)::int AS record_count
+         FROM public.payment_records
+         WHERE errand_id = $1
+           AND record_type = 'service_payment'
+           AND method = 'Cash'
+           AND status IN ('recorded', 'reconciled')`,
+        [errand.id],
+      );
+      const alreadyCollected = Number(existingCashResult.rows[0]?.amount ?? 0);
+      if (alreadyCollected + 0.01 >= amount) {
+        await customerClient.query(
+          `UPDATE public.errands
+           SET payment_status = 'unpaid',
+               payment_method = 'Cash',
+               payment_reference = NULL,
+               paid_at = NULL,
+               version = version + 1,
+               updated_at = now()
+           WHERE id = $1
+             AND service_payment_method = 'cash'`,
+          [errand.id],
+        );
+        await customerClient.query("COMMIT");
+        transactionStarted = false;
+        return NextResponse.json({
+          ok: true,
+          message: "The cash service-fee collection is already recorded.",
+          paymentStatus: "unpaid",
+          collectionStatus: "recorded",
+          amount,
+          currency,
+          alreadyRecorded: true,
+        });
+      }
+      if (alreadyCollected > 0) {
+        await customerClient.query("ROLLBACK");
+        transactionStarted = false;
+        return errorResponse(
+          "A partial cash service-fee record already exists. Operations must reconcile it before another collection is recorded.",
           409,
         );
       }
