@@ -45,7 +45,7 @@ type IncomingErrandRow = {
 };
 
 function nullableNumber(
-  value: number | null,
+  value: number | string | null,
 ): number | null {
   if (value === null || value === undefined) {
     return null;
