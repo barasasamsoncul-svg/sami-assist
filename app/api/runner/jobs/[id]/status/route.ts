@@ -263,6 +263,37 @@ export async function POST(
 
     customerErrandRef = job.customer_errand_ref;
 
+    // A pending route change must be resolved before the Runner confirms
+    // pickup arrival. Otherwise delivery could start on the old route while
+    // the Customer is still waiting for approval or an M-PESA charge.
+    if (
+      action === "arrived" &&
+      job.status === "in_progress" &&
+      job.errand_stage === "pickup_en_route"
+    ) {
+      const routeChangeResult = await customerQuery<{
+        pending_route_change: Record<string, unknown> | null;
+      }>(
+        "SELECT pending_route_change FROM public.errands WHERE id = $1::uuid LIMIT 1",
+        [job.customer_errand_ref],
+      );
+      const pendingRouteChange = routeChangeResult.rows[0]?.pending_route_change;
+      const pendingRouteChangeStatus =
+        pendingRouteChange && typeof pendingRouteChange === "object"
+          ? String(pendingRouteChange.status || "")
+          : "";
+
+      if (["awaiting_runner", "awaiting_payment"].includes(pendingRouteChangeStatus)) {
+        await client.query("ROLLBACK");
+        return errorResponse(
+          pendingRouteChangeStatus === "awaiting_runner"
+            ? "Review the Customer's requested stop addition before confirming pickup arrival."
+            : "The Customer's route change is awaiting additional M-PESA payment. Wait for confirmation before pickup arrival.",
+          409,
+        );
+      }
+    }
+
     /*
      * Idempotency:
      * If the rating and completion were already committed, a retry
