@@ -112,6 +112,9 @@ type TransportQuote = {
   transportType: TransportType;
   available: boolean;
   amount: number | null;
+  serviceFeeAmount?: number | null;
+  itemSizeFee?: number;
+  valueSurcharge?: number;
   currency?: string;
 };
 
@@ -489,6 +492,10 @@ export default function RouteSelectionScreen({
     routeStops?: string;
     routeEditable?: string;
     addStopOnOpen?: string;
+    serviceFeeAmount?: string;
+    itemSize?: string;
+    itemBudgetAmount?: string;
+    priority?: string;
   }>();
 
   const isReviewEdit = routeEditParams.reviewEdit === "1";
@@ -1568,12 +1575,14 @@ function clearLocation(slot: LocationSlot) {
       destinationLat: String(delivery.point.lat),
       destinationLng: String(delivery.point.lng),
       stops: routeStopsJson,
+      itemSize: isLiveTrackingEdit ? routeEditParams.itemSize || "none" : "none",
+      itemBudgetAmount: isLiveTrackingEdit ? routeEditParams.itemBudgetAmount || "0" : "0",
     };
 
     dispatchGet<TransportQuotesResponse>("transportQuotes", {
       category: "pickup_delivery",
       ...coordinates,
-      priority: "standard",
+      priority: isLiveTrackingEdit ? routeEditParams.priority || "standard" : "standard",
     })
       .then((result) => {
         if (!active || sequence !== routeSequence.current) return;
@@ -1858,6 +1867,9 @@ async function continueWithRoute() {
     routeDistanceKm: String(roadRoute?.distanceKm ?? ""),
     routeDurationSeconds: String(roadRoute?.durationSeconds ?? ""),
     routeStops: routeStopsPayload,
+    serviceFeeAmount: String(
+      selectedQuote.serviceFeeAmount ?? selectedQuote.amount,
+    ),
     accountMode,
     servicePaymentMethod: paymentMethod,
   };
@@ -1883,7 +1895,9 @@ async function continueWithRoute() {
     }
 
     const previousFareRaw =
-      routeEditParams.transportFareAmount?.trim() ?? "";
+      routeEditParams.serviceFeeAmount?.trim() ||
+      routeEditParams.transportFareAmount?.trim() ||
+      "";
 
     const previousFareValue = previousFareRaw
       ? Number(previousFareRaw)
@@ -1893,7 +1907,9 @@ async function continueWithRoute() {
       ? previousFareValue
       : null;
 
-    const updatedFare = Number(selectedQuote.amount);
+    const updatedFare = Number(
+      selectedQuote.serviceFeeAmount ?? selectedQuote.amount,
+    );
 
     const formatFare = (amount: number) =>
       `KES ${Math.round(amount).toLocaleString("en-KE")}`;
@@ -1912,7 +1928,7 @@ async function continueWithRoute() {
       type: "confirmation",
       title: "Review updated price",
       message:
-        "Your route has changed. Review the recalculated transport fare before applying these changes.",
+        "Your route has changed. Review the recalculated customer price before applying these changes.",
 
       showState: false,
 
@@ -1991,7 +2007,7 @@ async function continueWithRoute() {
                 fontWeight: "800",
               }}
             >
-              UPDATED PRICE
+              UPDATED CUSTOMER PRICE
             </Text>
 
             <Text
@@ -2072,7 +2088,7 @@ async function continueWithRoute() {
             saveLiveTrackingRouteUpdate(errandId, {
               ...routeUpdate,
               transportFareAmount: String(
-                saved.errand?.transport_fare_amount ?? updatedFare,
+                saved.errand?.transport_fare_amount ?? selectedQuote.amount,
               ),
               serviceFeeAmount: String(
                 saved.errand?.service_fee_amount ?? updatedFare,
@@ -2490,6 +2506,10 @@ function renderTransportOption(
   );
 
   const selected = selectedTransport === option.type;
+  const displayAmount =
+    isLiveTrackingEdit && quote?.serviceFeeAmount != null
+      ? Number(quote.serviceFeeAmount)
+      : Number(quote?.amount);
 
   const tripLabel = roadRoute
     ? `Trip · ${formatDuration(roadRoute.durationSeconds)}`
@@ -2502,7 +2522,7 @@ function renderTransportOption(
       key={option.type}
       accessibilityRole="radio"
       accessibilityLabel={`${option.title}, ${
-        available ? formatKes(Number(quote?.amount)) : "Unavailable"
+        available ? formatKes(displayAmount) : "Unavailable"
       }`}
       accessibilityState={{
         checked: selected,
@@ -2539,7 +2559,7 @@ function renderTransportOption(
           {quotesLoading
             ? "Calculating…"
             : available
-              ? formatKes(Number(quote?.amount))
+              ? formatKes(displayAmount)
               : "Unavailable"}
         </Text>
 
@@ -3098,7 +3118,9 @@ suggestions.length > 0 ? (
                             destinationLat: String(delivery.point.lat),
                             destinationLng: String(delivery.point.lng),
                             stops: routeStopsJson,
-                            priority: "standard",
+                            itemSize: isLiveTrackingEdit ? routeEditParams.itemSize || "none" : "none",
+                            itemBudgetAmount: isLiveTrackingEdit ? routeEditParams.itemBudgetAmount || "0" : "0",
+                            priority: isLiveTrackingEdit ? routeEditParams.priority || "standard" : "standard",
                           };
 
                           setQuotesLoading(true);
