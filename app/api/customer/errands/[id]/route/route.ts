@@ -326,6 +326,42 @@ export async function PATCH(request: Request, context: RouteContext) {
         latestRunnerJob?.errand_stage ?? "",
       ) &&
       ["accepted", "in_progress"].includes(latestRunnerJob?.status ?? "");
+
+    if (tripStarted) {
+      const sameCoordinate = (left: unknown, right: unknown) => {
+        const a = Number(left);
+        const b = Number(right);
+        return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 0.000001;
+      };
+      const pickupUnchanged =
+        pickupLabel === String(errand.pickup_location || "") &&
+        sameCoordinate(pickupLat, errand.pickup_latitude) &&
+        sameCoordinate(pickupLng, errand.pickup_longitude);
+      const deliveryUnchanged =
+        deliveryLabel === String(errand.destination_location || "") &&
+        sameCoordinate(deliveryLat, errand.destination_latitude) &&
+        sameCoordinate(deliveryLng, errand.destination_longitude);
+      const existingStopsPreserved =
+        routeStops.length >= previousStops.length &&
+        previousStops.every((stop: RouteStop, index: number) => {
+          const proposed = routeStops[index];
+          return Boolean(
+            proposed &&
+            proposed.label === stop.label &&
+            sameCoordinate(proposed.latitude, stop.latitude) &&
+            sameCoordinate(proposed.longitude, stop.longitude),
+          );
+        });
+
+      if (!pickupUnchanged || !deliveryUnchanged || !existingStopsPreserved) {
+        await client.query("ROLLBACK");
+        return responseError(
+          "Once the Runner has started the trip, you can only append new stops. Pickup, drop-off and already confirmed stops cannot be changed.",
+          409,
+        );
+      }
+    }
+
     const requiresRunnerApproval = tripStarted && addedStops.length > 0;
 
     const succeededPayments = await client.query(
