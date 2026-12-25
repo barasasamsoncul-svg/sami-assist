@@ -36,6 +36,7 @@ type CustomerErrandPaymentRow = {
   distance_fee_amount: number | string;
   item_size_fee_amount: number | string;
   value_surcharge_amount: number | string;
+  cash_collection_status: "recorded" | "not_recorded";
 };
 
 function isUuid(value: string): boolean {
@@ -101,11 +102,23 @@ export async function GET(
            value_surcharge_amount,
            currency,
            payment_status,
-           service_payment_method
+           service_payment_method,
+           CASE
+             WHEN EXISTS (
+               SELECT 1
+               FROM public.payment_records AS pr
+               WHERE pr.errand_id = public.errands.id
+                 AND pr.runner_ref = $2
+                 AND pr.record_type = 'service_payment'
+                 AND pr.method = 'Cash'
+                 AND pr.status IN ('recorded', 'reconciled')
+             ) THEN 'recorded'
+             ELSE 'not_recorded'
+           END AS cash_collection_status
          FROM public.errands
          WHERE id = $1
          LIMIT 1`,
-        [runnerJob.customer_errand_ref],
+        [runnerJob.customer_errand_ref, auth.runner.id],
       );
 
     const errand = result.rows[0];
@@ -157,6 +170,7 @@ export async function GET(
           currency: errand.currency?.trim() || "KES",
           paymentStatus: errand.payment_status,
           paymentMethod: errand.service_payment_method,
+          cashCollectionStatus: errand.cash_collection_status,
           extraCharges,
         },
       },
