@@ -367,7 +367,15 @@ export async function PATCH(request: Request, context: RouteContext) {
     const requiresRunnerApproval = tripStarted && addedStops.length > 0;
 
     const succeededPayments = await client.query(
-      "SELECT COALESCE(SUM(amount), 0)::numeric AS amount FROM public.payment_attempts WHERE errand_id = $1::uuid AND status = 'succeeded'",
+      `SELECT
+         COALESCE((SELECT SUM(amount) FROM public.payment_attempts
+           WHERE errand_id = $1::uuid AND status = 'succeeded'), 0)
+         + COALESCE((SELECT SUM(amount) FROM public.payment_records
+           WHERE errand_id = $1::uuid
+             AND record_type = 'service_payment'
+             AND method = 'M-Pesa'
+             AND status IN ('recorded', 'reconciled')
+             AND notes = 'Manually recorded by operations.'), 0)::numeric AS amount`,
       [id],
     );
     const amountAlreadyPaid = roundMoney(Number(succeededPayments.rows[0]?.amount ?? 0));
