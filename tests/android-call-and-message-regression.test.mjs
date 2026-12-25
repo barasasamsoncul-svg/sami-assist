@@ -8,6 +8,12 @@ for (const app of ["mobile", "runner"]) {
   const root = "../apps/" + app;
   test(app + " registers the native Android SaMi VoIP module", () => {
     const config = JSON.parse(read(root + "/modules/sami-voip/expo-module.config.json"));
+    const packageJson = JSON.parse(read(root + "/package.json"));
+    const buildFromSource = packageJson.expo?.autolinking?.android?.buildFromSource ?? [];
+    assert.ok(
+      buildFromSource.includes("expo-notifications"),
+      "expo-notifications must build from source because sami-voip extends its ExpoFirebaseMessagingService",
+    );
     assert.ok(config.platforms.includes("android"));
     assert.ok(config.android.modules.includes("expo.modules.samivoip.SaMiVoipModule"));
 
