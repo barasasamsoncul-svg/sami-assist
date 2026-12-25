@@ -121,7 +121,16 @@ export async function POST(request: Request) {
       "INSERT INTO payment_attempts(id,errand_id,customer_id,provider,status,amount,phone_number,idempotency_key,route_change_id) VALUES($1,$2,$3,'mpesa','initiating',$4,$5,$6,$7)",
       [attemptId,errandId,user.id,amount,phone,randomUUID(),routeChangeId || null]
     );
-    await client.query("UPDATE errands SET app_payment_checkout_status='initiated',payment_status='pending',version=version+1,updated_at=now() WHERE id=$1", [errandId]);
+    if (routeChangeId && pendingRouteChange) {
+      pendingRouteChange.paymentStatus = "pending";
+      pendingRouteChange.status = "awaiting_payment";
+      await client.query(
+        "UPDATE errands SET pending_route_change = $2::jsonb, app_payment_checkout_status = 'initiated', payment_status = 'pending', version = version + 1, updated_at = now() WHERE id = $1",
+        [errandId, JSON.stringify(pendingRouteChange)],
+      );
+    } else {
+      await client.query("UPDATE errands SET app_payment_checkout_status='initiated',payment_status='pending',version=version+1,updated_at=now() WHERE id=$1", [errandId]);
+    }
     await client.query("INSERT INTO errand_events(errand_id,actor_id,event_type,from_status,to_status,note,metadata) VALUES($1,$2,$3,$4,$4,$5,$6::jsonb)", [
       errandId,
       user.id,
