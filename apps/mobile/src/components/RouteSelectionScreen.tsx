@@ -1439,7 +1439,11 @@ function clearLocation(slot: LocationSlot) {
     const place = routePlaceFromAddress(
       address,
       point,
-      slot === "pickup" ? "Pickup location" : "Drop-off location",
+      slot === "pickup"
+        ? "Pickup location"
+        : slot === "delivery"
+          ? "Drop-off location"
+          : `Stop ${(stopIndexForSlot(slot) ?? 0) + 1}`,
       "map",
     );
 
@@ -2141,6 +2145,13 @@ async function continueWithRoute() {
     place: RoutePlace | null,
   ) {
     const isPickup = slot === "pickup";
+    const isDelivery = slot === "delivery";
+    const stopIndex = stopIndexForSlot(slot);
+    const locationName = isPickup
+      ? "pickup"
+      : isDelivery
+        ? "drop-off"
+        : `stop ${(stopIndex ?? 0) + 1}`;
     const active = focusedSlot === slot;
 
     const value = active
@@ -2150,13 +2161,17 @@ async function continueWithRoute() {
     const placeholder = active
       ? isPickup
         ? "Search pickup location"
-        : "Search drop-off location"
+        : isDelivery
+          ? "Search drop-off location"
+          : `Search stop ${(stopIndex ?? 0) + 1}`
       : place?.label ||
         (slot === initialLocationSlot
           ? "Current location"
           : isPickup
             ? "Choose pickup location"
-            : "Choose drop-off location");
+            : isDelivery
+              ? "Choose drop-off location"
+              : `Choose stop ${(stopIndex ?? 0) + 1}`);
 
     return (
       <View
@@ -2186,14 +2201,12 @@ async function continueWithRoute() {
             name={
               isPickup
                 ? "radio-button-on"
-                : "location"
+                : isDelivery
+                  ? "location"
+                  : "flag-outline"
             }
             size={18}
-            color={
-              isPickup
-                ? colors.blue
-                : colors.amber
-            }
+            color={isPickup ? colors.blue : colors.amber}
           />
         </View>
 
@@ -2201,7 +2214,7 @@ async function continueWithRoute() {
           <Text
             style={common.eyebrow}
           >
-            {isPickup ? "PICKUP" : "DROP-OFF"}
+            {isPickup ? "PICKUP" : isDelivery ? "DROP-OFF" : `STOP ${(stopIndex ?? 0) + 1}`}
           </Text>
 
           <TextInput
@@ -2240,9 +2253,7 @@ async function continueWithRoute() {
         {active && value.length > 0 ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`Clear ${
-              isPickup ? "pickup" : "drop-off"
-            } location`}
+            accessibilityLabel={`Clear ${locationName} location`}
             onPress={() => clearLocation(slot)}
             hitSlop={8}
             style={[
@@ -2260,9 +2271,7 @@ async function continueWithRoute() {
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Choose ${
-            isPickup ? "pickup" : "drop-off"
-          } on map`}
+          accessibilityLabel={`Choose ${locationName} on map`}
          onPress={() => openMapPicker(slot)}
           style={[
             styles.mapButton,
@@ -2486,7 +2495,7 @@ function renderTransportOption(
         checked: selected,
         disabled: !available || quotesLoading,
       }}
-      disabled={!available || quotesLoading}
+      disabled={!available || quotesLoading || isLiveTrackingEdit}
       onPress={() => selectTransport(option.type)}
       style={[
         styles.transportCard,
@@ -2644,6 +2653,19 @@ style={[
               />
             ) : null}
 
+            {!mapPickerSlot ? stops.map((place, index) => place ? (
+              <Marker
+                key={`route-stop-${index}`}
+                coordinate={{
+                  latitude: place.point.lat,
+                  longitude: place.point.lng,
+                }}
+                title={`Stop ${index + 1}`}
+                description={place.fullAddress}
+                pinColor={colors.amber}
+              />
+            ) : null) : null}
+
             {!mapPickerSlot && delivery ? (
               <Marker
                 coordinate={{
@@ -2677,9 +2699,13 @@ style={[
           ) : null}
 
           
-          {/* Pickup and drop-off controls */}
-          <View style={styles.topControls}>
-            {/* First row: Back button and Pickup */}
+          {/* Pickup, ordered additional stops and drop-off controls */}
+          <ScrollView
+            style={styles.topControls}
+            contentContainerStyle={{ paddingBottom: themeSpacing.sm }}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={stops.length > 2}
+          >
             <View style={styles.topRow}>
               <Pressable
                 accessibilityRole="button"
@@ -2698,43 +2724,78 @@ style={[
                   },
                 ]}
               >
-                <Ionicons
-                  name="arrow-back"
-                  size={20}
-                  color={colors.text}
-                />
+                <Ionicons name="arrow-back" size={20} color={colors.text} />
               </Pressable>
-
               <View style={styles.pickupTopRow}>
                 {renderLocationField("pickup", pickup)}
               </View>
             </View>
-                         {/* Drop-off directly below Pickup */}
+
+            {stops.map((place, index) => {
+              const slot = STOP_LOCATION_SLOTS[index];
+              if (!slot) return null;
+              return (
+                <View
+                  key={slot}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    marginLeft: 48,
+                    paddingRight: 2,
+                    gap: themeSpacing.xs,
+                  }}
+                >
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    {renderLocationField(slot, place)}
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove stop ${index + 1}`}
+                    onPress={() => removeStop(index)}
+                    style={{
+                      width: 30,
+                      height: 30,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      borderRadius: 15,
+                      backgroundColor: colors.surfaceElevated,
+                    }}
+                  >
+                    <Ionicons name="close-circle" size={20} color={colors.textMuted} />
+                  </Pressable>
+                </View>
+              );
+            })}
+
+            {stops.length < MAX_ROUTE_STOPS && canEditLiveRoute ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Add stop"
+                onPress={addStop}
+                style={{
+                  minHeight: 34,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  alignSelf: "flex-start",
+                  marginLeft: 48,
+                  paddingHorizontal: themeSpacing.sm,
+                  gap: themeSpacing.xs,
+                }}
+              >
+                <Ionicons name="add-circle-outline" size={17} color={colors.blue} />
+                <Text style={{ color: colors.blue, fontSize: 13, fontWeight: "800" }}>
+                  Add stop
+                </Text>
+                <Text style={{ color: colors.textMuted, fontSize: 11 }}>
+                  ({stops.length}/{MAX_ROUTE_STOPS})
+                </Text>
+              </Pressable>
+            ) : null}
+
             <View style={styles.dropoffRow}>
               {renderLocationField("delivery", delivery)}
             </View>
-            {/* Swap sits at the far-right edge, between both rows */}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Swap pickup and drop-off"
-              onPress={swapLocations}
-              style={[
-                styles.swapButton,
-                {
-                  backgroundColor: isDark
-                    ? "rgba(18,31,48,0.95)"
-                    : "rgba(255,255,255,0.95)",
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              <Ionicons
-                name="swap-vertical"
-                size={22}
-                color={colors.blue}
-              />
-            </Pressable>
-          </View>
+          </ScrollView>
 
 {/* Google Places suggestions */}
 {focusedSlot &&
@@ -2854,7 +2915,9 @@ suggestions.length > 0 ? (
                     MOVING{" "}
                     {mapPickerSlot === "pickup"
                       ? "PICKUP"
-                      : "DROP-OFF"}{" "}
+                      : mapPickerSlot === "delivery"
+                        ? "DROP-OFF"
+                        : `STOP ${(stopIndexForSlot(mapPickerSlot) ?? 0) + 1}`}{" "}
                     PIN
                   </Text>
 
@@ -2912,7 +2975,9 @@ suggestions.length > 0 ? (
                   Confirm{" "}
                   {mapPickerSlot === "pickup"
                     ? "pickup"
-                    : "drop-off"}
+                    : mapPickerSlot === "delivery"
+                      ? "drop-off"
+                      : `stop ${(stopIndexForSlot(mapPickerSlot) ?? 0) + 1}`}
                 </Text>
 
                 <Ionicons
@@ -2971,9 +3036,11 @@ suggestions.length > 0 ? (
                   showsVerticalScrollIndicator={false}
                 >
                   <View style={styles.transportList}>
-                    {TRANSPORT_OPTIONS.map(
-                      renderTransportOption,
-                    )}
+                    {TRANSPORT_OPTIONS
+                      .filter((option) =>
+                        !isLiveTrackingEdit || option.type === selectedTransport
+                      )
+                      .map(renderTransportOption)}
                   </View>
 
                   {quotesUnavailable ? (
@@ -3294,6 +3361,7 @@ topControls: {
   top: themeSpacing.sm,
   left: themeSpacing.md,
   right: themeSpacing.md,
+  maxHeight: "64%",
   zIndex: 20,
   gap: 0,
 },
