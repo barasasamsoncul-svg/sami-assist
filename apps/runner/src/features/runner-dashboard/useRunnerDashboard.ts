@@ -909,9 +909,11 @@ useEffect(() => {
       }
     };
 
+    // Active errands refresh quickly so live route proposals and Runner
+    // approval decisions appear without waiting for the general dashboard poll.
     const timer = setInterval(() => {
       void refreshRunnerJobs();
-    }, 20000);
+    }, activeJob ? 5000 : 20000);
 
     const appStateSubscription = AppState.addEventListener(
       "change",
@@ -927,7 +929,7 @@ useEffect(() => {
       clearInterval(timer);
       appStateSubscription.remove();
     };
-  }, [shouldPollRunnerJobs, goToSignedOut]);
+  }, [shouldPollRunnerJobs, activeJob?.id, goToSignedOut]);
 
 // Keep automatic-dispatch incoming errands monitored while
 // the Runner browses other pages in the foreground.
