@@ -33,7 +33,7 @@ test("Customer Runner location polling is serialized and rejects older or cross-
   assert.match(screen, /runnerLocationRequestInFlightRef\.current/);
   assert.match(screen, /runnerLocationEpochRef\.current/);
   assert.match(screen, /capturedAtMs >= previous\.capturedAtMs/);
-  assert.match(screen, /Runner location polling and animation/);
+  assert.match(screen, /Ignore a late response after this screen has switched errands/);
 });
 
 test("Customer map recentering includes the Runner and frames the first received Runner fix once", () => {
