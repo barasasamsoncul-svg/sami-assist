@@ -190,12 +190,10 @@ export async function PATCH(request: Request, context: RouteContext) {
     const runnerJob = runnerJobResult.rows[0] ?? null;
     if (
       runnerJob &&
-      ["pickup_arrived", "delivery_in_progress", "delivery_arrived", "completed"].includes(
-        runnerJob.errand_stage ?? "",
-      )
+      ["delivery_arrived", "completed"].includes(runnerJob.errand_stage ?? "")
     ) {
       await client.query("ROLLBACK");
-      return responseError("The route can only be changed before your Runner confirms arrival at pickup.", 409);
+      return responseError("This route can no longer be changed after the Runner completes the delivery leg.", 409);
     }
 
     const transportType = String(errand.transport_type || "");
