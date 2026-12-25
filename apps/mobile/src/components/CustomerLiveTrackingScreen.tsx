@@ -1109,11 +1109,22 @@ const sheetPanResponder = useMemo(
                 captureGapMs <= 12_000;
 
               if (shouldAnimate) {
-                animatedCoordinate.timing({
-                  ...nextRegion,
-                  duration: Math.min(3_800, Math.max(900, captureGapMs)),
-                  useNativeDriver: false,
-                }).start();
+                const animationDuration = Math.min(
+                  3_800,
+                  Math.max(900, captureGapMs),
+                );
+                Animated.parallel([
+                  Animated.timing(animatedCoordinate.latitude, {
+                    toValue: nextPoint.latitude,
+                    duration: animationDuration,
+                    useNativeDriver: false,
+                  }),
+                  Animated.timing(animatedCoordinate.longitude, {
+                    toValue: nextPoint.longitude,
+                    duration: animationDuration,
+                    useNativeDriver: false,
+                  }),
+                ]).start();
               } else {
                 animatedCoordinate.setValue(nextRegion);
               }
