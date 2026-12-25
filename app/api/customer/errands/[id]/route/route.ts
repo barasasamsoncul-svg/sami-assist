@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { randomUUID } from "node:crypto";
 
 import { getCurrentUser } from "@/lib/auth";
 import { databasePool } from "@/lib/db";
@@ -169,9 +170,25 @@ export async function PATCH(request: Request, context: RouteContext) {
       return responseError("This route can no longer be changed.", 409);
     }
 
-    if (errand.payment_status === "paid") {
+    const existingProposal = errand.pending_route_change as Record<string, unknown> | null;
+    if (
+      existingProposal &&
+      ["awaiting_runner", "awaiting_payment"].includes(String(existingProposal.status || ""))
+    ) {
       await client.query("ROLLBACK");
-      return responseError("This route cannot be changed after its service payment has been confirmed.", 409);
+      return responseError(
+        "A route change is already awaiting approval or payment. Complete or decline it before requesting another change.",
+        409,
+      );
+    }
+
+    const activePayment = await client.query(
+      "SELECT id FROM public.payment_attempts WHERE errand_id = $1::uuid AND status IN ('initiating', 'pending', 'verification_pending') LIMIT 1",
+      [id],
+    );
+    if (activePayment.rowCount) {
+      await client.query("ROLLBACK");
+      return responseError("An M-PESA payment is already awaiting confirmation. Wait for its result before changing the route.", 409);
     }
 
     const runnerJobResult = await runnerQuery<{
@@ -277,8 +294,114 @@ export async function PATCH(request: Request, context: RouteContext) {
       quotedAt: new Date().toISOString(),
     };
 
+    const previousStops = Array.isArray(errand.route_stops)
+      ? errand.route_stops
+      : [];
+    const addedStops = routeStops.slice(previousStops.length);
+    const tripStarted =
+      runnerJob?.errand_stage === "pickup_en_route" &&
+      ["accepted", "in_progress"].includes(runnerJob.status);
+    const requiresRunnerApproval = tripStarted && addedStops.length > 0;
+
+    const succeededPayments = await client.query(
+      "SELECT COALESCE(SUM(amount), 0)::numeric AS amount FROM public.payment_attempts WHERE errand_id = $1::uuid AND status = 'succeeded'",
+      [id],
+    );
+    const amountAlreadyPaid = roundMoney(Number(succeededPayments.rows[0]?.amount ?? 0));
+    const additionalPaymentAmount =
+      errand.service_payment_method === "in_app"
+        ? Math.max(0, roundMoney(serviceFee - amountAlreadyPaid))
+        : 0;
+    const requiresPayment = additionalPaymentAmount > 0;
+    const routeChangeId = randomUUID();
+
+    const routeProposal = {
+      id: routeChangeId,
+      status: requiresRunnerApproval
+        ? "awaiting_runner"
+        : "awaiting_payment",
+      requestedAt: new Date().toISOString(),
+      pickupLabel,
+      pickupLat,
+      pickupLng,
+      deliveryLabel,
+      deliveryLat,
+      deliveryLng,
+      routeStops,
+      distanceKm,
+      routeDistanceMeters,
+      routeDurationSeconds,
+      transportType,
+      transportFareAmount,
+      serviceFeeAmount: serviceFee,
+      distanceFeeAmount,
+      commissionRate,
+      commissionAmount,
+      providerEarningAmount,
+      transportQuoteSnapshot,
+      previousServiceFeeAmount: Number(errand.service_fee_amount ?? 0),
+      amountAlreadyPaid,
+      additionalPaymentAmount,
+      paymentRequired: requiresPayment,
+      paymentStatus: requiresPayment ? "not_started" : "not_required",
+      runnerApprovalRequired: requiresRunnerApproval,
+      runnerApprovalStatus: requiresRunnerApproval ? "pending" : "not_required",
+      addedStops,
+    };
+
+    if (requiresRunnerApproval || requiresPayment) {
+      const saved = await client.query(
+        "UPDATE public.errands SET pending_route_change = $2::jsonb, version = version + 1, updated_at = now() WHERE id = $1::uuid RETURNING *",
+        [id, JSON.stringify(routeProposal)],
+      );
+      updatedErrand = saved.rows[0] ?? null;
+
+      await client.query(
+        "INSERT INTO public.errand_events (errand_id, actor_id, event_type, from_status, to_status, note, metadata) VALUES ($1::uuid, $2::uuid, 'route_change_requested', $3, $3, $4, $5::jsonb)",
+        [
+          id,
+          user.id,
+          errand.status,
+          requiresRunnerApproval
+            ? "Customer requested an additional stop after the Runner started the pickup journey. Runner approval is required."
+            : "Customer requested a route update that requires an additional in-app service-fee payment.",
+          JSON.stringify({
+            routeChangeId,
+            addedStopCount: addedStops.length,
+            additionalPaymentAmount,
+            requiresRunnerApproval,
+            servicePaymentMethod: errand.service_payment_method,
+          }),
+        ],
+      );
+
+      await client.query("COMMIT");
+      return NextResponse.json(
+        {
+          ok: true,
+          routeApplied: false,
+          pendingRouteChange: {
+            id: routeChangeId,
+            status: routeProposal.status,
+            requiresRunnerApproval,
+            requiresPayment,
+            additionalPaymentAmount,
+            addedStops,
+          },
+          errand: updatedErrand,
+        },
+        { headers: { "Cache-Control": "no-store, private" } },
+      );
+    }
+
+    const paymentStatus = errand.service_payment_method === "cash"
+      ? "unpaid"
+      : amountAlreadyPaid >= serviceFee
+        ? "paid"
+        : "unpaid";
+
     const saved = await client.query(
-      "UPDATE public.errands SET pickup_location = $2, pickup_latitude = $3, pickup_longitude = $4, destination_location = $5, destination_latitude = $6, destination_longitude = $7, route_stops = $8::jsonb, distance_km = $9, route_distance_meters = $10, route_duration_seconds = $11, transport_fare_amount = $12, service_fee_amount = $13, distance_fee_amount = $14, commission_rate = $15, commission_amount = $16, provider_earning_amount = $17, transport_quote_snapshot = $18::jsonb, version = version + 1, updated_at = now() WHERE id = $1::uuid RETURNING *",
+      "UPDATE public.errands SET pickup_location = $2, pickup_latitude = $3, pickup_longitude = $4, destination_location = $5, destination_latitude = $6, destination_longitude = $7, route_stops = $8::jsonb, distance_km = $9, route_distance_meters = $10, route_duration_seconds = $11, transport_fare_amount = $12, service_fee_amount = $13, distance_fee_amount = $14, commission_rate = $15, commission_amount = $16, provider_earning_amount = $17, transport_quote_snapshot = $18::jsonb, pending_route_change = NULL, payment_status = $19, paid_at = CASE WHEN $20 = 'cash' THEN NULL WHEN $19 = 'paid' THEN paid_at ELSE NULL END, version = version + 1, updated_at = now() WHERE id = $1::uuid RETURNING *",
       [
         id,
         pickupLabel,
@@ -298,12 +421,14 @@ export async function PATCH(request: Request, context: RouteContext) {
         commissionAmount,
         providerEarningAmount,
         JSON.stringify(transportQuoteSnapshot),
+        paymentStatus,
+        errand.service_payment_method,
       ],
     );
     updatedErrand = saved.rows[0] ?? null;
 
     await client.query(
-      "INSERT INTO public.errand_events (errand_id, actor_id, event_type, from_status, to_status, note, metadata) VALUES ($1::uuid, $2::uuid, 'route_updated', $3, $3, 'Customer updated the route before Runner arrival.', $4::jsonb)",
+      "INSERT INTO public.errand_events (errand_id, actor_id, event_type, from_status, to_status, note, metadata) VALUES ($1::uuid, $2::uuid, 'route_updated', $3, $3, 'Customer updated the route and the new route was applied.', $4::jsonb)",
       [
         id,
         user.id,
@@ -314,21 +439,10 @@ export async function PATCH(request: Request, context: RouteContext) {
           previousTransportFare: Number(errand.transport_fare_amount ?? 0),
           updatedTransportFare: transportFareAmount,
           transportType,
+          servicePaymentMethod: errand.service_payment_method,
         }),
       ],
     );
-
-    runnerProjection = {
-      pickupLabel,
-      pickupLat,
-      pickupLng,
-      deliveryLabel,
-      deliveryLat,
-      deliveryLng,
-      distanceKm,
-      providerEarning: providerEarningAmount,
-      routeStops,
-    };
 
     await client.query("COMMIT");
   } catch (cause) {
@@ -345,34 +459,6 @@ export async function PATCH(request: Request, context: RouteContext) {
     );
   } finally {
     client.release();
-  }
-
-  // The Customer errand is the canonical route record. Refresh the Runner's
-  // mirrored dispatch projection so any still-active assignment receives the
-  // same addresses, distance, payout and ordered stop list.
-  if (runnerProjection) {
-    try {
-      await runnerQuery(
-        "UPDATE public.runner_jobs SET pickup_label = $2, pickup_latitude = $3, pickup_longitude = $4, destination_label = $5, destination_latitude = $6, destination_longitude = $7, distance_km = $8, runner_payout_amount = $9, source_projection = COALESCE(source_projection, '{}'::jsonb) || jsonb_build_object('routeStops', $10::jsonb) WHERE customer_errand_ref = $1 AND status IN ('offered', 'accepted', 'in_progress') AND errand_stage IN ('accepted', 'pickup_en_route')",
-        [
-          id,
-          runnerProjection.pickupLabel,
-          runnerProjection.pickupLat,
-          runnerProjection.pickupLng,
-          runnerProjection.deliveryLabel,
-          runnerProjection.deliveryLat,
-          runnerProjection.deliveryLng,
-          runnerProjection.distanceKm,
-          runnerProjection.providerEarning,
-          JSON.stringify(runnerProjection.routeStops),
-        ],
-      );
-    } catch (cause) {
-      console.error(
-        "[SaMi Customer Route] Runner route projection refresh failed.",
-        cause instanceof Error ? cause.message : "Unknown error",
-      );
-    }
   }
 
   return NextResponse.json(
