@@ -1120,7 +1120,10 @@ const effectiveRunnerStage = liveRunnerStage ?? runnerStage;
 const canEditTrackedRoute =
   errand?.category === "pickup_delivery" &&
   !["pickup_arrived", "delivery_in_progress", "delivery_arrived"].includes(effectiveRunnerStage ?? "") &&
-  !["completion_submitted", "completed", "cancelled", "disputed"].includes(lifecycle.status ?? "");
+  !["completion_submitted", "completed", "cancelled", "disputed"].includes(lifecycle.status ?? "") &&
+  !["awaiting_runner", "awaiting_payment"].includes(
+    errand.pending_route_change?.status ?? "",
+  );
 
   const runnerNavigationEtaSeconds =
   runnerNavigationProgress &&
