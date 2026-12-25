@@ -398,7 +398,9 @@ const activeRouteTarget = useMemo<ActiveRouteTarget | null>(() => {
           : routeState.status === "active"
             ? activeRouteTarget?.stage === "pickup"
               ? "NAVIGATING TO PICKUP"
-              : "NAVIGATING TO DELIVERY"
+              : activeJob?.routeStops?.[Math.max(0, Number(activeJob.routeStopIndex ?? 0))]
+                ? "NAVIGATING TO STOP"
+                : "NAVIGATING TO DELIVERY"
             : "Preparing navigation";
 /*
  * Clear route guidance only when a new errand starts,
@@ -413,6 +415,9 @@ useEffect(() => {
 }, [
   activeJob?.id,
   activeRouteTarget?.stage,
+  activeRouteTarget?.latitude,
+  activeRouteTarget?.longitude,
+  activeRouteTarget?.label,
   incomingErrand?.id,
 ]);
 
