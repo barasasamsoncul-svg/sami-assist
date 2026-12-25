@@ -2484,6 +2484,8 @@ const {
         if(act==="mark_paid"&&e.payment_status==="paid")throw new Error("The errand-service fee is already recorded as paid.");
         if(act==="mark_paid"&&Math.abs(amount-Number(e.service_fee_amount))>0.01)throw new Error("The recorded service payment must equal the saved service fee of KES "+Number(e.service_fee_amount).toFixed(2)+".");
         if(act==="mark_paid"&&e.service_payment_method==="cash"&&!["completion_submitted","completed","disputed"].includes(e.status))throw new Error("Cash service fees can be recorded after the errand service has been performed.");
+        if(act==="mark_paid"&&e.service_payment_method==="cash"&&method!=="Cash")throw new Error("A cash errand must be recorded as Cash, not as an in-app payment method.");
+        if(act==="mark_paid"&&e.service_payment_method==="in_app"&&method!=="M-Pesa")throw new Error("Only a verified M-PESA payment can settle an in-app service fee.");
         if(act==="mark_paid"&&e.service_payment_method==="in_app"&&reference.length<4)throw new Error("Enter the verified in-app transaction reference before recording the service payment.");
         if(act==="recordPayout"&&(e.service_payment_method!=="in_app"||!e.provider_id||e.status!=="completed"||e.payment_status!=="paid"))throw new Error("Provider payouts can only be recorded for a completed errand whose in-app service payment is confirmed.");
         if(act==="recordPayout"){
@@ -2491,7 +2493,8 @@ const {
           const availablePayout=Math.max(0,Number(e.provider_earning_amount||0)-Number(existingPayout.rows[0]?.total||0));
           if(amount>availablePayout+0.01)throw new Error("Payout exceeds the remaining provider share of KES "+availablePayout.toFixed(2)+".");
         }
-        if(act==="recordRefund"&&e.payment_status!=="paid")throw new Error("A refund can only be recorded against a paid service fee that has not been fully refunded.");
+        if(act==="recordRefund"&&e.service_payment_method!=="in_app")throw new Error("Cash collections are reconciled separately and cannot use the in-app service-payment refund action.");
+        if(act==="recordRefund"&&e.payment_status!=="paid")throw new Error("A refund can only be recorded against a paid in-app service fee that has not been fully refunded.");
         if(act==="recordRefund"){
           const remainingPaid=await client.query("SELECT (coalesce(sum(amount) FILTER (WHERE record_type='service_payment' AND status<>'reversed'),0)-coalesce(sum(amount) FILTER (WHERE record_type='refund' AND status<>'reversed'),0))::numeric AS total FROM payment_records WHERE errand_id=$1",[id]);
           if(amount>Number(remainingPaid.rows[0]?.total||0)+0.01)throw new Error("Refund amount cannot exceed the remaining recorded errand-service payments.");
@@ -2502,10 +2505,16 @@ const {
           [id,user.id,recordType,amount,method,reference||null,"Manually recorded by operations.",idempotencyKey]
         );
         if(!inserted.rowCount){await client.query("COMMIT");return NextResponse.json({ok:true,message:"This payment action was already recorded.",status:previous});}
-        if(act==="mark_paid") {
-          await client.query("UPDATE errands SET payment_status='paid',payment_method=$2,payment_reference=$3,paid_at=now(),app_payment_checkout_status=CASE WHEN service_payment_method='in_app' THEN 'succeeded' ELSE app_payment_checkout_status END,app_payment_reference=CASE WHEN service_payment_method='in_app' THEN $3 ELSE app_payment_reference END,version=version+1,updated_at=now() WHERE id=$1",[id,method,reference||null]);
-          eventNote="Operations verified and recorded the errand service fee of KES "+amount.toFixed(2)+" ("+method+"). Seller goods are separate.";
-          notifyTarget=e.customer_id?{id:e.customer_id,kind:"payment",title:"Errand service payment recorded",body:e.public_code+" · SaMi service fee payment has been recorded.",errandId:id}:null;
+        if(act==="mark_paid" && e.service_payment_method==="cash") {
+          await client.query("UPDATE errands SET payment_status='unpaid',payment_method='Cash',payment_reference=NULL,paid_at=NULL,version=version+1,updated_at=now() WHERE id=$1 AND service_payment_method='cash'",[id]);
+          eventNote="Cash service-fee collection of KES "+amount.toFixed(2)+" was recorded separately. The errand payment_status remains unpaid because this was not an in-app payment.";
+          notifyTarget=e.customer_id?{id:e.customer_id,kind:"payment",title:"Cash collection recorded",body:e.public_code+" · The cash service-fee collection was recorded.",errandId:id}:null;
+        } else if(act==="mark_paid" && e.service_payment_method==="in_app") {
+          await client.query("UPDATE errands SET payment_status='paid',payment_method='M-Pesa',payment_reference=$2,paid_at=COALESCE(paid_at,now()),app_payment_checkout_status='succeeded',app_payment_reference=$2,version=version+1,updated_at=now() WHERE id=$1 AND service_payment_method='in_app'",[id,reference]);
+          eventNote="Operations verified and recorded the in-app M-PESA service fee of KES "+amount.toFixed(2)+". Seller goods are separate.";
+          notifyTarget=e.customer_id?{id:e.customer_id,kind:"payment",title:"In-app service payment recorded",body:e.public_code+" · M-PESA service payment has been recorded.",errandId:id}:null;
+        } else if(act==="mark_paid") {
+          throw new Error("Service payment method must be configured as cash or in-app before a payment can be recorded.");
         } else if(act==="recordSellerPayment") {
           await client.query("UPDATE errands SET seller_payment_status='paid',seller_actual_amount=$2,seller_payment_method=$3,seller_payment_reference=$4,version=version+1,updated_at=now() WHERE id=$1",[id,amount,method,reference||null]);
           eventNote="Recorded separate seller/goods payment of KES "+amount.toFixed(2)+" ("+method+"). This is not SaMi service revenue.";
