@@ -267,6 +267,9 @@ export async function POST(
     // pickup arrival. Otherwise delivery could start on the old route while
     // the Customer is still waiting for approval or an M-PESA charge.
     if (
+      (action === "start" &&
+        job.status === "accepted" &&
+        job.errand_stage === "accepted") ||
       (action === "arrived" &&
         job.status === "in_progress" &&
         job.errand_stage === "pickup_en_route") ||
@@ -292,12 +295,16 @@ export async function POST(
         await client.query("ROLLBACK");
         return errorResponse(
           pendingRouteChangeStatus === "awaiting_runner"
-            ? action === "start_delivery"
-              ? "Review the Customer's requested stop addition before starting delivery."
-              : "Review the Customer's requested stop addition before confirming arrival."
-            : action === "start_delivery"
-              ? "The Customer's route change is awaiting additional M-PESA payment. Wait for confirmation before starting delivery."
-              : "The Customer's route change is awaiting additional M-PESA payment. Wait for confirmation before confirming arrival.",
+            ? action === "start"
+              ? "Review the Customer's requested stop addition before starting the pickup journey."
+              : action === "start_delivery"
+                ? "Review the Customer's requested stop addition before starting delivery."
+                : "Review the Customer's requested stop addition before confirming arrival."
+            : action === "start"
+              ? "The Customer's route change is awaiting additional M-PESA payment. Wait for confirmation before starting the pickup journey."
+              : action === "start_delivery"
+                ? "The Customer's route change is awaiting additional M-PESA payment. Wait for confirmation before starting delivery."
+                : "The Customer's route change is awaiting additional M-PESA payment. Wait for confirmation before confirming arrival.",
           409,
         );
       }
