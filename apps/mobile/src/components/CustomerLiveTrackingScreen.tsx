@@ -89,6 +89,7 @@ type LiveLocationResponse = {
     ageSeconds: number | null;
   };
   navigationProgress?: RunnerNavigationProgress | null;
+  errandStage?: "accepted" | "pickup_en_route" | "pickup_arrived" | "delivery_in_progress" | "delivery_arrived" | null;
 };
 type RunnerPhotoResponse = {
   photoUrl: string | null;
@@ -422,8 +423,9 @@ function cancelSearch() {
   const [route, setRoute] = useState<Point[]>([]);
   const [runner, setRunner] = useState<Point | null>(null);
   const [runnerCapturedAt, setRunnerCapturedAt] = useState<string | null>(null);
-    const [runnerLocationIsFresh, setRunnerLocationIsFresh] =
-    useState(false);
+  const [runnerLocationIsFresh, setRunnerLocationIsFresh] = useState(false);
+  const [liveRunnerStage, setLiveRunnerStage] =
+    useState<LiveLocationResponse["errandStage"]>(null);
   const [customerRunnerPhotoUrl, setCustomerRunnerPhotoUrl] =
   useState<string | null>(null);
   const [customerRunnerVehicle, setCustomerRunnerVehicle] =
@@ -982,6 +984,7 @@ const sheetPanResponder = useMemo(
     setLocationLoading(true);
     try {
       const response = await apiRequest<LiveLocationResponse>(`/api/customer/errands/${encodeURIComponent(id)}/runner-location`);
+      setLiveRunnerStage(response.errandStage ?? null);
       if (response.location) {
         setRunner({
           latitude: response.location.latitude,
@@ -1082,9 +1085,11 @@ const dispatchStatus = isRunnerUiPreview
 const runnerStage =
   runnerForDisplay?.errandStage ?? null;
 
+const effectiveRunnerStage = liveRunnerStage ?? runnerStage;
+
 const canEditTrackedRoute =
   errand?.category === "pickup_delivery" &&
-  !["pickup_arrived", "delivery_in_progress", "delivery_arrived"].includes(runnerStage ?? "") &&
+  !["pickup_arrived", "delivery_in_progress", "delivery_arrived"].includes(effectiveRunnerStage ?? "") &&
   !["completion_submitted", "completed", "cancelled", "disputed"].includes(lifecycle.status ?? "");
 
   const runnerNavigationEtaSeconds =
