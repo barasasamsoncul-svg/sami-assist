@@ -76,3 +76,91 @@ test("Customer live tracking locks route edits from the authoritative Runner sta
   assert.ok(locationApi.includes("SELECT j.errand_stage"));
   assert.match(locationApi, /errandStage: runnerErrandStage/);
 });
+
+test("route changes remain proposals until required Runner approval and M-PESA payment clear", () => {
+  const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
+  const runnerDecision = read("../app/api/runner/jobs/[id]/route-change/route.ts");
+  const checkout = read("../app/api/payments/mpesa/checkout/route.ts");
+  const callback = read("../app/api/payments/mpesa/callback/route.ts");
+
+  assert.match(routeApi, /pending_route_change = \$2::jsonb/);
+  assert.match(routeApi, /runnerApprovalRequired/);
+  assert.match(routeApi, /additionalPaymentAmount/);
+  assert.match(routeApi, /addedStops = routeStops\.filter/);
+  assert.match(routeApi, /routeApplied: false/);
+  assert.match(runnerDecision, /action === "accept"/);
+  assert.match(runnerDecision, /action === "decline"/);
+  assert.match(runnerDecision, /runnerApprovalStatus = "accepted"/);
+  assert.match(runnerDecision, /routeApplied: true/);
+  assert.match(checkout, /routeChangeId/);
+  assert.match(checkout, /additionalPaymentAmount/);
+  assert.match(checkout, /route_change_id/);
+  assert.match(callback, /attempt\.route_change_id/);
+  assert.match(callback, /totalPaid \+ 0\.01 >= targetServiceFee/);
+  assert.match(callback, /route_change_applied/);
+});
+
+test("cash collections stay out of errand-level paid status while still allowing completion", () => {
+  const cashPayment = read("../app/api/runner/jobs/[id]/payment/route.ts");
+  const runnerStatus = read("../app/api/runner/jobs/[id]/status/route.ts");
+  const migration = read("../database/migrations/2026-12-25-customer-route-change-approval.sql");
+
+  assert.match(cashPayment, /SET payment_status = 'unpaid'/);
+  assert.match(cashPayment, /collectionStatus: "recorded"/);
+  assert.doesNotMatch(cashPayment, /SET payment_status = 'paid'/);
+  assert.match(runnerStatus, /payment\.service_payment_method === "cash"/);
+  assert.match(runnerStatus, /payment_records/);
+  assert.match(runnerStatus, /method = 'Cash'/);
+  assert.match(migration, /WHERE service_payment_method = 'cash'/);
+  assert.match(migration, /payment_status = 'unpaid'/);
+});
+
+test("Runner receives canonical stops, approves post-start additions, and advances each waypoint", () => {
+  const runnerJobs = read("../app/api/runner/jobs/route.ts");
+  const incoming = read("../app/api/runner/errands/incoming/route.ts");
+  const runnerStatus = read("../app/api/runner/jobs/[id]/status/route.ts");
+  const runnerApi = read("../apps/runner/src/api.ts");
+  const dashboard = read("../apps/runner/src/features/runner-dashboard/useRunnerDashboard.ts");
+  const runnerUi = read("../apps/runner/src/features/runner-dashboard/components/RunnerErrandExperience.tsx");
+
+  assert.match(runnerJobs, /e\.route_stops/);
+  assert.match(runnerJobs, /e\.pending_route_change/);
+  assert.match(incoming, /SELECT route_stops FROM public\.errands/);
+  assert.match(runnerStatus, /route_stop_index = route_stop_index \+ 1/);
+  assert.match(runnerStatus, /awaiting_runner/);
+  assert.match(runnerApi, /routeStops\?: Array/);
+  assert.match(runnerApi, /routeStopIndex\?: number/);
+  assert.match(dashboard, /nextRouteStop/);
+  assert.match(runnerUi, /Customer requested an additional stop/);
+  assert.match(runnerUi, /Accept stop/);
+  assert.match(runnerUi, /decidePendingRouteChange/);
+});
+
+test("Customer only commits an applied route and shows pending approval/payment state", () => {
+  const routeScreen = read("../apps/mobile/src/components/RouteSelectionScreen.tsx");
+  const tracking = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
+  const runnerStatus = read("../app/api/runner/jobs/[id]/status/route.ts");
+
+  assert.match(routeScreen, /if \(saved\.routeApplied === true\)/);
+  assert.match(tracking, /pending_route_change/);
+  assert.match(tracking, /Waiting for Runner approval/);
+  assert.match(tracking, /Pay additional amount/);
+  assert.match(tracking, /routeChangeId: pendingRouteChange\.id/);
+  assert.match(tracking, /setInterval\(\(\) => \{\s*void loadErrand\(\)/);
+  assert.match(runnerStatus, /Review the Customer's requested stop addition/);
+});
+
+test("Runner navigation advances through requested stops before the final drop-off", () => {
+  const migration = read("../apps/runner/database/migrations/2026-12-25-runner-multi-stop-navigation.sql");
+  const jobs = read("../app/api/runner/jobs/route.ts");
+  const navigation = read("../apps/runner/src/features/runner-dashboard/useRunnerDashboard.ts");
+  const status = read("../app/api/runner/jobs/[id]/status/route.ts");
+
+  assert.match(migration, /route_stop_index integer NOT NULL DEFAULT 0/);
+  assert.match(jobs, /j\.route_stop_index/);
+  assert.match(jobs, /routeStopIndex:/);
+  assert.match(navigation, /activeJob\.routeStops/);
+  assert.match(navigation, /routeStopIndex/);
+  assert.match(status, /routeStopCount: routeStops\.length/);
+});
+
