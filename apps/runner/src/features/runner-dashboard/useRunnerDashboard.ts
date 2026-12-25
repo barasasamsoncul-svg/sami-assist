@@ -273,9 +273,18 @@ const activeRouteTarget = useMemo<ActiveRouteTarget | null>(() => {
     return null;
   }
 
+  const routeStops = activeJob.routeStops ?? [];
+  const routeStopIndex = Math.max(0, Number(activeJob.routeStopIndex ?? 0));
+  const nextRouteStop =
+    isDeliveryStage && routeStopIndex < routeStops.length
+      ? routeStops[routeStopIndex]
+      : null;
+
   const coordinates = isPickupStage
     ? activeJob.pickupCoordinates
-    : activeJob.destinationCoordinates;
+    : nextRouteStop
+      ? { latitude: nextRouteStop.latitude, longitude: nextRouteStop.longitude }
+      : activeJob.destinationCoordinates;
 
   const latitude = coordinates?.latitude;
   const longitude = coordinates?.longitude;
@@ -298,7 +307,7 @@ const activeRouteTarget = useMemo<ActiveRouteTarget | null>(() => {
     longitude,
     label: isPickupStage
       ? activeJob.pickupLabel
-      : activeJob.destinationLabel,
+      : nextRouteStop?.label || activeJob.destinationLabel,
     stage: isPickupStage ? "pickup" : "delivery",
   };
 }, [activeJob]);
