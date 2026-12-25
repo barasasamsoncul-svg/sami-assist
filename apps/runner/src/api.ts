@@ -1531,8 +1531,8 @@ export async function getRunnerServicePayment(
 export type RunnerCashServicePaymentResult = {
   ok: boolean;
   message: string;
-  paymentStatus: "unpaid";
-  collectionStatus: "recorded";
+  paymentStatus: "unpaid" | "paid";
+  collectionStatus: "recorded" | "not_required";
   amount: number;
   currency: string;
   alreadyRecorded?: boolean;
