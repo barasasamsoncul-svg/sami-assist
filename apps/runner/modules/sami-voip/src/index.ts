@@ -46,24 +46,26 @@ type NativeVoipModule = EventEmitter<SaMiVoipEvents> & {
   markCallConnected(callId: string): void;
   completeCallAnswer(actionId: string, connected: boolean): void;
   endCall(callId: string, reason: string): void;
+  showIncomingCall(payload: Record<string, string>): boolean;
+  dismissIncomingCall(callId: string): void;
 };
 
-const native: NativeVoipModule | null = Platform.OS === "ios"
+const native: NativeVoipModule | null = Platform.OS === "ios" || Platform.OS === "android"
   ? requireNativeModule<NativeVoipModule>("SaMiVoip")
   : null;
 
 export function isNativeVoipAvailable(): boolean {
-  return native !== null;
+  return Platform.OS === "ios" && native !== null;
 }
 
 export function registerNativeVoip(): SaMiVoipRegistration {
-  if (!native) return { token: "", environment: "sandbox" };
+  if (Platform.OS !== "ios" || !native) return { token: "", environment: "sandbox" };
   native.register();
   return native.getVoipRegistration();
 }
 
 export function getNativeVoipRegistration(): SaMiVoipRegistration {
-  if (!native) return { token: "", environment: "sandbox" };
+  if (Platform.OS !== "ios" || !native) return { token: "", environment: "sandbox" };
   return native.getVoipRegistration();
 }
 
@@ -90,17 +92,32 @@ export function markNativeCallConnected(callId: string): void {
 }
 
 export function completeNativeVoipCallAnswer(actionId: string, connected: boolean): void {
-  if (native && actionId) native.completeCallAnswer(actionId, connected);
+  if (!native || !actionId || !connected) return;
+  if (Platform.OS === "android") {
+    native.acknowledgeCallAction(actionId);
+    return;
+  }
+  native.completeCallAnswer(actionId, connected);
 }
 
 export function endNativeCall(callId: string, reason = "remoteEnded"): void {
   if (native && callId) native.endCall(callId, reason);
 }
 
+export function showNativeIncomingCall(payload: Record<string, string>): void {
+  if (Platform.OS !== "android" || !native) return;
+  native.showIncomingCall(payload);
+}
+
+export function dismissNativeIncomingCall(callId: string): void {
+  if (Platform.OS !== "android" || !native || !callId) return;
+  native.dismissIncomingCall(callId);
+}
+
 export function addNativeVoipListener<EventName extends keyof SaMiVoipEvents>(
   eventName: EventName,
   listener: SaMiVoipEvents[EventName],
 ) {
-  if (!native) return { remove() {} };
+  if (Platform.OS !== "ios" || !native) return { remove() {} };
   return native.addListener(eventName, listener);
 }

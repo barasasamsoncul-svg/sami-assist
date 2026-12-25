@@ -754,7 +754,11 @@ const toggleSpeaker = useCallback(() => {
               connectedAtRef.current = Date.now();
             }
             setError("");
-            if (Platform.OS === "ios" && activeIncomingCallId && !nativeAnswerFulfilled) {
+            if (
+              (Platform.OS === "ios" || Platform.OS === "android") &&
+              activeIncomingCallId &&
+              !nativeAnswerFulfilled
+            ) {
               const pendingAnswer = getPendingVoipCallActions().find(
                 (item) => item.action === "answer" && item.callId === activeIncomingCallId,
               );

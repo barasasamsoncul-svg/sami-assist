@@ -831,7 +831,11 @@ if (cancelled) return;
               connectedAtRef.current = Date.now();
             }
             setError("");
-            if (Platform.OS === "ios" && incomingCallId && !nativeAnswerFulfilledRef.current) {
+            if (
+              (Platform.OS === "ios" || Platform.OS === "android") &&
+              incomingCallId &&
+              !nativeAnswerFulfilledRef.current
+            ) {
               const pendingAnswer = getPendingVoipCallActions().find(
                 (item) => item.action === "answer" && item.callId === incomingCallId,
               );

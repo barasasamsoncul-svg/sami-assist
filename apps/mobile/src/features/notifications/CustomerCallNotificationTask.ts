@@ -6,6 +6,10 @@ import {
   markNativeCallConnected,
 } from "@/features/notifications/sami-voip-native";
 import { enqueuePendingCallDecline } from "@/features/notifications/pending-call-declines";
+import {
+  dismissNativeIncomingCall,
+  showNativeIncomingCall,
+} from "@/features/notifications/sami-voip-native";
 
 const TASK_NAME = "SAMI_CUSTOMER_CALL_NOTIFICATION_TASK";
 const INCOMING_CALL_CHANNEL = "incoming-calls-v3";
@@ -67,6 +71,7 @@ function notificationTaskData(value: unknown): {
 }
 
 async function dismissIncomingCall(callId: string): Promise<void> {
+  if (Platform.OS === "android") dismissNativeIncomingCall(callId);
   const identifier = `sami-customer-incoming-${callId}`;
 
   await Notifications.cancelScheduledNotificationAsync(identifier).catch(
@@ -97,6 +102,15 @@ async function dismissIncomingCall(callId: string): Promise<void> {
 async function showIncomingCall(data: DataRecord): Promise<void> {
   const callId = typeof data.callId === "string" ? data.callId : "";
   if (!callId) return;
+
+  if (Platform.OS === "android") {
+    const payload: Record<string, string> = {};
+    Object.entries(data).forEach(([key, value]) => {
+      if (typeof value === "string") payload[key] = value;
+    });
+    showNativeIncomingCall(payload);
+    return;
+  }
 
   const callerName =
     typeof data.callerName === "string" && data.callerName.trim()
