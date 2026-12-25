@@ -45,6 +45,9 @@ type ErrandData = {
   status: string;
   category: string;
   title: string;
+  item_size?: string | null;
+  item_budget_amount?: string | number | null;
+  priority?: string | null;
 
   pickup_location?: string | null;
   destination_location?: string | null;
@@ -1269,6 +1272,10 @@ const paymentCategoryLabel =
       transportFareAmount: String(
         errand.transport_fare_amount ?? "",
       ),
+      serviceFeeAmount: String(errand.service_fee_amount ?? ""),
+      itemSize: errand.item_size || "none",
+      itemBudgetAmount: String(errand.item_budget_amount ?? "0"),
+      priority: errand.priority || "standard",
 
       routeDistanceKm: String(
         routeMetrics.distanceKm ?? "",
