@@ -1,13 +1,10 @@
 {
-  "platforms": [
-    "apple"
-  ],
+  "platforms": ["apple", "android"],
   "apple": {
-    "modules": [
-      "SaMiVoipModule"
-    ],
-    "appDelegateSubscribers": [
-      "SaMiVoipAppDelegateSubscriber"
-    ]
+    "modules": ["SaMiVoipModule"],
+    "appDelegateSubscribers": ["SaMiVoipAppDelegateSubscriber"]
+  },
+  "android": {
+    "modules": ["expo.modules.samivoip.SaMiVoipModule"]
   }
 }
