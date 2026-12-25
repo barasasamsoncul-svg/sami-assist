@@ -31,6 +31,14 @@ export function shouldAnimateRunnerFix(
 
 export function getRunnerMarkerRotation(headingDegrees, speedMetersPerSecond, isFresh, transportType) {
   if (
+    transportType !== "bicycle" &&
+    transportType !== "motorbike" &&
+    transportType !== "vehicle"
+  ) {
+    return null;
+  }
+
+  if (
     isFresh !== true ||
     !Number.isFinite(headingDegrees) ||
     headingDegrees < 0 ||
