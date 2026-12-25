@@ -29,7 +29,7 @@ const PODFILE_INTEGRATION = [
   "# Build the SaMi Mapbox pod as a dynamic framework so its official",
   "# Swift Package Manager dependencies link correctly on React Native 0.88.1.",
   "pre_install do |installer|",
-  "  mapbox_target = installer.pod_targets.find { |pod_target| pod_target.name == 'sami-mapbox' }",
+  "  mapbox_target = installer.pod_targets.find { |pod_target| pod_target.name == 'SaMiMapbox' }",
   "  raise 'SaMi Mapbox pod target was not found during CocoaPods pre_install.' unless mapbox_target",
   "  mapbox_target.instance_variable_set(:@build_type, Pod::BuildType.dynamic_framework)",
   "end",

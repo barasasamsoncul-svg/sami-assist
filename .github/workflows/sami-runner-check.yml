@@ -79,31 +79,6 @@ jobs:
       - name: Generate Customer Android and iOS native projects with CNG
         run: npx expo prebuild --no-install
 
-      - name: Install Android SDK and NDK packages
-        shell: bash
-        run: |
-          set -euo pipefail
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          test -x "$SDKMANAGER"
-          "$SDKMANAGER" --licenses <<'LICENSES'
-          y
-          y
-          y
-          y
-          y
-          y
-          y
-          y
-          LICENSES
-          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006"
-
-      - name: Assemble Customer Android debug APK (compile native modules)
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd android
-          ./gradlew --no-daemon --stacktrace :app:assembleDebug
-
       - name: Verify Customer ringback audio resources
         shell: bash
         run: |

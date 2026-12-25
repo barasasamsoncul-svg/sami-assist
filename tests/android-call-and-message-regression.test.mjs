@@ -98,3 +98,20 @@ test("message notification queue accepts canonical five-part RFC UUIDs", () => {
   const source = read("../app/api/queues/message-notification/route.ts");
   assert.match(source, /\^\[0-9a-f\]\{8\}-\[0-9a-f\]\{4\}-\[1-8\]\[0-9a-f\]\{3\}-\[89ab\]\[0-9a-f\]\{3\}-\[0-9a-f\]\{12\}\$/);
 });
+
+test("Runner iOS Mapbox pre-install hook selects the exact podspec name", () => {
+  const plugin = read("../apps/runner/plugins/withSamiMapboxNative.js");
+  const podspec = read("../apps/runner/modules/sami-mapbox/ios/SaMiMapbox.podspec");
+  assert.match(podspec, /s\.name\s*=\s*'SaMiMapbox'/);
+  assert.match(plugin, /pod_target\.name\s*==\s*'SaMiMapbox'/);
+  assert.doesNotMatch(plugin, /pod_target\.name\s*==\s*'sami-mapbox'/);
+});
+
+test("Customer validation does not build an APK; the production release workflow builds it", () => {
+  const checks = read("../.github/workflows/sami-runner-check.yml");
+  const customerJob = checks.split("  runner-mobile:")[0];
+  const releases = read("../.github/workflows/sami-native-check.yml");
+  assert.doesNotMatch(customerJob, /assembleDebug|assembleRelease|Install Android SDK and NDK packages/);
+  assert.match(releases, /name: Build Customer production APK/);
+  assert.match(releases, /npx eas-cli@latest build/);
+});
