@@ -283,16 +283,6 @@ export async function PATCH(request: Request, context: RouteContext) {
     const previousStops = Array.isArray(errand.route_stops)
       ? errand.route_stops
       : [];
-    const previousStopKeys = new Set(
-      previousStops.map((stop: RouteStop) =>
-        `${Number(stop.latitude).toFixed(6)},${Number(stop.longitude).toFixed(6)}`,
-      ),
-    );
-    const addedStops = routeStops.filter((stop) =>
-      !previousStopKeys.has(
-        `${Number(stop.latitude).toFixed(6)},${Number(stop.longitude).toFixed(6)}`,
-      ),
-    );
     let latestRunnerJob = runnerJob;
     if (runnerJob) {
       const latestRunnerResult = await runnerQuery<{
@@ -362,6 +352,18 @@ export async function PATCH(request: Request, context: RouteContext) {
       }
     }
 
+    // A started trip only permits appending waypoints. The preserved prefix
+    // check above guarantees that every new waypoint is at the end in order.
+    // Use the appended segment itself so duplicate coordinates cannot bypass
+    // the Runner approval requirement.
+    const addedStops = tripStarted
+      ? routeStops.slice(previousStops.length)
+      : routeStops.filter((stop) =>
+          !previousStops.some((previous: RouteStop) =>
+            Math.abs(Number(previous.latitude) - stop.latitude) <= 0.000001 &&
+            Math.abs(Number(previous.longitude) - stop.longitude) <= 0.000001,
+          ),
+        );
     const requiresRunnerApproval = tripStarted && addedStops.length > 0;
 
     const succeededPayments = await client.query(
