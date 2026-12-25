@@ -271,32 +271,37 @@ export async function POST(
 
       // Idempotent response: never charge or record the same
       // service fee a second time.
-      if (errand.payment_status === "paid") {
+      if (
+        errand.service_payment_method === "in_app" &&
+        errand.payment_status === "paid"
+      ) {
         await customerClient.query("COMMIT");
         transactionStarted = false;
 
         return NextResponse.json({
           ok: true,
-          message: "This errand service fee is already recorded as paid.",
+          message: "The in-app M-PESA service fee is already confirmed as paid.",
           paymentStatus: "paid",
+          collectionStatus: "not_required",
           amount,
           currency,
           alreadyRecorded: true,
         });
       }
 
-      // In-app payments must be verified by the payment provider.
-      // A Runner must never convert a pending M-Pesa payment into cash.
+      // Cash is recorded in payment_records for Runner reconciliation,
+      // but it deliberately never changes errands.payment_status to "paid".
+      // In-app payment must be verified by the payment provider.
       if (
         errand.service_payment_method !== "cash" ||
-        errand.payment_status !== "unpaid"
+        errand.payment_status === "pending"
       ) {
         await customerClient.query("ROLLBACK");
         transactionStarted = false;
 
         return errorResponse(
           errand.payment_status === "pending"
-            ? "The M-Pesa payment is still awaiting confirmation."
+            ? "The M-PESA payment is still awaiting confirmation."
             : "This errand is not eligible for cash collection.",
           409,
         );
@@ -398,14 +403,14 @@ export async function POST(
 
       const updated = await customerClient.query(
         `UPDATE public.errands
-         SET payment_status = 'paid',
+         SET payment_status = 'unpaid',
              payment_method = 'Cash',
              payment_reference = NULL,
-             paid_at = now(),
+             paid_at = NULL,
              version = version + 1,
              updated_at = now()
          WHERE id = $1
-           AND payment_status = 'unpaid'`,
+           AND service_payment_method = 'cash'`,
         [errand.id],
       );
 
@@ -455,11 +460,12 @@ export async function POST(
       return NextResponse.json(
         {
           ok: true,
-          message: "Cash service payment recorded successfully.",
-          paymentStatus: "paid",
+          message: "Cash collection recorded. Cash does not change the in-app payment status.",
+          paymentStatus: "unpaid",
+          collectionStatus: "recorded",
           amount,
           currency,
-          alreadyRecorded: false,
+          alreadyRecorded: inserted.rows.length === 0,
         },
         {
           headers: {
