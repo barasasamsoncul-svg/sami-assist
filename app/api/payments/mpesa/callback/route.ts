@@ -61,7 +61,12 @@ export async function POST(request: Request) {
              AND record_type = 'service_payment'
              AND method = 'M-Pesa'
              AND status IN ('recorded', 'reconciled')
-             AND notes = 'Manually recorded by operations.'), 0)::numeric AS amount`,
+             AND notes = 'Manually recorded by operations.'), 0)
+         - COALESCE((SELECT SUM(amount) FROM payment_records
+           WHERE errand_id = $1
+             AND record_type = 'refund'
+             AND method = 'M-Pesa'
+             AND status IN ('recorded', 'reconciled')), 0)::numeric AS amount`,
         [errandId],
       );
       const alreadyPaid = Number(paidResult.rows[0]?.amount ?? 0);
