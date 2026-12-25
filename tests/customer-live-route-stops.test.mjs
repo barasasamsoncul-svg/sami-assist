@@ -231,3 +231,19 @@ test("active-trip route edits are append-only and always require Runner approval
   assert.match(routeScreen, /editable=\{editable\}/);
 });
 
+
+
+test("Runner route approval shows the proposed net payout before acceptance", () => {
+  const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
+  const jobsApi = read("../app/api/runner/jobs/route.ts");
+  const runnerApi = read("../apps/runner/src/api.ts");
+  const runnerUi = read("../apps/runner/src/features/runner-dashboard/components/RunnerErrandExperience.tsx");
+
+  assert.match(routeApi, /providerEarningAmount,/);
+  assert.match(jobsApi, /pendingRouteChange: customer\?\.pending_route_change \?\? null/);
+  assert.match(runnerApi, /providerEarningAmount\?: number/);
+  assert.match(runnerUi, /YOUR UPDATED NET PAYOUT/);
+  assert.match(runnerUi, /Current: \{formatRunnerPayout\(payoutAmount, runnerCurrency\)\}/);
+  assert.match(runnerUi, /disabled=\{routeChangeBusy \|\| proposedPayoutAmount === null\}/);
+  assert.match(runnerUi, /Estimated Runner earnings after SaMi commission/);
+});

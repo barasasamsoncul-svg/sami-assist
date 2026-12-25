@@ -356,6 +356,18 @@ const payoutAmount =
     ? job.runnerPayoutAmount
     : null;
 
+const proposedPayoutAmount =
+  typeof pendingRouteChange?.providerEarningAmount === "number" &&
+  Number.isFinite(pendingRouteChange.providerEarningAmount) &&
+  pendingRouteChange.providerEarningAmount >= 0
+    ? pendingRouteChange.providerEarningAmount
+    : null;
+const payoutDifference =
+  payoutAmount !== null && proposedPayoutAmount !== null
+    ? proposedPayoutAmount - payoutAmount
+    : null;
+const runnerCurrency = job?.currency ?? "KES";
+
 const showRunnerEarning =
   !isShowingDropoff && payoutAmount !== null;
 
@@ -1031,11 +1043,64 @@ function handleStageButtonPress() {
               </Text>
             </View>
           ))}
+          <View
+            style={{
+              padding: 12,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: colors.border,
+              backgroundColor: colors.blueSoft,
+              gap: 6,
+            }}
+          >
+            {proposedPayoutAmount !== null ? (
+              <>
+                <Text style={{ color: colors.textMuted, fontSize: 10, fontWeight: "900", letterSpacing: 0.7 }}>
+                  YOUR UPDATED NET PAYOUT
+                </Text>
+                <Text style={{ color: colors.text, fontSize: 25, fontWeight: "900", fontVariant: ["tabular-nums"] }}>
+                  {formatRunnerPayout(proposedPayoutAmount, runnerCurrency)}
+                </Text>
+                {payoutAmount !== null ? (
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+                    <Text style={{ color: colors.textMuted, fontSize: 11, fontWeight: "700" }}>
+                      Current: {formatRunnerPayout(payoutAmount, runnerCurrency)}
+                    </Text>
+                    {payoutDifference !== null ? (
+                      <Text style={{
+                        color: payoutDifference > 0 ? colors.success : payoutDifference < 0 ? colors.warning : colors.textMuted,
+                        fontSize: 11,
+                        fontWeight: "900",
+                      }}>
+                        {payoutDifference > 0
+                          ? "Increase: " + formatRunnerPayout(payoutDifference, runnerCurrency)
+                          : payoutDifference < 0
+                            ? "Decrease: " + formatRunnerPayout(Math.abs(payoutDifference), runnerCurrency)
+                            : "No change from current payout"}
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null}
+                <Text style={{ color: colors.textMuted, fontSize: 10, lineHeight: 15 }}>
+                  Estimated Runner earnings after SaMi commission if you accept this route. Any Customer payment is separate.
+                </Text>
+              </>
+            ) : (
+              <>
+                <Text style={{ color: colors.warning, fontSize: 12, fontWeight: "900" }}>
+                  Updated Runner payout unavailable
+                </Text>
+                <Text style={{ color: colors.textMuted, fontSize: 11, lineHeight: 16 }}>
+                  Refresh this errand before accepting so you can review the proposed earnings.
+                </Text>
+              </>
+            )}
+          </View>
           {pendingRouteChange.paymentRequired ? (
             <Text style={{ color: colors.textMuted, fontSize: 12 }}>
-              Customer payment required: {formatRunnerPayout(
+              Additional Customer payment required: {formatRunnerPayout(
                 Number(pendingRouteChange.additionalPaymentAmount ?? 0),
-                job.currency ?? "KES",
+                runnerCurrency,
               )}
             </Text>
           ) : null}
@@ -1058,7 +1123,7 @@ function handleStageButtonPress() {
               <Text style={{ color: colors.text, fontSize: 13, fontWeight: "800" }}>Decline</Text>
             </Pressable>
             <Pressable
-              disabled={routeChangeBusy}
+              disabled={routeChangeBusy || proposedPayoutAmount === null}
               onPress={() => void decidePendingRouteChange("accept")}
               style={{
                 flex: 1,
@@ -1067,7 +1132,7 @@ function handleStageButtonPress() {
                 alignItems: "center",
                 justifyContent: "center",
                 backgroundColor: regularActionBackground,
-                opacity: routeChangeBusy ? 0.6 : 1,
+                opacity: routeChangeBusy || proposedPayoutAmount === null ? 0.45 : 1,
               }}
             >
               {routeChangeBusy
