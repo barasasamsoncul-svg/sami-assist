@@ -285,7 +285,16 @@ export async function PATCH(request: Request, context: RouteContext) {
     const previousStops = Array.isArray(errand.route_stops)
       ? errand.route_stops
       : [];
-    const addedStops = routeStops.slice(previousStops.length);
+    const previousStopKeys = new Set(
+      previousStops.map((stop: RouteStop) =>
+        `${Number(stop.latitude).toFixed(6)},${Number(stop.longitude).toFixed(6)}`,
+      ),
+    );
+    const addedStops = routeStops.filter((stop) =>
+      !previousStopKeys.has(
+        `${Number(stop.latitude).toFixed(6)},${Number(stop.longitude).toFixed(6)}`,
+      ),
+    );
     const tripStarted =
       runnerJob?.errand_stage === "pickup_en_route" &&
       ["accepted", "in_progress"].includes(runnerJob.status);
@@ -389,7 +398,7 @@ export async function PATCH(request: Request, context: RouteContext) {
         : "unpaid";
 
     const saved = await client.query(
-      "UPDATE public.errands SET pickup_location = $2, pickup_latitude = $3, pickup_longitude = $4, destination_location = $5, destination_latitude = $6, destination_longitude = $7, route_stops = $8::jsonb, distance_km = $9, route_distance_meters = $10, route_duration_seconds = $11, transport_fare_amount = $12, service_fee_amount = $13, distance_fee_amount = $14, commission_rate = $15, commission_amount = $16, provider_earning_amount = $17, transport_quote_snapshot = $18::jsonb, pending_route_change = NULL, payment_status = $19, paid_at = CASE WHEN $20 = 'cash' THEN NULL WHEN $19 = 'paid' THEN paid_at ELSE NULL END, version = version + 1, updated_at = now() WHERE id = $1::uuid RETURNING *",
+      "UPDATE public.errands SET pickup_location = $2, pickup_latitude = $3, pickup_longitude = $4, destination_location = $5, destination_latitude = $6, destination_longitude = $7, route_stops = $8::jsonb, distance_km = $9, route_distance_meters = $10, route_duration_seconds = $11, transport_fare_amount = $12, service_fee_amount = $13, distance_fee_amount = $14, commission_rate = $15, commission_amount = $16, provider_earning_amount = $17, transport_quote_snapshot = $18::jsonb, pending_route_change = NULL, payment_status = $19, paid_at = CASE WHEN $20 = 'cash' THEN NULL WHEN $19 = 'paid' THEN COALESCE(paid_at, now()) ELSE NULL END, version = version + 1, updated_at = now() WHERE id = $1::uuid RETURNING *",
       [
         id,
         pickupLabel,
