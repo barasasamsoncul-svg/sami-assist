@@ -115,8 +115,8 @@ export async function GET(
              ) THEN 'recorded'
              ELSE 'not_recorded'
            END AS cash_collection_status
-         FROM public.errands
-         WHERE id = $1
+         FROM public.errands AS e
+         WHERE e.id = $1
          LIMIT 1`,
         [runnerJob.customer_errand_ref, auth.runner.id],
       );
