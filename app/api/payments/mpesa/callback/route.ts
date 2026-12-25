@@ -104,6 +104,40 @@ export async function POST(request: Request) {
       return ack("Payment sent for verification.");
     }
 
+    const callbackRouteChangeId = attempt.route_change_id ? String(attempt.route_change_id) : "";
+    const callbackPending = errand.pending_route_change && typeof errand.pending_route_change === "object"
+      ? errand.pending_route_change as Record<string, any>
+      : null;
+
+    if (errand.service_payment_method !== "in_app") {
+      await client.query(
+        "UPDATE payment_attempts SET status='verification_pending',provider_receipt=$2,provider_result_code=0,provider_result_description='Unexpected M-PESA callback for a cash errand. Operations reconciliation required.',callback_payload=$3::jsonb,updated_at=now() WHERE id=$1",
+        [attempt.id, receipt, JSON.stringify(payload)],
+      );
+      await client.query(
+        "INSERT INTO errand_events(errand_id,actor_id,event_type,from_status,to_status,note,metadata) VALUES($1,$2,'service_payment_verification_required',$3,$3,'M-PESA reported a payment for an errand configured for cash. Cash payment status was not changed.',$4::jsonb)",
+        [errandId,attempt.customer_id,errand.status,JSON.stringify({checkoutRequestId:checkoutId,receipt,amount:actualAmount})],
+      );
+      await client.query("COMMIT");
+      return ack("Cash errands are not settled by M-PESA callbacks. Operations reconciliation required.");
+    }
+
+    if (
+      callbackRouteChangeId &&
+      (!callbackPending || callbackPending.id !== callbackRouteChangeId)
+    ) {
+      await client.query(
+        "UPDATE payment_attempts SET status='verification_pending',provider_receipt=$2,provider_result_code=0,provider_result_description='Route proposal no longer matches the payment attempt. Operations reconciliation required.',callback_payload=$3::jsonb,updated_at=now() WHERE id=$1",
+        [attempt.id,receipt,JSON.stringify(payload)],
+      );
+      await client.query(
+        "INSERT INTO errand_events(errand_id,actor_id,event_type,from_status,to_status,note,metadata) VALUES($1,$2,'service_payment_verification_required',$3,$3,'M-PESA payment cleared for a route proposal that is no longer current. The active route was not changed.',$4::jsonb)",
+        [errandId,attempt.customer_id,errand.status,JSON.stringify({checkoutRequestId:checkoutId,receipt,amount:actualAmount,routeChangeId:callbackRouteChangeId})],
+      );
+      await client.query("COMMIT");
+      return ack("Payment received for an obsolete route proposal. Operations reconciliation required.");
+    }
+
     await client.query("UPDATE payment_attempts SET status='succeeded',provider_receipt=$2,provider_result_code=0,provider_result_description=$3,callback_payload=$4::jsonb,updated_at=now() WHERE id=$1", [attempt.id,receipt,resultDescription,JSON.stringify(payload)]);
     await client.query(
       "INSERT INTO payment_records(errand_id,recorded_by,record_type,amount,currency,method,reference,status,notes,idempotency_key) VALUES($1,$2,'service_payment',$3,'KES','M-Pesa',$4,'recorded','Confirmed by the M-PESA STK Push callback. Seller goods are paid separately.',$5) ON CONFLICT(errand_id,idempotency_key) DO NOTHING",
@@ -116,22 +150,9 @@ export async function POST(request: Request) {
     );
     const totalPaid = Number(paidResult.rows[0]?.amount ?? 0);
 
-    if (errand.service_payment_method !== "in_app") {
-      // Defensive invariant: a cash errand must never become in-app paid
-      // merely because a stale or misrouted provider callback arrives.
-      await client.query(
-        "UPDATE errands SET payment_status = 'unpaid', app_payment_checkout_status = 'failed', version = version + 1, updated_at = now() WHERE id = $1",
-        [errandId],
-      );
-      await client.query("COMMIT");
-      return ack("Cash errands are not settled by M-PESA callbacks.");
-    }
-
     let routeChangeApplied = false;
-    const routeChangeId = attempt.route_change_id ? String(attempt.route_change_id) : "";
-    const pending = errand.pending_route_change && typeof errand.pending_route_change === "object"
-      ? errand.pending_route_change as Record<string, any>
-      : null;
+    const routeChangeId = callbackRouteChangeId;
+    const pending = callbackPending;
 
     if (routeChangeId && pending && pending.id === routeChangeId) {
       const targetServiceFee = Number(pending.serviceFeeAmount ?? 0);
@@ -204,8 +225,10 @@ export async function POST(request: Request) {
           [errandId,attempt.customer_id,errand.status,JSON.stringify({routeChangeId,receipt,amount:Number(attempt.amount),totalPaid})],
         );
       } else {
+        const proposalPaid = totalPaid + 0.01 >= targetServiceFee;
         pending.status = runnerApproved ? "awaiting_payment" : "awaiting_runner";
-        pending.paymentStatus = totalPaid + 0.01 >= targetServiceFee ? "succeeded" : "pending";
+        pending.paymentStatus = proposalPaid ? "succeeded" : "partial";
+        pending.additionalPaymentAmount = Math.max(0, Math.round((targetServiceFee - totalPaid) * 100) / 100);
         await client.query(
           "UPDATE errands SET pending_route_change = $2::jsonb, payment_status = CASE WHEN $3 THEN 'paid' ELSE 'unpaid' END, app_payment_checkout_status = 'succeeded', payment_method = 'M-Pesa', version = version + 1, updated_at = now() WHERE id = $1",
           [errandId,JSON.stringify(pending),totalPaid + 0.01 >= Number(errand.service_fee_amount ?? 0)],
