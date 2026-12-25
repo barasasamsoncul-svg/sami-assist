@@ -86,7 +86,8 @@ test("route changes remain proposals until required Runner approval and M-PESA p
   assert.match(routeApi, /pending_route_change = \$2::jsonb/);
   assert.match(routeApi, /runnerApprovalRequired/);
   assert.match(routeApi, /additionalPaymentAmount/);
-  assert.match(routeApi, /addedStops = routeStops\.filter/);
+  assert.match(routeApi, /addedStops = tripStarted\s*\?\s*routeStops\.slice/);
+  assert.match(routeApi, /addedStops = tripStarted[\s\S]*routeStops\.filter/);
   assert.match(routeApi, /routeApplied: false/);
   assert.match(runnerDecision, /action === "accept"/);
   assert.match(runnerDecision, /action === "decline"/);
