@@ -488,6 +488,7 @@ export default function RouteSelectionScreen({
     accountMode?: string; servicePaymentMethod?: string;
     routeStops?: string;
     routeEditable?: string;
+    addStopOnOpen?: string;
   }>();
 
   const isReviewEdit = routeEditParams.reviewEdit === "1";
@@ -1099,7 +1100,11 @@ function cancelMapPicker() {
     } catch {
       showRouteError("The saved additional stops could not be restored. Please review the route.");
     }
-    setStops(parsedStops);
+    const shouldAddStop =
+      isLiveTrackingEdit &&
+      routeEditParams.addStopOnOpen === "1" &&
+      parsedStops.length < MAX_ROUTE_STOPS;
+    setStops(shouldAddStop ? [...parsedStops, null] : parsedStops);
     parsedStops.forEach((_, index) => {
       const slot = STOP_LOCATION_SLOTS[index];
       if (slot) {
@@ -1107,6 +1112,14 @@ function cancelMapPicker() {
         sessionTokens.current[slot] = createPlacesSessionToken();
       }
     });
+    if (shouldAddStop) {
+      const slot = STOP_LOCATION_SLOTS[parsedStops.length];
+      if (slot) {
+        setFocusedSlot(slot);
+        setSearchEnabled(false);
+        setSearchText("");
+      }
+    }
     if (["bicycle", "motorbike", "vehicle"].includes(routeEditParams.transportType || "")) {
       setSelectedTransport(routeEditParams.transportType as TransportType);
     }
