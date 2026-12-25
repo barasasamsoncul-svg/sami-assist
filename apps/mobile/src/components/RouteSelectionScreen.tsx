@@ -2156,7 +2156,6 @@ async function continueWithRoute() {
 
         accountMode,
         servicePaymentMethod: paymentMethod,
-        routeStops: JSON.stringify(routeStopsPayload),
       },
     } as never);
   } catch {
