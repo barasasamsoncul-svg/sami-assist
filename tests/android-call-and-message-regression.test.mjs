@@ -14,6 +14,7 @@ for (const app of ["mobile", "runner"]) {
     const gradle = read(root + "/modules/sami-voip/android/build.gradle");
     assert.match(gradle, /project\(":expo-notifications"\)/);
     assert.match(gradle, /firebase-messaging:25\.0\.1/);
+    assert.ok(!gradle.includes("consumerProguardFiles"));
   });
 
   test(app + " native Android call notification uses CallStyle and rings without React Native", () => {
