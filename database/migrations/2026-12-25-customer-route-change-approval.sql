@@ -9,6 +9,14 @@ ALTER TABLE public.errands
 ALTER TABLE public.payment_attempts
   ADD COLUMN IF NOT EXISTS route_change_id uuid;
 
+-- Cash collection is reconciled in payment_records. Errand-level paid status
+-- is reserved for verified in-app M-PESA payments only.
+UPDATE public.errands
+SET payment_status = 'unpaid',
+    paid_at = NULL
+WHERE service_payment_method = 'cash'
+  AND payment_status = 'paid';
+
 CREATE INDEX IF NOT EXISTS payment_attempts_route_change_idx
   ON public.payment_attempts(route_change_id, status)
   WHERE route_change_id IS NOT NULL;
