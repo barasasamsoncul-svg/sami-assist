@@ -35,15 +35,15 @@ test("message notification delivery retries when the recipient has no active pus
   assert.doesNotMatch(delivery, /const device = await customerQuery/);
   assert.match(
     delivery,
-    /await sendExpoPushToAccount\\(\\{[\\s\\S]*?throwOnError: true,[\\s\\S]*?\\}\\);/,
+    /await sendExpoPushToAccount\(\{[\s\S]*?throwOnError: true,[\s\S]*?\}\);/,
   );
   assert.match(
     delivery,
-    /catch \\(cause\\) \\{[\\s\\S]*?await retryOutbox\\(messageId, cause\\)[\\s\\S]*?throw cause;/,
+    /catch \(cause\) \{[\s\S]*?await retryOutbox\(messageId, cause\)[\s\S]*?throw cause;/,
   );
   assert.match(
     push,
-    /if \\(devices\\.rows\\.length === 0\\)[\\s\\S]*?if \\(input\\.throwOnError\\)[\\s\\S]*?throw new Error\\("No active Expo push device/,
+    /if \(devices\.rows\.length === 0\)[\s\S]*?if \(input\.throwOnError\)[\s\S]*?throw new Error\("No active Expo push device/,
   );
 });
 
