@@ -39,16 +39,58 @@ function configuration() {
   if (!["CustomerPayBillOnline", "CustomerBuyGoodsOnline"].includes(transactionType)) missing.push("MPESA_TRANSACTION_TYPE (CustomerPayBillOnline or CustomerBuyGoodsOnline)");
   return { environment, shortcode, consumerKey, consumerSecret, passkey, callbackToken, transactionType, missing };
 }
-async function markAttemptFailed(id: string, errandId: string, message: string) {
+async function markAttemptFailed(
+  id: string,
+  errandId: string,
+  routeChangeId: string,
+  message: string,
+) {
   const client = await databasePool().connect();
   try {
     await client.query("BEGIN");
-    const attempt = await client.query("UPDATE payment_attempts SET status='failed',provider_result_description=$2,updated_at=now() WHERE id=$1 AND status='initiating' RETURNING checkout_request_id", [id, message.slice(0, 500)]);
+    const attempt = await client.query(
+      "UPDATE payment_attempts SET status='failed',provider_result_description=$2,updated_at=now() WHERE id=$1 AND status='initiating' RETURNING id",
+      [id, message.slice(0, 500)],
+    );
     if (attempt.rowCount) {
-      await client.query(
-        "UPDATE errands SET app_payment_checkout_status='failed', payment_status = CASE WHEN service_payment_method = 'in_app' AND (SELECT COALESCE(SUM(amount), 0) FROM payment_attempts WHERE errand_id = $1 AND status = 'succeeded') >= service_fee_amount THEN 'paid' ELSE 'unpaid' END, version = version + 1, updated_at = now() WHERE id = $1",
+      const errandResult = await client.query(
+        "SELECT service_fee_amount, service_payment_method, pending_route_change FROM errands WHERE id = $1 FOR UPDATE",
         [errandId],
       );
+      const errand = errandResult.rows[0];
+      const paidResult = await client.query(
+        "SELECT COALESCE(SUM(amount), 0)::numeric AS amount FROM payment_attempts WHERE errand_id = $1 AND status = 'succeeded'",
+        [errandId],
+      );
+      const totalPaid = Number(paidResult.rows[0]?.amount ?? 0);
+      const paymentStatus =
+        errand?.service_payment_method === "in_app" &&
+        totalPaid + 0.01 >= Number(errand.service_fee_amount ?? 0)
+          ? "paid"
+          : "unpaid";
+
+      if (
+        routeChangeId &&
+        errand?.pending_route_change &&
+        errand.pending_route_change.id === routeChangeId
+      ) {
+        const pending = errand.pending_route_change as Record<string, unknown>;
+        const targetFee = Number(pending.serviceFeeAmount ?? 0);
+        pending.status = "awaiting_payment";
+        pending.paymentStatus = "failed";
+        pending.additionalPaymentAmount = Number.isFinite(targetFee)
+          ? Math.max(0, Math.round((targetFee - totalPaid) * 100) / 100)
+          : Number(pending.additionalPaymentAmount ?? 0);
+        await client.query(
+          "UPDATE errands SET pending_route_change = $2::jsonb, app_payment_checkout_status = 'failed', payment_status = $3, version = version + 1, updated_at = now() WHERE id = $1",
+          [errandId, JSON.stringify(pending), paymentStatus],
+        );
+      } else {
+        await client.query(
+          "UPDATE errands SET app_payment_checkout_status='failed', payment_status = $2, version = version + 1, updated_at = now() WHERE id = $1",
+          [errandId, paymentStatus],
+        );
+      }
     }
     await client.query("COMMIT");
   } catch { await client.query("ROLLBACK").catch(()=>undefined); }
@@ -203,7 +245,7 @@ export async function POST(request: Request) {
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : "The payment provider could not start checkout.";
-    await markAttemptFailed(attemptId,errandId,message);
+    await markAttemptFailed(attemptId,errandId,routeChangeId,message);
     return fail(message,502);
   }
 }
