@@ -308,7 +308,7 @@ export async function PATCH(request: Request, context: RouteContext) {
       latestRunnerJob = latestRunnerResult.rows[0] ?? null;
       if (
         !latestRunnerJob ||
-        !["accepted", "in_progress"].includes(latestRunnerJob.status) ||
+        !["offered", "accepted", "in_progress"].includes(latestRunnerJob.status) ||
         ["delivery_arrived", "completed"].includes(latestRunnerJob.errand_stage ?? "")
       ) {
         await client.query("ROLLBACK");
