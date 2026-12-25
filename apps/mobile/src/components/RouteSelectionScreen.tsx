@@ -492,6 +492,7 @@ export default function RouteSelectionScreen({
     routeStops?: string;
     routeEditable?: string;
     addStopOnOpen?: string;
+    activeTripStopAdditionOnly?: string;
     serviceFeeAmount?: string;
     itemSize?: string;
     itemBudgetAmount?: string;
@@ -501,6 +502,9 @@ export default function RouteSelectionScreen({
   const isReviewEdit = routeEditParams.reviewEdit === "1";
   const isLiveTrackingEdit =
     routeEditParams.liveTrackingEdit === "1";
+  const activeTripStopAdditionOnly =
+    isLiveTrackingEdit &&
+    routeEditParams.activeTripStopAdditionOnly === "1";
 
   const reviewEditApplied = useRef(false);
 const {
@@ -921,7 +925,10 @@ useEffect(() => {
   }
 
   function removeStop(index: number) {
-    if (isLiveTrackingEdit && !canEditLiveRoute) return;
+    if (
+      (isLiveTrackingEdit && !canEditLiveRoute) ||
+      activeTripStopAdditionOnly
+    ) return;
     setStops((current) => current.filter((_, currentIndex) => currentIndex !== index));
     setFocusedSlot(null);
     setMapPickerSlot(null);
@@ -955,6 +962,13 @@ useEffect(() => {
   }
 
 function focusLocationInput(slot: LocationSlot) {
+  if (
+    activeTripStopAdditionOnly &&
+    (slot === "pickup" || slot === "delivery" || getSlotPlace(slot))
+  ) {
+    Keyboard.dismiss();
+    return;
+  }
   const place = getSlotPlace(slot);
 
   // This is text search, not map picking.
@@ -973,6 +987,10 @@ setResolvingId("");
 }
 
 function openMapPicker(slot: LocationSlot) {
+  if (
+    activeTripStopAdditionOnly &&
+    (slot === "pickup" || slot === "delivery" || getSlotPlace(slot))
+  ) return;
   Keyboard.dismiss();
 
   // Stop text search.
@@ -1758,7 +1776,7 @@ useEffect(() => {
   }
 
     function swapLocations() {
-    if (!pickup || !delivery) return;
+    if (activeTripStopAdditionOnly || !pickup || !delivery) return;
 
     const previousPickup = pickup;
     const previousDelivery = delivery;
@@ -2193,6 +2211,13 @@ async function continueWithRoute() {
         ? "drop-off"
         : `stop ${(stopIndex ?? 0) + 1}`;
     const active = focusedSlot === slot;
+    const lockedForTripAddition =
+      activeTripStopAdditionOnly &&
+      (
+        slot === "pickup" ||
+        slot === "delivery" ||
+        Boolean(place)
+      );
 
     const value = active
       ? searchText
@@ -2262,6 +2287,7 @@ async function continueWithRoute() {
               inputRefs.current[slot] = ref;
             }}
             value={value}
+            editable={!lockedForTripAddition}
             onFocus={() => focusLocationInput(slot)}
             onChangeText={handleSearchChange}
             placeholder={placeholder}
@@ -2290,7 +2316,7 @@ async function continueWithRoute() {
           ) : null}
         </View>
 
-        {active && value.length > 0 ? (
+        {!lockedForTripAddition && active && value.length > 0 ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Clear ${locationName} location`}
@@ -2309,6 +2335,7 @@ async function continueWithRoute() {
           </Pressable>
         ) : null}
 
+        {!lockedForTripAddition ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Choose ${locationName} on map`}
@@ -2345,6 +2372,7 @@ async function continueWithRoute() {
   />
 </View>
         </Pressable>
+        ) : null}
       </View>
     );
   }
@@ -2792,6 +2820,7 @@ style={[
                   <View style={{ flex: 1, minWidth: 0 }}>
                     {renderLocationField(slot, place)}
                   </View>
+                  {!activeTripStopAdditionOnly ? (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Remove stop ${index + 1}`}
@@ -2807,6 +2836,7 @@ style={[
                   >
                     <Ionicons name="close-circle" size={20} color={colors.textMuted} />
                   </Pressable>
+                  ) : null}
                 </View>
               );
             })}
@@ -2840,6 +2870,7 @@ style={[
               {renderLocationField("delivery", delivery)}
             </View>
 
+            {!activeTripStopAdditionOnly ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Swap pickup and drop-off"
@@ -2858,6 +2889,7 @@ style={[
                 Swap
               </Text>
             </Pressable>
+            ) : null}
           </ScrollView>
 
 {/* Google Places suggestions */}
