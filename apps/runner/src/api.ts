@@ -1506,6 +1506,7 @@ export type RunnerServicePayment = {
   currency: string;
   paymentStatus: string;
   paymentMethod: string;
+  cashCollectionStatus: "recorded" | "not_recorded";
   extraCharges: {
     key: string;
     label: string;
@@ -1530,7 +1531,8 @@ export async function getRunnerServicePayment(
 export type RunnerCashServicePaymentResult = {
   ok: boolean;
   message: string;
-  paymentStatus: "paid";
+  paymentStatus: "unpaid";
+  collectionStatus: "recorded";
   amount: number;
   currency: string;
   alreadyRecorded?: boolean;
