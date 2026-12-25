@@ -267,9 +267,11 @@ export async function POST(
     // pickup arrival. Otherwise delivery could start on the old route while
     // the Customer is still waiting for approval or an M-PESA charge.
     if (
-      action === "arrived" &&
-      job.status === "in_progress" &&
-      job.errand_stage === "pickup_en_route"
+      (action === "arrived" &&
+        job.status === "in_progress" &&
+        job.errand_stage === "pickup_en_route") ||
+      (action === "start_delivery" &&
+        job.errand_stage === "pickup_arrived")
     ) {
       const routeChangeResult = await customerQuery<{
         pending_route_change: Record<string, unknown> | null;
