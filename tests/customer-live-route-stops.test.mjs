@@ -64,7 +64,7 @@ test("Customer live tracking locks route edits from the authoritative Runner sta
   const screen = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
   const locationApi = read("../app/api/customer/errands/[id]/runner-location/route.ts");
   assert.match(screen, /route_stops/);
-  assert.match(screen, /STOP \\{index \\+ 1\\}/);
+  assert.ok(screen.includes("STOP {index + 1}"));
   assert.match(screen, /const canEditTrackedRoute/);
   assert.match(screen, /liveRunnerStage/);
   assert.match(screen, /pickup_arrived/);
@@ -72,7 +72,7 @@ test("Customer live tracking locks route edits from the authoritative Runner sta
   assert.doesNotMatch(screen, /distanceText/);
   assert.doesNotMatch(screen, /etaText/);
   assert.match(screen, /paymentCategoryLabel/);
-  assert.match(screen, /You will pay \\$\\{paymentAmountText\\} in cash to your Runner/);
-  assert.match(locationApi, /SELECT j\\.errand_stage/);
+  assert.ok(screen.includes("You will pay ${paymentAmountText} in cash to your Runner"));
+  assert.ok(locationApi.includes("SELECT j.errand_stage"));
   assert.match(locationApi, /errandStage: runnerErrandStage/);
 });
