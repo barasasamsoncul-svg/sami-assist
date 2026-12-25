@@ -1757,6 +1757,7 @@ useEffect(() => {
   }
 
   function selectTransport(type: TransportType) {
+    if (isLiveTrackingEdit) return;
     const quote = quotes.find(
       (item) => item.transportType === type,
     );
@@ -1781,10 +1782,11 @@ async function continueWithRoute() {
     !pickup ||
     !delivery ||
     !isValidPoint(pickup.point) ||
-    !isValidPoint(delivery.point)
+    !isValidPoint(delivery.point) ||
+    !stopsAreComplete
   ) {
     showRouteError(
-      "Choose both pickup and drop-off locations before continuing.",
+      "Choose pickup, every additional stop and drop-off before continuing.",
     );
     return;
   }
@@ -1804,6 +1806,15 @@ async function continueWithRoute() {
     showRouteError(
       "Select an available transport option before continuing.",
     );
+    return;
+  }
+
+  if (
+    isLiveTrackingEdit &&
+    routeEditParams.transportType &&
+    selectedTransport !== routeEditParams.transportType
+  ) {
+    showRouteError("The transport option cannot be changed after your Runner accepts the delivery.");
     return;
   }
 
@@ -1829,6 +1840,7 @@ async function continueWithRoute() {
     transportFareAmount: String(selectedQuote.amount),
     routeDistanceKm: String(roadRoute?.distanceKm ?? ""),
     routeDurationSeconds: String(roadRoute?.durationSeconds ?? ""),
+    routeStops: routeStopsPayload,
     accountMode,
     servicePaymentMethod: paymentMethod,
   };
@@ -1874,16 +1886,10 @@ async function continueWithRoute() {
         ? null
         : Math.round(updatedFare - previousFare);
 
-    const previousTransportLabel =
+    const currentTransportLabel =
       TRANSPORT_OPTIONS.find(
-        (option) =>
-          option.type === routeEditParams.transportType,
+        (option) => option.type === routeEditParams.transportType,
       )?.title ?? "Current transport";
-
-    const updatedTransportLabel =
-      TRANSPORT_OPTIONS.find(
-        (option) => option.type === selectedTransport,
-      )?.title ?? "Selected transport";
 
     showOverlay({
       type: "confirmation",
@@ -1904,7 +1910,6 @@ async function continueWithRoute() {
             borderRadius: spacing.lg,
           }}
         >
-          {/* TRANSPORT CHANGE */}
           <View style={{ gap: spacing.xs }}>
             <Text
               style={{
@@ -1915,17 +1920,11 @@ async function continueWithRoute() {
             >
               TRANSPORT
             </Text>
-
-            <Text
-              style={{
-                color: colors.text,
-                fontSize: 14,
-                fontWeight: "700",
-              }}
-            >
-              {previousTransportLabel}
-              {"  →  "}
-              {updatedTransportLabel}
+            <Text style={{ color: colors.text, fontSize: 14, fontWeight: "700" }}>
+              {currentTransportLabel}
+            </Text>
+            <Text style={common.subtitle}>
+              Your accepted transport option will remain unchanged.
             </Text>
           </View>
 
@@ -1975,7 +1974,7 @@ async function continueWithRoute() {
                 fontWeight: "800",
               }}
             >
-              UPDATED TRANSPORT FARE
+              UPDATED PRICE
             </Text>
 
             <Text
@@ -2029,15 +2028,48 @@ async function continueWithRoute() {
 
       primaryAction: {
         label: "Accept new price",
-        onClick: () => {
+        onClick: async () => {
           hideOverlay();
+          try {
+            const saved = await apiRequest<{
+              errand?: {
+                service_fee_amount?: number | string | null;
+                transport_fare_amount?: number | string | null;
+              };
+            }>(
+              `/api/customer/errands/${encodeURIComponent(errandId)}/route`,
+              {
+                method: "PATCH",
+                body: {
+                  pickupLat: routeUpdate.pickupLat,
+                  pickupLng: routeUpdate.pickupLng,
+                  pickupLabel: routeUpdate.pickupLabel,
+                  deliveryLat: routeUpdate.deliveryLat,
+                  deliveryLng: routeUpdate.deliveryLng,
+                  deliveryLabel: routeUpdate.deliveryLabel,
+                  routeStops: routeUpdate.routeStops,
+                },
+              },
+            );
 
-          saveLiveTrackingRouteUpdate(
-            errandId,
-            routeUpdate,
-          );
-
-          router.back();
+            saveLiveTrackingRouteUpdate(errandId, {
+              ...routeUpdate,
+              transportFareAmount: String(
+                saved.errand?.transport_fare_amount ?? updatedFare,
+              ),
+              serviceFeeAmount: String(
+                saved.errand?.service_fee_amount ?? updatedFare,
+              ),
+            });
+            router.back();
+          } catch (cause) {
+            showRouteError(
+              cause instanceof Error
+                ? cause.message
+                : "The route could not be updated. Please try again.",
+            );
+            setContinuing(false);
+          }
         },
       },
 
@@ -2074,6 +2106,7 @@ async function continueWithRoute() {
         deliveryLng: formatCoordinate(delivery.point.lng),
         deliveryLabel: delivery.fullAddress || delivery.label,
         deliveryPlaceId: delivery.placeId || "",
+        routeStops: JSON.stringify(routeStopsPayload),
 
         currentLocationSlot,
 
@@ -2090,6 +2123,7 @@ async function continueWithRoute() {
 
         accountMode,
         servicePaymentMethod: paymentMethod,
+        routeStops: JSON.stringify(routeStopsPayload),
       },
     } as never);
   } catch {
