@@ -88,6 +88,8 @@ test("route changes remain proposals until required Runner approval and M-PESA p
   assert.match(routeApi, /additionalPaymentAmount/);
   assert.match(routeApi, /addedStops = tripStarted\s*\?\s*routeStops\.slice/);
   assert.match(routeApi, /addedStops = tripStarted[\s\S]*routeStops\.filter/);
+  assert.match(routeApi, /record_type = 'refund'/);
+  assert.match(routeApi, /Manually recorded by operations/);
   assert.match(routeApi, /routeApplied: false/);
   assert.match(runnerDecision, /action === "accept"/);
   assert.match(runnerDecision, /action === "decline"/);
@@ -96,6 +98,9 @@ test("route changes remain proposals until required Runner approval and M-PESA p
   assert.match(checkout, /routeChangeId/);
   assert.match(checkout, /additionalPaymentAmount/);
   assert.match(checkout, /route_change_id/);
+  assert.match(checkout, /record_type = 'refund'/);
+  assert.match(callback, /record_type = 'refund'/);
+  assert.match(runnerDecision, /record_type = 'refund'/);
   assert.match(callback, /attempt\.route_change_id/);
   assert.match(callback, /totalPaid \+ 0\.01 >= targetServiceFee/);
   assert.match(callback, /route_change_applied/);
