@@ -188,7 +188,7 @@ test("Runner receives canonical stops, approves post-start additions, and advanc
 test("Customer only commits an applied route and shows pending approval/payment state", () => {
   const routeScreen = read("../apps/mobile/src/components/RouteSelectionScreen.tsx");
   const tracking = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
-  const runnerStatus = read("../app/api/runner/jobs/[id]/status/route.ts");
+  const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
 
   assert.match(routeScreen, /if \(saved\.routeApplied === true\)/);
   assert.match(tracking, /pending_route_change/);
