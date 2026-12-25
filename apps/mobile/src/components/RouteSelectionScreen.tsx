@@ -3065,6 +3065,7 @@ suggestions.length > 0 ? (
                             pickupLng: String(pickup.point.lng),
                             destinationLat: String(delivery.point.lat),
                             destinationLng: String(delivery.point.lng),
+                            stops: routeStopsJson,
                             priority: "standard",
                           };
 
@@ -3080,6 +3081,14 @@ suggestions.length > 0 ? (
                                 result.quotes || [];
 
                               setQuotes(nextQuotes);
+                              setRoadRoute(result.route ? {
+                                distanceKm: Number(result.route.distanceKm),
+                                distanceMeters: Number(result.route.distanceMeters),
+                                durationSeconds: Number(result.route.durationSeconds),
+                                coordinates: Array.isArray(result.route.coordinates)
+                                  ? result.route.coordinates
+                                  : [],
+                              } : null);
 
                               setSelectedTransport((current) =>
                                 current &&
