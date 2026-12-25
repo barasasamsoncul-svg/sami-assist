@@ -28,7 +28,7 @@ test("Customer live tracking animates fresh Runner fixes instead of jumping betw
   assert.match(screen, /animatedCoordinate\.timing\(/);
   assert.match(screen, /duration: Math\.min\(3_800, Math\.max\(900, captureGapMs\)\)/);
   assert.match(screen, /animatedCoordinate\.setValue\(nextRegion\)/);
-  assert.match(screen, /useNativeDriver: false/);
+  assert.equal((screen.match(/useNativeDriver: false/g) ?? []).length >= 2, true);
 });
 
 test("Customer Runner location polling is serialized and rejects older or cross-errand responses", () => {
