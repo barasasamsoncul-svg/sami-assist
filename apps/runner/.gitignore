@@ -9,3 +9,5 @@
 # Ignore Expo local state and generated JavaScript exports.
 /.expo/
 /dist/
+# Ignore generated Gradle output for SaMi VoIP
+/modules/sami-voip/android/build/

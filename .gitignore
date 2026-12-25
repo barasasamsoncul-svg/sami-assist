@@ -15,3 +15,5 @@ coverage
 /sami-stage3-stage4-backup-*/
 .env*
 apps/runner/modules/sami-mapbox/android/.gradle/9.8.1/fileHashes/fileHashes.lock
+# Ignore generated Gradle output from the SaMi VoIP native module.
+/modules/sami-voip/android/build/
