@@ -2808,6 +2808,25 @@ style={[
             <View style={styles.dropoffRow}>
               {renderLocationField("delivery", delivery)}
             </View>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Swap pickup and drop-off"
+              onPress={swapLocations}
+              style={{
+                minHeight: 32,
+                alignSelf: "flex-end",
+                flexDirection: "row",
+                alignItems: "center",
+                gap: themeSpacing.xs,
+                paddingHorizontal: themeSpacing.sm,
+              }}
+            >
+              <Ionicons name="swap-vertical" size={17} color={colors.blue} />
+              <Text style={{ color: colors.blue, fontSize: 12, fontWeight: "800" }}>
+                Swap
+              </Text>
+            </Pressable>
           </ScrollView>
 
 {/* Google Places suggestions */}
@@ -3398,7 +3417,7 @@ topControls: {
 pickupTopRow: {
   flex: 1,
   minWidth: 0,
-  marginRight: themeSpacing.xxxl,
+  marginRight: 0,
 },
 
 dropoffRow: {
