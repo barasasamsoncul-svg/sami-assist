@@ -170,7 +170,15 @@ export async function POST(request: Request, context: RouteContext) {
     }
 
     const paidResult = await customerClient.query(
-      "SELECT COALESCE(SUM(amount), 0)::numeric AS amount FROM public.payment_attempts WHERE errand_id = $1::uuid AND status = 'succeeded'",
+      `SELECT
+         COALESCE((SELECT SUM(amount) FROM public.payment_attempts
+           WHERE errand_id = $1::uuid AND status = 'succeeded'), 0)
+         + COALESCE((SELECT SUM(amount) FROM public.payment_records
+           WHERE errand_id = $1::uuid
+             AND record_type = 'service_payment'
+             AND method = 'M-Pesa'
+             AND status IN ('recorded', 'reconciled')
+             AND notes = 'Manually recorded by operations.'), 0)::numeric AS amount`,
       [errand.id],
     );
     const alreadyPaid = Number(paidResult.rows[0]?.amount ?? 0);
