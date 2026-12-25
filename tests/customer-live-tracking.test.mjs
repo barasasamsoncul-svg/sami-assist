@@ -6,7 +6,7 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 test("Customer live tracking renders only the transport-mode Ionicon for the Runner marker", () => {
   const screen = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
-  const markerStart = screen.indexOf("<AnimatedRunnerMarker");
+  const markerStart = screen.indexOf("<AnimatedRunnerMarker\n");
   const markerEnd = screen.indexOf("</AnimatedRunnerMarker>", markerStart);
   assert.ok(markerStart >= 0 && markerEnd > markerStart, "Animated Runner marker must exist");
   const marker = screen.slice(markerStart, markerEnd);
