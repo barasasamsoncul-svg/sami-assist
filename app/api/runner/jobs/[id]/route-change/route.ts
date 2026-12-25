@@ -86,9 +86,9 @@ export async function POST(request: Request, context: RouteContext) {
   if (!job) return errorResponse("This active errand was not found for your Runner account.", 404);
   if (
     !["accepted", "in_progress"].includes(job.status) ||
-    job.errand_stage !== "pickup_en_route"
+    !["pickup_en_route", "pickup_arrived"].includes(job.errand_stage)
   ) {
-    return errorResponse("Stop additions can only be approved while travelling to the pickup location.", 409);
+    return errorResponse("Stop additions can only be approved before delivery starts.", 409);
   }
 
   const customerClient = await databasePool().connect();
