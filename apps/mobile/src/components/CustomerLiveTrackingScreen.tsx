@@ -23,6 +23,13 @@ import {
   useLocalSearchParams,
 } from "expo-router";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import {
+  getRunnerMarkerRotation,
+  isCurrentRunnerLocationRequest,
+  isRunnerFixTimestampOrdered,
+  shouldAnimateRunnerFix,
+  shouldFrameCustomerTrackingRoute,
+} from "./customer-live-tracking-logic.mjs";
 
 type AnimatedRunnerMarkerProps = Omit<ComponentProps<typeof Marker>, "coordinate"> & {
   coordinate: AnimatedRegion;
@@ -440,6 +447,7 @@ function cancelSearch() {
 
   const mapRef = useRef<MapView | null>(null);
   const framed = useRef(false);
+  const lastFramedRouteKeyRef = useRef("");
   const frameRouteRef = useRef<() => void>(() => {});
   const runnerAnimatedCoordinateRef = useRef<AnimatedRegion | null>(null);
   const runnerLocationRequestInFlightRef = useRef(false);
@@ -456,7 +464,7 @@ function cancelSearch() {
   const [runner, setRunner] = useState<Point | null>(null);
   const [runnerCapturedAt, setRunnerCapturedAt] = useState<string | null>(null);
   const [runnerLocationIsFresh, setRunnerLocationIsFresh] = useState(false);
-  const [runnerHeadingDegrees, setRunnerHeadingDegrees] = useState<number | null>(null);
+  const [runnerMarkerRotation, setRunnerMarkerRotation] = useState<number | null>(null);
   const [liveRunnerStage, setLiveRunnerStage] =
     useState<LiveLocationResponse["errandStage"]>(null);
   const [customerRunnerPhotoUrl, setCustomerRunnerPhotoUrl] =
@@ -915,6 +923,20 @@ const sheetPanResponder = useMemo(
     });
   }, [errand?.route_stops]);
 
+  const trackingRouteFrameKey = useMemo(
+    () =>
+      JSON.stringify({
+        errandId: id,
+        route: route.map((point) => [point.latitude, point.longitude]),
+        pickup: pickup ? [pickup.latitude, pickup.longitude] : null,
+        stops: routeStops.map((point) => [point.latitude, point.longitude]),
+        destination: destination
+          ? [destination.latitude, destination.longitude]
+          : null,
+      }),
+    [id, route, pickup, routeStops, destination],
+  );
+
   const loadErrand = useCallback(async () => {
     if (!id) return;
     try {
@@ -1038,10 +1060,11 @@ const sheetPanResponder = useMemo(
     lastRunnerMapLocationRef.current = null;
     runnerMarkerHasBeenFramedRef.current = false;
     framed.current = false;
+    lastFramedRouteKeyRef.current = "";
     setRunner(null);
     setRunnerCapturedAt(null);
     setRunnerLocationIsFresh(false);
-    setRunnerHeadingDegrees(null);
+    setRunnerMarkerRotation(null);
     setLiveRunnerStage(null);
     setRunnerNavigationProgress(null);
     setLocationLoading(false);
@@ -1066,7 +1089,7 @@ const sheetPanResponder = useMemo(
       );
 
       // Ignore a late response after this screen has switched errands.
-      if (requestEpoch !== runnerLocationEpochRef.current) return;
+      if (!isCurrentRunnerLocationRequest(requestEpoch, runnerLocationEpochRef.current)) return;
 
       setLiveRunnerStage(response.errandStage ?? null);
 
@@ -1087,7 +1110,7 @@ const sheetPanResponder = useMemo(
           const previous = lastRunnerMapLocationRef.current;
 
           // Never let an out-of-order response move the live marker backwards.
-          if (!previous || capturedAtMs >= previous.capturedAtMs) {
+          if (isRunnerFixTimestampOrdered(previous?.capturedAtMs ?? null, capturedAtMs)) {
             const nextPoint = { latitude, longitude };
             const nextRegion = { ...nextPoint, latitudeDelta: 0.001, longitudeDelta: 0.001 };
             const isNewFix = !previous || capturedAtMs > previous.capturedAtMs;
@@ -1102,11 +1125,12 @@ const sheetPanResponder = useMemo(
               const captureGapMs = previous
                 ? capturedAtMs - previous.capturedAtMs
                 : 0;
-              const shouldAnimate =
-                response.location.isFresh &&
-                previous?.isFresh === true &&
-                captureGapMs > 0 &&
-                captureGapMs <= 12_000;
+              const shouldAnimate = shouldAnimateRunnerFix(
+                previous?.capturedAtMs ?? null,
+                previous?.isFresh === true,
+                capturedAtMs,
+                response.location.isFresh,
+              );
 
               if (shouldAnimate) {
                 const animationDuration = Math.min(
@@ -1139,26 +1163,19 @@ const sheetPanResponder = useMemo(
             setRunnerCapturedAt(response.location.capturedAt);
             setRunnerLocationIsFresh(response.location.isFresh);
 
-            const heading = response.location.headingDegrees;
-            const speed = response.location.speedMetersPerSecond;
-            setRunnerHeadingDegrees(
-              response.location.isFresh &&
-              typeof heading === "number" &&
-              Number.isFinite(heading) &&
-              heading >= 0 &&
-              heading < 360 &&
-              typeof speed === "number" &&
-              Number.isFinite(speed) &&
-              speed >= 1.5
-                ? heading
-                : null,
+            setRunnerMarkerRotation(
+              getRunnerMarkerRotation(
+                response.location.headingDegrees,
+                response.location.speedMetersPerSecond,
+                response.location.isFresh,
+              ),
             );
           } else {
             // Keep the newer point; the older payload must not change its freshness.
           }
         } else {
           setRunnerLocationIsFresh(false);
-          setRunnerHeadingDegrees(null);
+          setRunnerMarkerRotation(null);
         }
       } else {
         runnerAnimatedCoordinateRef.current?.stopAnimation(() => {});
@@ -1167,7 +1184,7 @@ const sheetPanResponder = useMemo(
         setRunner(null);
         setRunnerCapturedAt(null);
         setRunnerLocationIsFresh(false);
-        setRunnerHeadingDegrees(null);
+        setRunnerMarkerRotation(null);
       }
 
       // Keep the Runner's saved Mapbox ETA even when GPS is unavailable.
@@ -1175,12 +1192,12 @@ const sheetPanResponder = useMemo(
       setRunnerNavigationProgress(response.navigationProgress ?? null);
     } catch {
       // Keep the last location visible, but never present it as freshly updated.
-      if (requestEpoch === runnerLocationEpochRef.current) {
+      if (isCurrentRunnerLocationRequest(requestEpoch, runnerLocationEpochRef.current)) {
         setRunnerLocationIsFresh(false);
-        setRunnerHeadingDegrees(null);
+        setRunnerMarkerRotation(null);
       }
     } finally {
-      if (requestEpoch === runnerLocationEpochRef.current) {
+      if (isCurrentRunnerLocationRequest(requestEpoch, runnerLocationEpochRef.current)) {
         runnerLocationRequestInFlightRef.current = false;
         setLocationLoading(false);
       }
@@ -1246,18 +1263,24 @@ useEffect(() => {
 }, [route, pickup, destination, runner, spacing]);
 
 useEffect(() => {
+  const routeGeometryChanged =
+    lastFramedRouteKeyRef.current !== trackingRouteFrameKey;
+
   if (
-    !mapReady ||
-    viewportHeight <= 0 ||
-    route.length <= 1 ||
-    framed.current
+    !shouldFrameCustomerTrackingRoute(
+      mapReady,
+      viewportHeight,
+      route.length,
+      routeGeometryChanged || !framed.current,
+    )
   ) {
     return;
   }
 
+  lastFramedRouteKeyRef.current = trackingRouteFrameKey;
   framed.current = true;
-  frameRoute();
-}, [mapReady, viewportHeight, route.length]);
+  frameRouteRef.current();
+}, [mapReady, viewportHeight, route.length, trackingRouteFrameKey]);
 
 // The first Runner fix may arrive after the route has already been framed.
 // Fit once more so the Customer can see the Runner and the destination together.
@@ -1656,7 +1679,7 @@ async function payPendingRouteChange() {
     coordinate={runnerAnimatedCoordinateRef.current}
     anchor={{ x: 0.5, y: 0.5 }}
     flat
-    rotation={runnerHeadingDegrees ?? 0}
+    rotation={runnerMarkerRotation ?? 0}
     zIndex={20}
     accessibilityLabel={
       errand.transport_type === "bicycle"

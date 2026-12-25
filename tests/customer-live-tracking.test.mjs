@@ -1,10 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import {
+  getRunnerMarkerRotation,
+  isCurrentRunnerLocationRequest,
+  isRunnerFixTimestampOrdered,
+  shouldAnimateRunnerFix,
+  shouldFrameCustomerTrackingRoute,
+} from "../apps/mobile/src/components/customer-live-tracking-logic.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
-test("Customer live tracking renders only the transport-mode Ionicon for the Runner marker", () => {
+test("Customer live tracking renders only the transport-mode icon for the Runner map marker", () => {
   const screen = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
   const markerStart = screen.indexOf("<AnimatedRunnerMarker\n");
   const markerEnd = screen.indexOf("</AnimatedRunnerMarker>", markerStart);
@@ -14,6 +21,7 @@ test("Customer live tracking renders only the transport-mode Ionicon for the Run
   assert.match(screen, /import MapView, \{ AnimatedRegion, Marker, Polyline, PROVIDER_GOOGLE \}/);
   assert.match(marker, /coordinate=\{runnerAnimatedCoordinateRef\.current\}/);
   assert.match(screen, /AnimatedRunnerMarker = Marker\.Animated as unknown as ComponentType/);
+  assert.match(marker, /accessibilityLabel=/);
   assert.match(marker, /<Ionicons[\s\S]*name=\{/);
   assert.match(marker, /errand\.transport_type/);
   assert.doesNotMatch(marker, /\btitle=|\bdescription=|pinColor=/);
@@ -22,34 +30,62 @@ test("Customer live tracking renders only the transport-mode Ionicon for the Run
   assert.match(marker, /"car"/);
 });
 
-test("Customer live tracking animates fresh Runner fixes instead of jumping between polls", () => {
-  const screen = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
-  assert.match(screen, /new AnimatedRegion\(nextRegion\)/);
-  assert.match(screen, /Animated\.parallel\(\[/);
-  assert.match(screen, /Animated\.timing\(animatedCoordinate\.latitude/);
-  assert.match(screen, /Animated\.timing\(animatedCoordinate\.longitude/);
-  assert.match(screen, /const animationDuration = Math\.min\(/);
-  assert.match(screen, /duration: animationDuration/);
-  assert.match(screen, /animatedCoordinate\.setValue\(nextRegion\)/);
-  assert.equal((screen.match(/useNativeDriver: false/g) ?? []).length >= 2, true);
+test("fresh Runner GPS fixes animate only across a short, continuous fresh interval", () => {
+  assert.equal(shouldAnimateRunnerFix(1_000, true, 5_000, true), true);
+  assert.equal(shouldAnimateRunnerFix(1_000, false, 5_000, true), false);
+  assert.equal(shouldAnimateRunnerFix(1_000, true, 5_000, false), false);
+  assert.equal(shouldAnimateRunnerFix(1_000, true, 13_001, true), false);
+  assert.equal(shouldAnimateRunnerFix(1_000, true, 1_000, true), false);
+  assert.equal(shouldAnimateRunnerFix(5_000, true, 4_000, true), false);
 });
 
-test("Customer Runner location polling is serialized and rejects older or cross-errand responses", () => {
+test("Runner GPS timestamps never let an older response replace a newer marker fix", () => {
+  assert.equal(isRunnerFixTimestampOrdered(null, 1_000), true);
+  assert.equal(isRunnerFixTimestampOrdered(1_000, 1_000), true);
+  assert.equal(isRunnerFixTimestampOrdered(1_000, 2_000), true);
+  assert.equal(isRunnerFixTimestampOrdered(2_000, 1_000), false);
+  assert.equal(isRunnerFixTimestampOrdered(1_000, Number.NaN), false);
+});
+
+test("side-facing transport icons are rotated from their east-facing artwork to GPS heading", () => {
+  assert.equal(getRunnerMarkerRotation(90, 4, true), 0);
+  assert.equal(getRunnerMarkerRotation(0, 4, true), 270);
+  assert.equal(getRunnerMarkerRotation(180, 4, true), 90);
+  assert.equal(getRunnerMarkerRotation(270, 4, true), 180);
+  assert.equal(getRunnerMarkerRotation(90, 1.49, true), null);
+  assert.equal(getRunnerMarkerRotation(90, 4, false), null);
+  assert.equal(getRunnerMarkerRotation(360, 4, true), null);
+  assert.equal(getRunnerMarkerRotation(null, 4, true), null);
+});
+
+test("late location responses from a previous errand cannot update the current screen", () => {
+  assert.equal(isCurrentRunnerLocationRequest(7, 7), true);
+  assert.equal(isCurrentRunnerLocationRequest(6, 7), false);
+  assert.equal(isCurrentRunnerLocationRequest(7, 8), false);
+});
+
+test("the map reframes on route changes or explicit invalidation, not on every GPS movement", () => {
+  assert.equal(shouldFrameCustomerTrackingRoute(true, 700, 30, true), true);
+  assert.equal(shouldFrameCustomerTrackingRoute(true, 700, 30, false), false);
+  assert.equal(shouldFrameCustomerTrackingRoute(false, 700, 30, true), false);
+  assert.equal(shouldFrameCustomerTrackingRoute(true, 0, 30, true), false);
+  assert.equal(shouldFrameCustomerTrackingRoute(true, 700, 1, true), false);
+});
+
+test("Customer tracking wires request serialization, errand epochs, route refitting and animated fixes", () => {
   const screen = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
   assert.match(screen, /runnerLocationRequestInFlightRef\.current/);
   assert.match(screen, /runnerLocationEpochRef\.current/);
-  assert.match(screen, /capturedAtMs >= previous\.capturedAtMs/);
-  assert.match(screen, /Ignore a late response after this screen has switched errands/);
+  assert.match(screen, /isCurrentRunnerLocationRequest\(requestEpoch, runnerLocationEpochRef\.current\)/);
+  assert.match(screen, /isRunnerFixTimestampOrdered\(/);
+  assert.match(screen, /shouldAnimateRunnerFix\(/);
+  assert.match(screen, /shouldFrameCustomerTrackingRoute\(/);
+  assert.match(screen, /trackingRouteFrameKey/);
+  assert.match(screen, /Animated\.parallel\(\[/);
+  assert.match(screen, /animatedCoordinate\.setValue\(nextRegion\)/);
 });
 
-test("Customer map recentering includes the Runner and frames the first received Runner fix once", () => {
-  const screen = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
-  assert.match(screen, /\.\.\.\(runner \? \[runner\] : \[\]\)/);
-  assert.match(screen, /runnerMarkerHasBeenFramedRef\.current = true/);
-  assert.match(screen, /frameRouteRef\.current\(\)/);
-});
-
-test("Customer live location API is scoped to the assigned Runner and active errand", () => {
+test("Customer live location API remains scoped to the assigned Runner and active errand", () => {
   const endpoint = read("../app/api/customer/errands/[id]/runner-location/route.ts");
   const publisher = read("../app/api/runner/location/route.ts");
   const runnerService = read("../apps/runner/src/location/runner-location-service.ts");
