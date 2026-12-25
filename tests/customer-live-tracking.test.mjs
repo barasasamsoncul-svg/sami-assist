@@ -58,6 +58,9 @@ test("side-facing transport icons are rotated from their east-facing artwork to 
   assert.equal(getRunnerMarkerRotation(90, 4, false, "vehicle"), null);
   assert.equal(getRunnerMarkerRotation(360, 4, true, "bicycle"), null);
   assert.equal(getRunnerMarkerRotation(null, 4, true, "motorbike"), null);
+  assert.equal(getRunnerMarkerRotation(90, 4, true, null), null);
+  assert.equal(getRunnerMarkerRotation(90, 4, true, undefined), null);
+  assert.equal(getRunnerMarkerRotation(90, 4, true, "unknown"), null);
 });
 
 test("late location responses from a previous errand cannot update the current screen", () => {
@@ -85,6 +88,14 @@ test("Customer tracking wires request serialization, errand epochs, route refitt
   assert.match(screen, /trackingRouteFrameKey/);
   assert.match(screen, /Animated\.parallel\(\[/);
   assert.match(screen, /animatedCoordinate\.setValue\(nextRegion\)/);
+  assert.ok(
+    screen.includes("}, [id, lifecycle.status, errand?.transport_type]);"),
+    "Runner location polling must refresh when the loaded transport type changes",
+  );
+  assert.ok(
+    screen.includes('{runner &&\n  runnerAnimatedCoordinateRef.current &&\n  (errand.transport_type === "bicycle" ||'),
+    "The transport marker must wait until a supported transport type is known",
+  );
 });
 
 test("Customer live location API remains scoped to the assigned Runner and active errand", () => {
