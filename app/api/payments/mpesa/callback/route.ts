@@ -53,7 +53,15 @@ export async function POST(request: Request) {
       await client.query("UPDATE payment_attempts SET status='failed',provider_result_code=$2,provider_result_description=$3,callback_payload=$4::jsonb,updated_at=now() WHERE id=$1", [attempt.id,resultCode,resultDescription,JSON.stringify(payload)]);
 
       const paidResult = await client.query(
-        "SELECT COALESCE(SUM(amount), 0)::numeric AS amount FROM payment_attempts WHERE errand_id = $1 AND status = 'succeeded'",
+        `SELECT
+         COALESCE((SELECT SUM(amount) FROM payment_attempts
+           WHERE errand_id = $1 AND status = 'succeeded'), 0)
+         + COALESCE((SELECT SUM(amount) FROM payment_records
+           WHERE errand_id = $1
+             AND record_type = 'service_payment'
+             AND method = 'M-Pesa'
+             AND status IN ('recorded', 'reconciled')
+             AND notes = 'Manually recorded by operations.'), 0)::numeric AS amount`,
         [errandId],
       );
       const alreadyPaid = Number(paidResult.rows[0]?.amount ?? 0);
