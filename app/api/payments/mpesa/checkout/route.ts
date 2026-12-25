@@ -44,7 +44,12 @@ async function markAttemptFailed(id: string, errandId: string, message: string) 
   try {
     await client.query("BEGIN");
     const attempt = await client.query("UPDATE payment_attempts SET status='failed',provider_result_description=$2,updated_at=now() WHERE id=$1 AND status='initiating' RETURNING checkout_request_id", [id, message.slice(0, 500)]);
-    if (attempt.rowCount) await client.query("UPDATE errands SET app_payment_checkout_status='failed',payment_status='unpaid',version=version+1,updated_at=now() WHERE id=$1 AND payment_status<>'paid'", [errandId]);
+    if (attempt.rowCount) {
+      await client.query(
+        "UPDATE errands SET app_payment_checkout_status='failed', payment_status = CASE WHEN service_payment_method = 'in_app' AND (SELECT COALESCE(SUM(amount), 0) FROM payment_attempts WHERE errand_id = $1 AND status = 'succeeded') >= service_fee_amount THEN 'paid' ELSE 'unpaid' END, version = version + 1, updated_at = now() WHERE id = $1",
+        [errandId],
+      );
+    }
     await client.query("COMMIT");
   } catch { await client.query("ROLLBACK").catch(()=>undefined); }
   finally { client.release(); }
@@ -64,6 +69,7 @@ export async function POST(request: Request) {
   let body: any;
   try { body = await request.json(); } catch { return fail("Invalid checkout request."); }
   const errandId = text(body.errandId, 80);
+  const routeChangeId = text(body.routeChangeId, 80);
   const phone = normalizePhone(body.phone);
   if (!errandId) return fail("Choose an errand before starting checkout.");
   if (!phone) return fail("Enter a valid Kenyan M-PESA mobile number, such as 07XXXXXXXX or 2547XXXXXXXX.");
@@ -74,24 +80,58 @@ export async function POST(request: Request) {
   let publicCode = "";
   try {
     await client.query("BEGIN");
-    const r = await client.query("SELECT id,public_code,customer_id,status,service_fee_amount,service_payment_method,payment_status FROM errands WHERE id=$1 AND customer_id=$2 FOR UPDATE", [errandId,user.id]);
+    const r = await client.query("SELECT id,public_code,customer_id,status,service_fee_amount,service_payment_method,payment_status,pending_route_change FROM errands WHERE id=$1 AND customer_id=$2 FOR UPDATE", [errandId,user.id]);
     const errand = r.rows[0];
     if (!errand) { await client.query("ROLLBACK"); return fail("Errand not found or access is not permitted.",404); }
-    if (errand.service_payment_method !== "in_app") { await client.query("ROLLBACK"); return fail("This errand is set to cash. Change the service payment method before using M-PESA.",409); }
-    if (errand.payment_status === "paid") { await client.query("ROLLBACK"); return fail("The errand service fee is already paid.",409); }
+    if (errand.service_payment_method !== "in_app") { await client.query("ROLLBACK"); return fail("This errand is set to cash. M-PESA checkout is only available for in-app service payments.",409); }
     if (["cancelled","disputed"].includes(errand.status)) { await client.query("ROLLBACK"); return fail("This errand cannot start a new payment in its current status.",409); }
     const active = await client.query("SELECT id,status,created_at FROM payment_attempts WHERE errand_id=$1 AND status IN ('initiating','pending','verification_pending') ORDER BY created_at DESC LIMIT 1", [errandId]);
     if (active.rowCount) { await client.query("ROLLBACK"); return fail("A payment request is already pending for this errand. Check the customer’s phone and wait for its result before trying again.",409); }
-    amount = Math.round(Number(errand.service_fee_amount));
-    if (!Number.isFinite(amount) || amount <= 0) { await client.query("ROLLBACK"); return fail("This errand has no payable service fee.",409); }
+
+    let pendingRouteChange: Record<string, unknown> | null = null;
+    if (routeChangeId) {
+      const pending = errand.pending_route_change;
+      if (!pending || typeof pending !== "object" || pending.id !== routeChangeId) {
+        await client.query("ROLLBACK");
+        return fail("This route-change payment request is no longer available.",409);
+      }
+      pendingRouteChange = pending as Record<string, unknown>;
+      if (
+        pendingRouteChange.status !== "awaiting_payment" ||
+        pendingRouteChange.paymentRequired !== true ||
+        (pendingRouteChange.runnerApprovalRequired === true &&
+          pendingRouteChange.runnerApprovalStatus !== "accepted")
+      ) {
+        await client.query("ROLLBACK");
+        return fail("The Runner must approve this stop addition before its M-PESA payment can be started.",409);
+      }
+      amount = Math.round(Number(pendingRouteChange.additionalPaymentAmount));
+    } else {
+      if (errand.payment_status === "paid") {
+        await client.query("ROLLBACK");
+        return fail("The errand service fee is already paid.",409);
+      }
+      amount = Math.round(Number(errand.service_fee_amount));
+    }
+
+    if (!Number.isFinite(amount) || amount <= 0) { await client.query("ROLLBACK"); return fail("There is no additional service fee to pay.",409); }
     attemptId = randomUUID();
     publicCode = String(errand.public_code);
     await client.query(
-      "INSERT INTO payment_attempts(id,errand_id,customer_id,provider,status,amount,phone_number,idempotency_key) VALUES($1,$2,$3,'mpesa','initiating',$4,$5,$6)",
-      [attemptId,errandId,user.id,amount,phone,randomUUID()]
+      "INSERT INTO payment_attempts(id,errand_id,customer_id,provider,status,amount,phone_number,idempotency_key,route_change_id) VALUES($1,$2,$3,'mpesa','initiating',$4,$5,$6,$7)",
+      [attemptId,errandId,user.id,amount,phone,randomUUID(),routeChangeId || null]
     );
     await client.query("UPDATE errands SET app_payment_checkout_status='initiated',payment_status='pending',version=version+1,updated_at=now() WHERE id=$1", [errandId]);
-    await client.query("INSERT INTO errand_events(errand_id,actor_id,event_type,from_status,to_status,note,metadata) VALUES($1,$2,'service_payment_initiated',$3,$3,$4,$5::jsonb)", [errandId,user.id,errand.status,"Customer initiated an M-PESA prompt for the errand-service fee.",JSON.stringify({amount,phoneLastFour:phone.slice(-4),provider:"mpesa"})]);
+    await client.query("INSERT INTO errand_events(errand_id,actor_id,event_type,from_status,to_status,note,metadata) VALUES($1,$2,$3,$4,$4,$5,$6::jsonb)", [
+      errandId,
+      user.id,
+      routeChangeId ? "route_change_payment_initiated" : "service_payment_initiated",
+      errand.status,
+      routeChangeId
+        ? "Customer initiated an M-PESA prompt for the additional route-change service fee."
+        : "Customer initiated an M-PESA prompt for the errand-service fee.",
+      JSON.stringify({ amount, routeChangeId: routeChangeId || null, phoneLastFour: phone.slice(-4), provider: "mpesa" }),
+    ]);
     await client.query("COMMIT");
   } catch {
     await client.query("ROLLBACK").catch(()=>undefined);
@@ -129,7 +169,7 @@ export async function POST(request: Request) {
         PhoneNumber: phone,
         CallBackURL: callbackUrl.toString(),
         AccountReference: accountReference,
-        TransactionDesc: "SaMi service fee"
+        TransactionDesc: routeChangeId ? "SaMi route change" : "SaMi service fee"
       })
     });
     const stkData: any = await stkResponse.json().catch(() => ({}));
@@ -143,8 +183,14 @@ export async function POST(request: Request) {
     );
     await query("UPDATE errands SET app_payment_reference=$2,app_payment_checkout_status='initiated',version=version+1,updated_at=now() WHERE id=$1", [errandId,text(stkData.CheckoutRequestID,200)]);
     return NextResponse.json({
-      ok:true, status:"pending", customerMessage:text(stkData.CustomerMessage,300) || "Check your phone and enter your M-PESA PIN to pay the errand-service fee.",
-      message:"M-PESA payment prompt sent for " + publicCode + ". Only the errand-service fee is being charged; goods paid to the seller are separate."
+      ok:true, status:"pending", routeChangeId: routeChangeId || null,
+      amount,
+      customerMessage:text(stkData.CustomerMessage,300) || (routeChangeId
+        ? "Check your phone and enter your M-PESA PIN to pay the additional route-change service fee."
+        : "Check your phone and enter your M-PESA PIN to pay the errand-service fee."),
+      message: routeChangeId
+        ? "M-PESA payment prompt sent for the additional route-change amount on " + publicCode + ". The new stop is not active until payment is confirmed."
+        : "M-PESA payment prompt sent for " + publicCode + ". Only the errand-service fee is being charged; goods paid to the seller are separate."
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : "The payment provider could not start checkout.";
