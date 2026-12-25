@@ -112,7 +112,6 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
   func markCallConnected(_ callId: String) {
     updateCall(callId) { call in
       call["connected"] = "true"
-      return call
     }
   }
 
@@ -248,7 +247,6 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
     if !terminal, !watchUrl.isEmpty {
       updateCall(callId) { call in
         if call["watchUrl"] == nil { call["watchUrl"] = watchUrl }
-        return call
       }
     }
 
@@ -322,7 +320,6 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
       } else if !shouldEndImmediately {
         self.updateCall(callId) { call in
           call["reportedToCallKit"] = "true"
-          return call
         }
         self.scheduleExpiry(callId)
       }
@@ -350,7 +347,6 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
     stopCallWatch(callId)
     updateCall(callId) { call in
       call["answered"] = "true"
-      return call
     }
     // CallKit remains in "connecting" until WebRTC confirms peer connection.
     enqueueAction("answer", callId: callId, answerAction: action)
@@ -368,7 +364,6 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
       updateCall(callId) { call in
         call["connected"] = "true"
         call["answered"] = "true"
-        return call
       }
       action.fulfill(withDateConnected: Date())
       return
@@ -620,10 +615,11 @@ final class SaMiVoipCallManager: NSObject, PKPushRegistryDelegate, CXProviderDel
     UserDefaults.standard.set(calls, forKey: callsDefaultsKey)
   }
 
-  private func updateCall(_ callId: String, mutate: ([String: String]) -> [String: String]) {
+  private func updateCall(_ callId: String, mutate: (inout [String: String]) -> Void) {
     var calls = storedCalls()
-    guard let call = calls[callId] else { return }
-    calls[callId] = mutate(call)
+    guard var call = calls[callId] else { return }
+    mutate(&call)
+    calls[callId] = call
     UserDefaults.standard.set(calls, forKey: callsDefaultsKey)
   }
 
