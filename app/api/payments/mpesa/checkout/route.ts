@@ -167,7 +167,7 @@ export async function POST(request: Request) {
       pendingRouteChange.paymentStatus = "pending";
       pendingRouteChange.status = "awaiting_payment";
       await client.query(
-        "UPDATE errands SET pending_route_change = $2::jsonb, app_payment_checkout_status = 'initiated', payment_status = 'pending', version = version + 1, updated_at = now() WHERE id = $1",
+        "UPDATE errands SET pending_route_change = $2::jsonb, app_payment_checkout_status = 'initiated', version = version + 1, updated_at = now() WHERE id = $1",
         [errandId, JSON.stringify(pendingRouteChange)],
       );
     } else {
