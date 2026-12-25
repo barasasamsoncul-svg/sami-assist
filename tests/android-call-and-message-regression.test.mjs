@@ -30,7 +30,7 @@ for (const app of ["mobile", "runner"]) {
     assert.match(manager, /setTimeoutAfter\(RING_TIMEOUT_MS\)/);
     assert.match(manager, /PENDING_ACTIONS_KEY/);
     assert.match(manager, /fun persistAction/);
-    assert.match(service, /extends ExpoFirebaseMessagingService/);
+    assert.match(service, /: ExpoFirebaseMessagingService\(\)/);
     assert.match(service, /"incoming_voice_call"/);
     assert.match(service, /showIncomingCall\(applicationContext, data\)/);
     assert.match(service, /super\.onMessageReceived\(remoteMessage\)/);

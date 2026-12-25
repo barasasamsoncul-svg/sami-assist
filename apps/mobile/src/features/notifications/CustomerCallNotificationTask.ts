@@ -1,6 +1,6 @@
 import * as TaskManager from "expo-task-manager";
 import * as Notifications from "expo-notifications";
-import { AppState, Platform } from "react-native";
+import { Platform } from "react-native";
 import {
   endNativeCall,
   markNativeCallConnected,
@@ -12,8 +12,6 @@ import {
 } from "@/features/notifications/sami-voip-native";
 
 const TASK_NAME = "SAMI_CUSTOMER_CALL_NOTIFICATION_TASK";
-const INCOMING_CALL_CHANNEL = "incoming-calls-v3";
-const INCOMING_CALL_FOREGROUND_CHANNEL = "incoming-calls-foreground-v3";
 const MISSED_CALL_CHANNEL = "missed-calls-v3";
 
 type DataRecord = Record<string, unknown>;
@@ -118,11 +116,6 @@ async function showIncomingCall(data: DataRecord): Promise<void> {
       : "SaMi contact";
 
   const identifier = `sami-customer-incoming-${callId}`;
-  const isForeground = AppState.currentState === "active";
-  const channelId =
-    Platform.OS === "android" && isForeground
-      ? INCOMING_CALL_FOREGROUND_CHANNEL
-      : INCOMING_CALL_CHANNEL;
 
   await dismissIncomingCall(callId);
 
@@ -135,25 +128,15 @@ async function showIncomingCall(data: DataRecord): Promise<void> {
       localCallAlert: true,
     },
     categoryIdentifier: "incoming_voice_call",
-    sound: Platform.OS === "ios" || !isForeground ? "default" : false,
-    ...(Platform.OS === "android"
-      ? {
-          color: "#000535",
-          priority: Notifications.AndroidNotificationPriority.MAX,
-          sticky: true,
-          autoDismiss: false,
-          tag: identifier,
-        }
-      : {
-          interruptionLevel: "timeSensitive" as const,
-          threadIdentifier: "sami-incoming-calls",
-        }),
+    sound: "default",
+    interruptionLevel: "timeSensitive" as const,
+    threadIdentifier: "sami-incoming-calls",
   } as Notifications.NotificationContentInput;
 
   await Notifications.scheduleNotificationAsync({
     identifier,
     content,
-    trigger: Platform.OS === "android" ? { channelId } : null,
+    trigger: null,
   });
 }
 
