@@ -487,6 +487,7 @@ export default function RouteSelectionScreen({
     routeDistanceKm?: string; routeDurationSeconds?: string;
     accountMode?: string; servicePaymentMethod?: string;
     routeStops?: string;
+    routeEditable?: string;
   }>();
 
   const isReviewEdit = routeEditParams.reviewEdit === "1";
@@ -636,10 +637,8 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
       stopsAreComplete,
   );
 
-  const runnerArrivalLocked = isLiveTrackingEdit &&
-    Boolean(routeEditParams.errandId) &&
-    false;
-  const canEditLiveRoute = !isLiveTrackingEdit || !runnerArrivalLocked;
+  const canEditLiveRoute =
+    !isLiveTrackingEdit || routeEditParams.routeEditable !== "0";
 
   const selectedQuote = selectedTransport
     ? quotes.find(
@@ -1079,6 +1078,35 @@ function cancelMapPicker() {
     manuallySelected.current.delivery = true;
     setPickup(routePlaceFromAddress(routeEditParams.pickupLabel || "Pickup location", pickupPoint, "Pickup location", "recent"));
     setDelivery(routePlaceFromAddress(routeEditParams.deliveryLabel || "Drop-off location", deliveryPoint, "Drop-off location", "recent"));
+    const parsedStops: Array<RoutePlace | null> = [];
+    try {
+      const rawStops: unknown = routeEditParams.routeStops
+        ? JSON.parse(routeEditParams.routeStops)
+        : [];
+      if (Array.isArray(rawStops) && rawStops.length <= MAX_ROUTE_STOPS) {
+        for (const rawStop of rawStops) {
+          if (!rawStop || typeof rawStop !== "object") continue;
+          const stop = rawStop as Record<string, unknown>;
+          const point = {
+            lat: Number(stop.latitude ?? stop.lat),
+            lng: Number(stop.longitude ?? stop.lng),
+          };
+          const label = typeof stop.label === "string" ? stop.label.trim() : "";
+          if (!label || !isValidPoint(point)) continue;
+          parsedStops.push(routePlaceFromAddress(label, point, "Additional stop", "recent"));
+        }
+      }
+    } catch {
+      showRouteError("The saved additional stops could not be restored. Please review the route.");
+    }
+    setStops(parsedStops);
+    parsedStops.forEach((_, index) => {
+      const slot = STOP_LOCATION_SLOTS[index];
+      if (slot) {
+        manuallySelected.current[slot] = true;
+        sessionTokens.current[slot] = createPlacesSessionToken();
+      }
+    });
     if (["bicycle", "motorbike", "vehicle"].includes(routeEditParams.transportType || "")) {
       setSelectedTransport(routeEditParams.transportType as TransportType);
     }
@@ -1460,15 +1488,13 @@ function clearLocation(slot: LocationSlot) {
       } else if (canShowRoute && pickup && delivery) {
         mapRef.current?.fitToCoordinates(
           [
-            {
-              latitude: pickup.point.lat,
-              longitude: pickup.point.lng,
-            },
-            {
-              latitude: delivery.point.lat,
-              longitude: delivery.point.lng,
-            },
-          ],
+            pickup,
+            ...stops.filter((place): place is RoutePlace => Boolean(place)),
+            delivery,
+          ].map((place) => ({
+            latitude: place.point.lat,
+            longitude: place.point.lng,
+          })),
           {
             edgePadding: {
               top: 65,
@@ -1491,38 +1517,31 @@ function clearLocation(slot: LocationSlot) {
     }
   }
 
-  // Recalculate road distance and transport prices only when a confirmed
-  // pickup or drop-off changes.
+  // Recalculate road distance and transport prices across the full ordered route.
   useEffect(() => {
     if (
       !pickup ||
       !delivery ||
       !isValidPoint(pickup.point) ||
-      !isValidPoint(delivery.point)
+      !isValidPoint(delivery.point) ||
+      !stopsAreComplete
     ) {
       routeSequence.current += 1;
-
       setRoadRoute(null);
       setRouteLoading(false);
       setRouteUnavailable(false);
-
       setQuotes([]);
       setQuotesLoading(false);
       setQuotesUnavailable(false);
-
       return;
     }
 
     let active = true;
-
     const sequence = ++routeSequence.current;
-
     setRouteLoading(true);
     setQuotesLoading(true);
-
     setRouteUnavailable(false);
     setQuotesUnavailable(false);
-
     setRoadRoute(null);
     setQuotes([]);
 
@@ -1531,44 +1550,8 @@ function clearLocation(slot: LocationSlot) {
       pickupLng: String(pickup.point.lng),
       destinationLat: String(delivery.point.lat),
       destinationLng: String(delivery.point.lng),
+      stops: routeStopsJson,
     };
-
-    locationGet<{ route: RoadRoute }>({
-      action: "route",
-      fromLat: coordinates.pickupLat,
-      fromLng: coordinates.pickupLng,
-      toLat: coordinates.destinationLat,
-      toLng: coordinates.destinationLng,
-    })
-      .then((result) => {
-        if (
-          !active ||
-          sequence !== routeSequence.current
-        ) {
-          return;
-        }
-
-        setRoadRoute(result.route);
-        setRouteUnavailable(false);
-      })
-      .catch(() => {
-        if (
-          !active ||
-          sequence !== routeSequence.current
-        ) {
-          return;
-        }
-
-        setRouteUnavailable(true);
-      })
-      .finally(() => {
-        if (
-          active &&
-          sequence === routeSequence.current
-        ) {
-          setRouteLoading(false);
-        }
-      });
 
     dispatchGet<TransportQuotesResponse>("transportQuotes", {
       category: "pickup_delivery",
@@ -1576,50 +1559,42 @@ function clearLocation(slot: LocationSlot) {
       priority: "standard",
     })
       .then((result) => {
-        if (
-          !active ||
-          sequence !== routeSequence.current
-        ) {
-          return;
-        }
-
-        const nextQuotes = Array.isArray(result.quotes)
-          ? result.quotes
-          : [];
-
+        if (!active || sequence !== routeSequence.current) return;
+        const nextQuotes = Array.isArray(result.quotes) ? result.quotes : [];
         setQuotes(nextQuotes);
-
-        // Preserve the chosen mode if it remains available on the new route.
-        setSelectedTransport((current) =>
-          current &&
-          nextQuotes.some(
-            (quote) =>
-              quote.transportType === current &&
-              quote.available &&
-              quote.amount !== null,
-          )
-            ? current
-            : null,
-        );
-
+        setRoadRoute(result.route ? {
+          distanceKm: Number(result.route.distanceKm),
+          distanceMeters: Number(result.route.distanceMeters),
+          durationSeconds: Number(result.route.durationSeconds),
+          coordinates: Array.isArray(result.route.coordinates)
+            ? result.route.coordinates
+            : [],
+        } : null);
+        setSelectedTransport((current) => {
+          if (current && nextQuotes.some((quote) =>
+            quote.transportType === current &&
+            quote.available &&
+            quote.amount !== null
+          )) return current;
+          if (isLiveTrackingEdit && routeEditParams.transportType &&
+              ["bicycle", "motorbike", "vehicle"].includes(routeEditParams.transportType)) {
+            return routeEditParams.transportType as TransportType;
+          }
+          return null;
+        });
+        setRouteUnavailable(false);
         setQuotesUnavailable(false);
       })
       .catch(() => {
-        if (
-          !active ||
-          sequence !== routeSequence.current
-        ) {
-          return;
-        }
-
+        if (!active || sequence !== routeSequence.current) return;
+        setRoadRoute(null);
         setQuotes([]);
+        setRouteUnavailable(true);
         setQuotesUnavailable(true);
       })
       .finally(() => {
-        if (
-          active &&
-          sequence === routeSequence.current
-        ) {
+        if (active && sequence === routeSequence.current) {
+          setRouteLoading(false);
           setQuotesLoading(false);
         }
       });
@@ -1632,6 +1607,10 @@ function clearLocation(slot: LocationSlot) {
     pickup?.point.lng,
     delivery?.point.lat,
     delivery?.point.lng,
+    stopsAreComplete,
+    routeStopsJson,
+    isLiveTrackingEdit,
+    routeEditParams.transportType,
   ]);
 
   // Automatically frame confirmed stops and the road route.
@@ -1661,17 +1640,16 @@ function clearLocation(slot: LocationSlot) {
     }
 
     if (pickup && delivery) {
+      const routePoints = [
+        pickup,
+        ...stops.filter((place): place is RoutePlace => Boolean(place)),
+        delivery,
+      ].map((place) => ({
+        latitude: place.point.lat,
+        longitude: place.point.lng,
+      }));
       mapRef.current?.fitToCoordinates(
-        [
-          {
-            latitude: pickup.point.lat,
-            longitude: pickup.point.lng,
-          },
-          {
-            latitude: delivery.point.lat,
-            longitude: delivery.point.lng,
-          },
-        ],
+        routePoints,
         {
           edgePadding: {
             top: 70,
@@ -1701,6 +1679,7 @@ function clearLocation(slot: LocationSlot) {
     pickup?.point.lng,
     delivery?.point.lat,
     delivery?.point.lng,
+    routeStopsJson,
     roadRoute,
   ]);
 
