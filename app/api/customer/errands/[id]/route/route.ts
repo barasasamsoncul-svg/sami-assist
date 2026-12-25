@@ -135,18 +135,6 @@ export async function PATCH(request: Request, context: RouteContext) {
 
   const client = await databasePool().connect();
   let updatedErrand: Record<string, unknown> | null = null;
-  let runnerProjection: {
-    pickupLabel: string;
-    pickupLat: number;
-    pickupLng: number;
-    deliveryLabel: string;
-    deliveryLat: number;
-    deliveryLng: number;
-    distanceKm: number;
-    providerEarning: number;
-    routeStops: RouteStop[];
-  } | null = null;
-
   try {
     await client.query("BEGIN");
 
@@ -462,7 +450,7 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 
   return NextResponse.json(
-    { ok: true, errand: updatedErrand },
+    { ok: true, routeApplied: true, errand: updatedErrand },
     { headers: { "Cache-Control": "no-store, private" } },
   );
 }
