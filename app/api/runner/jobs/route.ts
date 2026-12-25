@@ -32,6 +32,7 @@ type RunnerJobRow = {
   accepted_at: string | null;
   delivery_started_at: string | null;
   delivery_arrived_at: string | null;
+  route_stop_index: number;
   offer_expires_at: string | null;
 };
 
@@ -47,6 +48,16 @@ type CustomerProfileRow = {
   currency: string | null;
   payment_status: string | null;
   service_payment_method: string | null;
+  route_stops: Array<{ label: string; latitude: number; longitude: number }> | null;
+  pending_route_change: Record<string, unknown> | null;
+  pickup_location: string | null;
+  pickup_latitude: number | string | null;
+  pickup_longitude: number | string | null;
+  destination_location: string | null;
+  destination_latitude: number | string | null;
+  destination_longitude: number | string | null;
+  distance_km: number | string | null;
+  provider_earning_amount: number | string | null;
 };
 
 function nullableNumber(
@@ -86,20 +97,20 @@ function shapeJob(
 
     customerRating: rating,
 
-    pickupLabel: row.pickup_label,
+    pickupLabel: customer?.pickup_location?.trim() || row.pickup_label,
     pickupCoordinates: {
-      latitude: nullableNumber(row.pickup_latitude),
-      longitude: nullableNumber(row.pickup_longitude),
+      latitude: nullableNumber(customer?.pickup_latitude ?? row.pickup_latitude),
+      longitude: nullableNumber(customer?.pickup_longitude ?? row.pickup_longitude),
     },
 
-    destinationLabel: row.destination_label,
+    destinationLabel: customer?.destination_location?.trim() || row.destination_label,
     destinationCoordinates: {
-      latitude: nullableNumber(row.destination_latitude),
-      longitude: nullableNumber(row.destination_longitude),
+      latitude: nullableNumber(customer?.destination_latitude ?? row.destination_latitude),
+      longitude: nullableNumber(customer?.destination_longitude ?? row.destination_longitude),
     },
 
-    distanceKm: nullableNumber(row.distance_km),
-    runnerPayoutAmount: nullableNumber(row.runner_payout_amount),
+    distanceKm: nullableNumber(customer?.distance_km ?? row.distance_km),
+    runnerPayoutAmount: nullableNumber(customer?.provider_earning_amount ?? row.runner_payout_amount),
     currency: customer?.currency?.trim() || row.currency,
 
     status: row.status,
@@ -109,6 +120,9 @@ function shapeJob(
     acceptedAt: row.accepted_at,
     deliveryStartedAt: row.delivery_started_at,
     deliveryArrivedAt: row.delivery_arrived_at,
+    routeStopIndex: Number(row.route_stop_index ?? 0),
+    routeStops: Array.isArray(customer?.route_stops) ? customer.route_stops : [],
+    pendingRouteChange: customer?.pending_route_change ?? null,
 
     offerExpiresAt: row.offer_expires_at,
 
@@ -176,6 +190,7 @@ const active = await query<RunnerJobRow>(
      j.accepted_at,
      j.delivery_started_at,
      j.delivery_arrived_at,
+     j.route_stop_index,
 
      NULL::timestamptz AS offer_expires_at
 
@@ -224,6 +239,16 @@ const active = await query<RunnerJobRow>(
                e.currency,
                e.payment_status,
                e.service_payment_method,
+               e.route_stops,
+               e.pending_route_change,
+               e.pickup_location,
+               e.pickup_latitude,
+               e.pickup_longitude,
+               e.destination_location,
+               e.destination_latitude,
+               e.destination_longitude,
+               e.distance_km,
+               e.provider_earning_amount,
 
                u.full_name,
                u.phone,

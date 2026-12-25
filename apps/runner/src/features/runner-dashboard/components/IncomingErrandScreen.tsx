@@ -790,6 +790,28 @@ const serverAdjustedNow =
                 </Text>
               </View>
 
+              {(job.routeStops ?? []).map((stop, index) => (
+                <View key={`incoming-route-stop-${index}`} style={styles.stopBlock}>
+                  <Text
+                    style={[
+                      styles.stopLabel,
+                      { color: colors.textMuted },
+                    ]}
+                  >
+                    STOP {index + 1}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.stopAddress,
+                      { color: colors.text },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {stop.label}
+                  </Text>
+                </View>
+              ))}
+
               {tripDistanceLabel ? (
                 <View style={styles.tripDistanceRow}>
                   <Text

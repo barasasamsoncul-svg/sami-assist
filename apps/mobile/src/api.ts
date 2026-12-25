@@ -27,7 +27,7 @@ function apiBase(): string {
 }
 
 export type ApiOptions = {
-  method?: "GET" | "POST" | "DELETE";
+  method?: "GET" | "POST" | "PATCH" | "DELETE";
   body?: unknown;
   nativeAuth?: boolean;
   headers?: Record<string, string>;

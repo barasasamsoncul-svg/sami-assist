@@ -75,6 +75,31 @@ jobs:
       - name: Generate Customer Android and iOS native projects with CNG
         run: npx expo prebuild --no-install
 
+      - name: Install Android SDK and NDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKMANAGER"
+          "$SDKMANAGER" --licenses <<'LICENSES'
+          y
+          y
+          y
+          y
+          y
+          y
+          y
+          y
+          LICENSES
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006"
+
+      - name: Assemble Customer Android debug APK (compile native modules)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd android
+          ./gradlew --no-daemon --stacktrace :app:assembleDebug
+
       - name: Verify Customer ringback audio resources
         shell: bash
         run: |
@@ -110,6 +135,68 @@ jobs:
 
       - name: Generate Android and iOS native projects with CNG
         run: npx expo prebuild --no-install
+
+      - name: Install Android SDK and NDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKMANAGER"
+          "$SDKMANAGER" --licenses <<'LICENSES'
+          y
+          y
+          y
+          y
+          y
+          y
+          y
+          y
+          LICENSES
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006"
+
+      - name: Compile Runner SaMiVoip Android module
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Runner's config plugin injects a release signing block while Gradle
+          # configures the project. Use a disposable CI-only key for debug
+          # compilation; it is not used to sign or upload any release APK.
+          keytool -genkeypair \
+            -keystore ci-dummy.jks \
+            -storepass temporary-password \
+            -keypass temporary-password \
+            -alias sami-ci \
+            -dname "CN=SaMi CI" \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 30 \
+            -noprompt
+
+          cat > credentials.json <<'JSON'
+          {
+            "android": {
+              "keystore": {
+                "keystorePath": "ci-dummy.jks",
+                "keystorePassword": "temporary-password",
+                "keyAlias": "sami-ci",
+                "keyPassword": "temporary-password"
+              }
+            }
+          }
+          JSON
+
+          cd android
+          PROJECTS="$(./gradlew --no-daemon projects --console=plain)"
+          MODULE_PATH="$(printf '%s\\n' "$PROJECTS" | sed -nE "s/.*Project '(:[^']*sami[^']*voip[^']*)'.*/\\1/p" | head -n 1)"
+
+          test -n "$MODULE_PATH" || {
+            echo "The Runner SaMiVoip Gradle project was not autolinked." >&2
+            printf '%s\\n' "$PROJECTS" >&2
+            exit 1
+          }
+
+          ./gradlew --no-daemon --stacktrace "${MODULE_PATH}:compileDebugKotlin"
 
       - name: Verify generated SaMi Mapbox native configuration
         shell: bash

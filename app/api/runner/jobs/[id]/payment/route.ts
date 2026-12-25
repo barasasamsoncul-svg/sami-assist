@@ -36,6 +36,7 @@ type CustomerErrandPaymentRow = {
   distance_fee_amount: number | string;
   item_size_fee_amount: number | string;
   value_surcharge_amount: number | string;
+  cash_collection_status: "recorded" | "not_recorded";
 };
 
 function isUuid(value: string): boolean {
@@ -101,9 +102,20 @@ export async function GET(
            value_surcharge_amount,
            currency,
            payment_status,
-           service_payment_method
-         FROM public.errands
-         WHERE id = $1
+           service_payment_method,
+           CASE
+             WHEN EXISTS (
+               SELECT 1
+               FROM public.payment_records AS pr
+               WHERE pr.errand_id = e.id
+                 AND pr.record_type = 'service_payment'
+                 AND pr.method = 'Cash'
+                 AND pr.status IN ('recorded', 'reconciled')
+             ) THEN 'recorded'
+             ELSE 'not_recorded'
+           END AS cash_collection_status
+         FROM public.errands AS e
+         WHERE e.id = $1
          LIMIT 1`,
         [runnerJob.customer_errand_ref],
       );
@@ -157,6 +169,7 @@ export async function GET(
           currency: errand.currency?.trim() || "KES",
           paymentStatus: errand.payment_status,
           paymentMethod: errand.service_payment_method,
+          cashCollectionStatus: errand.cash_collection_status,
           extraCharges,
         },
       },
@@ -271,32 +284,37 @@ export async function POST(
 
       // Idempotent response: never charge or record the same
       // service fee a second time.
-      if (errand.payment_status === "paid") {
+      if (
+        errand.service_payment_method === "in_app" &&
+        errand.payment_status === "paid"
+      ) {
         await customerClient.query("COMMIT");
         transactionStarted = false;
 
         return NextResponse.json({
           ok: true,
-          message: "This errand service fee is already recorded as paid.",
+          message: "The in-app M-PESA service fee is already confirmed as paid.",
           paymentStatus: "paid",
+          collectionStatus: "not_required",
           amount,
           currency,
           alreadyRecorded: true,
         });
       }
 
-      // In-app payments must be verified by the payment provider.
-      // A Runner must never convert a pending M-Pesa payment into cash.
+      // Cash is recorded in payment_records for Runner reconciliation,
+      // but it deliberately never changes errands.payment_status to "paid".
+      // In-app payment must be verified by the payment provider.
       if (
         errand.service_payment_method !== "cash" ||
-        errand.payment_status !== "unpaid"
+        errand.payment_status === "pending"
       ) {
         await customerClient.query("ROLLBACK");
         transactionStarted = false;
 
         return errorResponse(
           errand.payment_status === "pending"
-            ? "The M-Pesa payment is still awaiting confirmation."
+            ? "The M-PESA payment is still awaiting confirmation."
             : "This errand is not eligible for cash collection.",
           409,
         );
@@ -308,6 +326,55 @@ export async function POST(
 
         return errorResponse(
           "The saved customer service fee is invalid.",
+          409,
+        );
+      }
+
+      const existingCashResult = await customerClient.query<{
+        amount: number | string;
+        record_count: number;
+      }>(
+        `SELECT
+           COALESCE(SUM(amount), 0)::numeric AS amount,
+           COUNT(*)::int AS record_count
+         FROM public.payment_records
+         WHERE errand_id = $1
+           AND record_type = 'service_payment'
+           AND method = 'Cash'
+           AND status IN ('recorded', 'reconciled')`,
+        [errand.id],
+      );
+      const alreadyCollected = Number(existingCashResult.rows[0]?.amount ?? 0);
+      if (alreadyCollected + 0.01 >= amount) {
+        await customerClient.query(
+          `UPDATE public.errands
+           SET payment_status = 'unpaid',
+               payment_method = 'Cash',
+               payment_reference = NULL,
+               paid_at = NULL,
+               version = version + 1,
+               updated_at = now()
+           WHERE id = $1
+             AND service_payment_method = 'cash'`,
+          [errand.id],
+        );
+        await customerClient.query("COMMIT");
+        transactionStarted = false;
+        return NextResponse.json({
+          ok: true,
+          message: "The cash service-fee collection is already recorded.",
+          paymentStatus: "unpaid",
+          collectionStatus: "recorded",
+          amount,
+          currency,
+          alreadyRecorded: true,
+        });
+      }
+      if (alreadyCollected > 0) {
+        await customerClient.query("ROLLBACK");
+        transactionStarted = false;
+        return errorResponse(
+          "A partial cash service-fee record already exists. Operations must reconcile it before another collection is recorded.",
           409,
         );
       }
@@ -398,14 +465,14 @@ export async function POST(
 
       const updated = await customerClient.query(
         `UPDATE public.errands
-         SET payment_status = 'paid',
+         SET payment_status = 'unpaid',
              payment_method = 'Cash',
              payment_reference = NULL,
-             paid_at = now(),
+             paid_at = NULL,
              version = version + 1,
              updated_at = now()
          WHERE id = $1
-           AND payment_status = 'unpaid'`,
+           AND service_payment_method = 'cash'`,
         [errand.id],
       );
 
@@ -455,11 +522,12 @@ export async function POST(
       return NextResponse.json(
         {
           ok: true,
-          message: "Cash service payment recorded successfully.",
-          paymentStatus: "paid",
+          message: "Cash collection recorded. Cash does not change the in-app payment status.",
+          paymentStatus: "unpaid",
+          collectionStatus: "recorded",
           amount,
           currency,
-          alreadyRecorded: false,
+          alreadyRecorded: inserted.rows.length === 0,
         },
         {
           headers: {

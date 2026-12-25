@@ -1,0 +1,279 @@
+import { NextResponse } from "next/server";
+
+import { authenticateRunner } from "@/apps/runner/server/auth";
+import { query as runnerQuery } from "@/apps/runner/server/db";
+import { errorResponse, isRecord } from "@/apps/runner/server/http";
+import { databasePool } from "@/lib/db";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+type RouteContext = {
+  params: Promise<{ id: string }> | { id: string };
+};
+
+type RouteProposal = {
+  id: string;
+  status: string;
+  pickupLabel: string;
+  pickupLat: number;
+  pickupLng: number;
+  deliveryLabel: string;
+  deliveryLat: number;
+  deliveryLng: number;
+  routeStops: Array<{ label: string; latitude: number; longitude: number }>;
+  distanceKm: number;
+  routeDistanceMeters: number;
+  routeDurationSeconds: number;
+  transportType: string;
+  transportFareAmount: number;
+  serviceFeeAmount: number;
+  distanceFeeAmount: number;
+  commissionRate: number;
+  commissionAmount: number;
+  providerEarningAmount: number;
+  transportQuoteSnapshot: Record<string, unknown>;
+  paymentRequired: boolean;
+  paymentStatus: string;
+  additionalPaymentAmount: number;
+  runnerApprovalRequired: boolean;
+  runnerApprovalStatus: string;
+};
+
+function validId(value: string) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+function parseProposal(value: unknown): RouteProposal | null {
+  if (!isRecord(value)) return null;
+  const proposal = value as unknown as RouteProposal;
+  if (
+    typeof proposal.id !== "string" ||
+    typeof proposal.status !== "string" ||
+    !Array.isArray(proposal.routeStops) ||
+    !Number.isFinite(Number(proposal.serviceFeeAmount))
+  ) return null;
+  return proposal;
+}
+
+export async function POST(request: Request, context: RouteContext) {
+  const auth = await authenticateRunner(request);
+  if (auth.response) return auth.response;
+
+  const { id } = await context.params;
+  if (!validId(id)) return errorResponse("Invalid Runner job identifier.");
+
+  const body: unknown = await request.json().catch(() => null);
+  if (!isRecord(body) || !["accept", "decline"].includes(String(body.action))) {
+    return errorResponse("Choose whether to accept or decline the proposed stop addition.");
+  }
+  const action = body.action as "accept" | "decline";
+
+  const jobResult = await runnerQuery<{
+    customer_errand_ref: string;
+    status: string;
+    errand_stage: string;
+  }>(
+    `SELECT customer_errand_ref, status, errand_stage
+     FROM public.runner_jobs
+     WHERE id = $1
+       AND accepted_runner_id = $2
+       AND source_projection->>'source' = 'automatic_dispatch'
+     LIMIT 1`,
+    [id, auth.runner.id],
+  );
+  const job = jobResult.rows[0];
+  if (!job) return errorResponse("This active errand was not found for your Runner account.", 404);
+  if (
+    !["accepted", "in_progress"].includes(job.status) ||
+    job.errand_stage !== "pickup_en_route"
+  ) {
+    return errorResponse(
+      "Stop additions must be reviewed before the Runner confirms arrival at pickup.",
+      409,
+    );
+  }
+
+  const customerClient = await databasePool().connect();
+  try {
+    await customerClient.query("BEGIN");
+    const selected = await customerClient.query(
+      `SELECT id, customer_id, status, service_payment_method, pending_route_change
+       FROM public.errands
+       WHERE id = $1::uuid
+       FOR UPDATE`,
+      [job.customer_errand_ref],
+    );
+    const errand = selected.rows[0];
+    if (!errand) {
+      await customerClient.query("ROLLBACK");
+      return errorResponse("The Customer errand could not be found.", 404);
+    }
+
+    const proposal = parseProposal(errand.pending_route_change);
+    if (
+      !proposal ||
+      proposal.runnerApprovalRequired !== true ||
+      proposal.runnerApprovalStatus !== "pending" ||
+      proposal.status !== "awaiting_runner"
+    ) {
+      await customerClient.query("ROLLBACK");
+      return errorResponse("There is no pending stop addition awaiting your decision.", 409);
+    }
+
+    if (action === "decline") {
+      proposal.status = "declined";
+      proposal.runnerApprovalStatus = "declined";
+      await customerClient.query(
+        "UPDATE public.errands SET pending_route_change = $2::jsonb, version = version + 1, updated_at = now() WHERE id = $1::uuid",
+        [errand.id, JSON.stringify(proposal)],
+      );
+      await customerClient.query(
+        `INSERT INTO public.errand_events
+          (errand_id, actor_id, event_type, from_status, to_status, note, metadata)
+         VALUES ($1::uuid, NULL, 'route_change_runner_declined', $2, $2,
+           'Runner declined the requested stop addition. The active route was not changed.',
+           $3::jsonb)`,
+        [errand.id, errand.status, JSON.stringify({ routeChangeId: proposal.id, runnerRef: auth.runner.id })],
+      );
+      await customerClient.query("COMMIT");
+      return NextResponse.json(
+        { ok: true, action: "declined", routeApplied: false, message: "The stop addition was declined. Your current route remains unchanged." },
+        { headers: { "Cache-Control": "no-store, private" } },
+      );
+    }
+
+    proposal.runnerApprovalStatus = "accepted";
+    if (proposal.paymentRequired === true && Number(proposal.additionalPaymentAmount) > 0) {
+      proposal.status = "awaiting_payment";
+      await customerClient.query(
+        "UPDATE public.errands SET pending_route_change = $2::jsonb, version = version + 1, updated_at = now() WHERE id = $1::uuid",
+        [errand.id, JSON.stringify(proposal)],
+      );
+      await customerClient.query(
+        `INSERT INTO public.errand_events
+          (errand_id, actor_id, event_type, from_status, to_status, note, metadata)
+         VALUES ($1::uuid, NULL, 'route_change_runner_approved', $2, $2,
+           'Runner approved the additional stop. The route will change after the Customer pays the incremental in-app service fee.',
+           $3::jsonb)`,
+        [errand.id, errand.status, JSON.stringify({ routeChangeId: proposal.id, runnerRef: auth.runner.id, additionalPaymentAmount: proposal.additionalPaymentAmount })],
+      );
+      await customerClient.query("COMMIT");
+      return NextResponse.json(
+        {
+          ok: true,
+          action: "accepted",
+          routeApplied: false,
+          requiresCustomerPayment: true,
+          additionalPaymentAmount: proposal.additionalPaymentAmount,
+          message: "Stop addition approved. It becomes active after the Customer's additional M-PESA payment is confirmed.",
+        },
+        { headers: { "Cache-Control": "no-store, private" } },
+      );
+    }
+
+    const paidResult = await customerClient.query(
+      `SELECT
+         COALESCE((SELECT SUM(amount) FROM public.payment_attempts
+           WHERE errand_id = $1::uuid AND status = 'succeeded'), 0)
+         + COALESCE((SELECT SUM(amount) FROM public.payment_records
+           WHERE errand_id = $1::uuid
+             AND record_type = 'service_payment'
+             AND method = 'M-Pesa'
+             AND status IN ('recorded', 'reconciled')
+             AND notes = 'Manually recorded by operations.'), 0)
+         - COALESCE((SELECT SUM(amount) FROM public.payment_records
+           WHERE errand_id = $1::uuid
+             AND record_type = 'refund'
+             AND method = 'M-Pesa'
+             AND status IN ('recorded', 'reconciled')), 0)::numeric AS amount`,
+      [errand.id],
+    );
+    const alreadyPaid = Number(paidResult.rows[0]?.amount ?? 0);
+    const inAppPaid = errand.service_payment_method === "in_app" &&
+      alreadyPaid + 0.01 >= Number(proposal.serviceFeeAmount);
+    proposal.status = "applied";
+    proposal.paymentStatus = errand.service_payment_method === "in_app" ? (inAppPaid ? "succeeded" : "not_required") : "not_required";
+
+    await customerClient.query(
+      `UPDATE public.errands
+       SET pickup_location = $2,
+           pickup_latitude = $3,
+           pickup_longitude = $4,
+           destination_location = $5,
+           destination_latitude = $6,
+           destination_longitude = $7,
+           route_stops = $8::jsonb,
+           distance_km = $9,
+           route_distance_meters = $10,
+           route_duration_seconds = $11,
+           transport_fare_amount = $12,
+           service_fee_amount = $13,
+           distance_fee_amount = $14,
+           commission_rate = $15,
+           commission_amount = $16,
+           provider_earning_amount = $17,
+           transport_quote_snapshot = $18::jsonb,
+           pending_route_change = $19::jsonb,
+           payment_status = CASE
+             WHEN service_payment_method = 'cash' THEN 'unpaid'
+             WHEN $20 THEN 'paid'
+             ELSE 'unpaid'
+           END,
+           payment_method = CASE WHEN service_payment_method = 'cash' THEN 'Cash' ELSE payment_method END,
+           paid_at = CASE
+             WHEN service_payment_method = 'cash' THEN NULL
+             WHEN $20 THEN COALESCE(paid_at, now())
+             ELSE NULL
+           END,
+           version = version + 1,
+           updated_at = now()
+       WHERE id = $1::uuid`,
+      [
+        errand.id,
+        proposal.pickupLabel,
+        proposal.pickupLat,
+        proposal.pickupLng,
+        proposal.deliveryLabel,
+        proposal.deliveryLat,
+        proposal.deliveryLng,
+        JSON.stringify(proposal.routeStops),
+        proposal.distanceKm,
+        proposal.routeDistanceMeters,
+        proposal.routeDurationSeconds,
+        proposal.transportFareAmount,
+        proposal.serviceFeeAmount,
+        proposal.distanceFeeAmount,
+        proposal.commissionRate,
+        proposal.commissionAmount,
+        proposal.providerEarningAmount,
+        JSON.stringify(proposal.transportQuoteSnapshot),
+        JSON.stringify(proposal),
+        inAppPaid,
+      ],
+    );
+    await customerClient.query(
+      `INSERT INTO public.errand_events
+        (errand_id, actor_id, event_type, from_status, to_status, note, metadata)
+       VALUES ($1::uuid, NULL, 'route_change_applied', $2, $2,
+         'Runner approved the additional stop. The updated route is now active.',
+         $3::jsonb)`,
+      [errand.id, errand.status, JSON.stringify({ routeChangeId: proposal.id, runnerRef: auth.runner.id, stopCount: proposal.routeStops.length })],
+    );
+    await customerClient.query("COMMIT");
+
+    return NextResponse.json(
+      { ok: true, action: "accepted", routeApplied: true, message: "Stop addition approved and the route has been updated." },
+      { headers: { "Cache-Control": "no-store, private" } },
+    );
+  } catch (cause) {
+    await customerClient.query("ROLLBACK").catch(() => undefined);
+    console.error(
+      "[SaMi Runner route change] Decision failed.",
+      cause instanceof Error ? cause.message : "Unknown error",
+    );
+    return errorResponse("The stop addition decision could not be saved. Refresh the errand and try again.", 503);
+  } finally {
+    customerClient.release();
+  }
+}

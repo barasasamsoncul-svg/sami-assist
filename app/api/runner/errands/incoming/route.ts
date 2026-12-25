@@ -1,14 +1,28 @@
 import { NextResponse } from "next/server";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
+import { query as customerQuery } from "@/lib/db";
 import { query } from "@/apps/runner/server/db";
 import { errorResponse } from "@/apps/runner/server/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+type CustomerErrandRouteRow = {
+  pickup_location: string | null;
+  pickup_latitude: number | string | null;
+  pickup_longitude: number | string | null;
+  destination_location: string | null;
+  destination_latitude: number | string | null;
+  destination_longitude: number | string | null;
+  distance_km: number | string | null;
+  provider_earning_amount: number | string | null;
+  route_stops: Array<{ label: string; latitude: number | string; longitude: number | string }> | null;
+};
+
 type IncomingErrandRow = {
   id: string;
+  customer_errand_ref: string;
   public_code: string;
   title: string;
   category: string;
@@ -31,7 +45,7 @@ type IncomingErrandRow = {
 };
 
 function nullableNumber(
-  value: number | null,
+  value: number | string | null,
 ): number | null {
   if (value === null || value === undefined) {
     return null;
@@ -42,7 +56,19 @@ function nullableNumber(
   return Number.isFinite(number) ? number : null;
 }
 
-function shapeIncomingErrand(row: IncomingErrandRow) {
+function shapeIncomingErrand(
+  row: IncomingErrandRow,
+  customerRoute: CustomerErrandRouteRow | null,
+) {
+  const routeStops = Array.isArray(customerRoute?.route_stops)
+    ? customerRoute.route_stops.flatMap((stop) => {
+        const latitude = Number(stop.latitude);
+        const longitude = Number(stop.longitude);
+        return stop.label && Number.isFinite(latitude) && Number.isFinite(longitude)
+          ? [{ label: stop.label, latitude, longitude }]
+          : [];
+      })
+    : [];
   return {
     id: row.id,
     publicCode: row.public_code,
@@ -51,21 +77,34 @@ function shapeIncomingErrand(row: IncomingErrandRow) {
     description: row.description,
     customerName: row.customer_name?.trim() || null,
 
-    pickupLabel: row.pickup_label,
+    pickupLabel:
+      customerRoute?.pickup_location?.trim() || row.pickup_label,
     pickupCoordinates: {
-      latitude: nullableNumber(row.pickup_latitude),
-      longitude: nullableNumber(row.pickup_longitude),
+      latitude: nullableNumber(
+        customerRoute?.pickup_latitude ?? row.pickup_latitude,
+      ),
+      longitude: nullableNumber(
+        customerRoute?.pickup_longitude ?? row.pickup_longitude,
+      ),
     },
 
-    destinationLabel: row.destination_label,
+    destinationLabel:
+      customerRoute?.destination_location?.trim() || row.destination_label,
     destinationCoordinates: {
-      latitude: nullableNumber(row.destination_latitude),
-      longitude: nullableNumber(row.destination_longitude),
+      latitude: nullableNumber(
+        customerRoute?.destination_latitude ?? row.destination_latitude,
+      ),
+      longitude: nullableNumber(
+        customerRoute?.destination_longitude ?? row.destination_longitude,
+      ),
     },
+    routeStops,
 
-    distanceKm: nullableNumber(row.distance_km),
+    distanceKm: nullableNumber(
+      customerRoute?.distance_km ?? row.distance_km,
+    ),
     runnerPayoutAmount: nullableNumber(
-      row.runner_payout_amount,
+      customerRoute?.provider_earning_amount ?? row.runner_payout_amount,
     ),
     currency: row.currency,
     status: row.status,
@@ -88,6 +127,7 @@ export async function GET(request: Request) {
     const result = await query<IncomingErrandRow>(
       `SELECT
          j.id,
+         j.customer_errand_ref,
          j.public_code,
          j.title,
          j.category,
@@ -131,10 +171,31 @@ export async function GET(request: Request) {
 
     const row = result.rows[0] ?? null;
 
+    let customerRoute: CustomerErrandRouteRow | null = null;
+    if (row?.customer_errand_ref) {
+      const customerRouteResult = await customerQuery<CustomerErrandRouteRow>(
+        `SELECT
+           pickup_location,
+           pickup_latitude,
+           pickup_longitude,
+           destination_location,
+           destination_latitude,
+           destination_longitude,
+           distance_km,
+           provider_earning_amount,
+           route_stops
+         FROM public.errands
+         WHERE id = $1::uuid
+         LIMIT 1`,
+        [row.customer_errand_ref],
+      );
+      customerRoute = customerRouteResult.rows[0] ?? null;
+    }
+
     return NextResponse.json(
       {
         incomingErrand: row
-          ? shapeIncomingErrand(row)
+          ? shapeIncomingErrand(row, customerRoute)
           : null,
       },
       {

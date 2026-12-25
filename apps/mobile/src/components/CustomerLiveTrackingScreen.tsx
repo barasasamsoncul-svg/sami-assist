@@ -45,6 +45,9 @@ type ErrandData = {
   status: string;
   category: string;
   title: string;
+  item_size?: string | null;
+  item_budget_amount?: string | number | null;
+  priority?: string | null;
 
   pickup_location?: string | null;
   destination_location?: string | null;
@@ -53,7 +56,26 @@ type ErrandData = {
   pickup_longitude?: string | number | null;
   destination_latitude?: string | number | null;
   destination_longitude?: string | number | null;
-    transport_type?: "bicycle" | "motorbike" | "vehicle" | null;
+  route_stops?: Array<{
+    label: string;
+    latitude: number | string;
+    longitude: number | string;
+  }> | null;
+  pending_route_change?: {
+    id: string;
+    status: string;
+    runnerApprovalRequired?: boolean;
+    runnerApprovalStatus?: string;
+    paymentRequired?: boolean;
+    paymentStatus?: string;
+    additionalPaymentAmount?: number;
+    addedStops?: Array<{
+      label: string;
+      latitude: number;
+      longitude: number;
+    }>;
+  } | null;
+  transport_type?: "bicycle" | "motorbike" | "vehicle" | null;
   transport_fare_amount?: string | number | null;
 
   service_payment_method?: string | null;
@@ -81,6 +103,7 @@ type LiveLocationResponse = {
     ageSeconds: number | null;
   };
   navigationProgress?: RunnerNavigationProgress | null;
+  errandStage?: "accepted" | "pickup_en_route" | "pickup_arrived" | "delivery_in_progress" | "delivery_arrived" | null;
 };
 type RunnerPhotoResponse = {
   photoUrl: string | null;
@@ -414,8 +437,9 @@ function cancelSearch() {
   const [route, setRoute] = useState<Point[]>([]);
   const [runner, setRunner] = useState<Point | null>(null);
   const [runnerCapturedAt, setRunnerCapturedAt] = useState<string | null>(null);
-    const [runnerLocationIsFresh, setRunnerLocationIsFresh] =
-    useState(false);
+  const [runnerLocationIsFresh, setRunnerLocationIsFresh] = useState(false);
+  const [liveRunnerStage, setLiveRunnerStage] =
+    useState<LiveLocationResponse["errandStage"]>(null);
   const [customerRunnerPhotoUrl, setCustomerRunnerPhotoUrl] =
   useState<string | null>(null);
   const [customerRunnerVehicle, setCustomerRunnerVehicle] =
@@ -427,6 +451,7 @@ function cancelSearch() {
 
 const [customerRunnerVehicleLoading, setCustomerRunnerVehicleLoading] =
   useState(false);
+const [pendingRoutePaymentBusy, setPendingRoutePaymentBusy] = useState(false);
   const [routeMetrics, setRouteMetrics] = useState<{ distanceKm: number | null; durationSeconds: number | null }>({ distanceKm: null, durationSeconds: null });
   // Customer-to-Runner quick chat
 const [runnerChatDraft, setRunnerChatDraft] = useState("");
@@ -860,6 +885,17 @@ const sheetPanResponder = useMemo(
     return latitude === null || longitude === null ? null : { latitude, longitude };
   }, [errand?.destination_latitude, errand?.destination_longitude]);
 
+  const routeStops = useMemo<Point[]>(() => {
+    if (!Array.isArray(errand?.route_stops)) return [];
+    return errand.route_stops.flatMap((stop) => {
+      const latitude = asNumber(stop.latitude);
+      const longitude = asNumber(stop.longitude);
+      return latitude === null || longitude === null
+        ? []
+        : [{ latitude, longitude }];
+    });
+  }, [errand?.route_stops]);
+
   const loadErrand = useCallback(async () => {
     if (!id) return;
     try {
@@ -871,8 +907,11 @@ const sheetPanResponder = useMemo(
   }, [id]);
   useFocusEffect(
   useCallback(() => {
-    const update = takeLiveTrackingRouteUpdate(id);
+    // Refresh the canonical Customer route when returning from editing,
+    // including proposals still awaiting approval or payment.
+    void loadErrand();
 
+    const update = takeLiveTrackingRouteUpdate(id);
     if (!update) return;
 
     framed.current = false;
@@ -888,41 +927,86 @@ const sheetPanResponder = useMemo(
         destination_location: update.deliveryLabel,
         destination_latitude: update.deliveryLat,
         destination_longitude: update.deliveryLng,
+        route_stops: update.routeStops,
         transport_type: update.transportType,
         transport_fare_amount: update.transportFareAmount,
+        service_fee_amount: update.serviceFeeAmount ?? current.service_fee_amount,
       };
     });
-  }, [id]),
+  }, [id, loadErrand]),
 );
 
   useEffect(() => { void loadErrand(); }, [loadErrand]);
+
+  useEffect(() => {
+    const pendingStatus = errand?.pending_route_change?.status;
+    if (!["awaiting_runner", "awaiting_payment"].includes(String(pendingStatus || ""))) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void loadErrand();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [errand?.pending_route_change?.status, loadErrand]);
+
   useEffect(() => {
     if (!pickup || !destination) {
       setRoute([]);
-      setRouteMetrics({
-        distanceKm: null,
-        durationSeconds: null,
-      });
+      setRouteMetrics({ distanceKm: null, durationSeconds: null });
       return;
     }
 
     let active = true;
-
+    const routePoints = [pickup, ...routeStops, destination];
     setRoute([]);
-    setRouteMetrics({
-      distanceKm: null,
-      durationSeconds: null,
+    setRouteMetrics({ distanceKm: null, durationSeconds: null });
+
+    const legs = routePoints.slice(1).map((to, index) => {
+      const from = routePoints[index]!;
+      return locationGet<RouteResponse>({
+        action: "route",
+        fromLat: String(from.latitude),
+        fromLng: String(from.longitude),
+        toLat: String(to.latitude),
+        toLng: String(to.longitude),
+      });
     });
-    locationGet<RouteResponse>({ action: "route", fromLat: String(pickup.latitude), fromLng: String(pickup.longitude), toLat: String(destination.latitude), toLng: String(destination.longitude) })
-      .then((response) => {
+
+    Promise.all(legs)
+      .then((responses) => {
         if (!active) return;
-        const points = (response.route.coordinates || []).map(([latitude, longitude]) => ({ latitude, longitude }));
-        setRoute(points);
-        setRouteMetrics({ distanceKm: response.route.distanceKm ?? null, durationSeconds: response.route.durationSeconds ?? null });
+        const combined: Point[] = [];
+        let distanceKm = 0;
+        let durationSeconds = 0;
+        responses.forEach((response, index) => {
+          const legCoordinates = (response.route.coordinates || []).map(
+            ([latitude, longitude]) => ({ latitude, longitude }),
+          );
+          combined.push(...(index === 0 ? legCoordinates : legCoordinates.slice(1)));
+          distanceKm += Number(response.route.distanceKm ?? 0);
+          durationSeconds += Number(response.route.durationSeconds ?? 0);
+        });
+        setRoute(combined);
+        setRouteMetrics({
+          distanceKm: distanceKm || null,
+          durationSeconds: durationSeconds || null,
+        });
       })
-      .catch(() => { if (active) { setRoute([]); setRouteMetrics({ distanceKm: null, durationSeconds: null }); } });
+      .catch(() => {
+        if (active) {
+          setRoute([]);
+          setRouteMetrics({ distanceKm: null, durationSeconds: null });
+        }
+      });
+
     return () => { active = false; };
-  }, [pickup?.latitude, pickup?.longitude, destination?.latitude, destination?.longitude]);
+  }, [
+    pickup?.latitude,
+    pickup?.longitude,
+    destination?.latitude,
+    destination?.longitude,
+    JSON.stringify(routeStops),
+  ]);
 
 
   const refreshRunnerLocation = useCallback(async () => {
@@ -930,6 +1014,7 @@ const sheetPanResponder = useMemo(
     setLocationLoading(true);
     try {
       const response = await apiRequest<LiveLocationResponse>(`/api/customer/errands/${encodeURIComponent(id)}/runner-location`);
+      setLiveRunnerStage(response.errandStage ?? null);
       if (response.location) {
         setRunner({
           latitude: response.location.latitude,
@@ -970,6 +1055,7 @@ function frameRoute() {
   const points = [
     ...(route.length ? route : []),
     ...(pickup ? [pickup] : []),
+    ...routeStops,
     ...(destination ? [destination] : []),
   ];
 
@@ -1028,6 +1114,21 @@ const dispatchStatus = isRunnerUiPreview
 
 const runnerStage =
   runnerForDisplay?.errandStage ?? null;
+
+const effectiveRunnerStage = liveRunnerStage ?? runnerStage;
+
+const activeTripStopAdditionOnly =
+  ["pickup_en_route", "pickup_arrived", "delivery_in_progress"].includes(
+    effectiveRunnerStage ?? "",
+  );
+
+const canEditTrackedRoute =
+  errand?.category === "pickup_delivery" &&
+  !["delivery_arrived"].includes(effectiveRunnerStage ?? "") &&
+  !["completion_submitted", "completed", "cancelled", "disputed"].includes(lifecycle.status ?? "") &&
+  !["awaiting_runner", "awaiting_payment"].includes(
+    errand.pending_route_change?.status ?? "",
+  );
 
   const runnerNavigationEtaSeconds =
   runnerNavigationProgress &&
@@ -1146,15 +1247,6 @@ const showSearchCountdown =
   dispatchStatus === "offering";
 
 
-const distanceText =
-  routeMetrics.distanceKm !== null
-    ? `${routeMetrics.distanceKm.toFixed(1)} km route`
-    : "Route confirmed";
-
-const etaText =
-  routeMetrics.durationSeconds !== null
-    ? ` · about ${Math.max(1, Math.round(routeMetrics.durationSeconds / 60))} min`
-    : "";
 const savedPaymentMethod =
   errand?.service_payment_method ?? "cash";
 
@@ -1189,16 +1281,70 @@ const paymentCategoryLabel =
     ? "Shop & Deliver"
     : "Pick Up & Deliver";
 
-const paymentStatusText =
-  errand?.payment_status === "paid"
-    ? "Paid"
-    : errand?.payment_status === "refunded"
-      ? "Refunded"
-      : savedPaymentMethod === "in_app"
-        ? "Awaiting M-PESA confirmation"
-        : "Payable in cash";
+const pendingRouteChange = errand?.pending_route_change ?? null;
+const pendingRouteAmount = Number(pendingRouteChange?.additionalPaymentAmount ?? 0);
+const pendingRoutePaymentWaiting =
+  pendingRouteChange?.status === "awaiting_payment" &&
+  pendingRouteChange.paymentStatus === "pending";
 
-        function openRouteEditor() {
+async function payPendingRouteChange() {
+  if (
+    !id ||
+    !pendingRouteChange?.id ||
+    pendingRoutePaymentBusy ||
+    pendingRouteChange.status !== "awaiting_payment" ||
+    !(pendingRouteAmount > 0)
+  ) return;
+
+  setPendingRoutePaymentBusy(true);
+  try {
+    const account = await dispatchGet<{ user?: { phone?: string | null } }>("me");
+    const phone = account.user?.phone?.trim() || "";
+    if (!phone) {
+      throw new Error("Your SaMi account has no registered mobile number. Update your phone number before paying for this route change.");
+    }
+
+    const checkout = await apiRequest<{
+      ok?: boolean;
+      status?: string;
+      customerMessage?: string;
+      message?: string;
+    }>("/api/payments/mpesa/checkout", {
+      method: "POST",
+      body: {
+        errandId: id,
+        phone,
+        routeChangeId: pendingRouteChange.id,
+      },
+    });
+
+    showOverlay({
+      type: "info",
+      title: "Additional M-PESA payment",
+      message:
+        checkout.customerMessage ||
+        checkout.message ||
+        "Check your phone and complete the M-PESA prompt. The additional stop will only become active after payment is confirmed.",
+      showState: false,
+    });
+    void loadErrand();
+  } catch (cause) {
+    showOverlay({
+      type: "error",
+      title: "Could not start payment",
+      message:
+        cause instanceof Error
+          ? cause.message
+          : "The additional route payment could not be started.",
+      showState: false,
+    });
+  } finally {
+    setPendingRoutePaymentBusy(false);
+  }
+}
+
+        function openRouteEditor(addStopOnOpen = false) {
+  if (!canEditTrackedRoute) return;
   if (!id || !errand || !pickup || !destination) {
     showOverlay({
       type: "error",
@@ -1230,6 +1376,10 @@ const paymentStatusText =
       transportFareAmount: String(
         errand.transport_fare_amount ?? "",
       ),
+      serviceFeeAmount: String(errand.service_fee_amount ?? ""),
+      itemSize: errand.item_size || "none",
+      itemBudgetAmount: String(errand.item_budget_amount ?? "0"),
+      priority: errand.priority || "standard",
 
       routeDistanceKm: String(
         routeMetrics.distanceKm ?? "",
@@ -1237,6 +1387,16 @@ const paymentStatusText =
       routeDurationSeconds: String(
         routeMetrics.durationSeconds ?? "",
       ),
+      routeStops: JSON.stringify(
+        (errand.route_stops ?? []).map((stop) => ({
+          label: stop.label,
+          latitude: Number(stop.latitude),
+          longitude: Number(stop.longitude),
+        })),
+      ),
+      routeEditable: "1",
+      activeTripStopAdditionOnly: activeTripStopAdditionOnly ? "1" : "0",
+      addStopOnOpen: addStopOnOpen ? "1" : "0",
 
       accountMode: "personal",
       servicePaymentMethod:
@@ -1301,7 +1461,20 @@ const paymentStatusText =
         }}
         >
           {pickup ? <Marker coordinate={pickup} title="Pickup" description={errand.pickup_location || "Pickup location"} pinColor={colors.blue} /> : null}
-          {destination ? <Marker coordinate={destination} title="Destination" description={errand.destination_location || "Drop-off location"} pinColor={colors.amber} /> : null}
+          {Array.isArray(errand.route_stops) ? errand.route_stops.map((stop, index) => {
+            const latitude = asNumber(stop.latitude);
+            const longitude = asNumber(stop.longitude);
+            return latitude === null || longitude === null ? null : (
+              <Marker
+                key={`tracking-route-stop-${index}`}
+                coordinate={{ latitude, longitude }}
+                title={`Stop ${index + 1}`}
+                description={stop.label}
+                pinColor={colors.amber}
+              />
+            );
+          }) : null}
+          {destination ? <Marker coordinate={destination} title="Drop-off" description={errand.destination_location || "Drop-off location"} pinColor={colors.amber} /> : null}
 {runner ? (
   <Marker
     coordinate={runner}
@@ -2048,160 +2221,218 @@ onPress={openRunnerContactActions}
   </View>
 ) : null}
 
-  {/* PICKUP AND DESTINATION */}
+  {/* ROUTE */}
   <View style={common.card}>
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-      }}
-    >
-      <Text style={common.label}>
-        DELIVERY ROUTE
-      </Text>
+    <Text style={common.label}>ROUTE</Text>
 
-      {errand.category === "pickup_delivery" ? (
+    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: spacing.md }}>
+      <Ionicons name="radio-button-on" size={19} color={colors.blue} />
+      <View style={{ flex: 1, gap: spacing.xs }}>
+        <Text style={common.eyebrow}>PICK UP</Text>
+        <Text style={{ color: colors.text, fontSize: 13, fontWeight: "700" }}>
+          {errand.pickup_location || "Pickup location"}
+        </Text>
+      </View>
+      {canEditTrackedRoute && !activeTripStopAdditionOnly ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Edit delivery route"
-          disabled={!pickup || !destination}
-          onPress={openRouteEditor}
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: spacing.xs,
-            paddingVertical: spacing.xs,
-            paddingHorizontal: spacing.sm,
-            opacity: pickup && destination ? 1 : 0.5,
-          }}
+          accessibilityLabel="Edit pickup"
+          onPress={() => openRouteEditor()}
+          hitSlop={8}
+          style={{ padding: spacing.xs }}
         >
-          <Ionicons
-            name="create-outline"
-            size={16}
-            color={colors.blue}
-          />
-
-          <Text
-            style={{
-              color: colors.blue,
-              fontSize: 13,
-              fontWeight: "800",
-            }}
-          >
-            Edit
-          </Text>
+          <Ionicons name="pencil-outline" size={17} color={colors.blue} />
         </Pressable>
       ) : null}
     </View>
 
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "flex-start",
-        gap: spacing.md,
-      }}
-    >
-      <Ionicons
-        name="radio-button-on"
-        size={19}
-        color={colors.blue}
-      />
-
-      <View style={{ flex: 1, gap: spacing.xs }}>
-        <Text style={common.eyebrow}>
-          PICKUP
-        </Text>
-
-        <Text
-          style={{
-            color: colors.text,
-            fontSize: 13,
-            fontWeight: "700",
-          }}
-        >
-          {errand.pickup_location || "Pickup location"}
-        </Text>
+    {Array.isArray(errand.route_stops) ? errand.route_stops.map((stop, index) => (
+      <View
+        key={`route-stop-${index}`}
+        style={{ flexDirection: "row", alignItems: "flex-start", gap: spacing.md }}
+      >
+        <Ionicons name="flag-outline" size={18} color={colors.amber} />
+        <View style={{ flex: 1, gap: spacing.xs }}>
+          <Text style={common.eyebrow}>STOP {index + 1}</Text>
+          <Text style={{ color: colors.text, fontSize: 13, fontWeight: "700" }}>
+            {stop.label}
+          </Text>
+        </View>
+        {canEditTrackedRoute && !activeTripStopAdditionOnly ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Edit stop ${index + 1}`}
+            onPress={() => openRouteEditor()}
+            hitSlop={8}
+            style={{ padding: spacing.xs }}
+          >
+            <Ionicons name="pencil-outline" size={17} color={colors.blue} />
+          </Pressable>
+        ) : null}
       </View>
-    </View>
+    )) : null}
 
-    <View
-      style={{
-        height: 1,
-        backgroundColor: colors.border,
-      }}
-    />
-
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "flex-start",
-        gap: spacing.md,
-      }}
-    >
-      <Ionicons
-        name="location"
-        size={19}
-        color={colors.amber}
-      />
-
-      <View style={{ flex: 1, gap: spacing.xs }}>
-        <Text style={common.eyebrow}>
-          DESTINATION
-        </Text>
-
-        <Text
-          style={{
-            color: colors.text,
-            fontSize: 13,
-            fontWeight: "700",
-          }}
-        >
-          {errand.destination_location || "Destination"}
-        </Text>
-      </View>
-    </View>
-
-<Text style={common.subtitle}>
-  {distanceText}{etaText}
-</Text>
-  </View>
-  
-{/* PAYMENT METHOD — DISPLAY ONLY */}
-{sheetLevel >= 1 ? (
-  <View style={common.card}>
-    <Text style={common.label}>
-      PAYMENT METHOD
-    </Text>
-
-    <Text style={common.subtitle}>
-      Category: {paymentCategoryLabel}
-    </Text>
-
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: spacing.md,
-      }}
-    >
-      <Ionicons
-        name={paymentIcon}
-        size={23}
-        color={colors.success}
-      />
-
-      <Text
+    {canEditTrackedRoute && (errand.route_stops?.length ?? 0) < 5 ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Add stop to route"
+        onPress={() => openRouteEditor(true)}
         style={{
-          flex: 1,
-          color: colors.text,
-          fontSize: 14,
-          fontWeight: "700",
+          minHeight: 34,
+          flexDirection: "row",
+          alignItems: "center",
+          alignSelf: "flex-start",
+          gap: spacing.xs,
         }}
       >
+        <Ionicons name="add-circle-outline" size={18} color={colors.blue} />
+        <Text style={{ color: colors.blue, fontSize: 13, fontWeight: "800" }}>
+          Add stop
+        </Text>
+      </Pressable>
+    ) : null}
+
+    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: spacing.md }}>
+      <Ionicons name="location" size={19} color={colors.amber} />
+      <View style={{ flex: 1, gap: spacing.xs }}>
+        <Text style={common.eyebrow}>DROP OFF</Text>
+        <Text style={{ color: colors.text, fontSize: 13, fontWeight: "700" }}>
+          {errand.destination_location || "Drop-off location"}
+        </Text>
+      </View>
+      {canEditTrackedRoute && !activeTripStopAdditionOnly ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Edit drop-off"
+          onPress={() => openRouteEditor()}
+          hitSlop={8}
+          style={{ padding: spacing.xs }}
+        >
+          <Ionicons name="pencil-outline" size={17} color={colors.blue} />
+        </Pressable>
+      ) : null}
+    </View>
+
+    {pendingRouteChange?.status === "awaiting_runner" ? (
+      <View
+        style={{
+          padding: spacing.md,
+          borderRadius: spacing.lg,
+          backgroundColor: colors.blueSoft,
+          borderWidth: 1,
+          borderColor: colors.border,
+          gap: spacing.xs,
+        }}
+      >
+        <Text style={{ color: colors.text, fontSize: 13, fontWeight: "900" }}>
+          Waiting for Runner approval
+        </Text>
+        <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
+          Your requested stop addition is not active yet. Your Runner must approve it before the route changes.
+        </Text>
+        {(pendingRouteChange.addedStops ?? []).map((stop, index) => (
+          <Text key={`pending-stop-${index}`} style={{ color: colors.text, fontSize: 12, fontWeight: "700" }}>
+            {index + 1}. {stop.label}
+          </Text>
+        ))}
+      </View>
+    ) : null}
+
+    {pendingRouteChange?.status === "awaiting_payment" ? (
+      <View
+        style={{
+          padding: spacing.md,
+          borderRadius: spacing.lg,
+          backgroundColor: colors.blueSoft,
+          borderWidth: 1,
+          borderColor: colors.border,
+          gap: spacing.sm,
+        }}
+      >
+        <Text style={{ color: colors.text, fontSize: 13, fontWeight: "900" }}>
+          {pendingRouteChange.runnerApprovalStatus === "accepted"
+            ? "Runner approved the stop addition"
+            : "Route change awaiting payment"}
+        </Text>
+        <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
+          {pendingRouteChange.runnerApprovalStatus === "accepted"
+            ? "The Runner approved this additional stop. It will become active after the extra M-PESA amount is confirmed."
+            : "The route will not change until the additional in-app service fee is confirmed."}
+        </Text>
+        {(pendingRouteChange.addedStops ?? []).map((stop, index) => (
+          <Text key={`payment-pending-stop-${index}`} style={{ color: colors.text, fontSize: 12, fontWeight: "700" }}>
+            {index + 1}. {stop.label}
+          </Text>
+        ))}
+        {pendingRoutePaymentWaiting ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
+            <ActivityIndicator size="small" color={colors.blue} />
+            <Text style={{ color: colors.textMuted, fontSize: 12, fontWeight: "700" }}>
+              M-PESA prompt sent. Waiting for confirmation.
+            </Text>
+          </View>
+        ) : pendingRouteAmount > 0 ? (
+          <>
+            <Text style={{ color: colors.text, fontSize: 18, fontWeight: "900", fontVariant: ["tabular-nums"] }}>
+              Additional amount: KES {pendingRouteAmount.toLocaleString("en-KE", { maximumFractionDigits: 2 })}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              disabled={pendingRoutePaymentBusy}
+              onPress={() => void payPendingRouteChange()}
+              style={{
+                minHeight: 48,
+                borderRadius: spacing.md,
+                alignItems: "center",
+                justifyContent: "center",
+                flexDirection: "row",
+                gap: spacing.sm,
+                backgroundColor: colors.navy,
+                opacity: pendingRoutePaymentBusy ? 0.65 : 1,
+              }}
+            >
+              {pendingRoutePaymentBusy ? (
+                <ActivityIndicator color={colors.white} />
+              ) : (
+                <Text style={{ color: colors.white, fontSize: 14, fontWeight: "900" }}>
+                  Pay additional amount
+                </Text>
+              )}
+            </Pressable>
+          </>
+        ) : (
+          <Text style={{ color: colors.textMuted, fontSize: 12 }}>
+            No additional payment is due for this route change.
+          </Text>
+        )}
+      </View>
+    ) : null}
+
+    {pendingRouteChange?.status === "declined" ? (
+      <View style={{ padding: spacing.md, borderRadius: spacing.lg, backgroundColor: colors.warningSoft, gap: spacing.xs }}>
+        <Text style={{ color: colors.text, fontSize: 13, fontWeight: "900" }}>
+          Runner declined the stop addition
+        </Text>
+        <Text style={{ color: colors.textMuted, fontSize: 12 }}>
+          Your original route remains active. You can request a different route change.
+        </Text>
+      </View>
+    ) : null}
+  </View>
+  
+{/* PAYMENT METHOD */}
+{sheetLevel >= 1 ? (
+  <View style={common.card}>
+    <Text style={common.label}>PAYMENT METHOD</Text>
+    <Text style={{ color: colors.text, fontSize: 13, fontWeight: "800" }}>
+      {paymentCategoryLabel}
+    </Text>
+
+    <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md }}>
+      <Ionicons name={paymentIcon} size={22} color={colors.text} />
+      <Text style={{ flex: 1, color: colors.text, fontSize: 14, fontWeight: "700" }}>
         {paymentMethodLabel}
       </Text>
-
       <Text
         style={{
           color: colors.text,
@@ -2212,36 +2443,27 @@ onPress={openRunnerContactActions}
       >
         {paymentAmountText}
       </Text>
-
-      <Ionicons
-        name="information-circle-outline"
-        size={19}
-        color={colors.textMuted}
-      />
-    </View>
-
-    <Text style={common.subtitle}>
-      {paymentStatusText}
-    </Text>
-
-        {paymentNotice && !paymentNeedsAttention ? (
-      <Text style={common.subtitle}>
-        {paymentNotice}
-      </Text>
-    ) : null}
-
-{paymentNeedsAttention &&
-    savedPaymentMethod === "in_app" ? (
-      <Text
-        style={{
-          color: colors.warning,
-          fontSize: 12,
-          fontWeight: "600",
-        }}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Explain payment method"
+        onPress={() => showOverlay({
+          type: "info",
+          title: paymentMethodLabel === "Cash" ? "Cash payment" : "M-PESA payment",
+          message: paymentMethodLabel === "Cash"
+            ? `You will pay ${paymentAmountText} in cash to your Runner for Pick Up & Deliver.`
+            : `Your Pick Up & Deliver service fee is ${paymentAmountText}. M-PESA payment is confirmed by the payment provider.`,
+          showState: false,
+          primaryAction: {
+            label: "Got it",
+            onClick: hideOverlay,
+          },
+        })}
+        hitSlop={8}
+        style={{ padding: spacing.xs }}
       >
-        The M-PESA prompt could not be started. Check your payment status in My Errands.
-      </Text>
-    ) : null}
+        <Ionicons name="information-circle-outline" size={20} color={colors.textMuted} />
+      </Pressable>
+    </View>
   </View>
 ) : null}
 

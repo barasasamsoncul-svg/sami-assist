@@ -124,10 +124,14 @@ return;
   }, [jobId, payment, confirming, loadPayment]);
 
   const isPaid = payment?.paymentStatus === "paid";
+  const isCashCollected =
+    payment?.paymentMethod === "cash" &&
+    payment?.cashCollectionStatus === "recorded";
 
   const canCollectCash =
     payment?.paymentStatus === "unpaid" &&
-    payment?.paymentMethod === "cash";
+    payment?.paymentMethod === "cash" &&
+    !isCashCollected;
 
   const isPending =
     payment?.paymentStatus === "pending" ||
@@ -137,7 +141,7 @@ return;
     );
 
   const isBlocked =
-    Boolean(payment) && !isPaid && !canCollectCash && !isPending;
+    Boolean(payment) && !isPaid && !isCashCollected && !canCollectCash && !isPending;
 
   const findBreakdownItem = (keys: string[]) =>
     payment?.extraCharges.find(
@@ -304,6 +308,31 @@ return;
                 </View>
               </View>
             ) : null}
+            {isCashCollected ? (
+              <View
+                style={[
+                  styles.statusBanner,
+                  {
+                    backgroundColor: colors.successSoft,
+                    borderColor: colors.success,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="checkmark-circle"
+                  size={24}
+                  color={colors.success}
+                />
+                <View style={styles.statusCopy}>
+                  <Text style={[styles.statusTitle, { color: colors.success }]}>
+                    Cash collection already recorded
+                  </Text>
+                  <Text style={[styles.statusDescription, { color: colors.text }]}>
+                    The cash record is saved. The errand's in-app payment status correctly remains unpaid.
+                  </Text>
+                </View>
+              </View>
+            ) : null}
 <View
   style={[
     styles.amountCard,
@@ -337,7 +366,7 @@ return;
       { color: "#E5D1A0" },
     ]}
   >
-    AMOUNT TO COLLECT
+    {isCashCollected ? "CASH ALREADY COLLECTED" : "AMOUNT TO COLLECT"}
   </Text>
 
   <Text
@@ -457,7 +486,7 @@ return;
                   </>
                 )}
               </Pressable>
-            ) : isPaid ? (
+            ) : isPaid || isCashCollected ? (
               <Pressable
                 onPress={() => {
   if (!jobId) return;
@@ -498,9 +527,11 @@ return;
               <Text style={[styles.footerHint, { color: colors.textMuted }]}>
                 Only confirm after you have received the cash.
               </Text>
-            ) : isPaid ? (
+            ) : isPaid || isCashCollected ? (
               <Text style={[styles.footerHint, { color: colors.textMuted }]}>
-                Payment has been saved successfully.
+                {isCashCollected
+                  ? "Cash collection has been recorded successfully."
+                  : "In-app payment has been confirmed successfully."}
               </Text>
             ) : isBlocked ? (
               <Text style={[styles.footerHint, { color: colors.danger }]}>

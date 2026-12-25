@@ -273,9 +273,18 @@ const activeRouteTarget = useMemo<ActiveRouteTarget | null>(() => {
     return null;
   }
 
+  const routeStops = activeJob.routeStops ?? [];
+  const routeStopIndex = Math.max(0, Number(activeJob.routeStopIndex ?? 0));
+  const nextRouteStop =
+    isDeliveryStage && routeStopIndex < routeStops.length
+      ? routeStops[routeStopIndex]
+      : null;
+
   const coordinates = isPickupStage
     ? activeJob.pickupCoordinates
-    : activeJob.destinationCoordinates;
+    : nextRouteStop
+      ? { latitude: nextRouteStop.latitude, longitude: nextRouteStop.longitude }
+      : activeJob.destinationCoordinates;
 
   const latitude = coordinates?.latitude;
   const longitude = coordinates?.longitude;
@@ -298,7 +307,7 @@ const activeRouteTarget = useMemo<ActiveRouteTarget | null>(() => {
     longitude,
     label: isPickupStage
       ? activeJob.pickupLabel
-      : activeJob.destinationLabel,
+      : nextRouteStop?.label || activeJob.destinationLabel,
     stage: isPickupStage ? "pickup" : "delivery",
   };
 }, [activeJob]);
@@ -389,7 +398,9 @@ const activeRouteTarget = useMemo<ActiveRouteTarget | null>(() => {
           : routeState.status === "active"
             ? activeRouteTarget?.stage === "pickup"
               ? "NAVIGATING TO PICKUP"
-              : "NAVIGATING TO DELIVERY"
+              : activeJob?.routeStops?.[Math.max(0, Number(activeJob.routeStopIndex ?? 0))]
+                ? "NAVIGATING TO STOP"
+                : "NAVIGATING TO DELIVERY"
             : "Preparing navigation";
 /*
  * Clear route guidance only when a new errand starts,
@@ -404,6 +415,9 @@ useEffect(() => {
 }, [
   activeJob?.id,
   activeRouteTarget?.stage,
+  activeRouteTarget?.latitude,
+  activeRouteTarget?.longitude,
+  activeRouteTarget?.label,
   incomingErrand?.id,
 ]);
 
@@ -895,9 +909,11 @@ useEffect(() => {
       }
     };
 
+    // Active errands refresh quickly so live route proposals and Runner
+    // approval decisions appear without waiting for the general dashboard poll.
     const timer = setInterval(() => {
       void refreshRunnerJobs();
-    }, 20000);
+    }, activeJob ? 5000 : 20000);
 
     const appStateSubscription = AppState.addEventListener(
       "change",
@@ -913,7 +929,7 @@ useEffect(() => {
       clearInterval(timer);
       appStateSubscription.remove();
     };
-  }, [shouldPollRunnerJobs, goToSignedOut]);
+  }, [shouldPollRunnerJobs, activeJob?.id, goToSignedOut]);
 
 // Keep automatic-dispatch incoming errands monitored while
 // the Runner browses other pages in the foreground.

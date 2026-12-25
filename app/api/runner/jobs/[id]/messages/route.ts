@@ -345,7 +345,7 @@ if (!job) {
            message,
            client_message_id
          )
-         SELECT $1::uuid, $3, $2::uuid, 'runner', $2, $4, $5, $6
+         SELECT $1::uuid, $3, $2::uuid, 'runner', $2::text, $4, $5, $6
          FROM active_job
          ON CONFLICT (
            job_id,
@@ -380,7 +380,7 @@ if (!job) {
          FROM public.runner_job_messages AS m
          WHERE m.job_id = $1::uuid
            AND m.sender_type = 'runner'
-           AND m.sender_ref = $2
+           AND m.sender_ref = $2::text
            AND m.client_message_id = $6
            AND EXISTS (SELECT 1 FROM active_job)
            AND NOT EXISTS (SELECT 1 FROM inserted)

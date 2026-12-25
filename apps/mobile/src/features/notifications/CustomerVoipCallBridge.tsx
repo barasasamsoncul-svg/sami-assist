@@ -156,6 +156,20 @@ export default function CustomerVoipCallBridge() {
   }, []);
 
   useEffect(() => {
+    if (Platform.OS === "android") {
+      void processActions();
+      const pollTimer = setInterval(() => void processActions(), 1200);
+      const appStateSubscription = AppState.addEventListener("change", (state) => {
+        if (state === "active") void processActions();
+      });
+      return () => {
+        clearInterval(pollTimer);
+        appStateSubscription.remove();
+        if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      };
+    }
+
     if (Platform.OS !== "ios") return;
 
     const tokenSubscription = addNativeVoipListener(

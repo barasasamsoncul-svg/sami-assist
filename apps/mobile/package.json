@@ -53,7 +53,12 @@
   },
   "expo": {
     "autolinking": {
-      "nativeModulesDir": "./modules"
+      "nativeModulesDir": "./modules",
+      "android": {
+        "buildFromSource": [
+          "expo-notifications"
+        ]
+      }
     },
     "doctor": {
       "reactNativeDirectoryCheck": {

@@ -1,0 +1,225 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+
+test("Customer route schema persists at most five ordered stops", () => {
+  const migration = read("../database/migrations/2026-12-25-customer-route-stops.sql");
+  assert.match(migration, /ADD COLUMN IF NOT EXISTS route_stops jsonb NOT NULL DEFAULT '\[\]'/);
+  assert.match(migration, /jsonb_array_length\(route_stops\) <= 5/);
+});
+
+test("transport quotes calculate a road route through every ordered stop", () => {
+  const dispatch = read("../app/api/dispatch/route.ts");
+  assert.match(dispatch, /function parseRouteStops/);
+  assert.match(dispatch, /parsed\.length > 5/);
+  assert.match(dispatch, /function getRoadRouteThroughStops/);
+  assert.match(dispatch, /routePoints = \[/);
+  assert.match(dispatch, /\.\.\.parsedStops\.stops\.map/);
+  assert.match(dispatch, /getRoadRouteThroughStops\(routePoints\)/);
+  assert.ok(dispatch.includes("const distanceKm = Math.round(route.distanceKm * 100) / 100"));
+  assert.match(dispatch, /coordinates: route\.coordinates/);
+});
+
+test("errand creation saves stop list and uses it in the pricing snapshot", () => {
+  const dispatch = read("../app/api/dispatch/route.ts");
+  assert.match(dispatch, /parseRouteStops\(body\.routeStops\)/);
+  assert.match(dispatch, /JSON\.stringify\(routeStops\)/);
+  assert.match(dispatch, /route_stops/);
+  assert.match(dispatch, /routeStops,/);
+});
+
+test("live route edits persist route, fare and ordered stops without changing transport", () => {
+  const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
+  assert.match(routeApi, /errand_stage/);
+  assert.match(routeApi, /pickup_arrived/);
+  assert.match(routeApi, /runnerJob\.transport_type !== transportType/);
+  assert.match(routeApi, /route_stops = \$8::jsonb/);
+  assert.match(routeApi, /transport_fare_amount = \$12/);
+  assert.match(routeApi, /service_fee_amount = \$13/);
+  assert.match(routeApi, /routeStops/);
+});
+
+test("automatic Runner dispatch retains customer route stops", () => {
+  const dispatch = read("../app/api/internal/runner-dispatch/route.ts");
+  assert.match(dispatch, /e\.route_stops/);
+  assert.match(dispatch, /routeStops: Array\.isArray\(errand\.route_stops\)/);
+});
+
+test("Customer route selection exposes a five-stop editor and includes stops in quotes", () => {
+  const screen = read("../apps/mobile/src/components/RouteSelectionScreen.tsx");
+  assert.match(screen, /MAX_ROUTE_STOPS = 5/);
+  assert.match(screen, /STOP_LOCATION_SLOTS/);
+  assert.match(screen, /Add stop/);
+  assert.match(screen, /routeStopsJson/);
+  assert.match(screen, /stops: routeStopsJson/);
+  assert.match(screen, /isLiveTrackingEdit\) return/);
+  assert.match(screen, /apiRequest[\s\S]*method: "PATCH"/);
+  assert.match(screen, /Accept new price/);
+  assert.match(screen, /addStopOnOpen/);
+});
+
+test("Customer live tracking locks route edits from the authoritative Runner stage", () => {
+  const screen = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
+  const locationApi = read("../app/api/customer/errands/[id]/runner-location/route.ts");
+  assert.match(screen, /route_stops/);
+  assert.ok(screen.includes("STOP {index + 1}"));
+  assert.match(screen, /const canEditTrackedRoute/);
+  assert.match(screen, /liveRunnerStage/);
+  assert.match(screen, /pickup_arrived/);
+  assert.match(screen, /Add stop/);
+  assert.doesNotMatch(screen, /distanceText/);
+  assert.doesNotMatch(screen, /etaText/);
+  assert.match(screen, /paymentCategoryLabel/);
+  assert.ok(screen.includes("You will pay ${paymentAmountText} in cash to your Runner"));
+  assert.ok(locationApi.includes("SELECT j.errand_stage"));
+  assert.match(locationApi, /errandStage: runnerErrandStage/);
+});
+
+test("Customer route edits close at pickup arrival on both APIs", () => {
+  const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
+  const runnerDecision = read("../app/api/runner/jobs/[id]/route-change/route.ts");
+
+  assert.match(routeApi, /ROUTE_EDIT_CLOSED_RUNNER_STAGES/);
+  assert.match(routeApi, /"pickup_arrived"/);
+  assert.match(routeApi, /latestRunnerJob\?\.errand_stage === "pickup_en_route"/);
+  assert.match(runnerDecision, /job\.errand_stage !== "pickup_en_route"/);
+});
+
+test("incoming Runner offers prefer canonical Customer route and payout", () => {
+  const incoming = read("../app/api/runner/errands/incoming/route.ts");
+
+  assert.match(incoming, /customerRoute\?\.pickup_location/);
+  assert.match(incoming, /customerRoute\?\.destination_location/);
+  assert.match(incoming, /customerRoute\?\.distance_km/);
+  assert.match(incoming, /customerRoute\?\.provider_earning_amount/);
+});
+
+test("route changes remain proposals until required Runner approval and M-PESA payment clear", () => {
+  const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
+  const runnerDecision = read("../app/api/runner/jobs/[id]/route-change/route.ts");
+  const checkout = read("../app/api/payments/mpesa/checkout/route.ts");
+  const callback = read("../app/api/payments/mpesa/callback/route.ts");
+
+  assert.match(routeApi, /pending_route_change = \$2::jsonb/);
+  assert.match(routeApi, /runnerApprovalRequired/);
+  assert.match(routeApi, /additionalPaymentAmount/);
+  assert.match(routeApi, /addedStops = tripStarted\s*\?\s*routeStops\.slice/);
+  assert.match(routeApi, /addedStops = tripStarted[\s\S]*routeStops\.filter/);
+  assert.match(routeApi, /record_type = 'refund'/);
+  assert.match(routeApi, /Manually recorded by operations/);
+  assert.match(routeApi, /routeApplied: false/);
+  assert.match(runnerDecision, /action === "decline"/);
+  assert.match(runnerDecision, /proposal\.runnerApprovalStatus = "accepted"/);
+  assert.match(runnerDecision, /action === "decline"/);
+  assert.match(runnerDecision, /runnerApprovalStatus = "accepted"/);
+  assert.match(runnerDecision, /routeApplied: true/);
+  assert.match(checkout, /routeChangeId/);
+  assert.match(checkout, /additionalPaymentAmount/);
+  assert.match(checkout, /route_change_id/);
+  assert.match(checkout, /record_type = 'refund'/);
+  assert.match(callback, /record_type = 'refund'/);
+  assert.match(runnerDecision, /record_type = 'refund'/);
+  assert.match(callback, /attempt\.route_change_id/);
+  assert.match(callback, /totalPaid \+ 0\.01 >= targetServiceFee/);
+  assert.match(callback, /route_change_applied/);
+});
+
+test("cash collections stay out of errand-level paid status while still allowing completion", () => {
+  const cashPayment = read("../app/api/runner/jobs/[id]/payment/route.ts");
+  const runnerStatus = read("../app/api/runner/jobs/[id]/status/route.ts");
+  const adminDispatch = read("../app/api/dispatch/route.ts");
+  const cashScreenApi = read("../apps/runner/src/api.ts");
+  const cashScreen = read("../apps/runner/app/(app)/payment-collection/[id].tsx");
+  const migration = read("../database/migrations/2026-12-25-customer-route-change-approval.sql");
+
+  assert.match(cashPayment, /SET payment_status = 'unpaid'/);
+  assert.match(cashPayment, /collectionStatus: "recorded"/);
+  assert.doesNotMatch(cashPayment, /SET payment_status = 'paid'/);
+  assert.match(runnerStatus, /payment\.service_payment_method === "cash"/);
+  assert.match(runnerStatus, /payment_records/);
+  assert.match(runnerStatus, /method = 'Cash'/);
+  assert.match(adminDispatch, /act==="mark_paid"&&e\.service_payment_method==="cash"&&method!=="Cash"/);
+  assert.match(adminDispatch, /act==="mark_paid"&&e\.service_payment_method==="in_app"&&method!=="M-Pesa"/);
+  assert.match(adminDispatch, /SET payment_status='unpaid',payment_method='Cash'/);
+  assert.match(adminDispatch, /act==="recordRefund"&&e\.service_payment_method!=="in_app"/);
+  assert.match(cashPayment, /cash_collection_status/);
+  assert.match(cashPayment, /alreadyCollected \+ 0\.01 >= amount/);
+  assert.match(cashPayment, /cashCollectionStatus: errand\.cash_collection_status/);
+  assert.match(cashScreenApi, /cashCollectionStatus: "recorded" \| "not_recorded"/);
+  assert.match(cashScreenApi, /collectionStatus: "recorded"/);
+  assert.match(cashScreen, /const isCashCollected/);
+  assert.match(cashScreen, /Cash collection already recorded/);
+  assert.match(migration, /WHERE service_payment_method = 'cash'/);
+  assert.match(migration, /payment_status = 'unpaid'/);
+});
+
+test("Runner receives canonical stops, approves post-start additions, and advances each waypoint", () => {
+  const runnerJobs = read("../app/api/runner/jobs/route.ts");
+  const incoming = read("../app/api/runner/errands/incoming/route.ts");
+  const runnerStatus = read("../app/api/runner/jobs/[id]/status/route.ts");
+  const runnerApi = read("../apps/runner/src/api.ts");
+  const dashboard = read("../apps/runner/src/features/runner-dashboard/useRunnerDashboard.ts");
+  const runnerUi = read("../apps/runner/src/features/runner-dashboard/components/RunnerErrandExperience.tsx");
+
+  assert.match(runnerJobs, /e\.route_stops/);
+  assert.match(runnerJobs, /e\.pending_route_change/);
+  assert.match(incoming, /route_stops[\s\S]*FROM public\.errands/);
+  assert.match(runnerStatus, /route_stop_index = route_stop_index \+ 1/);
+  assert.match(runnerStatus, /awaiting_runner/);
+  assert.match(runnerStatus, /action === "start"/);
+  assert.match(runnerApi, /routeStops\?: Array/);
+  assert.match(runnerApi, /routeStopIndex\?: number/);
+  assert.match(dashboard, /nextRouteStop/);
+  assert.match(runnerUi, /Customer requested an additional stop/);
+  assert.match(runnerUi, /Accept stop/);
+  assert.match(runnerUi, /decidePendingRouteChange/);
+});
+
+test("Customer only commits an applied route and shows pending approval/payment state", () => {
+  const routeScreen = read("../apps/mobile/src/components/RouteSelectionScreen.tsx");
+  const tracking = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
+  const runnerStatus = read("../app/api/runner/jobs/[id]/status/route.ts");
+
+  assert.match(routeScreen, /if \(saved\.routeApplied === true\)/);
+  assert.match(tracking, /pending_route_change/);
+  assert.match(tracking, /Waiting for Runner approval/);
+  assert.match(tracking, /Pay additional amount/);
+  assert.match(tracking, /routeChangeId: pendingRouteChange\.id/);
+  assert.match(tracking, /setInterval\(\(\) => \{\s*void loadErrand\(\)/);
+  assert.match(runnerStatus, /Review the Customer's requested stop addition/);
+});
+
+test("Runner navigation advances through requested stops before the final drop-off", () => {
+  const migration = read("../apps/runner/database/migrations/2026-12-25-runner-multi-stop-navigation.sql");
+  const jobs = read("../app/api/runner/jobs/route.ts");
+  const navigation = read("../apps/runner/src/features/runner-dashboard/useRunnerDashboard.ts");
+  const status = read("../app/api/runner/jobs/[id]/status/route.ts");
+
+  assert.match(migration, /route_stop_index integer NOT NULL DEFAULT 0/);
+  assert.match(jobs, /j\.route_stop_index/);
+  assert.match(jobs, /routeStopIndex:/);
+  assert.match(navigation, /activeJob\.routeStops/);
+  assert.match(navigation, /routeStopIndex/);
+  assert.match(status, /routeStopCount: routeStops\.length/);
+});
+
+test("active-trip route edits are append-only and always require Runner approval for appended stops", () => {
+  const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
+  const tracking = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
+  const routeScreen = read("../apps/mobile/src/components/RouteSelectionScreen.tsx");
+
+  assert.match(routeApi, /const tripStarted =/);
+  assert.match(routeApi, /existingStopsPreserved/);
+  assert.match(routeApi, /pickupUnchanged/);
+  assert.match(routeApi, /deliveryUnchanged/);
+  assert.match(routeApi, /routeStops\.slice\(previousStops\.length\)/);
+  assert.match(routeApi, /requiresRunnerApproval = tripStarted && addedStops\.length > 0/);
+  assert.match(tracking, /activeTripStopAdditionOnly/);
+  assert.match(tracking, /activeTripStopAdditionOnly: activeTripStopAdditionOnly \? "1" : "0"/);
+  assert.match(routeScreen, /activeTripStopAdditionOnly/);
+  assert.match(routeScreen, /lockedForTripAddition/);
+  assert.match(routeScreen, /editable=\{!lockedForTripAddition\}/);
+});
+

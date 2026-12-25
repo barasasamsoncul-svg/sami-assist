@@ -122,6 +122,29 @@ export type RunnerJob = {
   destinationLabel: string;
   destinationCoordinates: RunnerCoordinates;
 
+  /** Ordered additional delivery stops from the canonical Customer errand. */
+  routeStops?: Array<{
+    label: string;
+    latitude: number;
+    longitude: number;
+  }>;
+  /** Number of additional stops already confirmed by the assigned Runner. */
+  routeStopIndex?: number;
+  pendingRouteChange?: {
+    id: string;
+    status: string;
+    runnerApprovalRequired?: boolean;
+    runnerApprovalStatus?: string;
+    paymentRequired?: boolean;
+    paymentStatus?: string;
+    additionalPaymentAmount?: number;
+    addedStops?: Array<{
+      label: string;
+      latitude: number;
+      longitude: number;
+    }>;
+  } | null;
+
   distanceKm: number | null;
   runnerPayoutAmount: number | null;
   currency: string;
@@ -1483,6 +1506,7 @@ export type RunnerServicePayment = {
   currency: string;
   paymentStatus: string;
   paymentMethod: string;
+  cashCollectionStatus: "recorded" | "not_recorded";
   extraCharges: {
     key: string;
     label: string;
@@ -1507,7 +1531,8 @@ export async function getRunnerServicePayment(
 export type RunnerCashServicePaymentResult = {
   ok: boolean;
   message: string;
-  paymentStatus: "paid";
+  paymentStatus: "unpaid" | "paid";
+  collectionStatus: "recorded" | "not_required";
   amount: number;
   currency: string;
   alreadyRecorded?: boolean;

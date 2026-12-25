@@ -19,7 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
 
-import type { RunnerJob } from "@/api";
+import { apiRequest, type RunnerJob } from "@/api";
 import type { useRunnerDashboard } from "../useRunnerDashboard";
 import {
   updateRunnerErrandStage,
@@ -192,6 +192,7 @@ export function RunnerErrandExperience({
     useState<string | null>(null);
 
   const [actionBusy, setActionBusy] = useState(false);
+  const [routeChangeBusy, setRouteChangeBusy] = useState(false);
   const [verificationPhase, setVerificationPhase] =
   useState<RunnerVerificationPhase | null>(null);
 
@@ -236,6 +237,14 @@ const [verificationError, setVerificationError] =
     isDeliveryNavigation ||
     isWaitingAtDropoff ||
     stage === "completion_submitted";
+
+  const routeStops = job?.routeStops ?? [];
+  const routeStopIndex = Math.max(0, Number(job?.routeStopIndex ?? 0));
+  const nextRouteStop =
+    isDeliveryNavigation && routeStopIndex < routeStops.length
+      ? routeStops[routeStopIndex]
+      : null;
+  const pendingRouteChange = job?.pendingRouteChange ?? null;
 
   const arrivalSeconds =
     routeState.durationRemainingSeconds ??
@@ -319,9 +328,11 @@ const headerEtaSecondary = isWaiting
     : "";
 
 const activeLocationLabel = (
-  isShowingDropoff
-    ? job?.destinationLabel
-    : job?.pickupLabel
+  isDeliveryNavigation
+    ? nextRouteStop?.label || job?.destinationLabel
+    : isShowingDropoff
+      ? job?.destinationLabel
+      : job?.pickupLabel
 )?.trim() ?? "";
 
 const customerName = job?.customerName?.trim() ?? "";
@@ -366,7 +377,7 @@ const showRunnerEarning =
 
       case "delivery_in_progress":
         return {
-          label: "ARRIVED",
+          label: nextRouteStop ? "ARRIVED AT STOP" : "ARRIVED",
           actionType: "arrived" as const,
           isCompletion: false,
         };
@@ -385,6 +396,51 @@ const showRunnerEarning =
 
   const isBusy =
     actionBusy || Boolean(dashboard.jobBusyId);
+  const routeChangeBlocksProgress =
+    pendingRouteChange?.status === "awaiting_runner" ||
+    pendingRouteChange?.status === "awaiting_payment";
+  const stageActionLabel =
+    pendingRouteChange?.status === "awaiting_runner"
+      ? "REVIEW STOP REQUEST"
+      : pendingRouteChange?.status === "awaiting_payment"
+        ? "WAITING FOR PAYMENT"
+        : action?.label ?? "";
+
+  async function decidePendingRouteChange(action: "accept" | "decline") {
+    if (!job?.id || routeChangeBusy || pendingRouteChange?.status !== "awaiting_runner") {
+      return;
+    }
+
+    setRouteChangeBusy(true);
+    try {
+      const result = await apiRequest<{
+        ok: boolean;
+        message?: string;
+        requiresCustomerPayment?: boolean;
+      }>(
+        `/api/runner/jobs/${encodeURIComponent(job.id)}/route-change`,
+        { method: "POST", body: { action } },
+      );
+
+      Alert.alert(
+        action === "accept" ? "Stop addition approved" : "Stop addition declined",
+        result.message ||
+          (action === "accept"
+            ? "Your decision has been saved."
+            : "The current route remains unchanged."),
+      );
+      await loadDashboard(true);
+    } catch (cause) {
+      Alert.alert(
+        "Could not update route",
+        cause instanceof Error
+          ? cause.message
+          : "Your decision could not be saved. Refresh the errand and try again.",
+      );
+    } finally {
+      setRouteChangeBusy(false);
+    }
+  }
 
   // Light theme: navy actions.
   // Dark theme: blue actions.
@@ -553,6 +609,13 @@ const panelPanResponder = useMemo(
   // Preserve measured panel heights between errands.
   // The layout callbacks will update them if dimensions change.
 }, [job?.id]);
+
+  useEffect(() => {
+    if (pendingRouteChange?.status === "awaiting_runner") {
+      // Bring the approval controls into view as soon as the proposal arrives.
+      setExpanded(true);
+    }
+  }, [pendingRouteChange?.id, pendingRouteChange?.status]);
 
   useFocusEffect(
     useCallback(() => {
@@ -933,6 +996,88 @@ function handleStageButtonPress() {
   </View>
 ) : null}
 
+      {pendingRouteChange?.status === "awaiting_runner" ? (
+        <View
+          style={{
+            padding: 14,
+            borderRadius: 16,
+            borderWidth: 1,
+            borderColor: colors.border,
+            backgroundColor: colors.surface,
+            gap: 10,
+          }}
+        >
+          <Text style={{ color: colors.text, fontSize: 14, fontWeight: "900" }}>
+            Customer requested an additional stop
+          </Text>
+          <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
+            Review the new stop before accepting. Your current route stays unchanged until the request is approved and any required in-app payment is confirmed.
+          </Text>
+          {(pendingRouteChange.addedStops ?? []).map((stop, index) => (
+            <View key={`pending-route-stop-${index}`} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+              <Ionicons name="flag-outline" size={16} color={colors.amber} />
+              <Text style={{ flex: 1, color: colors.text, fontSize: 13, fontWeight: "700" }}>
+                {stop.label}
+              </Text>
+            </View>
+          ))}
+          {pendingRouteChange.paymentRequired ? (
+            <Text style={{ color: colors.textMuted, fontSize: 12 }}>
+              Customer payment required: {formatRunnerPayout(
+                Number(pendingRouteChange.additionalPaymentAmount ?? 0),
+                job.currency ?? "KES",
+              )}
+            </Text>
+          ) : null}
+          <View style={{ flexDirection: "row", gap: 10 }}>
+            <Pressable
+              disabled={routeChangeBusy}
+              onPress={() => void decidePendingRouteChange("decline")}
+              style={{
+                flex: 1,
+                minHeight: 44,
+                borderRadius: 12,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: colors.surface,
+                borderWidth: 1,
+                borderColor: colors.border,
+                opacity: routeChangeBusy ? 0.6 : 1,
+              }}
+            >
+              <Text style={{ color: colors.text, fontSize: 13, fontWeight: "800" }}>Decline</Text>
+            </Pressable>
+            <Pressable
+              disabled={routeChangeBusy}
+              onPress={() => void decidePendingRouteChange("accept")}
+              style={{
+                flex: 1,
+                minHeight: 44,
+                borderRadius: 12,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: regularActionBackground,
+                opacity: routeChangeBusy ? 0.6 : 1,
+              }}
+            >
+              {routeChangeBusy
+                ? <ActivityIndicator color="#FFFFFF" />
+                : <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "800" }}>Accept stop</Text>}
+            </Pressable>
+          </View>
+        </View>
+      ) : pendingRouteChange?.status === "awaiting_payment" &&
+        pendingRouteChange.runnerApprovalStatus === "accepted" ? (
+        <View style={{ padding: 12, borderRadius: 14, backgroundColor: colors.blueSoft, gap: 4 }}>
+          <Text style={{ color: colors.text, fontSize: 13, fontWeight: "800" }}>
+            Stop addition approved
+          </Text>
+          <Text style={{ color: colors.textMuted, fontSize: 12 }}>
+            Waiting for the Customer's additional M-PESA payment. The stop is not active yet.
+          </Text>
+        </View>
+      ) : null}
+
       {/* CUSTOMER — HIDDEN WHEN DELIVERY STARTS */}
       {showCustomerDetails ? (
         <View style={styles.customerRow}>
@@ -999,7 +1144,7 @@ function handleStageButtonPress() {
       {/* CURRENT STAGE ACTION */}
       {action ? (
         <Pressable
-          disabled={isBusy}
+          disabled={isBusy || routeChangeBlocksProgress}
           onPress={handleStageButtonPress}
           style={({ pressed }) => [
             styles.stageButton,
@@ -1007,7 +1152,7 @@ function handleStageButtonPress() {
               backgroundColor: action.isCompletion
                 ? COMPLETE_RED
                 : regularActionBackground,
-              opacity: isBusy || pressed ? 0.78 : 1,
+              opacity: isBusy || routeChangeBlocksProgress || pressed ? 0.78 : 1,
             },
           ]}
         >
@@ -1015,7 +1160,7 @@ function handleStageButtonPress() {
             <ActivityIndicator color="#FFFFFF" />
           ) : (
             <Text style={styles.stageButtonText}>
-              {action.label}
+              {stageActionLabel}
             </Text>
           )}
         </Pressable>

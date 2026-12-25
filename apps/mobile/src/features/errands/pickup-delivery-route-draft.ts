@@ -9,6 +9,12 @@ export type PickupDeliveryRouteUpdate = {
   transportFareAmount: string;
   routeDistanceKm: string;
   routeDurationSeconds: string;
+  routeStops: Array<{
+    label: string;
+    latitude: number;
+    longitude: number;
+  }>;
+  serviceFeeAmount?: string;
   accountMode: "personal" | "business";
   servicePaymentMethod: "cash" | "in_app";
 };
