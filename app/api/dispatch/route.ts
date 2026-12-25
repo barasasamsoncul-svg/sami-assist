@@ -321,12 +321,7 @@ export async function GET(request: Request) {
       const distanceKm = Math.round(route.distanceKm * 100) / 100;
 
       const serviceResult = await query(
-        `SELECT
-           commission_rate,
-           low_priority_multiplier,
-           standard_priority_multiplier,
-           high_priority_multiplier,
-           urgent_priority_multiplier
+        `SELECT *
          FROM service_pricing
          WHERE category = $1 AND enabled = true
          LIMIT 1`,
@@ -342,6 +337,23 @@ export async function GET(request: Request) {
         serviceRule.standard_priority_multiplier ??
         1,
       );
+      const quoteItemSize = itemSizes.has(text(params.get("itemSize"), 20))
+        ? text(params.get("itemSize"), 20)
+        : "none";
+      const rawItemBudget = Number(params.get("itemBudgetAmount") ?? 0);
+      const quoteItemBudget = Number.isFinite(rawItemBudget) && rawItemBudget >= 0
+        ? rawItemBudget
+        : 0;
+      const sizeFeeKey = quoteItemSize === "none" ? "" : `${quoteItemSize}_item_fee`;
+      const itemSizeFee = sizeFeeKey
+        ? Math.round(Number(serviceRule[sizeFeeKey] ?? 0) * multiplier * 100) / 100
+        : 0;
+      const surchargeThreshold = Number(serviceRule.value_surcharge_threshold ?? 10000);
+      const surchargeRate = Number(serviceRule.value_surcharge_rate ?? 0.5);
+      const valueSurcharge = Math.round(
+        Math.max(0, quoteItemBudget - surchargeThreshold) *
+        surchargeRate / 100 * multiplier * 100,
+      ) / 100;
 
       const pricingResult = await query(
         `SELECT transport_type, base_fare, distance_rate_per_km, minimum_fare, enabled
@@ -363,6 +375,11 @@ export async function GET(request: Request) {
           transportType,
           available: true,
           amount: fare.amount,
+          serviceFeeAmount: Math.round(
+            fare.amount + itemSizeFee + valueSurcharge,
+          ),
+          itemSizeFee,
+          valueSurcharge,
           currency: "KES",
         };
       });
