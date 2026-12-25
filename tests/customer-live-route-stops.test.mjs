@@ -18,7 +18,7 @@ test("transport quotes calculate a road route through every ordered stop", () =>
   assert.match(dispatch, /routePoints = \[/);
   assert.match(dispatch, /\.\.\.parsedStops\.stops\.map/);
   assert.match(dispatch, /getRoadRouteThroughStops\(routePoints\)/);
-  assert.match(dispatch, /const distanceKm = Math\\.round\\(route\\.distanceKm \\* 100\\) \/ 100/);
+  assert.ok(dispatch.includes("const distanceKm = Math.round(route.distanceKm * 100) / 100"));
   assert.match(dispatch, /coordinates: route\.coordinates/);
 });
 
