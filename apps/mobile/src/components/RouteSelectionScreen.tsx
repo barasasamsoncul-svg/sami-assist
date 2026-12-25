@@ -491,6 +491,7 @@ export default function RouteSelectionScreen({
     accountMode?: string; servicePaymentMethod?: string;
     routeStops?: string;
     routeEditable?: string;
+    routeEditTarget?: string;
     addStopOnOpen?: string;
     activeTripStopAdditionOnly?: string;
     serviceFeeAmount?: string;
@@ -505,6 +506,12 @@ export default function RouteSelectionScreen({
   const activeTripStopAdditionOnly =
     isLiveTrackingEdit &&
     routeEditParams.activeTripStopAdditionOnly === "1";
+  const routeEditTarget: "pickup" | "delivery" | "add_stop" | "all" =
+    ["pickup", "delivery", "add_stop", "all"].includes(routeEditParams.routeEditTarget || "")
+      ? routeEditParams.routeEditTarget as "pickup" | "delivery" | "add_stop" | "all"
+      : routeEditParams.addStopOnOpen === "1"
+        ? "add_stop"
+        : "all";
 
   const reviewEditApplied = useRef(false);
 const {
@@ -651,6 +658,29 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
 
   const canEditLiveRoute =
     !isLiveTrackingEdit || routeEditParams.routeEditable !== "0";
+
+  function isLocationSlotEditable(slot: LocationSlot): boolean {
+    if (!isLiveTrackingEdit) return true;
+    if (!canEditLiveRoute) return false;
+    if (routeEditTarget === "pickup") return slot === "pickup";
+    if (routeEditTarget === "delivery") return slot === "delivery";
+    if (routeEditTarget === "add_stop") {
+      const index = stopIndexForSlot(slot);
+      return index !== null && !stops[index];
+    }
+    return routeEditTarget === "all" && !activeTripStopAdditionOnly;
+  }
+
+  const canAddStops =
+    !isLiveTrackingEdit ||
+    (routeEditTarget === "add_stop" ||
+      (routeEditTarget === "all" && !activeTripStopAdditionOnly));
+  const canRemoveStops =
+    !isLiveTrackingEdit ||
+    (routeEditTarget === "all" && !activeTripStopAdditionOnly);
+  const canSwapLocations =
+    !isLiveTrackingEdit ||
+    (routeEditTarget === "all" && !activeTripStopAdditionOnly);
 
   const selectedQuote = selectedTransport
     ? quotes.find(
@@ -913,7 +943,7 @@ useEffect(() => {
   }
 
   function addStop() {
-    if (isLiveTrackingEdit && !canEditLiveRoute) return;
+    if (!canEditLiveRoute || !canAddStops) return;
     if (stops.length >= MAX_ROUTE_STOPS) return;
     const nextSlot = STOP_LOCATION_SLOTS[stops.length];
     if (!nextSlot) return;
@@ -925,10 +955,7 @@ useEffect(() => {
   }
 
   function removeStop(index: number) {
-    if (
-      (isLiveTrackingEdit && !canEditLiveRoute) ||
-      activeTripStopAdditionOnly
-    ) return;
+    if (!canEditLiveRoute || !canRemoveStops) return;
     setStops((current) => current.filter((_, currentIndex) => currentIndex !== index));
     setFocusedSlot(null);
     setMapPickerSlot(null);
@@ -962,10 +989,7 @@ useEffect(() => {
   }
 
 function focusLocationInput(slot: LocationSlot) {
-  if (
-    activeTripStopAdditionOnly &&
-    (slot === "pickup" || slot === "delivery" || getSlotPlace(slot))
-  ) {
+  if (!isLocationSlotEditable(slot)) {
     Keyboard.dismiss();
     return;
   }
@@ -987,10 +1011,7 @@ setResolvingId("");
 }
 
 function openMapPicker(slot: LocationSlot) {
-  if (
-    activeTripStopAdditionOnly &&
-    (slot === "pickup" || slot === "delivery" || getSlotPlace(slot))
-  ) return;
+  if (!isLocationSlotEditable(slot)) return;
   Keyboard.dismiss();
 
   // Stop text search.
@@ -1049,6 +1070,7 @@ function cancelMapPicker() {
     slot: LocationSlot,
     place: RoutePlace,
   ) {
+    if (!isLocationSlotEditable(slot)) return;
     if (!isValidPoint(place.point)) {
       showRouteError("Choose a valid location on the map.");
       return;
@@ -1127,7 +1149,7 @@ function cancelMapPicker() {
     }
     const shouldAddStop =
       isLiveTrackingEdit &&
-      routeEditParams.addStopOnOpen === "1" &&
+      (routeEditTarget === "add_stop" || routeEditParams.addStopOnOpen === "1") &&
       parsedStops.length < MAX_ROUTE_STOPS;
     setStops(shouldAddStop ? [...parsedStops, null] : parsedStops);
     parsedStops.forEach((_, index) => {
@@ -1776,7 +1798,7 @@ useEffect(() => {
   }
 
     function swapLocations() {
-    if (activeTripStopAdditionOnly || !pickup || !delivery) return;
+    if (!canSwapLocations || !pickup || !delivery) return;
 
     const previousPickup = pickup;
     const previousDelivery = delivery;
@@ -2107,6 +2129,7 @@ async function continueWithRoute() {
                   deliveryLng: routeUpdate.deliveryLng,
                   deliveryLabel: routeUpdate.deliveryLabel,
                   routeStops: routeUpdate.routeStops,
+                  editTarget: routeEditTarget,
                 },
               },
             );
@@ -2211,13 +2234,7 @@ async function continueWithRoute() {
         ? "drop-off"
         : `stop ${(stopIndex ?? 0) + 1}`;
     const active = focusedSlot === slot;
-    const lockedForTripAddition =
-      activeTripStopAdditionOnly &&
-      (
-        slot === "pickup" ||
-        slot === "delivery" ||
-        Boolean(place)
-      );
+    const editable = isLocationSlotEditable(slot);
 
     const value = active
       ? searchText
@@ -2287,7 +2304,7 @@ async function continueWithRoute() {
               inputRefs.current[slot] = ref;
             }}
             value={value}
-            editable={!lockedForTripAddition}
+            editable={editable}
             onFocus={() => focusLocationInput(slot)}
             onChangeText={handleSearchChange}
             placeholder={placeholder}
@@ -2316,7 +2333,7 @@ async function continueWithRoute() {
           ) : null}
         </View>
 
-        {!lockedForTripAddition && active && value.length > 0 ? (
+        {editable && active && value.length > 0 ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Clear ${locationName} location`}
@@ -2335,7 +2352,7 @@ async function continueWithRoute() {
           </Pressable>
         ) : null}
 
-        {!lockedForTripAddition ? (
+        {editable ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Choose ${locationName} on map`}
@@ -2820,7 +2837,7 @@ style={[
                   <View style={{ flex: 1, minWidth: 0 }}>
                     {renderLocationField(slot, place)}
                   </View>
-                  {!activeTripStopAdditionOnly ? (
+                  {canRemoveStops ? (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Remove stop ${index + 1}`}
@@ -2841,7 +2858,7 @@ style={[
               );
             })}
 
-            {stops.length < MAX_ROUTE_STOPS && canEditLiveRoute ? (
+            {stops.length < MAX_ROUTE_STOPS && canEditLiveRoute && canAddStops ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Add stop"
@@ -2870,7 +2887,7 @@ style={[
               {renderLocationField("delivery", delivery)}
             </View>
 
-            {!activeTripStopAdditionOnly ? (
+            {canSwapLocations ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Swap pickup and drop-off"

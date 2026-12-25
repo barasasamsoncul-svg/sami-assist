@@ -25,8 +25,6 @@ type RouteContext = {
 };
 
 const ROUTE_EDIT_CLOSED_RUNNER_STAGES = new Set([
-  "pickup_arrived",
-  "delivery_in_progress",
   "delivery_arrived",
   "completed",
 ]);
@@ -130,6 +128,20 @@ export async function PATCH(request: Request, context: RouteContext) {
   const deliveryLat = coordinate(input.deliveryLat, -90, 90);
   const deliveryLng = coordinate(input.deliveryLng, -180, 180);
   const parsedStops = parseStops(input.routeStops);
+  const editTargetValue = input.editTarget;
+  if (
+    editTargetValue !== undefined &&
+    !["pickup", "delivery", "add_stop", "all"].includes(String(editTargetValue))
+  ) {
+    return responseError("Choose a valid route edit target.", 400);
+  }
+  const editTarget =
+    editTargetValue === "pickup" ||
+    editTargetValue === "delivery" ||
+    editTargetValue === "add_stop" ||
+    editTargetValue === "all"
+      ? editTargetValue
+      : "all";
 
   if (parsedStops.error) return responseError(parsedStops.error, 400);
   if (
@@ -201,7 +213,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     ) {
       await client.query("ROLLBACK");
       return responseError(
-        "Route editing is closed once the Runner confirms arrival at pickup.",
+        "Route editing is closed once the Runner confirms arrival at drop-off.",
         409,
       );
     }
@@ -310,7 +322,7 @@ export async function PATCH(request: Request, context: RouteContext) {
         ROUTE_EDIT_CLOSED_RUNNER_STAGES.has(latestRunnerJob.errand_stage ?? "")
       ) {
         await client.query("ROLLBACK");
-        return responseError("The Runner has progressed too far for this route to be changed.", 409);
+        return responseError("The Runner has arrived at drop-off or the errand has ended; its route can no longer be changed.", 409);
       }
       if (
         latestRunnerJob.transport_type &&
@@ -320,50 +332,79 @@ export async function PATCH(request: Request, context: RouteContext) {
         return responseError("The accepted Runner's transport type cannot be changed.", 409);
       }
     }
-    const tripStarted =
-      Boolean(latestRunnerJob) &&
-      latestRunnerJob?.errand_stage === "pickup_en_route" &&
-      ["accepted", "in_progress"].includes(latestRunnerJob?.status ?? "");
 
-    if (tripStarted) {
-      const sameCoordinate = (left: unknown, right: unknown) => {
-        const a = Number(left);
-        const b = Number(right);
-        return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 0.000001;
-      };
-      const pickupUnchanged =
-        pickupLabel === String(errand.pickup_location || "") &&
-        sameCoordinate(pickupLat, errand.pickup_latitude) &&
-        sameCoordinate(pickupLng, errand.pickup_longitude);
-      const deliveryUnchanged =
-        deliveryLabel === String(errand.destination_location || "") &&
-        sameCoordinate(deliveryLat, errand.destination_latitude) &&
-        sameCoordinate(deliveryLng, errand.destination_longitude);
-      const existingStopsPreserved =
-        routeStops.length >= previousStops.length &&
-        previousStops.every((stop: RouteStop, index: number) => {
-          const proposed = routeStops[index];
-          return Boolean(
-            proposed &&
-            proposed.label === stop.label &&
-            sameCoordinate(proposed.latitude, stop.latitude) &&
-            sameCoordinate(proposed.longitude, stop.longitude),
-          );
-        });
-
-      if (!pickupUnchanged || !deliveryUnchanged || !existingStopsPreserved) {
-        await client.query("ROLLBACK");
-        return responseError(
-          "Once the Runner has started the trip, you can only append new stops. Pickup, drop-off and already confirmed stops cannot be changed.",
-          409,
+    const sameCoordinate = (left: unknown, right: unknown) => {
+      const a = Number(left);
+      const b = Number(right);
+      return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 0.000001;
+    };
+    const pickupUnchanged =
+      pickupLabel === String(errand.pickup_location || "") &&
+      sameCoordinate(pickupLat, errand.pickup_latitude) &&
+      sameCoordinate(pickupLng, errand.pickup_longitude);
+    const deliveryUnchanged =
+      deliveryLabel === String(errand.destination_location || "") &&
+      sameCoordinate(deliveryLat, errand.destination_latitude) &&
+      sameCoordinate(deliveryLng, errand.destination_longitude);
+    const existingStopsPreserved =
+      routeStops.length >= previousStops.length &&
+      previousStops.every((stop: RouteStop, index: number) => {
+        const proposed = routeStops[index];
+        return Boolean(
+          proposed &&
+          proposed.label === stop.label &&
+          sameCoordinate(proposed.latitude, stop.latitude) &&
+          sameCoordinate(proposed.longitude, stop.longitude),
         );
-      }
+      });
+    const routeStopsUnchanged =
+      routeStops.length === previousStops.length && existingStopsPreserved;
+
+    const currentRunnerStage = latestRunnerJob?.errand_stage ?? "";
+    const pickupHasArrived = [
+      "pickup_arrived",
+      "delivery_in_progress",
+      "delivery_arrived",
+      "completed",
+    ].includes(currentRunnerStage);
+    const deliveryHasArrived = ["delivery_arrived", "completed"].includes(currentRunnerStage);
+
+    if (pickupHasArrived && !pickupUnchanged) {
+      await client.query("ROLLBACK");
+      return responseError("Pickup can no longer be changed after the Runner marks arrival at pickup. Drop-off remains editable until its own arrival.", 409);
+    }
+    if (deliveryHasArrived && !deliveryUnchanged) {
+      await client.query("ROLLBACK");
+      return responseError("Drop-off can no longer be changed after the Runner marks arrival at drop-off.", 409);
     }
 
-    // A started trip only permits appending waypoints. The preserved prefix
-    // check above guarantees that every new waypoint is at the end in order.
-    // Use the appended segment itself so duplicate coordinates cannot bypass
-    // the Runner approval requirement.
+    if (
+      (editTarget === "pickup" && (!deliveryUnchanged || !routeStopsUnchanged)) ||
+      (editTarget === "delivery" && (!pickupUnchanged || !routeStopsUnchanged)) ||
+      (editTarget === "add_stop" && (!pickupUnchanged || !deliveryUnchanged || !existingStopsPreserved))
+    ) {
+      await client.query("ROLLBACK");
+      return responseError("This edit only permits changing the selected route location. Keep the other route locations unchanged.", 409);
+    }
+
+    const tripStarted =
+      Boolean(latestRunnerJob) &&
+      ["pickup_en_route", "pickup_arrived", "delivery_in_progress"].includes(currentRunnerStage) &&
+      ["accepted", "in_progress"].includes(latestRunnerJob?.status ?? "");
+
+    if (tripStarted && editTarget === "all") {
+      await client.query("ROLLBACK");
+      return responseError("During an active trip, edit pickup and drop-off separately. Each location locks only when the Runner arrives there.", 409);
+    }
+    if (tripStarted && !existingStopsPreserved) {
+      await client.query("ROLLBACK");
+      return responseError("Once the Runner starts the journey, existing confirmed stops cannot be moved or removed. You may append new stops.", 409);
+    }
+    if (editTarget === "add_stop" && routeStops.length <= previousStops.length) {
+      await client.query("ROLLBACK");
+      return responseError("Add a new stop before submitting this route change.", 400);
+    }
+
     const addedStops = tripStarted
       ? routeStops.slice(previousStops.length)
       : routeStops.filter((stop) =>
@@ -372,7 +413,8 @@ export async function PATCH(request: Request, context: RouteContext) {
             Math.abs(Number(previous.longitude) - stop.longitude) <= 0.000001,
           ),
         );
-    const requiresRunnerApproval = tripStarted && addedStops.length > 0;
+    const requiresRunnerApproval =
+      tripStarted && (addedStops.length > 0 || !pickupUnchanged || !deliveryUnchanged);
 
     const succeededPayments = await client.query(
       `SELECT
@@ -401,6 +443,7 @@ export async function PATCH(request: Request, context: RouteContext) {
 
     const routeProposal = {
       id: routeChangeId,
+      editTarget,
       status: requiresRunnerApproval
         ? "awaiting_runner"
         : "awaiting_payment",
@@ -447,10 +490,13 @@ export async function PATCH(request: Request, context: RouteContext) {
           user.id,
           errand.status,
           requiresRunnerApproval
-            ? "Customer requested an additional stop after the Runner started the pickup journey. Runner approval is required."
+            ? "Customer requested a route change during an active journey. Runner approval is required."
             : "Customer requested a route update that requires an additional in-app service-fee payment.",
           JSON.stringify({
             routeChangeId,
+            editTarget,
+            pickupChanged: !pickupUnchanged,
+            dropoffChanged: !deliveryUnchanged,
             addedStopCount: addedStops.length,
             additionalPaymentAmount,
             requiresRunnerApproval,

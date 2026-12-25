@@ -135,6 +135,8 @@ export type RunnerJob = {
     status: string;
     runnerApprovalRequired?: boolean;
     runnerApprovalStatus?: string;
+    pickupLabel?: string;
+    deliveryLabel?: string;
     paymentRequired?: boolean;
     paymentStatus?: string;
     additionalPaymentAmount?: number;

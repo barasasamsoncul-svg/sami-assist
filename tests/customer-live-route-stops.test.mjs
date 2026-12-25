@@ -77,14 +77,22 @@ test("Customer live tracking locks route edits from the authoritative Runner sta
   assert.match(locationApi, /errandStage: runnerErrandStage/);
 });
 
-test("Customer route edits close at pickup arrival on both APIs", () => {
+test("Customer pickup and drop-off edits lock independently at their own Runner arrival stages", () => {
   const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
   const runnerDecision = read("../app/api/runner/jobs/[id]/route-change/route.ts");
+  const tracking = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
+  const routeScreen = read("../apps/mobile/src/components/RouteSelectionScreen.tsx");
 
   assert.match(routeApi, /ROUTE_EDIT_CLOSED_RUNNER_STAGES/);
-  assert.match(routeApi, /"pickup_arrived"/);
-  assert.match(routeApi, /latestRunnerJob\?\.errand_stage === "pickup_en_route"/);
-  assert.match(runnerDecision, /job\.errand_stage !== "pickup_en_route"/);
+  assert.match(routeApi, /pickupHasArrived/);
+  assert.match(routeApi, /deliveryHasArrived/);
+  assert.match(routeApi, /editTarget === "pickup"/);
+  assert.match(routeApi, /editTarget === "delivery"/);
+  assert.match(tracking, /canEditPickupLocation/);
+  assert.match(tracking, /canEditDropoffLocation/);
+  assert.match(routeScreen, /routeEditTarget/);
+  assert.match(routeScreen, /isLocationSlotEditable/);
+  assert.match(runnerDecision, /"pickup_en_route", "pickup_arrived", "delivery_in_progress"/);
 });
 
 test("incoming Runner offers prefer canonical Customer route and payout", () => {
@@ -172,8 +180,8 @@ test("Runner receives canonical stops, approves post-start additions, and advanc
   assert.match(runnerApi, /routeStops\?: Array/);
   assert.match(runnerApi, /routeStopIndex\?: number/);
   assert.match(dashboard, /nextRouteStop/);
-  assert.match(runnerUi, /Customer requested an additional stop/);
-  assert.match(runnerUi, /Accept stop/);
+  assert.match(runnerUi, /Customer requested a route change/);
+  assert.match(runnerUi, /Accept route change/);
   assert.match(runnerUi, /decidePendingRouteChange/);
 });
 
@@ -188,7 +196,7 @@ test("Customer only commits an applied route and shows pending approval/payment 
   assert.match(tracking, /Pay additional amount/);
   assert.match(tracking, /routeChangeId: pendingRouteChange\.id/);
   assert.match(tracking, /setInterval\(\(\) => \{\s*void loadErrand\(\)/);
-  assert.match(runnerStatus, /Review the Customer's requested stop addition/);
+  assert.match(routeApi, /Customer requested a route change during an active journey/);
 });
 
 test("Runner navigation advances through requested stops before the final drop-off", () => {
@@ -215,11 +223,11 @@ test("active-trip route edits are append-only and always require Runner approval
   assert.match(routeApi, /pickupUnchanged/);
   assert.match(routeApi, /deliveryUnchanged/);
   assert.match(routeApi, /routeStops\.slice\(previousStops\.length\)/);
-  assert.match(routeApi, /requiresRunnerApproval = tripStarted && addedStops\.length > 0/);
+  assert.match(routeApi, /requiresRunnerApproval\s*=\s*tripStarted\s*&&\s*\(addedStops\.length > 0 \|\| !pickupUnchanged \|\| !deliveryUnchanged\)/);
   assert.match(tracking, /activeTripStopAdditionOnly/);
   assert.match(tracking, /activeTripStopAdditionOnly: activeTripStopAdditionOnly \? "1" : "0"/);
   assert.match(routeScreen, /activeTripStopAdditionOnly/);
-  assert.match(routeScreen, /lockedForTripAddition/);
-  assert.match(routeScreen, /editable=\{!lockedForTripAddition\}/);
+  assert.match(routeScreen, /isLocationSlotEditable/);
+  assert.match(routeScreen, /editable=\{editable\}/);
 });
 

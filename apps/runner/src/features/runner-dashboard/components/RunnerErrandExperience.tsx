@@ -401,7 +401,7 @@ const showRunnerEarning =
     pendingRouteChange?.status === "awaiting_payment";
   const stageActionLabel =
     pendingRouteChange?.status === "awaiting_runner"
-      ? "REVIEW STOP REQUEST"
+      ? "REVIEW ROUTE CHANGE"
       : pendingRouteChange?.status === "awaiting_payment"
         ? "WAITING FOR PAYMENT"
         : action?.label ?? "";
@@ -423,7 +423,7 @@ const showRunnerEarning =
       );
 
       Alert.alert(
-        action === "accept" ? "Stop addition approved" : "Stop addition declined",
+        action === "accept" ? "Route change approved" : "Route change declined",
         result.message ||
           (action === "accept"
             ? "Your decision has been saved."
@@ -1008,11 +1008,21 @@ function handleStageButtonPress() {
           }}
         >
           <Text style={{ color: colors.text, fontSize: 14, fontWeight: "900" }}>
-            Customer requested an additional stop
+            Customer requested a route change
           </Text>
           <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
-            Review the new stop before accepting. Your current route stays unchanged until the request is approved and any required in-app payment is confirmed.
+            Review the proposed route before accepting. Your current route stays unchanged until the request is approved and any required in-app payment is confirmed.
           </Text>
+          {pendingRouteChange.pickupLabel && pendingRouteChange.pickupLabel !== job?.pickupLabel ? (
+            <Text style={{ color: colors.text, fontSize: 13, fontWeight: "700" }}>
+              New pickup: {pendingRouteChange.pickupLabel}
+            </Text>
+          ) : null}
+          {pendingRouteChange.deliveryLabel && pendingRouteChange.deliveryLabel !== job?.destinationLabel ? (
+            <Text style={{ color: colors.text, fontSize: 13, fontWeight: "700" }}>
+              New drop-off: {pendingRouteChange.deliveryLabel}
+            </Text>
+          ) : null}
           {(pendingRouteChange.addedStops ?? []).map((stop, index) => (
             <View key={`pending-route-stop-${index}`} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
               <Ionicons name="flag-outline" size={16} color={colors.amber} />
@@ -1062,7 +1072,7 @@ function handleStageButtonPress() {
             >
               {routeChangeBusy
                 ? <ActivityIndicator color="#FFFFFF" />
-                : <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "800" }}>Accept stop</Text>}
+                : <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "800" }}>Accept route change</Text>}
             </Pressable>
           </View>
         </View>
@@ -1070,10 +1080,10 @@ function handleStageButtonPress() {
         pendingRouteChange.runnerApprovalStatus === "accepted" ? (
         <View style={{ padding: 12, borderRadius: 14, backgroundColor: colors.blueSoft, gap: 4 }}>
           <Text style={{ color: colors.text, fontSize: 13, fontWeight: "800" }}>
-            Stop addition approved
+            Route change approved
           </Text>
           <Text style={{ color: colors.textMuted, fontSize: 12 }}>
-            Waiting for the Customer's additional M-PESA payment. The stop is not active yet.
+            Waiting for the Customer's additional M-PESA payment. The route change is not active yet.
           </Text>
         </View>
       ) : null}

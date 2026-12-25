@@ -65,7 +65,7 @@ export async function POST(request: Request, context: RouteContext) {
 
   const body: unknown = await request.json().catch(() => null);
   if (!isRecord(body) || !["accept", "decline"].includes(String(body.action))) {
-    return errorResponse("Choose whether to accept or decline the proposed stop addition.");
+    return errorResponse("Choose whether to accept or decline the proposed route change.");
   }
   const action = body.action as "accept" | "decline";
 
@@ -86,10 +86,10 @@ export async function POST(request: Request, context: RouteContext) {
   if (!job) return errorResponse("This active errand was not found for your Runner account.", 404);
   if (
     !["accepted", "in_progress"].includes(job.status) ||
-    job.errand_stage !== "pickup_en_route"
+    !["pickup_en_route", "pickup_arrived", "delivery_in_progress"].includes(job.errand_stage)
   ) {
     return errorResponse(
-      "Stop additions must be reviewed before the Runner confirms arrival at pickup.",
+      "Route changes must be reviewed before the Runner confirms arrival at drop-off.",
       409,
     );
   }
@@ -98,7 +98,8 @@ export async function POST(request: Request, context: RouteContext) {
   try {
     await customerClient.query("BEGIN");
     const selected = await customerClient.query(
-      `SELECT id, customer_id, status, service_payment_method, pending_route_change
+      `SELECT id, customer_id, status, service_payment_method, pending_route_change,
+              pickup_location, pickup_latitude, pickup_longitude
        FROM public.errands
        WHERE id = $1::uuid
        FOR UPDATE`,
@@ -118,7 +119,29 @@ export async function POST(request: Request, context: RouteContext) {
       proposal.status !== "awaiting_runner"
     ) {
       await customerClient.query("ROLLBACK");
-      return errorResponse("There is no pending stop addition awaiting your decision.", 409);
+      return errorResponse("There is no pending route change awaiting your decision.", 409);
+    }
+
+    if (
+      action === "accept" &&
+      ["pickup_arrived", "delivery_in_progress"].includes(job.errand_stage)
+    ) {
+      const sameCoordinate = (left: unknown, right: unknown) => {
+        const a = Number(left);
+        const b = Number(right);
+        return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 0.000001;
+      };
+      const pickupStillMatches =
+        proposal.pickupLabel === String(errand.pickup_location || "") &&
+        sameCoordinate(proposal.pickupLat, errand.pickup_latitude) &&
+        sameCoordinate(proposal.pickupLng, errand.pickup_longitude);
+      if (!pickupStillMatches) {
+        await customerClient.query("ROLLBACK");
+        return errorResponse(
+          "The Runner has already arrived at the original pickup. This pending request can no longer move pickup; submit a drop-off-only change instead.",
+          409,
+        );
+      }
     }
 
     if (action === "decline") {
@@ -132,13 +155,13 @@ export async function POST(request: Request, context: RouteContext) {
         `INSERT INTO public.errand_events
           (errand_id, actor_id, event_type, from_status, to_status, note, metadata)
          VALUES ($1::uuid, NULL, 'route_change_runner_declined', $2, $2,
-           'Runner declined the requested stop addition. The active route was not changed.',
+           'Runner declined the requested route change. The active route was not changed.',
            $3::jsonb)`,
         [errand.id, errand.status, JSON.stringify({ routeChangeId: proposal.id, runnerRef: auth.runner.id })],
       );
       await customerClient.query("COMMIT");
       return NextResponse.json(
-        { ok: true, action: "declined", routeApplied: false, message: "The stop addition was declined. Your current route remains unchanged." },
+        { ok: true, action: "declined", routeApplied: false, message: "The route change was declined. Your current route remains unchanged." },
         { headers: { "Cache-Control": "no-store, private" } },
       );
     }
@@ -154,7 +177,7 @@ export async function POST(request: Request, context: RouteContext) {
         `INSERT INTO public.errand_events
           (errand_id, actor_id, event_type, from_status, to_status, note, metadata)
          VALUES ($1::uuid, NULL, 'route_change_runner_approved', $2, $2,
-           'Runner approved the additional stop. The route will change after the Customer pays the incremental in-app service fee.',
+           'Runner approved the route change. The route will change after the Customer pays any incremental in-app service fee.',
            $3::jsonb)`,
         [errand.id, errand.status, JSON.stringify({ routeChangeId: proposal.id, runnerRef: auth.runner.id, additionalPaymentAmount: proposal.additionalPaymentAmount })],
       );
@@ -166,7 +189,7 @@ export async function POST(request: Request, context: RouteContext) {
           routeApplied: false,
           requiresCustomerPayment: true,
           additionalPaymentAmount: proposal.additionalPaymentAmount,
-          message: "Stop addition approved. It becomes active after the Customer's additional M-PESA payment is confirmed.",
+          message: "Route change approved. It becomes active after any additional M-PESA payment is confirmed.",
         },
         { headers: { "Cache-Control": "no-store, private" } },
       );
@@ -256,14 +279,14 @@ export async function POST(request: Request, context: RouteContext) {
       `INSERT INTO public.errand_events
         (errand_id, actor_id, event_type, from_status, to_status, note, metadata)
        VALUES ($1::uuid, NULL, 'route_change_applied', $2, $2,
-         'Runner approved the additional stop. The updated route is now active.',
+         'Runner approved the route change. The updated route is now active.',
          $3::jsonb)`,
       [errand.id, errand.status, JSON.stringify({ routeChangeId: proposal.id, runnerRef: auth.runner.id, stopCount: proposal.routeStops.length })],
     );
     await customerClient.query("COMMIT");
 
     return NextResponse.json(
-      { ok: true, action: "accepted", routeApplied: true, message: "Stop addition approved and the route has been updated." },
+      { ok: true, action: "accepted", routeApplied: true, message: "Route change approved and the route has been updated." },
       { headers: { "Cache-Control": "no-store, private" } },
     );
   } catch (cause) {
@@ -272,7 +295,7 @@ export async function POST(request: Request, context: RouteContext) {
       "[SaMi Runner route change] Decision failed.",
       cause instanceof Error ? cause.message : "Unknown error",
     );
-    return errorResponse("The stop addition decision could not be saved. Refresh the errand and try again.", 503);
+    return errorResponse("The route-change decision could not be saved. Refresh the errand and try again.", 503);
   } finally {
     customerClient.release();
   }

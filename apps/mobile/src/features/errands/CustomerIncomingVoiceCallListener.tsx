@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Notifications from "expo-notifications";
 import { AppState, Platform } from "react-native";
-import InCallManager from "react-native-incall-manager";
 import {
   endNativeCall,
   getActiveNativeCalls,
@@ -268,48 +267,6 @@ export default function CustomerIncomingVoiceCallListener() {
       subscription.remove();
     };
   }, [pollIncomingCalls, reconcileStaleIncomingCalls]);
-
-  // The in-app ringer is only for a call recipient while the app is
-  // foregrounded. The native notification channel handles background sound.
-  useEffect(() => {
-    if (!incomingCall) return;
-
-    const stopRingtone = () => {
-      try {
-        InCallManager.stopRingtone();
-      } catch {
-        // The ringtone may already have stopped after a state transition.
-      }
-    };
-
-    const startRingtone = () => {
-      if (appStateRef.current !== "active") return;
-      try {
-        InCallManager.startRingtone(
-          "_DEFAULT_",
-          [0, 400, 200, 400],
-          "playAndRecord",
-          60,
-        );
-      } catch (cause) {
-        console.warn(
-          "[SaMi Customer Voice] Incoming ringtone could not start.",
-          cause instanceof Error ? cause.message : "Unknown error",
-        );
-      }
-    };
-
-    startRingtone();
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") startRingtone();
-      else stopRingtone();
-    });
-
-    return () => {
-      subscription.remove();
-      stopRingtone();
-    };
-  }, [incomingCall?.callId]);
 
   // Incoming-call UI is provided by the operating system notification.
   // Answering that notification is handled by CustomerNotificationNavigation.

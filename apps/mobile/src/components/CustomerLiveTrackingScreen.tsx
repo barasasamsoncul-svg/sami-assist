@@ -64,6 +64,8 @@ type ErrandData = {
   pending_route_change?: {
     id: string;
     status: string;
+    pickupLabel?: string;
+    deliveryLabel?: string;
     runnerApprovalRequired?: boolean;
     runnerApprovalStatus?: string;
     paymentRequired?: boolean;
@@ -1124,11 +1126,21 @@ const activeTripStopAdditionOnly =
 
 const canEditTrackedRoute =
   errand?.category === "pickup_delivery" &&
-  !["delivery_arrived"].includes(effectiveRunnerStage ?? "") &&
+  !["delivery_arrived", "completed"].includes(effectiveRunnerStage ?? "") &&
   !["completion_submitted", "completed", "cancelled", "disputed"].includes(lifecycle.status ?? "") &&
   !["awaiting_runner", "awaiting_payment"].includes(
     errand.pending_route_change?.status ?? "",
   );
+
+const canEditPickupLocation =
+  canEditTrackedRoute &&
+  !["pickup_arrived", "delivery_in_progress", "delivery_arrived", "completed"].includes(
+    effectiveRunnerStage ?? "",
+  );
+
+const canEditDropoffLocation =
+  canEditTrackedRoute &&
+  !["delivery_arrived", "completed"].includes(effectiveRunnerStage ?? "");
 
   const runnerNavigationEtaSeconds =
   runnerNavigationProgress &&
@@ -1324,7 +1336,7 @@ async function payPendingRouteChange() {
       message:
         checkout.customerMessage ||
         checkout.message ||
-        "Check your phone and complete the M-PESA prompt. The additional stop will only become active after payment is confirmed.",
+        "Check your phone and complete the M-PESA prompt. The requested route change will only become active after payment is confirmed.",
       showState: false,
     });
     void loadErrand();
@@ -1343,8 +1355,14 @@ async function payPendingRouteChange() {
   }
 }
 
-        function openRouteEditor(addStopOnOpen = false) {
-  if (!canEditTrackedRoute) return;
+        function openRouteEditor(
+  editTarget: "pickup" | "delivery" | "add_stop" | "all" = "all",
+) {
+  if (
+    !canEditTrackedRoute ||
+    (editTarget === "pickup" && !canEditPickupLocation) ||
+    (editTarget === "delivery" && !canEditDropoffLocation)
+  ) return;
   if (!id || !errand || !pickup || !destination) {
     showOverlay({
       type: "error",
@@ -1395,8 +1413,9 @@ async function payPendingRouteChange() {
         })),
       ),
       routeEditable: "1",
+      routeEditTarget: editTarget,
       activeTripStopAdditionOnly: activeTripStopAdditionOnly ? "1" : "0",
-      addStopOnOpen: addStopOnOpen ? "1" : "0",
+      addStopOnOpen: editTarget === "add_stop" ? "1" : "0",
 
       accountMode: "personal",
       servicePaymentMethod:
@@ -2233,11 +2252,11 @@ onPress={openRunnerContactActions}
           {errand.pickup_location || "Pickup location"}
         </Text>
       </View>
-      {canEditTrackedRoute && !activeTripStopAdditionOnly ? (
+      {canEditPickupLocation ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Edit pickup"
-          onPress={() => openRouteEditor()}
+          onPress={() => openRouteEditor("pickup")}
           hitSlop={8}
           style={{ padding: spacing.xs }}
         >
@@ -2262,7 +2281,7 @@ onPress={openRunnerContactActions}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Edit stop ${index + 1}`}
-            onPress={() => openRouteEditor()}
+            onPress={() => openRouteEditor("all")}
             hitSlop={8}
             style={{ padding: spacing.xs }}
           >
@@ -2276,7 +2295,7 @@ onPress={openRunnerContactActions}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Add stop to route"
-        onPress={() => openRouteEditor(true)}
+        onPress={() => openRouteEditor("add_stop")}
         style={{
           minHeight: 34,
           flexDirection: "row",
@@ -2300,11 +2319,11 @@ onPress={openRunnerContactActions}
           {errand.destination_location || "Drop-off location"}
         </Text>
       </View>
-      {canEditTrackedRoute && !activeTripStopAdditionOnly ? (
+      {canEditDropoffLocation ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Edit drop-off"
-          onPress={() => openRouteEditor()}
+          onPress={() => openRouteEditor("delivery")}
           hitSlop={8}
           style={{ padding: spacing.xs }}
         >
@@ -2328,8 +2347,20 @@ onPress={openRunnerContactActions}
           Waiting for Runner approval
         </Text>
         <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
-          Your requested stop addition is not active yet. Your Runner must approve it before the route changes.
+          Your requested route change is not active yet. Your Runner must approve it before the route changes.
         </Text>
+        {pendingRouteChange.pickupLabel &&
+        pendingRouteChange.pickupLabel !== errand.pickup_location ? (
+          <Text style={{ color: colors.text, fontSize: 12, fontWeight: "700" }}>
+            Proposed pickup: {pendingRouteChange.pickupLabel}
+          </Text>
+        ) : null}
+        {pendingRouteChange.deliveryLabel &&
+        pendingRouteChange.deliveryLabel !== errand.destination_location ? (
+          <Text style={{ color: colors.text, fontSize: 12, fontWeight: "700" }}>
+            Proposed drop-off: {pendingRouteChange.deliveryLabel}
+          </Text>
+        ) : null}
         {(pendingRouteChange.addedStops ?? []).map((stop, index) => (
           <Text key={`pending-stop-${index}`} style={{ color: colors.text, fontSize: 12, fontWeight: "700" }}>
             {index + 1}. {stop.label}
@@ -2351,14 +2382,26 @@ onPress={openRunnerContactActions}
       >
         <Text style={{ color: colors.text, fontSize: 13, fontWeight: "900" }}>
           {pendingRouteChange.runnerApprovalStatus === "accepted"
-            ? "Runner approved the stop addition"
+            ? "Runner approved the route change"
             : "Route change awaiting payment"}
         </Text>
         <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
           {pendingRouteChange.runnerApprovalStatus === "accepted"
-            ? "The Runner approved this additional stop. It will become active after the extra M-PESA amount is confirmed."
+            ? "The Runner approved this route change. It will become active after any additional M-PESA payment is confirmed."
             : "The route will not change until the additional in-app service fee is confirmed."}
         </Text>
+        {pendingRouteChange.pickupLabel &&
+        pendingRouteChange.pickupLabel !== errand.pickup_location ? (
+          <Text style={{ color: colors.text, fontSize: 12, fontWeight: "700" }}>
+            Proposed pickup: {pendingRouteChange.pickupLabel}
+          </Text>
+        ) : null}
+        {pendingRouteChange.deliveryLabel &&
+        pendingRouteChange.deliveryLabel !== errand.destination_location ? (
+          <Text style={{ color: colors.text, fontSize: 12, fontWeight: "700" }}>
+            Proposed drop-off: {pendingRouteChange.deliveryLabel}
+          </Text>
+        ) : null}
         {(pendingRouteChange.addedStops ?? []).map((stop, index) => (
           <Text key={`payment-pending-stop-${index}`} style={{ color: colors.text, fontSize: 12, fontWeight: "700" }}>
             {index + 1}. {stop.label}
@@ -2411,7 +2454,7 @@ onPress={openRunnerContactActions}
     {pendingRouteChange?.status === "declined" ? (
       <View style={{ padding: spacing.md, borderRadius: spacing.lg, backgroundColor: colors.warningSoft, gap: spacing.xs }}>
         <Text style={{ color: colors.text, fontSize: 13, fontWeight: "900" }}>
-          Runner declined the stop addition
+          Runner declined the route change
         </Text>
         <Text style={{ color: colors.textMuted, fontSize: 12 }}>
           Your original route remains active. You can request a different route change.

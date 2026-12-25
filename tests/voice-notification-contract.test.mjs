@@ -719,3 +719,17 @@ test("native call-watch URL prefers the current Vercel deployment over the produ
   assert.ok(explicit >= 0 && deployment > explicit && production > deployment);
   assert.match(token, /SAMI_PUBLIC_APP_URL or a Vercel deployment URL must be available/);
 });
+
+test("Android incoming calls use the native CallStyle channel as the only ringtone source", () => {
+  for (const app of ["mobile", "runner"]) {
+    const listener = read(
+      `../apps/${app}/src/${app === "mobile" ? "features/errands/CustomerIncomingVoiceCallListener.tsx" : "features/runner-voice-calls/RunnerIncomingVoiceCallListener.tsx"}`,
+    );
+    const notification = read(
+      `../apps/${app}/modules/sami-voip/android/src/main/java/expo/modules/samivoip/SaMiCallNotificationManager.kt`,
+    );
+    assert.doesNotMatch(listener, /InCallManager|startRingtone|stopRingtone/);
+    assert.match(notification, /setSound\(ringtone, audioAttributes\)/);
+    assert.match(notification, /NotificationCompat\.CallStyle\.forIncomingCall/);
+  }
+});
