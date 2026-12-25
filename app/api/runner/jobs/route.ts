@@ -32,6 +32,7 @@ type RunnerJobRow = {
   accepted_at: string | null;
   delivery_started_at: string | null;
   delivery_arrived_at: string | null;
+  route_stop_index: number;
   offer_expires_at: string | null;
 };
 
@@ -47,6 +48,8 @@ type CustomerProfileRow = {
   currency: string | null;
   payment_status: string | null;
   service_payment_method: string | null;
+  route_stops: Array<{ label: string; latitude: number; longitude: number }> | null;
+  pending_route_change: Record<string, unknown> | null;
 };
 
 function nullableNumber(
@@ -109,6 +112,9 @@ function shapeJob(
     acceptedAt: row.accepted_at,
     deliveryStartedAt: row.delivery_started_at,
     deliveryArrivedAt: row.delivery_arrived_at,
+    routeStopIndex: Number(row.route_stop_index ?? 0),
+    routeStops: Array.isArray(customer?.route_stops) ? customer.route_stops : [],
+    pendingRouteChange: customer?.pending_route_change ?? null,
 
     offerExpiresAt: row.offer_expires_at,
 
@@ -176,6 +182,7 @@ const active = await query<RunnerJobRow>(
      j.accepted_at,
      j.delivery_started_at,
      j.delivery_arrived_at,
+     j.route_stop_index,
 
      NULL::timestamptz AS offer_expires_at
 
@@ -224,6 +231,8 @@ const active = await query<RunnerJobRow>(
                e.currency,
                e.payment_status,
                e.service_payment_method,
+               e.route_stops,
+               e.pending_route_change,
 
                u.full_name,
                u.phone,
