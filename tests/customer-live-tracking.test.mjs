@@ -6,13 +6,14 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 test("Customer live tracking renders only the transport-mode Ionicon for the Runner marker", () => {
   const screen = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
-  const markerStart = screen.indexOf("<Marker.Animated");
-  const markerEnd = screen.indexOf("</Marker.Animated>", markerStart);
+  const markerStart = screen.indexOf("<AnimatedRunnerMarker");
+  const markerEnd = screen.indexOf("</AnimatedRunnerMarker>", markerStart);
   assert.ok(markerStart >= 0 && markerEnd > markerStart, "Animated Runner marker must exist");
   const marker = screen.slice(markerStart, markerEnd);
 
-  assert.match(screen, /import MapView, \{ AnimatedRegion, Marker, Polyline, PROVIDER_GOOGLE \}/);
+  assert.match(screen, /import MapView, \{ AnimatedRegion, Marker, Polyline, PROVIDER_GOOGLE \}/););
   assert.match(marker, /coordinate=\{runnerAnimatedCoordinateRef\.current\}/);
+  assert.match(screen, /AnimatedRunnerMarker = Marker\.Animated as unknown as ComponentType/);
   assert.match(marker, /<Ionicons[\s\S]*name=\{/);
   assert.match(marker, /errand\.transport_type/);
   assert.doesNotMatch(marker, /\btitle=|\bdescription=|pinColor=/);
@@ -22,10 +23,11 @@ test("Customer live tracking renders only the transport-mode Ionicon for the Run
 
 test("Customer live tracking animates fresh Runner fixes instead of jumping between polls", () => {
   const screen = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
-  assert.match(screen, /new AnimatedRegion\(nextPoint\)/);
+  assert.match(screen, /new AnimatedRegion\(nextRegion\)/);
   assert.match(screen, /animatedCoordinate\.timing\(/);
   assert.match(screen, /duration: Math\.min\(3_800, Math\.max\(900, captureGapMs\)\)/);
-  assert.match(screen, /animatedCoordinate\.setValue\(nextPoint\)/);
+  assert.match(screen, /animatedCoordinate\.setValue\(nextRegion\)/);
+  assert.match(screen, /useNativeDriver: false/);
 });
 
 test("Customer Runner location polling is serialized and rejects older or cross-errand responses", () => {
