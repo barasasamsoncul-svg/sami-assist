@@ -46,6 +46,75 @@ function calculateTransportFare(
     priorityMultiplier,
   };
 }
+type RouteStopInput = { label: string; latitude: number; longitude: number };
+
+function parseRouteStops(value: unknown): { stops: RouteStopInput[]; error: string | null } {
+  if (value === null || value === undefined || value === "") {
+    return { stops: [], error: null };
+  }
+
+  let parsed: unknown = value;
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return { stops: [], error: "The route stops are invalid. Please select them again." };
+    }
+  }
+
+  if (!Array.isArray(parsed)) {
+    return { stops: [], error: "Route stops must be a list." };
+  }
+  if (parsed.length > 5) {
+    return { stops: [], error: "A delivery can contain no more than five additional stops." };
+  }
+
+  const stops: RouteStopInput[] = [];
+  for (const item of parsed) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return { stops: [], error: "One of the additional stops is invalid." };
+    }
+    const row = item as Record<string, unknown>;
+    const label = text(row.label, 300);
+    const latitude = Number(row.latitude ?? row.lat);
+    const longitude = Number(row.longitude ?? row.lng);
+    if (
+      !label ||
+      !Number.isFinite(latitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      !Number.isFinite(longitude) ||
+      longitude < -180 ||
+      longitude > 180
+    ) {
+      return { stops: [], error: "Choose a valid address for every additional stop." };
+    }
+    stops.push({ label, latitude, longitude });
+  }
+
+  return { stops, error: null };
+}
+
+async function getRoadRouteThroughStops(points: Array<{ lat: number; lng: number }>) {
+  if (points.length < 2 || points.length > 7) {
+    throw new Error("The route must have a pickup, a drop-off and no more than five additional stops.");
+  }
+
+  const legs: Array<Awaited<ReturnType<typeof getRoadRoute>>> = [];
+  for (let index = 1; index < points.length; index += 1) {
+    legs.push(await getRoadRoute(points[index - 1]!, points[index]!));
+  }
+
+  return {
+    distanceKm: legs.reduce((total, leg) => total + Number(leg.distanceKm || 0), 0),
+    distanceMeters: legs.reduce((total, leg) => total + Number(leg.distanceMeters || 0), 0),
+    durationSeconds: legs.reduce((total, leg) => total + Number(leg.durationSeconds || 0), 0),
+    coordinates: legs.flatMap((leg, index) =>
+      index === 0 ? leg.coordinates : leg.coordinates.slice(1),
+    ),
+  };
+}
+
 function calculateServicePrice(rule: Record<string, any>, input: { distanceKm: number; itemSize: string; itemValue: number; priority: string }) {
   const baseFee = Number(rule.base_fee);
   const multiplier = Number(rule[input.priority + "_priority_multiplier"] ?? rule.standard_priority_multiplier ?? 1);
@@ -208,142 +277,118 @@ export async function GET(request: Request) {
   if (action === "me") return user ? NextResponse.json({ user }) : error("Not signed in.", 401);
   if (!user) return error("Sign in to continue.", 401);
   if (action === "transportQuotes") {
-  if (user.role !== "customer") {
-    return error("Only customer accounts can request transport quotes.", 403);
-  }
-
-  const category = text(params.get("category"), 40);
-  const priorityValue = text(params.get("priority"), 20);
-
-  if (!["pickup_delivery", "shopping"].includes(category)) {
-    return error("Choose a valid errand service.");
-  }
-
-  const priority = ["low", "standard", "high", "urgent"].includes(priorityValue)
-    ? priorityValue
-    : "standard";
-
-  const readCoordinate = (key: string, min: number, max: number) => {
-    const raw = params.get(key);
-    if (raw === null || raw.trim() === "") return null;
-
-    const value = Number(raw);
-
-    return Number.isFinite(value) && value >= min && value <= max
-      ? value
-      : null;
-  };
-
-  const pickupLat = readCoordinate("pickupLat", -90, 90);
-  const pickupLng = readCoordinate("pickupLng", -180, 180);
-  const destinationLat = readCoordinate("destinationLat", -90, 90);
-  const destinationLng = readCoordinate("destinationLng", -180, 180);
-
-  if (
-    pickupLat === null ||
-    pickupLng === null ||
-    destinationLat === null ||
-    destinationLng === null
-  ) {
-    return error("Select both pickup and destination locations.");
-  }
-
-  try {
-    const route = await getRoadRoute(
-      { lat: pickupLat, lng: pickupLng },
-      { lat: destinationLat, lng: destinationLng },
-    );
-
-    const distanceKm = Math.round(route.distanceKm * 100) / 100;
-
-    const serviceResult = await query(
-      `SELECT
-         commission_rate,
-         low_priority_multiplier,
-         standard_priority_multiplier,
-         high_priority_multiplier,
-         urgent_priority_multiplier
-       FROM service_pricing
-       WHERE category = $1 AND enabled = true
-       LIMIT 1`,
-      [category],
-    );
-
-    const serviceRule = serviceResult.rows[0];
-
-    if (!serviceRule) {
-      return error("Transport options are temporarily unavailable.", 503);
+    if (user.role !== "customer") {
+      return error("Only customer accounts can request transport quotes.", 403);
     }
 
-    const multiplier = Number(
-      serviceRule[`${priority}_priority_multiplier`] ??
-      serviceRule.standard_priority_multiplier ??
-      1,
-    );
+    const category = text(params.get("category"), 40);
+    const priorityValue = text(params.get("priority"), 20);
+    if (!["pickup_delivery", "shopping"].includes(category)) {
+      return error("Choose a valid errand service.");
+    }
+    const priority = ["low", "standard", "high", "urgent"].includes(priorityValue)
+      ? priorityValue
+      : "standard";
 
-    const pricingResult = await query(
-      `SELECT
-         transport_type,
-         base_fare,
-         distance_rate_per_km,
-         minimum_fare,
-         enabled
-       FROM transport_pricing
-       WHERE category = $1`,
-      [category],
-    );
+    const readCoordinate = (key: string, min: number, max: number) => {
+      const raw = params.get(key);
+      if (raw === null || raw.trim() === "") return null;
+      const value = Number(raw);
+      return Number.isFinite(value) && value >= min && value <= max ? value : null;
+    };
 
-    const pricingByType = new Map(
-      pricingResult.rows.map((row: any) => [row.transport_type, row]),
-    );
+    const pickupLat = readCoordinate("pickupLat", -90, 90);
+    const pickupLng = readCoordinate("pickupLng", -180, 180);
+    const destinationLat = readCoordinate("destinationLat", -90, 90);
+    const destinationLng = readCoordinate("destinationLng", -180, 180);
+    if ([pickupLat, pickupLng, destinationLat, destinationLng].some((value) => value === null)) {
+      return error("Select both pickup and destination locations.");
+    }
 
-    const quotes = transportTypes.map((transportType) => {
-      const rule = pricingByType.get(transportType) as Record<string, any> | undefined;
+    const parsedStops = parseRouteStops(params.get("stops"));
+    if (parsedStops.error) return error(parsedStops.error);
+    if (parsedStops.stops.length && category !== "pickup_delivery") {
+      return error("Additional stops are available for Pick Up & Deliver errands only.");
+    }
 
-      if (!rule || !rule.enabled) {
-        return {
-          transportType,
-          available: false,
-          amount: null,
-        };
+    try {
+      const routePoints = [
+        { lat: pickupLat as number, lng: pickupLng as number },
+        ...parsedStops.stops.map((stop) => ({ lat: stop.latitude, lng: stop.longitude })),
+        { lat: destinationLat as number, lng: destinationLng as number },
+      ];
+      const route = await getRoadRouteThroughStops(routePoints);
+      const distanceKm = Math.round(route.distanceKm * 100) / 100;
+
+      const serviceResult = await query(
+        `SELECT
+           commission_rate,
+           low_priority_multiplier,
+           standard_priority_multiplier,
+           high_priority_multiplier,
+           urgent_priority_multiplier
+         FROM service_pricing
+         WHERE category = $1 AND enabled = true
+         LIMIT 1`,
+        [category],
+      );
+      const serviceRule = serviceResult.rows[0];
+      if (!serviceRule) {
+        return error("Transport options are temporarily unavailable.", 503);
       }
 
-      const fare = calculateTransportFare(
-        rule,
-        distanceKm,
-        multiplier,
+      const multiplier = Number(
+        serviceRule[`${priority}_priority_multiplier`] ??
+        serviceRule.standard_priority_multiplier ??
+        1,
       );
 
-      return {
-        transportType,
-        available: true,
-        amount: fare.amount,
-        currency: "KES",
-      };
-    });
+      const pricingResult = await query(
+        `SELECT transport_type, base_fare, distance_rate_per_km, minimum_fare, enabled
+         FROM transport_pricing
+         WHERE category = $1`,
+        [category],
+      );
+      const pricingByType = new Map(
+        pricingResult.rows.map((row: any) => [row.transport_type, row]),
+      );
 
-    return NextResponse.json(
-      {
-        quotes,
-        route: {
-          distanceKm,
-          distanceMeters: Math.round(route.distanceMeters),
-          durationSeconds: Math.round(route.durationSeconds),
+      const quotes = transportTypes.map((transportType) => {
+        const rule = pricingByType.get(transportType) as Record<string, any> | undefined;
+        if (!rule || !rule.enabled) {
+          return { transportType, available: false, amount: null };
+        }
+        const fare = calculateTransportFare(rule, distanceKm, multiplier);
+        return {
+          transportType,
+          available: true,
+          amount: fare.amount,
+          currency: "KES",
+        };
+      });
+
+      return NextResponse.json(
+        {
+          quotes,
+          route: {
+            distanceKm,
+            distanceMeters: Math.round(route.distanceMeters),
+            durationSeconds: Math.round(route.durationSeconds),
+            coordinates: route.coordinates,
+          },
+          stops: parsedStops.stops,
         },
-      },
-      {
-        headers: { "Cache-Control": "no-store" },
-      },
-    );
-  } catch (cause) {
-    console.error(
-      "[SaMi transport quotes] Quote calculation failed.",
-      cause instanceof Error ? cause.message : "Unknown error",
-    );
-
-    return error("We couldn't calculate the transport options. Please try again.", 503);
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    } catch (cause) {
+      console.error(
+        "[SaMi transport quotes] Quote calculation failed.",
+        cause instanceof Error ? cause.message : "Unknown error",
+      );
+      return error("We couldn't calculate the transport options. Please try again.", 503);
+    }
   }
-}
+
   if (["errands","errandDetail"].includes(action)) {
     try { await ensureErrandLocationSchema(); } catch (e) {
       console.error("[SaMi location migration] Could not prepare location tracking schema.", e instanceof Error ? e.message : "unknown error");
@@ -1680,6 +1725,12 @@ if (dispatchHost && cronSecret) {
     const hasCompletePickupPoint = pickupLatitude !== null && pickupLongitude !== null;
     const hasCompleteDestinationPoint = destinationLatitude !== null && destinationLongitude !== null;
     const hasCompletePoints = hasCompletePickupPoint && hasCompleteDestinationPoint;
+    const parsedRouteStops = parseRouteStops(body.routeStops);
+    if (parsedRouteStops.error) return error(parsedRouteStops.error);
+    const routeStops = parsedRouteStops.stops;
+    if (routeStops.length && category !== "pickup_delivery") {
+      return error("Additional stops are available for Pick Up & Deliver errands only.");
+    }
     if (transportService && !hasCompletePoints) {
       return error("Select both pickup and destination locations.");
     }
@@ -1692,10 +1743,11 @@ if (dispatchHost && cronSecret) {
     if (partialPickupPoint || partialDestinationPoint) return error("Each selected map point needs both latitude and longitude.");
     if (hasCompletePoints) {
       try {
-        const route = await getRoadRoute(
+        const route = await getRoadRouteThroughStops([
           { lat: pickupLatitude as number, lng: pickupLongitude as number },
+          ...routeStops.map((stop) => ({ lat: stop.latitude, lng: stop.longitude })),
           { lat: destinationLatitude as number, lng: destinationLongitude as number },
-        );
+        ]);
         distanceKm = Math.round(route.distanceKm * 100) / 100;
         routeDistanceMeters = Math.round(route.distanceMeters);
         routeDurationSeconds = Math.round(route.durationSeconds);
@@ -1834,6 +1886,7 @@ if (transportService) {
     distanceKm,
     routeDistanceMeters,
     routeDurationSeconds,
+    routeStops,
     priority,
     priorityMultiplier: multiplier,
     transportFareAmount,
@@ -1910,13 +1963,14 @@ const {
              route_duration_seconds,
              transport_type,
              transport_fare_amount,
-             transport_quote_snapshot
+             transport_quote_snapshot,
+             route_stops
            )
            VALUES (
              $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,
              $11,$12,$13,$14,$15,$15,$16,$17,$18,$19,
              $20,$21,$22,$23,$24,$25,$26,$27,$28,$29,
-             $30,$31,$32,$33::jsonb
+             $30,$31,$32,$33::jsonb,$34::jsonb
            )
            RETURNING *`,
           [
@@ -1955,6 +2009,7 @@ const {
             transportQuoteSnapshot
               ? JSON.stringify(transportQuoteSnapshot)
               : JSON.stringify({}),
+            JSON.stringify(routeStops),
           ]
         );
         row = insert.rows[0];
