@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
+import { query as customerQuery } from "@/lib/db";
 import { query } from "@/apps/runner/server/db";
 import { errorResponse } from "@/apps/runner/server/http";
 
@@ -9,6 +10,7 @@ export const dynamic = "force-dynamic";
 
 type IncomingErrandRow = {
   id: string;
+  customer_errand_ref: string;
   public_code: string;
   title: string;
   category: string;
@@ -42,7 +44,10 @@ function nullableNumber(
   return Number.isFinite(number) ? number : null;
 }
 
-function shapeIncomingErrand(row: IncomingErrandRow) {
+function shapeIncomingErrand(
+  row: IncomingErrandRow,
+  routeStops: Array<{ label: string; latitude: number; longitude: number }>,
+) {
   return {
     id: row.id,
     publicCode: row.public_code,
@@ -62,6 +67,7 @@ function shapeIncomingErrand(row: IncomingErrandRow) {
       latitude: nullableNumber(row.destination_latitude),
       longitude: nullableNumber(row.destination_longitude),
     },
+    routeStops,
 
     distanceKm: nullableNumber(row.distance_km),
     runnerPayoutAmount: nullableNumber(
@@ -88,6 +94,7 @@ export async function GET(request: Request) {
     const result = await query<IncomingErrandRow>(
       `SELECT
          j.id,
+         j.customer_errand_ref,
          j.public_code,
          j.title,
          j.category,
@@ -131,10 +138,29 @@ export async function GET(request: Request) {
 
     const row = result.rows[0] ?? null;
 
+    let routeStops: Array<{ label: string; latitude: number; longitude: number }> = [];
+    if (row?.customer_errand_ref) {
+      const customerRoute = await customerQuery<{
+        route_stops: Array<{ label: string; latitude: number | string; longitude: number | string }> | null;
+      }>(
+        "SELECT route_stops FROM public.errands WHERE id = $1::uuid LIMIT 1",
+        [row.customer_errand_ref],
+      );
+      routeStops = Array.isArray(customerRoute.rows[0]?.route_stops)
+        ? customerRoute.rows[0]!.route_stops!.flatMap((stop) => {
+            const latitude = Number(stop.latitude);
+            const longitude = Number(stop.longitude);
+            return stop.label && Number.isFinite(latitude) && Number.isFinite(longitude)
+              ? [{ label: stop.label, latitude, longitude }]
+              : [];
+          })
+        : [];
+    }
+
     return NextResponse.json(
       {
         incomingErrand: row
-          ? shapeIncomingErrand(row)
+          ? shapeIncomingErrand(row, routeStops)
           : null,
       },
       {
