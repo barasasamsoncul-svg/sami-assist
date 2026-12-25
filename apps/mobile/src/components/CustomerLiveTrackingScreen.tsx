@@ -1203,7 +1203,7 @@ const sheetPanResponder = useMemo(
         setLocationLoading(false);
       }
     }
-  }, [id, lifecycle.status]);
+  }, [id, lifecycle.status, errand?.transport_type]);
 
   useEffect(() => {
     if (!["accepted", "in_progress", "completion_submitted"].includes(lifecycle.status || "")) return;
@@ -1675,7 +1675,11 @@ async function payPendingRouteChange() {
             );
           }) : null}
           {destination ? <Marker coordinate={destination} title="Drop-off" description={errand.destination_location || "Drop-off location"} pinColor={colors.amber} /> : null}
-{runner && runnerAnimatedCoordinateRef.current ? (
+{runner &&
+  runnerAnimatedCoordinateRef.current &&
+  (errand.transport_type === "bicycle" ||
+    errand.transport_type === "motorbike" ||
+    errand.transport_type === "vehicle") ? (
   <AnimatedRunnerMarker
     coordinate={runnerAnimatedCoordinateRef.current}
     anchor={{ x: 0.5, y: 0.5 }}
