@@ -208,7 +208,34 @@ export async function GET(
       );
     }
 
-        // Retrieve the Runner's authoritative Mapbox navigation progress.
+        // Read the authoritative Runner stage from the Runner database.
+    // The Customer assignment projection is refreshed asynchronously, so
+    // route-edit visibility must not wait for that projection to catch up.
+    const runnerStageResult =
+      await runnerDatabasePool().query<{ errand_stage: string }>(
+        `SELECT j.errand_stage
+         FROM public.runner_jobs AS j
+         WHERE j.customer_errand_ref = $1
+           AND j.accepted_runner_id = $2::uuid
+           AND j.source_projection->>'source' = 'automatic_dispatch'
+           AND j.status IN ('accepted', 'in_progress')
+         LIMIT 1`,
+        [errand.id, errand.runner_ref],
+      );
+
+    const rawRunnerStage = runnerStageResult.rows[0]?.errand_stage ?? null;
+    const runnerErrandStage = rawRunnerStage &&
+      [
+        "accepted",
+        "pickup_en_route",
+        "pickup_arrived",
+        "delivery_in_progress",
+        "delivery_arrived",
+      ].includes(rawRunnerStage)
+        ? rawRunnerStage
+        : null;
+
+    // Retrieve the Runner's authoritative Mapbox navigation progress.
     // This query is independent of GPS freshness, so the last saved
     // ETA remains available if the Runner app disconnects.
     const navigationResult =
@@ -320,6 +347,7 @@ export async function GET(
         {
           location: null,
           navigationProgress,
+          errandStage: runnerErrandStage,
           source: "runner",
           serverTime: new Date().toISOString(),
         },
@@ -395,6 +423,7 @@ export async function GET(
           ageSeconds: locationAgeSeconds,
         },
         navigationProgress,
+        errandStage: runnerErrandStage,
         source: "runner",
 
         serverTime: new Date().toISOString(),
