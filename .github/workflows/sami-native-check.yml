@@ -16,6 +16,7 @@ on:
       - "apps/mobile/assets/sami-app-icon-1024.png"
       - "apps/mobile/assets/sami-splash-logo-1024.png"
       - "apps/mobile/plugins/**"
+      - "apps/mobile/modules/sami-voip/**"
       - "apps/mobile/android/**"
       - "apps/mobile/ios/**"
       - "apps/runner/app.json"
@@ -27,6 +28,7 @@ on:
       - "apps/runner/assets/icon.png"
       - "apps/runner/assets/adaptive-icon.png"
       - "apps/runner/plugins/**"
+      - "apps/runner/modules/sami-voip/**"
       - "apps/runner/android/**"
       - "apps/runner/ios/**"
       - "apps/runner/modules/sami-mapbox/**"
@@ -125,6 +127,7 @@ jobs:
                   apps/mobile/assets/sami-app-icon-1024.png|\
                   apps/mobile/assets/sami-splash-logo-1024.png|\
                   apps/mobile/plugins/*|\
+                  apps/mobile/modules/sami-voip/*|\
                   apps/mobile/android/*|\
                   apps/mobile/ios/*)
                     CUSTOMER_NATIVE=true
@@ -142,6 +145,7 @@ jobs:
                   apps/runner/assets/icon.png|\
                   apps/runner/assets/adaptive-icon.png|\
                   apps/runner/plugins/*|\
+                  apps/runner/modules/sami-voip/*|\
                   apps/runner/android/*|\
                   apps/runner/ios/*|\
                   apps/runner/modules/sami-mapbox/*)

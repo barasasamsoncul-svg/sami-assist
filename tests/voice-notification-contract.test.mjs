@@ -26,6 +26,27 @@ test("Runner messages atomically create a durable Customer notification outbox r
   assert.match(delivery, /customer\.customer_id/);
   assert.match(delivery, /source_message_id/);
 });
+test("message notification delivery retries when the recipient has no active push device", () => {
+  const delivery = read("../lib/notifications/message-notification-delivery.ts");
+  const push = read("../lib/notifications/expo-push.ts");
+
+  // The delivery worker must always call Expo with strict error propagation.
+  // No registered device is a retryable delivery failure, not success.
+  assert.doesNotMatch(delivery, /const device = await customerQuery/);
+  assert.match(
+    delivery,
+    /await sendExpoPushToAccount\\(\\{[\\s\\S]*?throwOnError: true,[\\s\\S]*?\\}\\);/,
+  );
+  assert.match(
+    delivery,
+    /catch \\(cause\\) \\{[\\s\\S]*?await retryOutbox\\(messageId, cause\\)[\\s\\S]*?throw cause;/,
+  );
+  assert.match(
+    push,
+    /if \\(devices\\.rows\\.length === 0\\)[\\s\\S]*?if \\(input\\.throwOnError\\)[\\s\\S]*?throw new Error\\("No active Expo push device/,
+  );
+});
+
 for (const [name, path] of [
   ["Customer", "../apps/mobile/src/features/notifications/CustomerPushNotificationRegistration.tsx"],
   ["Runner", "../apps/runner/src/features/notifications/RunnerPushNotificationRegistration.tsx"],

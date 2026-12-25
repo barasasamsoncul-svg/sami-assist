@@ -156,32 +156,23 @@ export async function deliverMessageNotification(messageId: string): Promise<voi
       );
     }
 
-    const device = await customerQuery<{ id: string }>(
-      `SELECT id
-       FROM public.notification_push_devices
-       WHERE account_type = $1
-         AND account_id = $2::uuid
-         AND is_active = true
-       LIMIT 1`,
-      [accountType, accountId],
-    );
-
-    if (device.rows.length > 0) {
-      await sendExpoPushToAccount({
-        accountType,
-        accountId,
-        title: message.sender_name?.trim() || (message.sender_type === "customer" ? "Customer" : "SaMi Runner"),
-        body: message.message,
-        data: {
-          type: "errand_message",
-          errandId: message.customer_errand_ref,
-          jobId: message.job_id,
-          messageId: message.id,
-        },
-        collapseId: `sami-message-${message.id}`,
-        throwOnError: true,
-      });
-    }
+    // Always attempt delivery. sendExpoPushToAccount throws when there is no
+    // active device or Expo rejects every ticket; the catch below keeps the
+    // outbox retryable instead of falsely marking an unsent push as delivered.
+    await sendExpoPushToAccount({
+      accountType,
+      accountId,
+      title: message.sender_name?.trim() || (message.sender_type === "customer" ? "Customer" : "SaMi Runner"),
+      body: message.message,
+      data: {
+        type: "errand_message",
+        errandId: message.customer_errand_ref,
+        jobId: message.job_id,
+        messageId: message.id,
+      },
+      collapseId: `sami-message-${message.id}`,
+      throwOnError: true,
+    });
 
     await finishOutbox(messageId);
   } catch (cause) {
