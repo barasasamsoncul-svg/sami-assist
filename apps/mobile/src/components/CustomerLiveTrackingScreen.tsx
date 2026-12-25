@@ -16,7 +16,7 @@ import {
   Modal,
   Linking,
 } from "react-native";
-import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
+import MapView, { AnimatedRegion, Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
 import {
   router,
   useFocusEffect,
@@ -435,11 +435,22 @@ function cancelSearch() {
   const mapRef = useRef<MapView | null>(null);
   const framed = useRef(false);
   const frameRouteRef = useRef<() => void>(() => {});
+  const runnerAnimatedCoordinateRef = useRef<AnimatedRegion | null>(null);
+  const runnerLocationRequestInFlightRef = useRef(false);
+  const runnerLocationEpochRef = useRef(0);
+  const runnerMarkerHasBeenFramedRef = useRef(false);
+  const lastRunnerMapLocationRef = useRef<{
+    latitude: number;
+    longitude: number;
+    capturedAtMs: number;
+    isFresh: boolean;
+  } | null>(null);
   const [errand, setErrand] = useState<ErrandData | null>(null);
   const [route, setRoute] = useState<Point[]>([]);
   const [runner, setRunner] = useState<Point | null>(null);
   const [runnerCapturedAt, setRunnerCapturedAt] = useState<string | null>(null);
   const [runnerLocationIsFresh, setRunnerLocationIsFresh] = useState(false);
+  const [runnerHeadingDegrees, setRunnerHeadingDegrees] = useState<number | null>(null);
   const [liveRunnerStage, setLiveRunnerStage] =
     useState<LiveLocationResponse["errandStage"]>(null);
   const [customerRunnerPhotoUrl, setCustomerRunnerPhotoUrl] =
@@ -1011,33 +1022,149 @@ const sheetPanResponder = useMemo(
   ]);
 
 
-  const refreshRunnerLocation = useCallback(async () => {
-    if (!id || !["accepted", "in_progress", "completion_submitted"].includes(lifecycle.status || "")) return;
-    setLocationLoading(true);
-    try {
-      const response = await apiRequest<LiveLocationResponse>(`/api/customer/errands/${encodeURIComponent(id)}/runner-location`);
-      setLiveRunnerStage(response.errandStage ?? null);
-      if (response.location) {
-        setRunner({
-          latitude: response.location.latitude,
-          longitude: response.location.longitude,
-        });
+  // A different errand must never inherit the previous Runner's marker,
+  // animation, freshness state or an in-flight location response.
+  useEffect(() => {
+    runnerLocationEpochRef.current += 1;
+    runnerLocationRequestInFlightRef.current = false;
+    runnerAnimatedCoordinateRef.current?.stopAnimation();
+    runnerAnimatedCoordinateRef.current = null;
+    lastRunnerMapLocationRef.current = null;
+    runnerMarkerHasBeenFramedRef.current = false;
+    framed.current = false;
+    setRunner(null);
+    setRunnerCapturedAt(null);
+    setRunnerLocationIsFresh(false);
+    setRunnerHeadingDegrees(null);
+    setLiveRunnerStage(null);
+    setRunnerNavigationProgress(null);
+  }, [id]);
 
-        setRunnerCapturedAt(response.location.capturedAt);
-        setRunnerLocationIsFresh(response.location.isFresh);
+  const refreshRunnerLocation = useCallback(async () => {
+    if (
+      !id ||
+      !["accepted", "in_progress", "completion_submitted"].includes(lifecycle.status || "") ||
+      runnerLocationRequestInFlightRef.current
+    ) {
+      return;
+    }
+
+    const requestEpoch = runnerLocationEpochRef.current;
+    runnerLocationRequestInFlightRef.current = true;
+    setLocationLoading(true);
+
+    try {
+      const response = await apiRequest<LiveLocationResponse>(
+        `/api/customer/errands/${encodeURIComponent(id)}/runner-location`,
+      );
+
+      // Ignore a late response after this screen has switched errands.
+      if (requestEpoch !== runnerLocationEpochRef.current) return;
+
+      setLiveRunnerStage(response.errandStage ?? null);
+
+      if (response.location) {
+        const latitude = Number(response.location.latitude);
+        const longitude = Number(response.location.longitude);
+        const capturedAtMs = Date.parse(response.location.capturedAt);
+
+        if (
+          Number.isFinite(latitude) &&
+          latitude >= -90 &&
+          latitude <= 90 &&
+          Number.isFinite(longitude) &&
+          longitude >= -180 &&
+          longitude <= 180 &&
+          Number.isFinite(capturedAtMs)
+        ) {
+          const previous = lastRunnerMapLocationRef.current;
+
+          // Never let an out-of-order response move the live marker backwards.
+          if (!previous || capturedAtMs >= previous.capturedAtMs) {
+            const nextPoint = { latitude, longitude };
+            const isNewFix = !previous || capturedAtMs > previous.capturedAtMs;
+            let animatedCoordinate = runnerAnimatedCoordinateRef.current;
+
+            if (!animatedCoordinate) {
+              animatedCoordinate = new AnimatedRegion(nextPoint);
+              runnerAnimatedCoordinateRef.current = animatedCoordinate;
+            } else if (isNewFix) {
+              animatedCoordinate.stopAnimation();
+
+              const captureGapMs = previous
+                ? capturedAtMs - previous.capturedAtMs
+                : 0;
+              const shouldAnimate =
+                response.location.isFresh &&
+                previous?.isFresh === true &&
+                captureGapMs > 0 &&
+                captureGapMs <= 12_000;
+
+              if (shouldAnimate) {
+                animatedCoordinate.timing({
+                  ...nextPoint,
+                  duration: Math.min(3_800, Math.max(900, captureGapMs)),
+                }).start();
+              } else {
+                animatedCoordinate.setValue(nextPoint);
+              }
+            }
+
+            lastRunnerMapLocationRef.current = {
+              ...nextPoint,
+              capturedAtMs,
+              isFresh: response.location.isFresh,
+            };
+            setRunner(nextPoint);
+            setRunnerCapturedAt(response.location.capturedAt);
+            setRunnerLocationIsFresh(response.location.isFresh);
+
+            const heading = response.location.headingDegrees;
+            const speed = response.location.speedMetersPerSecond;
+            setRunnerHeadingDegrees(
+              response.location.isFresh &&
+              typeof heading === "number" &&
+              Number.isFinite(heading) &&
+              heading >= 0 &&
+              heading < 360 &&
+              typeof speed === "number" &&
+              Number.isFinite(speed) &&
+              speed >= 1.5
+                ? heading
+                : null,
+            );
+          } else {
+            // Keep the newer point; the older payload must not change its freshness.
+          }
+        } else {
+          setRunnerLocationIsFresh(false);
+          setRunnerHeadingDegrees(null);
+        }
       } else {
+        runnerAnimatedCoordinateRef.current?.stopAnimation();
+        runnerAnimatedCoordinateRef.current = null;
+        lastRunnerMapLocationRef.current = null;
         setRunner(null);
         setRunnerCapturedAt(null);
         setRunnerLocationIsFresh(false);
+        setRunnerHeadingDegrees(null);
       }
 
       // Keep the Runner's saved Mapbox ETA even when GPS is unavailable.
       // The API returns the last persisted navigation snapshot.
-      setRunnerNavigationProgress(
-        response.navigationProgress ?? null,
-      );
-    } catch { /* retain last known fresh marker; endpoint enforces freshness */ }
-    finally { setLocationLoading(false); }
+      setRunnerNavigationProgress(response.navigationProgress ?? null);
+    } catch {
+      // Keep the last location visible, but never present it as freshly updated.
+      if (requestEpoch === runnerLocationEpochRef.current) {
+        setRunnerLocationIsFresh(false);
+        setRunnerHeadingDegrees(null);
+      }
+    } finally {
+      if (requestEpoch === runnerLocationEpochRef.current) {
+        runnerLocationRequestInFlightRef.current = false;
+        setLocationLoading(false);
+      }
+    }
   }, [id, lifecycle.status]);
 
   useEffect(() => {
@@ -1059,6 +1186,7 @@ function frameRoute() {
     ...(pickup ? [pickup] : []),
     ...routeStops,
     ...(destination ? [destination] : []),
+    ...(runner ? [runner] : []),
   ];
 
   if (!points.length || !mapRef.current) return;
@@ -1095,7 +1223,8 @@ function frameRoute() {
 }
 useEffect(() => {
   frameRouteRef.current = frameRoute;
-}, [route, pickup, destination, spacing]);
+}, [route, pickup, destination, runner, spacing]);
+
 useEffect(() => {
   if (
     !mapReady ||
@@ -1108,7 +1237,15 @@ useEffect(() => {
 
   framed.current = true;
   frameRoute();
-}, [mapReady, viewportHeight, route.length]);;
+}, [mapReady, viewportHeight, route.length]);
+
+// The first Runner fix may arrive after the route has already been framed.
+// Fit once more so the Customer can see the Runner and the destination together.
+useEffect(() => {
+  if (!mapReady || !runner || runnerMarkerHasBeenFramedRef.current) return;
+  runnerMarkerHasBeenFramedRef.current = true;
+  frameRouteRef.current();
+}, [mapReady, runner?.latitude, runner?.longitude]);
 
 const dispatchStatus = isRunnerUiPreview
   ? "accepted"
@@ -1494,21 +1631,34 @@ async function payPendingRouteChange() {
             );
           }) : null}
           {destination ? <Marker coordinate={destination} title="Drop-off" description={errand.destination_location || "Drop-off location"} pinColor={colors.amber} /> : null}
-{runner ? (
-  <Marker
-    coordinate={runner}
-    title={lifecycle.runner?.fullName || "SaMi Runner"}
-    description={
-      runnerLocationIsFresh
-        ? "Runner location"
-        : "Last known Runner location"
+{runner && runnerAnimatedCoordinateRef.current ? (
+  <Marker.Animated
+    coordinate={runnerAnimatedCoordinateRef.current}
+    anchor={{ x: 0.5, y: 0.5 }}
+    flat
+    rotation={runnerHeadingDegrees ?? 0}
+    zIndex={20}
+    accessibilityLabel={
+      errand.transport_type === "bicycle"
+        ? "Runner on bicycle"
+        : errand.transport_type === "motorbike"
+          ? "Runner on motorbike"
+          : "Runner in vehicle"
     }
-    pinColor={
-      runnerLocationIsFresh
-        ? colors.green
-        : colors.textMuted
-    }
-  />
+  >
+    <View pointerEvents="none" style={{ alignItems: "center", justifyContent: "center" }}>
+      <Ionicons
+        name={
+          errand.transport_type === "bicycle" ||
+          errand.transport_type === "motorbike"
+            ? "bicycle"
+            : "car"
+        }
+        size={32}
+        color={runnerLocationIsFresh ? colors.blue : colors.textMuted}
+      />
+    </View>
+  </Marker.Animated>
 ) : null}
           {route.length > 1 ? <Polyline coordinates={route} strokeColor={colors.blue} strokeWidth={5} lineCap="round" lineJoin="round" /> : null}
         </MapView>
