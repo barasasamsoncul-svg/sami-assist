@@ -30,7 +30,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useLiveLocation } from "@/hooks/useLiveLocation";
-import { dispatchGet, locationGet } from "@/api";
+import { apiRequest, dispatchGet, locationGet } from "@/api";
 import {
   spacing as themeSpacing,
   useSaMiTheme,
@@ -41,8 +41,22 @@ import {
 } from "@/features/errands/pickup-delivery-route-draft";
 
 type RouteMode = "send" | "receive";
-type LocationSlot = "pickup" | "delivery";
+type StopLocationSlot = "stop1" | "stop2" | "stop3" | "stop4" | "stop5";
+type LocationSlot = "pickup" | "delivery" | StopLocationSlot;
 type TransportType = "bicycle" | "motorbike" | "vehicle";
+type RouteStopValue = {
+  label: string;
+  latitude: number;
+  longitude: number;
+};
+const MAX_ROUTE_STOPS = 5;
+const STOP_LOCATION_SLOTS: StopLocationSlot[] = [
+  "stop1", "stop2", "stop3", "stop4", "stop5",
+];
+function stopIndexForSlot(slot: LocationSlot): number | null {
+  const index = STOP_LOCATION_SLOTS.indexOf(slot as StopLocationSlot);
+  return index >= 0 ? index : null;
+}
 
 type GeoPoint = {
   lat: number;
@@ -107,6 +121,7 @@ type TransportQuotesResponse = {
     distanceKm: number;
     distanceMeters: number;
     durationSeconds: number;
+    coordinates: [number, number][];
   };
 };
 
@@ -471,6 +486,7 @@ export default function RouteSelectionScreen({
     transportType?: string; transportFareAmount?: string;
     routeDistanceKm?: string; routeDurationSeconds?: string;
     accountMode?: string; servicePaymentMethod?: string;
+    routeStops?: string;
   }>();
 
   const isReviewEdit = routeEditParams.reviewEdit === "1";
@@ -503,6 +519,7 @@ const {
 
   const [pickup, setPickup] = useState<RoutePlace | null>(null);
   const [delivery, setDelivery] = useState<RoutePlace | null>(null);
+  const [stops, setStops] = useState<Array<RoutePlace | null>>([]);
 
   const [devicePoint, setDevicePoint] = useState<GeoPoint | null>(null);
 
@@ -553,6 +570,11 @@ const [continuing, setContinuing] = useState(false);
 const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
   pickup: null,
   delivery: null,
+  stop1: null,
+  stop2: null,
+  stop3: null,
+  stop4: null,
+  stop5: null,
 });
 
   const searchBiasPoint = useRef<GeoPoint | null>(null);
@@ -571,19 +593,53 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
   const manuallySelected = useRef<Record<LocationSlot, boolean>>({
     pickup: false,
     delivery: false,
+    stop1: true,
+    stop2: true,
+    stop3: true,
+    stop4: true,
+    stop5: true,
   });
 
   const initialLocationWasGps = useRef(false);
 
-  const sessionTokens = useRef({
+  const sessionTokens = useRef<Record<LocationSlot, string>>({
     pickup: createPlacesSessionToken(),
     delivery: createPlacesSessionToken(),
+    stop1: createPlacesSessionToken(),
+    stop2: createPlacesSessionToken(),
+    stop3: createPlacesSessionToken(),
+    stop4: createPlacesSessionToken(),
+    stop5: createPlacesSessionToken(),
   });
+
+  const routeStopsPayload = useMemo<RouteStopValue[]>(
+    () => stops.map((place) => ({
+      label: place?.fullAddress || place?.label || "",
+      latitude: place?.point.lat ?? NaN,
+      longitude: place?.point.lng ?? NaN,
+    })),
+    [stops],
+  );
+
+  const routeStopsJson = useMemo(
+    () => JSON.stringify(routeStopsPayload),
+    [routeStopsPayload],
+  );
+
+  const stopsAreComplete = stops.every(
+    (place) => Boolean(place && isValidPoint(place.point)),
+  );
 
   const canShowRoute = Boolean(
     isValidPoint(pickup?.point) &&
-      isValidPoint(delivery?.point),
+      isValidPoint(delivery?.point) &&
+      stopsAreComplete,
   );
+
+  const runnerArrivalLocked = isLiveTrackingEdit &&
+    Boolean(routeEditParams.errandId) &&
+    false;
+  const canEditLiveRoute = !isLiveTrackingEdit || !runnerArrivalLocked;
 
   const selectedQuote = selectedTransport
     ? quotes.find(
@@ -818,8 +874,11 @@ useEffect(() => {
     return places.slice(0, 8);
   }, [history]);
 
-  function getSlotPlace(slot: LocationSlot) {
-    return slot === "pickup" ? pickup : delivery;
+  function getSlotPlace(slot: LocationSlot): RoutePlace | null {
+    if (slot === "pickup") return pickup;
+    if (slot === "delivery") return delivery;
+    const index = stopIndexForSlot(slot);
+    return index === null ? null : stops[index] ?? null;
   }
 
   function setSlotPlace(
@@ -828,9 +887,39 @@ useEffect(() => {
   ) {
     if (slot === "pickup") {
       setPickup(place);
-    } else {
+    } else if (slot === "delivery") {
       setDelivery(place);
+    } else {
+      const index = stopIndexForSlot(slot);
+      if (index === null) return;
+      setStops((current) => {
+        const next = [...current];
+        while (next.length <= index) next.push(null);
+        next[index] = place;
+        return next;
+      });
     }
+  }
+
+  function addStop() {
+    if (isLiveTrackingEdit && !canEditLiveRoute) return;
+    if (stops.length >= MAX_ROUTE_STOPS) return;
+    const nextSlot = STOP_LOCATION_SLOTS[stops.length];
+    if (!nextSlot) return;
+    setStops((current) => [...current, null]);
+    setFocusedSlot(nextSlot);
+    setMapPickerSlot(null);
+    clearSearchState();
+    setSearchText("");
+  }
+
+  function removeStop(index: number) {
+    if (isLiveTrackingEdit && !canEditLiveRoute) return;
+    setStops((current) => current.filter((_, currentIndex) => currentIndex !== index));
+    setFocusedSlot(null);
+    setMapPickerSlot(null);
+    clearSearchState();
+    Keyboard.dismiss();
   }
 
   function clearSearchState() {
