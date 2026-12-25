@@ -24,6 +24,13 @@ type RouteContext = {
   params: Promise<{ id: string }> | { id: string };
 };
 
+const ROUTE_EDIT_CLOSED_RUNNER_STAGES = new Set([
+  "pickup_arrived",
+  "delivery_in_progress",
+  "delivery_arrived",
+  "completed",
+]);
+
 function responseError(message: string, status = 400) {
   return NextResponse.json(
     { error: message },
@@ -190,10 +197,13 @@ export async function PATCH(request: Request, context: RouteContext) {
     const runnerJob = runnerJobResult.rows[0] ?? null;
     if (
       runnerJob &&
-      ["delivery_arrived", "completed"].includes(runnerJob.errand_stage ?? "")
+      ROUTE_EDIT_CLOSED_RUNNER_STAGES.has(runnerJob.errand_stage ?? "")
     ) {
       await client.query("ROLLBACK");
-      return responseError("This route can no longer be changed after the Runner completes the delivery leg.", 409);
+      return responseError(
+        "Route editing is closed once the Runner confirms arrival at pickup.",
+        409,
+      );
     }
 
     const transportType = String(errand.transport_type || "");
@@ -297,7 +307,7 @@ export async function PATCH(request: Request, context: RouteContext) {
       if (
         !latestRunnerJob ||
         !["offered", "accepted", "in_progress"].includes(latestRunnerJob.status) ||
-        ["delivery_arrived", "completed"].includes(latestRunnerJob.errand_stage ?? "")
+        ROUTE_EDIT_CLOSED_RUNNER_STAGES.has(latestRunnerJob.errand_stage ?? "")
       ) {
         await client.query("ROLLBACK");
         return responseError("The Runner has progressed too far for this route to be changed.", 409);
@@ -312,9 +322,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     }
     const tripStarted =
       Boolean(latestRunnerJob) &&
-      ["pickup_en_route", "pickup_arrived", "delivery_in_progress"].includes(
-        latestRunnerJob?.errand_stage ?? "",
-      ) &&
+      latestRunnerJob?.errand_stage === "pickup_en_route" &&
       ["accepted", "in_progress"].includes(latestRunnerJob?.status ?? "");
 
     if (tripStarted) {

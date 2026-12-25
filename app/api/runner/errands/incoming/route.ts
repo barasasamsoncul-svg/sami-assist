@@ -77,22 +77,34 @@ function shapeIncomingErrand(
     description: row.description,
     customerName: row.customer_name?.trim() || null,
 
-    pickupLabel: row.pickup_label,
+    pickupLabel:
+      customerRoute?.pickup_location?.trim() || row.pickup_label,
     pickupCoordinates: {
-      latitude: nullableNumber(row.pickup_latitude),
-      longitude: nullableNumber(row.pickup_longitude),
+      latitude: nullableNumber(
+        customerRoute?.pickup_latitude ?? row.pickup_latitude,
+      ),
+      longitude: nullableNumber(
+        customerRoute?.pickup_longitude ?? row.pickup_longitude,
+      ),
     },
 
-    destinationLabel: row.destination_label,
+    destinationLabel:
+      customerRoute?.destination_location?.trim() || row.destination_label,
     destinationCoordinates: {
-      latitude: nullableNumber(row.destination_latitude),
-      longitude: nullableNumber(row.destination_longitude),
+      latitude: nullableNumber(
+        customerRoute?.destination_latitude ?? row.destination_latitude,
+      ),
+      longitude: nullableNumber(
+        customerRoute?.destination_longitude ?? row.destination_longitude,
+      ),
     },
     routeStops,
 
-    distanceKm: nullableNumber(row.distance_km),
+    distanceKm: nullableNumber(
+      customerRoute?.distance_km ?? row.distance_km,
+    ),
     runnerPayoutAmount: nullableNumber(
-      row.runner_payout_amount,
+      customerRoute?.provider_earning_amount ?? row.runner_payout_amount,
     ),
     currency: row.currency,
     status: row.status,

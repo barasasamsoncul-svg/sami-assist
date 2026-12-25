@@ -77,6 +77,25 @@ test("Customer live tracking locks route edits from the authoritative Runner sta
   assert.match(locationApi, /errandStage: runnerErrandStage/);
 });
 
+test("Customer route edits close at pickup arrival on both APIs", () => {
+  const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
+  const runnerDecision = read("../app/api/runner/jobs/[id]/route-change/route.ts");
+
+  assert.match(routeApi, /ROUTE_EDIT_CLOSED_RUNNER_STAGES/);
+  assert.match(routeApi, /"pickup_arrived"/);
+  assert.match(routeApi, /latestRunnerJob\?\.errand_stage === "pickup_en_route"/);
+  assert.match(runnerDecision, /job\.errand_stage !== "pickup_en_route"/);
+});
+
+test("incoming Runner offers prefer canonical Customer route and payout", () => {
+  const incoming = read("../app/api/runner/errands/incoming/route.ts");
+
+  assert.match(incoming, /customerRoute\?\.pickup_location/);
+  assert.match(incoming, /customerRoute\?\.destination_location/);
+  assert.match(incoming, /customerRoute\?\.distance_km/);
+  assert.match(incoming, /customerRoute\?\.provider_earning_amount/);
+});
+
 test("route changes remain proposals until required Runner approval and M-PESA payment clear", () => {
   const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
   const runnerDecision = read("../app/api/runner/jobs/[id]/route-change/route.ts");
