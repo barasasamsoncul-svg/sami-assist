@@ -25,7 +25,9 @@ test("Customer live tracking renders only the transport-mode Ionicon for the Run
 test("Customer live tracking animates fresh Runner fixes instead of jumping between polls", () => {
   const screen = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
   assert.match(screen, /new AnimatedRegion\(nextRegion\)/);
-  assert.match(screen, /animatedCoordinate\.timing\(/);
+  assert.match(screen, /Animated\.parallel\(\[/);
+  assert.match(screen, /Animated\.timing\(animatedCoordinate\.latitude/);
+  assert.match(screen, /Animated\.timing\(animatedCoordinate\.longitude/);
   assert.match(screen, /duration: Math\.min\(3_800, Math\.max\(900, captureGapMs\)\)/);
   assert.match(screen, /animatedCoordinate\.setValue\(nextRegion\)/);
   assert.equal((screen.match(/useNativeDriver: false/g) ?? []).length >= 2, true);
