@@ -1117,9 +1117,14 @@ const runnerStage =
 
 const effectiveRunnerStage = liveRunnerStage ?? runnerStage;
 
+const activeTripStopAdditionOnly =
+  ["pickup_en_route", "pickup_arrived", "delivery_in_progress"].includes(
+    effectiveRunnerStage ?? "",
+  );
+
 const canEditTrackedRoute =
   errand?.category === "pickup_delivery" &&
-  !["pickup_arrived", "delivery_in_progress", "delivery_arrived"].includes(effectiveRunnerStage ?? "") &&
+  !["delivery_arrived"].includes(effectiveRunnerStage ?? "") &&
   !["completion_submitted", "completed", "cancelled", "disputed"].includes(lifecycle.status ?? "") &&
   !["awaiting_runner", "awaiting_payment"].includes(
     errand.pending_route_change?.status ?? "",
@@ -1390,6 +1395,7 @@ async function payPendingRouteChange() {
         })),
       ),
       routeEditable: "1",
+      activeTripStopAdditionOnly: activeTripStopAdditionOnly ? "1" : "0",
       addStopOnOpen: addStopOnOpen ? "1" : "0",
 
       accountMode: "personal",
@@ -2227,7 +2233,7 @@ onPress={openRunnerContactActions}
           {errand.pickup_location || "Pickup location"}
         </Text>
       </View>
-      {canEditTrackedRoute ? (
+      {canEditTrackedRoute && !activeTripStopAdditionOnly ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Edit pickup"
@@ -2252,7 +2258,7 @@ onPress={openRunnerContactActions}
             {stop.label}
           </Text>
         </View>
-        {canEditTrackedRoute ? (
+        {canEditTrackedRoute && !activeTripStopAdditionOnly ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Edit stop ${index + 1}`}
@@ -2294,7 +2300,7 @@ onPress={openRunnerContactActions}
           {errand.destination_location || "Drop-off location"}
         </Text>
       </View>
-      {canEditTrackedRoute ? (
+      {canEditTrackedRoute && !activeTripStopAdditionOnly ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Edit drop-off"
