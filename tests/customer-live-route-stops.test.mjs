@@ -140,9 +140,10 @@ test("Runner receives canonical stops, approves post-start additions, and advanc
 
   assert.match(runnerJobs, /e\.route_stops/);
   assert.match(runnerJobs, /e\.pending_route_change/);
-  assert.match(incoming, /SELECT route_stops FROM public\.errands/);
+  assert.match(incoming, /route_stops[\s\S]*FROM public\.errands/);
   assert.match(runnerStatus, /route_stop_index = route_stop_index \+ 1/);
   assert.match(runnerStatus, /awaiting_runner/);
+  assert.match(runnerStatus, /action === "start"/);
   assert.match(runnerApi, /routeStops\?: Array/);
   assert.match(runnerApi, /routeStopIndex\?: number/);
   assert.match(dashboard, /nextRouteStop/);
