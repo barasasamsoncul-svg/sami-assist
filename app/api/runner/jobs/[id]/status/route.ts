@@ -271,7 +271,10 @@ export async function POST(
         job.status === "in_progress" &&
         job.errand_stage === "pickup_en_route") ||
       (action === "start_delivery" &&
-        job.errand_stage === "pickup_arrived")
+        job.errand_stage === "pickup_arrived") ||
+      (action === "arrived" &&
+        job.status === "in_progress" &&
+        job.errand_stage === "delivery_in_progress")
     ) {
       const routeChangeResult = await customerQuery<{
         pending_route_change: Record<string, unknown> | null;
@@ -289,8 +292,12 @@ export async function POST(
         await client.query("ROLLBACK");
         return errorResponse(
           pendingRouteChangeStatus === "awaiting_runner"
-            ? "Review the Customer's requested stop addition before confirming pickup arrival."
-            : "The Customer's route change is awaiting additional M-PESA payment. Wait for confirmation before pickup arrival.",
+            ? action === "start_delivery"
+              ? "Review the Customer's requested stop addition before starting delivery."
+              : "Review the Customer's requested stop addition before confirming arrival."
+            : action === "start_delivery"
+              ? "The Customer's route change is awaiting additional M-PESA payment. Wait for confirmation before starting delivery."
+              : "The Customer's route change is awaiting additional M-PESA payment. Wait for confirmation before confirming arrival.",
           409,
         );
       }
