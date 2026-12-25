@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -23,6 +23,12 @@ import {
   useLocalSearchParams,
 } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+
+type AnimatedRunnerMarkerProps = Omit<ComponentProps<typeof Marker>, "coordinate"> & {
+  coordinate: AnimatedRegion;
+  children?: ReactNode;
+};
+const AnimatedRunnerMarker = Marker.Animated as unknown as ComponentType<AnimatedRunnerMarkerProps>;
 import * as Clipboard from "expo-clipboard";
 import { apiRequest, dispatchGet, locationGet } from "@/api";
 import {
@@ -1027,7 +1033,7 @@ const sheetPanResponder = useMemo(
   useEffect(() => {
     runnerLocationEpochRef.current += 1;
     runnerLocationRequestInFlightRef.current = false;
-    runnerAnimatedCoordinateRef.current?.stopAnimation();
+    runnerAnimatedCoordinateRef.current?.stopAnimation(() => {});
     runnerAnimatedCoordinateRef.current = null;
     lastRunnerMapLocationRef.current = null;
     runnerMarkerHasBeenFramedRef.current = false;
@@ -1083,14 +1089,15 @@ const sheetPanResponder = useMemo(
           // Never let an out-of-order response move the live marker backwards.
           if (!previous || capturedAtMs >= previous.capturedAtMs) {
             const nextPoint = { latitude, longitude };
+            const nextRegion = { ...nextPoint, latitudeDelta: 0.001, longitudeDelta: 0.001 };
             const isNewFix = !previous || capturedAtMs > previous.capturedAtMs;
             let animatedCoordinate = runnerAnimatedCoordinateRef.current;
 
             if (!animatedCoordinate) {
-              animatedCoordinate = new AnimatedRegion(nextPoint);
+              animatedCoordinate = new AnimatedRegion(nextRegion);
               runnerAnimatedCoordinateRef.current = animatedCoordinate;
             } else if (isNewFix) {
-              animatedCoordinate.stopAnimation();
+              animatedCoordinate.stopAnimation(() => {});
 
               const captureGapMs = previous
                 ? capturedAtMs - previous.capturedAtMs
@@ -1103,11 +1110,12 @@ const sheetPanResponder = useMemo(
 
               if (shouldAnimate) {
                 animatedCoordinate.timing({
-                  ...nextPoint,
+                  ...nextRegion,
                   duration: Math.min(3_800, Math.max(900, captureGapMs)),
+                  useNativeDriver: false,
                 }).start();
               } else {
-                animatedCoordinate.setValue(nextPoint);
+                animatedCoordinate.setValue(nextRegion);
               }
             }
 
@@ -1142,7 +1150,7 @@ const sheetPanResponder = useMemo(
           setRunnerHeadingDegrees(null);
         }
       } else {
-        runnerAnimatedCoordinateRef.current?.stopAnimation();
+        runnerAnimatedCoordinateRef.current?.stopAnimation(() => {});
         runnerAnimatedCoordinateRef.current = null;
         lastRunnerMapLocationRef.current = null;
         setRunner(null);
@@ -1633,7 +1641,7 @@ async function payPendingRouteChange() {
           }) : null}
           {destination ? <Marker coordinate={destination} title="Drop-off" description={errand.destination_location || "Drop-off location"} pinColor={colors.amber} /> : null}
 {runner && runnerAnimatedCoordinateRef.current ? (
-  <Marker.Animated
+  <AnimatedRunnerMarker
     coordinate={runnerAnimatedCoordinateRef.current}
     anchor={{ x: 0.5, y: 0.5 }}
     flat
@@ -1659,7 +1667,7 @@ async function payPendingRouteChange() {
         color={runnerLocationIsFresh ? colors.blue : colors.textMuted}
       />
     </View>
-  </Marker.Animated>
+  </AnimatedRunnerMarker>
 ) : null}
           {route.length > 1 ? <Polyline coordinates={route} strokeColor={colors.blue} strokeWidth={5} lineCap="round" lineJoin="round" /> : null}
         </MapView>
