@@ -164,3 +164,21 @@ test("Runner navigation advances through requested stops before the final drop-o
   assert.match(status, /routeStopCount: routeStops\.length/);
 });
 
+test("active-trip route edits are append-only and always require Runner approval for appended stops", () => {
+  const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
+  const tracking = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
+  const routeScreen = read("../apps/mobile/src/components/RouteSelectionScreen.tsx");
+
+  assert.match(routeApi, /const tripStarted =/);
+  assert.match(routeApi, /existingStopsPreserved/);
+  assert.match(routeApi, /pickupUnchanged/);
+  assert.match(routeApi, /deliveryUnchanged/);
+  assert.match(routeApi, /routeStops\.slice\(previousStops\.length\)/);
+  assert.match(routeApi, /requiresRunnerApproval = tripStarted && addedStops\.length > 0/);
+  assert.match(tracking, /activeTripStopAdditionOnly/);
+  assert.match(tracking, /activeTripStopAdditionOnly: activeTripStopAdditionOnly \? "1" : "0"/);
+  assert.match(routeScreen, /activeTripStopAdditionOnly/);
+  assert.match(routeScreen, /lockedForTripAddition/);
+  assert.match(routeScreen, /editable=\{!lockedForTripAddition\}/);
+});
+
