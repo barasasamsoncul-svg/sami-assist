@@ -29,7 +29,7 @@ export function shouldAnimateRunnerFix(
   return captureGapMs > 0 && captureGapMs <= 12_000;
 }
 
-export function getRunnerMarkerRotation(headingDegrees, speedMetersPerSecond, isFresh) {
+export function getRunnerMarkerRotation(headingDegrees, speedMetersPerSecond, isFresh, transportType) {
   if (
     isFresh !== true ||
     !Number.isFinite(headingDegrees) ||
@@ -41,8 +41,10 @@ export function getRunnerMarkerRotation(headingDegrees, speedMetersPerSecond, is
     return null;
   }
 
-  // The bicycle, motorbike and car glyphs face right (east) at zero rotation.
-  return (headingDegrees + 270) % 360;
+  // Bicycle and motorbike glyphs face east; the car glyph faces north.
+  return transportType === "bicycle" || transportType === "motorbike"
+    ? (headingDegrees + 270) % 360
+    : headingDegrees;
 }
 
 export function shouldFrameCustomerTrackingRoute(

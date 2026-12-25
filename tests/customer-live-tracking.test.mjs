@@ -48,14 +48,16 @@ test("Runner GPS timestamps never let an older response replace a newer marker f
 });
 
 test("side-facing transport icons are rotated from their east-facing artwork to GPS heading", () => {
-  assert.equal(getRunnerMarkerRotation(90, 4, true), 0);
-  assert.equal(getRunnerMarkerRotation(0, 4, true), 270);
-  assert.equal(getRunnerMarkerRotation(180, 4, true), 90);
-  assert.equal(getRunnerMarkerRotation(270, 4, true), 180);
-  assert.equal(getRunnerMarkerRotation(90, 1.49, true), null);
-  assert.equal(getRunnerMarkerRotation(90, 4, false), null);
-  assert.equal(getRunnerMarkerRotation(360, 4, true), null);
-  assert.equal(getRunnerMarkerRotation(null, 4, true), null);
+  assert.equal(getRunnerMarkerRotation(90, 4, true, "bicycle"), 0);
+  assert.equal(getRunnerMarkerRotation(0, 4, true, "bicycle"), 270);
+  assert.equal(getRunnerMarkerRotation(180, 4, true, "motorbike"), 90);
+  assert.equal(getRunnerMarkerRotation(270, 4, true, "motorbike"), 180);
+  assert.equal(getRunnerMarkerRotation(90, 4, true, "vehicle"), 90);
+  assert.equal(getRunnerMarkerRotation(0, 4, true, "vehicle"), 0);
+  assert.equal(getRunnerMarkerRotation(90, 1.49, true, "bicycle"), null);
+  assert.equal(getRunnerMarkerRotation(90, 4, false, "vehicle"), null);
+  assert.equal(getRunnerMarkerRotation(360, 4, true, "bicycle"), null);
+  assert.equal(getRunnerMarkerRotation(null, 4, true, "motorbike"), null);
 });
 
 test("late location responses from a previous errand cannot update the current screen", () => {

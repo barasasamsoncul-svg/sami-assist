@@ -19,6 +19,7 @@ export declare function getRunnerMarkerRotation(
   headingDegrees: number | null,
   speedMetersPerSecond: number | null,
   isFresh: boolean,
+  transportType: "bicycle" | "motorbike" | "vehicle" | null | undefined,
 ): number | null;
 
 export declare function shouldFrameCustomerTrackingRoute(

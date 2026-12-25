@@ -1168,6 +1168,7 @@ const sheetPanResponder = useMemo(
                 response.location.headingDegrees,
                 response.location.speedMetersPerSecond,
                 response.location.isFresh,
+                errand?.transport_type,
               ),
             );
           } else {
