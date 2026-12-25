@@ -1038,6 +1038,7 @@ const sheetPanResponder = useMemo(
     setRunnerHeadingDegrees(null);
     setLiveRunnerStage(null);
     setRunnerNavigationProgress(null);
+    setLocationLoading(false);
   }, [id]);
 
   const refreshRunnerLocation = useCallback(async () => {
