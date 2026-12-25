@@ -17,6 +17,7 @@ test("Customer live tracking renders only the transport-mode Ionicon for the Run
   assert.match(marker, /<Ionicons[\s\S]*name=\{/);
   assert.match(marker, /errand\.transport_type/);
   assert.doesNotMatch(marker, /\btitle=|\bdescription=|pinColor=/);
+  assert.match(marker, /name="motorbike"/);
   assert.match(marker, /"bicycle"/);
   assert.match(marker, /"car"/);
 });
