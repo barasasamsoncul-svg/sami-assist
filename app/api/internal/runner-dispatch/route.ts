@@ -36,6 +36,7 @@ type CustomerErrand = {
   destination_location: string | null;
   destination_latitude: number | string | null;
   destination_longitude: number | string | null;
+  route_stops: Array<{ label: string; latitude: number; longitude: number }> | null;
 
   distance_km: number | string | null;
   provider_earning_amount: number | string | null;
@@ -218,6 +219,7 @@ async function loadCustomerErrand(
        e.destination_location,
        e.destination_latitude,
        e.destination_longitude,
+       e.route_stops,
 
        e.distance_km,
        e.provider_earning_amount,
@@ -406,6 +408,7 @@ async function projectAndDispatch(
       dispatchMode: "nearest_first",
       customerErrandRef: errand.id,
       transportType: errand.transport_type,
+      routeStops: Array.isArray(errand.route_stops) ? errand.route_stops : [],
       customerName:
         cleanText(errand.customer_name, 120) || null,
       customerPhone:
