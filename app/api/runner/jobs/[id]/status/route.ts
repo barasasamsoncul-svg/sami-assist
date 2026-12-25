@@ -238,12 +238,14 @@ export async function POST(
       public_code: string;
       status: string;
       errand_stage: string;
+      route_stop_index: number;
     }>(
       `SELECT
          customer_errand_ref,
          public_code,
          status,
-         errand_stage
+         errand_stage,
+         route_stop_index
        FROM public.runner_jobs
        WHERE id = $1
          AND accepted_runner_id = $2
@@ -407,29 +409,107 @@ export async function POST(
     }
 
     /*
-     * Verify Customer payment before committing the rating or
-     * completing the Runner job.
-     *
-     * Cash collection and verified M-Pesa payments must both
-     * result in payment_status = 'paid'.
+     * M-PESA is complete only after the provider callback marks the
+     * Customer errand paid. Cash has its own Runner collection record
+     * and deliberately leaves payment_status='unpaid'.
      */
     if (action === "submit_completion") {
       const paymentResult = await customerQuery<{
         payment_status: string;
+        service_payment_method: string;
+        service_fee_amount: number | string;
       }>(
-        `SELECT payment_status
+        `SELECT payment_status, service_payment_method, service_fee_amount
          FROM public.errands
          WHERE id = $1
          LIMIT 1`,
         [job.customer_errand_ref],
       );
+      const payment = paymentResult.rows[0];
 
-      if (paymentResult.rows[0]?.payment_status !== "paid") {
+      if (!payment) {
         await client.query("ROLLBACK");
+        return errorResponse("Customer payment details could not be verified.", 409);
+      }
 
-        return errorResponse(
-          "The customer service fee must be confirmed as paid before completion can be submitted.",
-          409,
+      if (payment.service_payment_method === "in_app") {
+        if (payment.payment_status !== "paid") {
+          await client.query("ROLLBACK");
+          return errorResponse(
+            "The M-PESA service payment must be confirmed by the payment provider before completion.",
+            409,
+          );
+        }
+      } else if (payment.service_payment_method === "cash") {
+        const collection = await customerQuery<{ amount: number | string }>(
+          `SELECT COALESCE(SUM(amount), 0)::numeric AS amount
+           FROM public.payment_records
+           WHERE errand_id = $1
+             AND runner_ref = $2
+             AND record_type = 'service_payment'
+             AND method = 'Cash'
+             AND status IN ('recorded', 'reconciled')`,
+          [job.customer_errand_ref, auth.runner.id],
+        );
+        const collectedAmount = Number(collection.rows[0]?.amount ?? 0);
+        const requiredAmount = Number(payment.service_fee_amount ?? 0);
+        if (!Number.isFinite(requiredAmount) || collectedAmount + 0.01 < requiredAmount) {
+          await client.query("ROLLBACK");
+          return errorResponse(
+            "Record the full cash service-fee collection before submitting completion.",
+            409,
+          );
+        }
+      } else {
+        await client.query("ROLLBACK");
+        return errorResponse("The service payment method could not be verified.", 409);
+      }
+    }
+
+    if (
+      action === "arrived" &&
+      job.status === "in_progress" &&
+      job.errand_stage === "delivery_in_progress"
+    ) {
+      const routeResult = await customerQuery<{
+        route_stops: Array<{ label: string; latitude: number; longitude: number }> | null;
+      }>(
+        "SELECT route_stops FROM public.errands WHERE id = $1::uuid LIMIT 1",
+        [job.customer_errand_ref],
+      );
+      const routeStops = Array.isArray(routeResult.rows[0]?.route_stops)
+        ? routeResult.rows[0].route_stops
+        : [];
+      const currentStopIndex = Number(job.route_stop_index ?? 0);
+
+      if (currentStopIndex < routeStops.length) {
+        const advanced = await client.query<{ route_stop_index: number }>(
+          `UPDATE public.runner_jobs
+           SET route_stop_index = route_stop_index + 1,
+               updated_at = now()
+           WHERE id = $1
+             AND accepted_runner_id = $2
+             AND route_stop_index = $3
+           RETURNING route_stop_index`,
+          [id, auth.runner.id, currentStopIndex],
+        );
+
+        if (!advanced.rows[0]) {
+          await client.query("ROLLBACK");
+          return errorResponse("The route stop was updated elsewhere. Refresh the errand and try again.", 409);
+        }
+
+        await client.query("COMMIT");
+        return NextResponse.json(
+          {
+            ok: true,
+            status: job.status,
+            errandStage: job.errand_stage,
+            routeStopIndex: advanced.rows[0].route_stop_index,
+            routeStopCount: routeStops.length,
+            message: `Stop ${currentStopIndex + 1} confirmed. Continue to the next route point.`,
+          },
+          { headers: { "Cache-Control": "no-store, private" } },
         );
       }
     }
