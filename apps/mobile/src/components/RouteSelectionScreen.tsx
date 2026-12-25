@@ -2065,6 +2065,14 @@ async function continueWithRoute() {
           hideOverlay();
           try {
             const saved = await apiRequest<{
+              routeApplied?: boolean;
+              pendingRouteChange?: {
+                id?: string;
+                status?: string;
+                requiresRunnerApproval?: boolean;
+                requiresPayment?: boolean;
+                additionalPaymentAmount?: number;
+              };
               errand?: {
                 service_fee_amount?: number | string | null;
                 transport_fare_amount?: number | string | null;
@@ -2085,15 +2093,19 @@ async function continueWithRoute() {
               },
             );
 
-            saveLiveTrackingRouteUpdate(errandId, {
-              ...routeUpdate,
-              transportFareAmount: String(
-                saved.errand?.transport_fare_amount ?? selectedQuote.amount,
-              ),
-              serviceFeeAmount: String(
-                saved.errand?.service_fee_amount ?? updatedFare,
-              ),
-            });
+            if (saved.routeApplied === true) {
+              saveLiveTrackingRouteUpdate(errandId, {
+                ...routeUpdate,
+                transportFareAmount: String(
+                  saved.errand?.transport_fare_amount ?? selectedQuote.amount,
+                ),
+                serviceFeeAmount: String(
+                  saved.errand?.service_fee_amount ?? updatedFare,
+                ),
+              });
+            }
+            // Pending proposals must not be shown as an active route locally.
+            // Tracking reloads the canonical Customer errand on focus.
             router.back();
           } catch (cause) {
             showRouteError(
