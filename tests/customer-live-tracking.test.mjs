@@ -11,7 +11,7 @@ test("Customer live tracking renders only the transport-mode Ionicon for the Run
   assert.ok(markerStart >= 0 && markerEnd > markerStart, "Animated Runner marker must exist");
   const marker = screen.slice(markerStart, markerEnd);
 
-  assert.match(screen, /import MapView, \{ AnimatedRegion, Marker, Polyline, PROVIDER_GOOGLE \}/););
+  assert.match(screen, /import MapView, \{ AnimatedRegion, Marker, Polyline, PROVIDER_GOOGLE \}/);
   assert.match(marker, /coordinate=\{runnerAnimatedCoordinateRef\.current\}/);
   assert.match(screen, /AnimatedRunnerMarker = Marker\.Animated as unknown as ComponentType/);
   assert.match(marker, /<Ionicons[\s\S]*name=\{/);
