@@ -47,6 +47,34 @@ type PickupMode = "send" | "receive";
 type TransportType = "bicycle" | "motorbike" | "vehicle";
 type AccountMode = "personal" | "business";
 type PaymentMethod = "cash" | "in_app";
+type RouteStop = {
+  label: string;
+  latitude: number;
+  longitude: number;
+};
+
+function parseRouteStopsParam(value?: string): RouteStop[] {
+  if (!value) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.slice(0, 5).flatMap((item) => {
+      if (!item || typeof item !== "object") return [];
+      const row = item as Record<string, unknown>;
+      const label = typeof row.label === "string" ? row.label.trim() : "";
+      const latitude = Number(row.latitude ?? row.lat);
+      const longitude = Number(row.longitude ?? row.lng);
+      if (
+        !label ||
+        !Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
+        !Number.isFinite(longitude) || longitude < -180 || longitude > 180
+      ) return [];
+      return [{ label, latitude, longitude }];
+    });
+  } catch {
+    return [];
+  }
+}
 
 type ContactItem = {
   id: string;
@@ -237,6 +265,7 @@ export default function PickupDeliveryIntakeScreen({
 
     accountMode?: string;
     servicePaymentMethod?: string;
+    routeStops?: string;
   }>();
 
   const [routeOverride, setRouteOverride] =
@@ -257,6 +286,7 @@ export default function PickupDeliveryIntakeScreen({
 
   const deliveryLatitude = Number(routeOverride?.deliveryLat ?? routeParams.deliveryLat);
   const deliveryLongitude = Number(routeOverride?.deliveryLng ?? routeParams.deliveryLng);
+  const routeStops = routeOverride?.routeStops ?? parseRouteStopsParam(routeParams.routeStops);
 
   const rawTransportType = routeOverride?.transportType ?? routeParams.transportType;
   const transportType: TransportType | null =
@@ -767,6 +797,7 @@ export default function PickupDeliveryIntakeScreen({
           priority: "standard",
 
           transportType,
+          routeStops,
           servicePaymentMethod: paymentMethod,
         },
       );
@@ -881,6 +912,7 @@ export default function PickupDeliveryIntakeScreen({
         deliveryLat: String(deliveryLatitude),
         deliveryLng: String(deliveryLongitude),
         deliveryLabel,
+        routeStops: JSON.stringify(routeStops),
         transportType: transportType || "",
         transportFareAmount: String(transportEstimate ?? ""),
         routeDistanceKm: String(routeDistance || ""),
