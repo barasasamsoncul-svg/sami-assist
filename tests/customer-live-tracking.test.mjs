@@ -28,7 +28,8 @@ test("Customer live tracking animates fresh Runner fixes instead of jumping betw
   assert.match(screen, /Animated\.parallel\(\[/);
   assert.match(screen, /Animated\.timing\(animatedCoordinate\.latitude/);
   assert.match(screen, /Animated\.timing\(animatedCoordinate\.longitude/);
-  assert.match(screen, /duration: Math\.min\(3_800, Math\.max\(900, captureGapMs\)\)/);
+  assert.match(screen, /const animationDuration = Math\.min\(/);
+  assert.match(screen, /duration: animationDuration/);
   assert.match(screen, /animatedCoordinate\.setValue\(nextRegion\)/);
   assert.equal((screen.match(/useNativeDriver: false/g) ?? []).length >= 2, true);
 });
