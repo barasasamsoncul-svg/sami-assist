@@ -3043,13 +3043,13 @@ suggestions.length > 0 ? (
                         styles.panelTitle,
                       ]}
                     >
-                      Choose transport
+                      {isLiveTrackingEdit ? "Your transport" : "Choose transport"}
                     </Text>
 
-                    <Text
-                      style={common.subtitle}
-                    >
-                      Live prices for this route
+                    <Text style={common.subtitle}>
+                      {isLiveTrackingEdit
+                        ? "Your accepted transport stays the same. The price updates with this route."
+                        : "Live prices for this route"}
                     </Text>
                   </View>
 
