@@ -61,7 +61,21 @@ type ErrandData = {
     latitude: number | string;
     longitude: number | string;
   }> | null;
-    transport_type?: "bicycle" | "motorbike" | "vehicle" | null;
+  pending_route_change?: {
+    id: string;
+    status: string;
+    runnerApprovalRequired?: boolean;
+    runnerApprovalStatus?: string;
+    paymentRequired?: boolean;
+    paymentStatus?: string;
+    additionalPaymentAmount?: number;
+    addedStops?: Array<{
+      label: string;
+      latitude: number;
+      longitude: number;
+    }>;
+  } | null;
+  transport_type?: "bicycle" | "motorbike" | "vehicle" | null;
   transport_fare_amount?: string | number | null;
 
   service_payment_method?: string | null;
@@ -437,6 +451,7 @@ function cancelSearch() {
 
 const [customerRunnerVehicleLoading, setCustomerRunnerVehicleLoading] =
   useState(false);
+const [pendingRoutePaymentBusy, setPendingRoutePaymentBusy] = useState(false);
   const [routeMetrics, setRouteMetrics] = useState<{ distanceKm: number | null; durationSeconds: number | null }>({ distanceKm: null, durationSeconds: null });
   // Customer-to-Runner quick chat
 const [runnerChatDraft, setRunnerChatDraft] = useState("");
@@ -892,8 +907,11 @@ const sheetPanResponder = useMemo(
   }, [id]);
   useFocusEffect(
   useCallback(() => {
-    const update = takeLiveTrackingRouteUpdate(id);
+    // Refresh the canonical Customer route when returning from editing,
+    // including proposals still awaiting approval or payment.
+    void loadErrand();
 
+    const update = takeLiveTrackingRouteUpdate(id);
     if (!update) return;
 
     framed.current = false;
@@ -915,10 +933,22 @@ const sheetPanResponder = useMemo(
         service_fee_amount: update.serviceFeeAmount ?? current.service_fee_amount,
       };
     });
-  }, [id]),
+  }, [id, loadErrand]),
 );
 
   useEffect(() => { void loadErrand(); }, [loadErrand]);
+
+  useEffect(() => {
+    const pendingStatus = errand?.pending_route_change?.status;
+    if (!["awaiting_runner", "awaiting_payment"].includes(String(pendingStatus || ""))) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void loadErrand();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [errand?.pending_route_change?.status, loadErrand]);
+
   useEffect(() => {
     if (!pickup || !destination) {
       setRoute([]);
@@ -1243,6 +1273,67 @@ const paymentCategoryLabel =
     ? "Shop & Deliver"
     : "Pick Up & Deliver";
 
+const pendingRouteChange = errand?.pending_route_change ?? null;
+const pendingRouteAmount = Number(pendingRouteChange?.additionalPaymentAmount ?? 0);
+const pendingRoutePaymentWaiting =
+  pendingRouteChange?.status === "awaiting_payment" &&
+  pendingRouteChange.paymentStatus === "pending";
+
+async function payPendingRouteChange() {
+  if (
+    !id ||
+    !pendingRouteChange?.id ||
+    pendingRoutePaymentBusy ||
+    pendingRouteChange.status !== "awaiting_payment" ||
+    !(pendingRouteAmount > 0)
+  ) return;
+
+  setPendingRoutePaymentBusy(true);
+  try {
+    const account = await dispatchGet<{ user?: { phone?: string | null } }>("me");
+    const phone = account.user?.phone?.trim() || "";
+    if (!phone) {
+      throw new Error("Your SaMi account has no registered mobile number. Update your phone number before paying for this route change.");
+    }
+
+    const checkout = await apiRequest<{
+      ok?: boolean;
+      status?: string;
+      customerMessage?: string;
+      message?: string;
+    }>("/api/payments/mpesa/checkout", {
+      method: "POST",
+      body: {
+        errandId: id,
+        phone,
+        routeChangeId: pendingRouteChange.id,
+      },
+    });
+
+    showOverlay({
+      type: "info",
+      title: "Additional M-PESA payment",
+      message:
+        checkout.customerMessage ||
+        checkout.message ||
+        "Check your phone and complete the M-PESA prompt. The additional stop will only become active after payment is confirmed.",
+      showState: false,
+    });
+    void loadErrand();
+  } catch (cause) {
+    showOverlay({
+      type: "error",
+      title: "Could not start payment",
+      message:
+        cause instanceof Error
+          ? cause.message
+          : "The additional route payment could not be started.",
+      showState: false,
+    });
+  } finally {
+    setPendingRoutePaymentBusy(false);
+  }
+}
 
         function openRouteEditor(addStopOnOpen = false) {
   if (!canEditTrackedRoute) return;
@@ -2212,6 +2303,112 @@ onPress={openRunnerContactActions}
         </Pressable>
       ) : null}
     </View>
+
+    {pendingRouteChange?.status === "awaiting_runner" ? (
+      <View
+        style={{
+          padding: spacing.md,
+          borderRadius: spacing.lg,
+          backgroundColor: colors.blueSoft,
+          borderWidth: 1,
+          borderColor: colors.border,
+          gap: spacing.xs,
+        }}
+      >
+        <Text style={{ color: colors.text, fontSize: 13, fontWeight: "900" }}>
+          Waiting for Runner approval
+        </Text>
+        <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
+          Your requested stop addition is not active yet. Your Runner must approve it before the route changes.
+        </Text>
+        {(pendingRouteChange.addedStops ?? []).map((stop, index) => (
+          <Text key={`pending-stop-${index}`} style={{ color: colors.text, fontSize: 12, fontWeight: "700" }}>
+            {index + 1}. {stop.label}
+          </Text>
+        ))}
+      </View>
+    ) : null}
+
+    {pendingRouteChange?.status === "awaiting_payment" ? (
+      <View
+        style={{
+          padding: spacing.md,
+          borderRadius: spacing.lg,
+          backgroundColor: colors.blueSoft,
+          borderWidth: 1,
+          borderColor: colors.border,
+          gap: spacing.sm,
+        }}
+      >
+        <Text style={{ color: colors.text, fontSize: 13, fontWeight: "900" }}>
+          {pendingRouteChange.runnerApprovalStatus === "accepted"
+            ? "Runner approved the stop addition"
+            : "Route change awaiting payment"}
+        </Text>
+        <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
+          {pendingRouteChange.runnerApprovalStatus === "accepted"
+            ? "The Runner approved this additional stop. It will become active after the extra M-PESA amount is confirmed."
+            : "The route will not change until the additional in-app service fee is confirmed."}
+        </Text>
+        {(pendingRouteChange.addedStops ?? []).map((stop, index) => (
+          <Text key={`payment-pending-stop-${index}`} style={{ color: colors.text, fontSize: 12, fontWeight: "700" }}>
+            {index + 1}. {stop.label}
+          </Text>
+        ))}
+        {pendingRoutePaymentWaiting ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
+            <ActivityIndicator size="small" color={colors.blue} />
+            <Text style={{ color: colors.textMuted, fontSize: 12, fontWeight: "700" }}>
+              M-PESA prompt sent. Waiting for confirmation.
+            </Text>
+          </View>
+        ) : pendingRouteAmount > 0 ? (
+          <>
+            <Text style={{ color: colors.text, fontSize: 18, fontWeight: "900", fontVariant: ["tabular-nums"] }}>
+              Additional amount: KES {pendingRouteAmount.toLocaleString("en-KE", { maximumFractionDigits: 2 })}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              disabled={pendingRoutePaymentBusy}
+              onPress={() => void payPendingRouteChange()}
+              style={{
+                minHeight: 48,
+                borderRadius: spacing.md,
+                alignItems: "center",
+                justifyContent: "center",
+                flexDirection: "row",
+                gap: spacing.sm,
+                backgroundColor: colors.navy,
+                opacity: pendingRoutePaymentBusy ? 0.65 : 1,
+              }}
+            >
+              {pendingRoutePaymentBusy ? (
+                <ActivityIndicator color={colors.white} />
+              ) : (
+                <Text style={{ color: colors.white, fontSize: 14, fontWeight: "900" }}>
+                  Pay additional amount
+                </Text>
+              )}
+            </Pressable>
+          </>
+        ) : (
+          <Text style={{ color: colors.textMuted, fontSize: 12 }}>
+            No additional payment is due for this route change.
+          </Text>
+        )}
+      </View>
+    ) : null}
+
+    {pendingRouteChange?.status === "declined" ? (
+      <View style={{ padding: spacing.md, borderRadius: spacing.lg, backgroundColor: colors.warningSoft, gap: spacing.xs }}>
+        <Text style={{ color: colors.text, fontSize: 13, fontWeight: "900" }}>
+          Runner declined the stop addition
+        </Text>
+        <Text style={{ color: colors.textMuted, fontSize: 12 }}>
+          Your original route remains active. You can request a different route change.
+        </Text>
+      </View>
+    ) : null}
   </View>
   
 {/* PAYMENT METHOD */}
