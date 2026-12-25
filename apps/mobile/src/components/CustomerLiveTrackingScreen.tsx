@@ -22,7 +22,7 @@ import {
   useFocusEffect,
   useLocalSearchParams,
 } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 
 type AnimatedRunnerMarkerProps = Omit<ComponentProps<typeof Marker>, "coordinate"> & {
   coordinate: AnimatedRegion;
@@ -1656,16 +1656,19 @@ async function payPendingRouteChange() {
     }
   >
     <View pointerEvents="none" style={{ alignItems: "center", justifyContent: "center" }}>
-      <Ionicons
-        name={
-          errand.transport_type === "bicycle" ||
-          errand.transport_type === "motorbike"
-            ? "bicycle"
-            : "car"
-        }
-        size={32}
-        color={runnerLocationIsFresh ? colors.blue : colors.textMuted}
-      />
+      {errand.transport_type === "motorbike" ? (
+        <MaterialCommunityIcons
+          name="motorbike"
+          size={32}
+          color={runnerLocationIsFresh ? colors.blue : colors.textMuted}
+        />
+      ) : (
+        <Ionicons
+          name={errand.transport_type === "bicycle" ? "bicycle" : "car"}
+          size={32}
+          color={runnerLocationIsFresh ? colors.blue : colors.textMuted}
+        />
+      )}
     </View>
   </AnimatedRunnerMarker>
 ) : null}
