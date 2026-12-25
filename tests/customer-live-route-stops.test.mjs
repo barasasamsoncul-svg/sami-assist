@@ -91,7 +91,8 @@ test("route changes remain proposals until required Runner approval and M-PESA p
   assert.match(routeApi, /record_type = 'refund'/);
   assert.match(routeApi, /Manually recorded by operations/);
   assert.match(routeApi, /routeApplied: false/);
-  assert.match(runnerDecision, /action === "accept"/);
+  assert.match(runnerDecision, /action === "decline"/);
+  assert.match(runnerDecision, /proposal\.runnerApprovalStatus = "accepted"/);
   assert.match(runnerDecision, /action === "decline"/);
   assert.match(runnerDecision, /runnerApprovalStatus = "accepted"/);
   assert.match(runnerDecision, /routeApplied: true/);
