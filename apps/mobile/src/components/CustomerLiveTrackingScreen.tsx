@@ -1349,7 +1349,20 @@ const paymentCategoryLabel =
         }}
         >
           {pickup ? <Marker coordinate={pickup} title="Pickup" description={errand.pickup_location || "Pickup location"} pinColor={colors.blue} /> : null}
-          {destination ? <Marker coordinate={destination} title="Destination" description={errand.destination_location || "Drop-off location"} pinColor={colors.amber} /> : null}
+          {Array.isArray(errand.route_stops) ? errand.route_stops.map((stop, index) => {
+            const latitude = asNumber(stop.latitude);
+            const longitude = asNumber(stop.longitude);
+            return latitude === null || longitude === null ? null : (
+              <Marker
+                key={`tracking-route-stop-${index}`}
+                coordinate={{ latitude, longitude }}
+                title={`Stop ${index + 1}`}
+                description={stop.label}
+                pinColor={colors.amber}
+              />
+            );
+          }) : null}
+          {destination ? <Marker coordinate={destination} title="Drop-off" description={errand.destination_location || "Drop-off location"} pinColor={colors.amber} /> : null}
 {runner ? (
   <Marker
     coordinate={runner}
