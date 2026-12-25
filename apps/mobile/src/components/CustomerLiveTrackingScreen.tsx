@@ -53,6 +53,11 @@ type ErrandData = {
   pickup_longitude?: string | number | null;
   destination_latitude?: string | number | null;
   destination_longitude?: string | number | null;
+  route_stops?: Array<{
+    label: string;
+    latitude: number | string;
+    longitude: number | string;
+  }> | null;
     transport_type?: "bicycle" | "motorbike" | "vehicle" | null;
   transport_fare_amount?: string | number | null;
 
@@ -860,6 +865,17 @@ const sheetPanResponder = useMemo(
     return latitude === null || longitude === null ? null : { latitude, longitude };
   }, [errand?.destination_latitude, errand?.destination_longitude]);
 
+  const routeStops = useMemo<Point[]>(() => {
+    if (!Array.isArray(errand?.route_stops)) return [];
+    return errand.route_stops.flatMap((stop) => {
+      const latitude = asNumber(stop.latitude);
+      const longitude = asNumber(stop.longitude);
+      return latitude === null || longitude === null
+        ? []
+        : [{ latitude, longitude }];
+    });
+  }, [errand?.route_stops]);
+
   const loadErrand = useCallback(async () => {
     if (!id) return;
     try {
@@ -888,8 +904,10 @@ const sheetPanResponder = useMemo(
         destination_location: update.deliveryLabel,
         destination_latitude: update.deliveryLat,
         destination_longitude: update.deliveryLng,
+        route_stops: update.routeStops,
         transport_type: update.transportType,
         transport_fare_amount: update.transportFareAmount,
+        service_fee_amount: update.serviceFeeAmount ?? current.service_fee_amount,
       };
     });
   }, [id]),
@@ -899,30 +917,61 @@ const sheetPanResponder = useMemo(
   useEffect(() => {
     if (!pickup || !destination) {
       setRoute([]);
-      setRouteMetrics({
-        distanceKm: null,
-        durationSeconds: null,
-      });
+      setRouteMetrics({ distanceKm: null, durationSeconds: null });
       return;
     }
 
     let active = true;
-
+    const routePoints = [pickup, ...routeStops, destination];
     setRoute([]);
-    setRouteMetrics({
-      distanceKm: null,
-      durationSeconds: null,
+    setRouteMetrics({ distanceKm: null, durationSeconds: null });
+
+    const legs = routePoints.slice(1).map((to, index) => {
+      const from = routePoints[index]!;
+      return locationGet<RouteResponse>({
+        action: "route",
+        fromLat: String(from.latitude),
+        fromLng: String(from.longitude),
+        toLat: String(to.latitude),
+        toLng: String(to.longitude),
+      });
     });
-    locationGet<RouteResponse>({ action: "route", fromLat: String(pickup.latitude), fromLng: String(pickup.longitude), toLat: String(destination.latitude), toLng: String(destination.longitude) })
-      .then((response) => {
+
+    Promise.all(legs)
+      .then((responses) => {
         if (!active) return;
-        const points = (response.route.coordinates || []).map(([latitude, longitude]) => ({ latitude, longitude }));
-        setRoute(points);
-        setRouteMetrics({ distanceKm: response.route.distanceKm ?? null, durationSeconds: response.route.durationSeconds ?? null });
+        const combined: Point[] = [];
+        let distanceKm = 0;
+        let durationSeconds = 0;
+        responses.forEach((response, index) => {
+          const legCoordinates = (response.route.coordinates || []).map(
+            ([latitude, longitude]) => ({ latitude, longitude }),
+          );
+          combined.push(...(index === 0 ? legCoordinates : legCoordinates.slice(1)));
+          distanceKm += Number(response.route.distanceKm ?? 0);
+          durationSeconds += Number(response.route.durationSeconds ?? 0);
+        });
+        setRoute(combined);
+        setRouteMetrics({
+          distanceKm: distanceKm || null,
+          durationSeconds: durationSeconds || null,
+        });
       })
-      .catch(() => { if (active) { setRoute([]); setRouteMetrics({ distanceKm: null, durationSeconds: null }); } });
+      .catch(() => {
+        if (active) {
+          setRoute([]);
+          setRouteMetrics({ distanceKm: null, durationSeconds: null });
+        }
+      });
+
     return () => { active = false; };
-  }, [pickup?.latitude, pickup?.longitude, destination?.latitude, destination?.longitude]);
+  }, [
+    pickup?.latitude,
+    pickup?.longitude,
+    destination?.latitude,
+    destination?.longitude,
+    JSON.stringify(routeStops),
+  ]);
 
 
   const refreshRunnerLocation = useCallback(async () => {
@@ -970,6 +1019,7 @@ function frameRoute() {
   const points = [
     ...(route.length ? route : []),
     ...(pickup ? [pickup] : []),
+    ...routeStops,
     ...(destination ? [destination] : []),
   ];
 
@@ -1237,6 +1287,14 @@ const paymentStatusText =
       routeDurationSeconds: String(
         routeMetrics.durationSeconds ?? "",
       ),
+      routeStops: JSON.stringify(
+        (errand.route_stops ?? []).map((stop) => ({
+          label: stop.label,
+          latitude: Number(stop.latitude),
+          longitude: Number(stop.longitude),
+        })),
+      ),
+      routeEditable: "1",
 
       accountMode: "personal",
       servicePaymentMethod:
