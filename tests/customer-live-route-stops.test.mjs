@@ -103,6 +103,7 @@ test("route changes remain proposals until required Runner approval and M-PESA p
 test("cash collections stay out of errand-level paid status while still allowing completion", () => {
   const cashPayment = read("../app/api/runner/jobs/[id]/payment/route.ts");
   const runnerStatus = read("../app/api/runner/jobs/[id]/status/route.ts");
+  const adminDispatch = read("../app/api/dispatch/route.ts");
   const cashScreenApi = read("../apps/runner/src/api.ts");
   const cashScreen = read("../apps/runner/app/(app)/payment-collection/[id].tsx");
   const migration = read("../database/migrations/2026-12-25-customer-route-change-approval.sql");
@@ -113,7 +114,12 @@ test("cash collections stay out of errand-level paid status while still allowing
   assert.match(runnerStatus, /payment\.service_payment_method === "cash"/);
   assert.match(runnerStatus, /payment_records/);
   assert.match(runnerStatus, /method = 'Cash'/);
+  assert.match(adminDispatch, /act==="mark_paid"&&e\.service_payment_method==="cash"&&method!=="Cash"/);
+  assert.match(adminDispatch, /act==="mark_paid"&&e\.service_payment_method==="in_app"&&method!=="M-Pesa"/);
+  assert.match(adminDispatch, /SET payment_status='unpaid',payment_method='Cash'/);
+  assert.match(adminDispatch, /act==="recordRefund"&&e\.service_payment_method!=="in_app"/);
   assert.match(cashPayment, /cash_collection_status/);
+  assert.match(cashPayment, /alreadyCollected \+ 0\.01 >= amount/);
   assert.match(cashPayment, /cashCollectionStatus: errand\.cash_collection_status/);
   assert.match(cashScreenApi, /cashCollectionStatus: "recorded" \| "not_recorded"/);
   assert.match(cashScreenApi, /collectionStatus: "recorded"/);
