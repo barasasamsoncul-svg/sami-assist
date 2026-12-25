@@ -485,11 +485,10 @@ export async function POST(
           `SELECT COALESCE(SUM(amount), 0)::numeric AS amount
            FROM public.payment_records
            WHERE errand_id = $1
-             AND runner_ref = $2
              AND record_type = 'service_payment'
              AND method = 'Cash'
              AND status IN ('recorded', 'reconciled')`,
-          [job.customer_errand_ref, auth.runner.id],
+          [job.customer_errand_ref],
         );
         const collectedAmount = Number(collection.rows[0]?.amount ?? 0);
         const requiredAmount = Number(payment.service_fee_amount ?? 0);
