@@ -295,9 +295,39 @@ export async function PATCH(request: Request, context: RouteContext) {
         `${Number(stop.latitude).toFixed(6)},${Number(stop.longitude).toFixed(6)}`,
       ),
     );
+    let latestRunnerJob = runnerJob;
+    if (runnerJob) {
+      const latestRunnerResult = await runnerQuery<{
+        status: string;
+        errand_stage: string | null;
+        transport_type: string | null;
+      }>(
+        "SELECT status, errand_stage, transport_type FROM public.runner_jobs WHERE customer_errand_ref = $1 LIMIT 1",
+        [id],
+      );
+      latestRunnerJob = latestRunnerResult.rows[0] ?? null;
+      if (
+        !latestRunnerJob ||
+        !["accepted", "in_progress"].includes(latestRunnerJob.status) ||
+        ["delivery_arrived", "completed"].includes(latestRunnerJob.errand_stage ?? "")
+      ) {
+        await client.query("ROLLBACK");
+        return responseError("The Runner has progressed too far for this route to be changed.", 409);
+      }
+      if (
+        latestRunnerJob.transport_type &&
+        latestRunnerJob.transport_type !== transportType
+      ) {
+        await client.query("ROLLBACK");
+        return responseError("The accepted Runner's transport type cannot be changed.", 409);
+      }
+    }
     const tripStarted =
-      runnerJob?.errand_stage === "pickup_en_route" &&
-      ["accepted", "in_progress"].includes(runnerJob.status);
+      Boolean(latestRunnerJob) &&
+      ["pickup_en_route", "pickup_arrived", "delivery_in_progress"].includes(
+        latestRunnerJob?.errand_stage ?? "",
+      ) &&
+      ["accepted", "in_progress"].includes(latestRunnerJob?.status ?? "");
     const requiresRunnerApproval = tripStarted && addedStops.length > 0;
 
     const succeededPayments = await client.query(
