@@ -396,6 +396,15 @@ const showRunnerEarning =
 
   const isBusy =
     actionBusy || Boolean(dashboard.jobBusyId);
+  const routeChangeBlocksProgress =
+    pendingRouteChange?.status === "awaiting_runner" ||
+    pendingRouteChange?.status === "awaiting_payment";
+  const stageActionLabel =
+    pendingRouteChange?.status === "awaiting_runner"
+      ? "REVIEW STOP REQUEST"
+      : pendingRouteChange?.status === "awaiting_payment"
+        ? "WAITING FOR PAYMENT"
+        : action?.label ?? "";
 
   async function decidePendingRouteChange(action: "accept" | "decline") {
     if (!job?.id || routeChangeBusy || pendingRouteChange?.status !== "awaiting_runner") {
@@ -1135,7 +1144,7 @@ function handleStageButtonPress() {
       {/* CURRENT STAGE ACTION */}
       {action ? (
         <Pressable
-          disabled={isBusy}
+          disabled={isBusy || routeChangeBlocksProgress}
           onPress={handleStageButtonPress}
           style={({ pressed }) => [
             styles.stageButton,
@@ -1143,7 +1152,7 @@ function handleStageButtonPress() {
               backgroundColor: action.isCompletion
                 ? COMPLETE_RED
                 : regularActionBackground,
-              opacity: isBusy || pressed ? 0.78 : 1,
+              opacity: isBusy || routeChangeBlocksProgress || pressed ? 0.78 : 1,
             },
           ]}
         >
@@ -1151,7 +1160,7 @@ function handleStageButtonPress() {
             <ActivityIndicator color="#FFFFFF" />
           ) : (
             <Text style={styles.stageButtonText}>
-              {action.label}
+              {stageActionLabel}
             </Text>
           )}
         </Pressable>
