@@ -1079,6 +1079,11 @@ const dispatchStatus = isRunnerUiPreview
 const runnerStage =
   runnerForDisplay?.errandStage ?? null;
 
+const canEditTrackedRoute =
+  errand?.category === "pickup_delivery" &&
+  !["pickup_arrived", "delivery_in_progress", "delivery_arrived"].includes(runnerStage ?? "") &&
+  !["completion_submitted", "completed", "cancelled", "disputed"].includes(lifecycle.status ?? "");
+
   const runnerNavigationEtaSeconds =
   runnerNavigationProgress &&
   (
@@ -1196,15 +1201,6 @@ const showSearchCountdown =
   dispatchStatus === "offering";
 
 
-const distanceText =
-  routeMetrics.distanceKm !== null
-    ? `${routeMetrics.distanceKm.toFixed(1)} km route`
-    : "Route confirmed";
-
-const etaText =
-  routeMetrics.durationSeconds !== null
-    ? ` · about ${Math.max(1, Math.round(routeMetrics.durationSeconds / 60))} min`
-    : "";
 const savedPaymentMethod =
   errand?.service_payment_method ?? "cash";
 
@@ -1239,16 +1235,9 @@ const paymentCategoryLabel =
     ? "Shop & Deliver"
     : "Pick Up & Deliver";
 
-const paymentStatusText =
-  errand?.payment_status === "paid"
-    ? "Paid"
-    : errand?.payment_status === "refunded"
-      ? "Refunded"
-      : savedPaymentMethod === "in_app"
-        ? "Awaiting M-PESA confirmation"
-        : "Payable in cash";
 
-        function openRouteEditor() {
+        function openRouteEditor(addStopOnOpen = false) {
+  if (!canEditTrackedRoute) return;
   if (!id || !errand || !pickup || !destination) {
     showOverlay({
       type: "error",
@@ -1295,6 +1284,7 @@ const paymentStatusText =
         })),
       ),
       routeEditable: "1",
+      addStopOnOpen: addStopOnOpen ? "1" : "0",
 
       accountMode: "personal",
       servicePaymentMethod:
@@ -2106,160 +2096,112 @@ onPress={openRunnerContactActions}
   </View>
 ) : null}
 
-  {/* PICKUP AND DESTINATION */}
+  {/* ROUTE */}
   <View style={common.card}>
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-      }}
-    >
-      <Text style={common.label}>
-        DELIVERY ROUTE
-      </Text>
+    <Text style={common.label}>ROUTE</Text>
 
-      {errand.category === "pickup_delivery" ? (
+    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: spacing.md }}>
+      <Ionicons name="radio-button-on" size={19} color={colors.blue} />
+      <View style={{ flex: 1, gap: spacing.xs }}>
+        <Text style={common.eyebrow}>PICK UP</Text>
+        <Text style={{ color: colors.text, fontSize: 13, fontWeight: "700" }}>
+          {errand.pickup_location || "Pickup location"}
+        </Text>
+      </View>
+      {canEditTrackedRoute ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Edit delivery route"
-          disabled={!pickup || !destination}
-          onPress={openRouteEditor}
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: spacing.xs,
-            paddingVertical: spacing.xs,
-            paddingHorizontal: spacing.sm,
-            opacity: pickup && destination ? 1 : 0.5,
-          }}
+          accessibilityLabel="Edit pickup"
+          onPress={() => openRouteEditor()}
+          hitSlop={8}
+          style={{ padding: spacing.xs }}
         >
-          <Ionicons
-            name="create-outline"
-            size={16}
-            color={colors.blue}
-          />
-
-          <Text
-            style={{
-              color: colors.blue,
-              fontSize: 13,
-              fontWeight: "800",
-            }}
-          >
-            Edit
-          </Text>
+          <Ionicons name="pencil-outline" size={17} color={colors.blue} />
         </Pressable>
       ) : null}
     </View>
 
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "flex-start",
-        gap: spacing.md,
-      }}
-    >
-      <Ionicons
-        name="radio-button-on"
-        size={19}
-        color={colors.blue}
-      />
-
-      <View style={{ flex: 1, gap: spacing.xs }}>
-        <Text style={common.eyebrow}>
-          PICKUP
-        </Text>
-
-        <Text
-          style={{
-            color: colors.text,
-            fontSize: 13,
-            fontWeight: "700",
-          }}
-        >
-          {errand.pickup_location || "Pickup location"}
-        </Text>
+    {Array.isArray(errand.route_stops) ? errand.route_stops.map((stop, index) => (
+      <View
+        key={`route-stop-${index}`}
+        style={{ flexDirection: "row", alignItems: "flex-start", gap: spacing.md }}
+      >
+        <Ionicons name="flag-outline" size={18} color={colors.amber} />
+        <View style={{ flex: 1, gap: spacing.xs }}>
+          <Text style={common.eyebrow}>STOP {index + 1}</Text>
+          <Text style={{ color: colors.text, fontSize: 13, fontWeight: "700" }}>
+            {stop.label}
+          </Text>
+        </View>
+        {canEditTrackedRoute ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Edit stop ${index + 1}`}
+            onPress={() => openRouteEditor()}
+            hitSlop={8}
+            style={{ padding: spacing.xs }}
+          >
+            <Ionicons name="pencil-outline" size={17} color={colors.blue} />
+          </Pressable>
+        ) : null}
       </View>
-    </View>
+    )) : null}
 
-    <View
-      style={{
-        height: 1,
-        backgroundColor: colors.border,
-      }}
-    />
-
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "flex-start",
-        gap: spacing.md,
-      }}
-    >
-      <Ionicons
-        name="location"
-        size={19}
-        color={colors.amber}
-      />
-
-      <View style={{ flex: 1, gap: spacing.xs }}>
-        <Text style={common.eyebrow}>
-          DESTINATION
-        </Text>
-
-        <Text
-          style={{
-            color: colors.text,
-            fontSize: 13,
-            fontWeight: "700",
-          }}
-        >
-          {errand.destination_location || "Destination"}
-        </Text>
-      </View>
-    </View>
-
-<Text style={common.subtitle}>
-  {distanceText}{etaText}
-</Text>
-  </View>
-  
-{/* PAYMENT METHOD — DISPLAY ONLY */}
-{sheetLevel >= 1 ? (
-  <View style={common.card}>
-    <Text style={common.label}>
-      PAYMENT METHOD
-    </Text>
-
-    <Text style={common.subtitle}>
-      Category: {paymentCategoryLabel}
-    </Text>
-
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: spacing.md,
-      }}
-    >
-      <Ionicons
-        name={paymentIcon}
-        size={23}
-        color={colors.success}
-      />
-
-      <Text
+    {canEditTrackedRoute && (errand.route_stops?.length ?? 0) < 5 ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Add stop to route"
+        onPress={() => openRouteEditor(true)}
         style={{
-          flex: 1,
-          color: colors.text,
-          fontSize: 14,
-          fontWeight: "700",
+          minHeight: 34,
+          flexDirection: "row",
+          alignItems: "center",
+          alignSelf: "flex-start",
+          gap: spacing.xs,
         }}
       >
+        <Ionicons name="add-circle-outline" size={18} color={colors.blue} />
+        <Text style={{ color: colors.blue, fontSize: 13, fontWeight: "800" }}>
+          Add stop
+        </Text>
+      </Pressable>
+    ) : null}
+
+    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: spacing.md }}>
+      <Ionicons name="location" size={19} color={colors.amber} />
+      <View style={{ flex: 1, gap: spacing.xs }}>
+        <Text style={common.eyebrow}>DROP OFF</Text>
+        <Text style={{ color: colors.text, fontSize: 13, fontWeight: "700" }}>
+          {errand.destination_location || "Drop-off location"}
+        </Text>
+      </View>
+      {canEditTrackedRoute ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Edit drop-off"
+          onPress={() => openRouteEditor()}
+          hitSlop={8}
+          style={{ padding: spacing.xs }}
+        >
+          <Ionicons name="pencil-outline" size={17} color={colors.blue} />
+        </Pressable>
+      ) : null}
+    </View>
+  </View>
+  
+{/* PAYMENT METHOD */}
+{sheetLevel >= 1 ? (
+  <View style={common.card}>
+    <Text style={common.label}>PAYMENT METHOD</Text>
+    <Text style={{ color: colors.text, fontSize: 13, fontWeight: "800" }}>
+      {paymentCategoryLabel}
+    </Text>
+
+    <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md }}>
+      <Ionicons name={paymentIcon} size={22} color={colors.text} />
+      <Text style={{ flex: 1, color: colors.text, fontSize: 14, fontWeight: "700" }}>
         {paymentMethodLabel}
       </Text>
-
       <Text
         style={{
           color: colors.text,
@@ -2270,36 +2212,27 @@ onPress={openRunnerContactActions}
       >
         {paymentAmountText}
       </Text>
-
-      <Ionicons
-        name="information-circle-outline"
-        size={19}
-        color={colors.textMuted}
-      />
-    </View>
-
-    <Text style={common.subtitle}>
-      {paymentStatusText}
-    </Text>
-
-        {paymentNotice && !paymentNeedsAttention ? (
-      <Text style={common.subtitle}>
-        {paymentNotice}
-      </Text>
-    ) : null}
-
-{paymentNeedsAttention &&
-    savedPaymentMethod === "in_app" ? (
-      <Text
-        style={{
-          color: colors.warning,
-          fontSize: 12,
-          fontWeight: "600",
-        }}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Explain payment method"
+        onPress={() => showOverlay({
+          type: "info",
+          title: paymentMethodLabel === "Cash" ? "Cash payment" : "M-PESA payment",
+          message: paymentMethodLabel === "Cash"
+            ? `You will pay ${paymentAmountText} in cash to your Runner for Pick Up & Deliver.`
+            : `Your Pick Up & Deliver service fee is ${paymentAmountText}. M-PESA payment is confirmed by the payment provider.`,
+          showState: false,
+          primaryAction: {
+            label: "Got it",
+            onClick: hideOverlay,
+          },
+        })}
+        hitSlop={8}
+        style={{ padding: spacing.xs }}
       >
-        The M-PESA prompt could not be started. Check your payment status in My Errands.
-      </Text>
-    ) : null}
+        <Ionicons name="information-circle-outline" size={20} color={colors.textMuted} />
+      </Pressable>
+    </View>
   </View>
 ) : null}
 
