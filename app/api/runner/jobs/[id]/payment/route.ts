@@ -107,7 +107,7 @@ export async function GET(
              WHEN EXISTS (
                SELECT 1
                FROM public.payment_records AS pr
-               WHERE pr.errand_id = public.errands.id
+               WHERE pr.errand_id = e.id
                  AND pr.record_type = 'service_payment'
                  AND pr.method = 'Cash'
                  AND pr.status IN ('recorded', 'reconciled')
