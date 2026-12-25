@@ -89,7 +89,7 @@
                          },
                  "android":  {
                                  "package":  "com.sami.runner",
-                                 "versionCode":  20,
+                                 "versionCode":  56,
                                  "permissions":  [
                                                      "ACCESS_COARSE_LOCATION",
                                                      "ACCESS_FINE_LOCATION",
