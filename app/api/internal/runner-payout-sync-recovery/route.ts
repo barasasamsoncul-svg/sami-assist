@@ -89,27 +89,31 @@ export async function POST(request: Request) {
           throw new Error("Completed Runner job has no accepted runner; payout requires operations review.");
         }
         if (job && job.status !== "cancelled") {
+          const customerState = await customerDatabasePool().query(
+            "SELECT service_payment_method, payment_status, cash_due_provider_earning_amount FROM public.errands WHERE id=$1::uuid LIMIT 1",
+            [item.errand_id],
+          );
+          const errand = customerState.rows[0];
+          if (!errand) throw new Error("Runner job is missing its Customer errand projection.");
+          if (job.status === "completed" && errand.service_payment_method === "in_app" && errand.payment_status !== "paid") {
+            throw new Error("Completed in-app Runner job is not backed by a verified Customer payment.");
+          }
+          const cashPaidEarning =
+            errand.service_payment_method === "in_app" && errand.payment_status === "paid"
+              ? Number(errand.cash_due_provider_earning_amount ?? 0)
+              : 0;
+          const walletPayout = Math.max(
+            0,
+            Math.round((Number(item.payout_amount) - cashPaidEarning) * 100) / 100,
+          );
           await client.query(
             `UPDATE public.runner_jobs
              SET runner_payout_amount=$2, currency=$3, updated_at=now()
              WHERE id=$1::uuid`,
-            [job.id, Number(item.payout_amount), item.currency],
+            [job.id, walletPayout, item.currency],
           );
 
           if (job.status === "completed" && job.accepted_runner_id) {
-            const customerState = await customerDatabasePool().query(
-              "SELECT service_payment_method, payment_status, cash_due_provider_earning_amount FROM public.errands WHERE id=$1::uuid LIMIT 1",
-              [item.errand_id],
-            );
-            const errand = customerState.rows[0];
-            if (!errand) throw new Error("Completed Runner job is missing its Customer errand projection.");
-            if (errand.service_payment_method === "in_app" && errand.payment_status !== "paid") {
-              throw new Error("Completed in-app Runner job is not backed by a verified Customer payment.");
-            }
-            const walletPayout = Math.max(
-              0,
-              Math.round((Number(item.payout_amount) - Number(errand.cash_due_provider_earning_amount ?? 0)) * 100) / 100,
-            );
             if (errand.service_payment_method === "in_app" && errand.payment_status === "paid" && walletPayout > 0) {
               await client.query(
                 `INSERT INTO public.runner_wallet_transactions
