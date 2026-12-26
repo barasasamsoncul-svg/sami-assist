@@ -8,6 +8,7 @@ test("new in-app requests are held until the verified full M-PESA callback relea
   const create = read("../app/api/dispatch/route.ts");
   const callback = read("../app/api/payments/mpesa/callback/route.ts");
   const status = read("../app/api/customer/errands/[id]/payment-status/route.ts");
+  const mobileErrand = read("../apps/mobile/app/(app)/errand/[id].tsx");
   assert.match(create, /if \(servicePaymentMethod === "cash"\)\s*\{[\s\S]*customer_runner_dispatch_outbox/);
   assert.match(create, /if \(servicePaymentMethod === "cash"\)\s*\{[\s\S]*after\(async \(\) =>/);
   assert.ok(callback.includes("fullyPaid && errand.status === \"requested\" && !attempt.route_change_id"));
@@ -44,7 +45,7 @@ test("M-PESA cancellation reverses all verified successful STK receipts, and onl
   const migration = read("../database/migrations/2026-12-26-sami-settlement-receipts.sql");
   assert.ok(cancel.includes("status = 'succeeded'"));
   assert.ok(cancel.includes("ON CONFLICT (payment_attempt_id) DO NOTHING"));
-  assert.ok(cancel.includes("(!runnerJob || runnerJob.status === 'cancelled')"));
+  assert.ok(cancel.includes('(!runnerJob || runnerJob.status === "cancelled")'));
   assert.ok(cancel.includes("has_confirmed"));
   assert.ok(cancel.includes('refundStatus === "confirmed"'));
   assert.ok(mobileErrand.includes("/api/customer/errands/"));
