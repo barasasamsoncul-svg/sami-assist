@@ -50,17 +50,20 @@ async function resolveErrandId(context: RouteContext): Promise<string | null> {
   return isUuid(params?.id) ? params.id : null;
 }
 
-async function hasAcceptedRunner(errandId: string): Promise<boolean> {
+async function hasAcceptedRunner(errandId: string, errandStatus: string): Promise<boolean> {
   const result = await runnerDatabasePool().query<{ id: string }>(
     `SELECT j.id::text AS id
      FROM public.runner_jobs AS j
      WHERE j.customer_errand_ref = $1
        AND j.source_projection->>'source' = 'automatic_dispatch'
-       AND j.status IN ('accepted', 'in_progress')
+       AND (
+         j.status IN ('accepted', 'in_progress')
+         OR ($2::text = 'completion_submitted' AND j.status = 'completed')
+       )
        AND j.accepted_runner_id IS NOT NULL
      ORDER BY j.accepted_at DESC NULLS LAST
      LIMIT 1`,
-    [errandId],
+    [errandId, errandStatus],
   );
   return Boolean(result.rows[0]);
 }
@@ -139,7 +142,7 @@ export async function POST(request: Request, context: RouteContext) {
       return respond("A valid final destination must be saved before sharing.", 409);
     }
 
-    if (!(await hasAcceptedRunner(errand.id))) {
+    if (!(await hasAcceptedRunner(errand.id, errand.status))) {
       await client.query("ROLLBACK");
       return respond("Live sharing becomes available after a Runner accepts the ride.", 409);
     }
