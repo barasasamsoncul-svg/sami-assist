@@ -519,8 +519,14 @@ export default function RouteSelectionScreen({
     0,
     Math.floor(Number(routeEditParams.completedStopsCount) || 0),
   );
-  const removeStopIndex = Number(routeEditParams.removeStopIndex);
-  const focusStopIndex = Number(routeEditParams.focusStopIndex);
+  const removeStopIndex =
+    routeEditParams.removeStopIndex?.trim()
+      ? Number(routeEditParams.removeStopIndex)
+      : Number.NaN;
+  const focusStopIndex =
+    routeEditParams.focusStopIndex?.trim()
+      ? Number(routeEditParams.focusStopIndex)
+      : Number.NaN;
 
   const reviewEditApplied = useRef(false);
 const {
