@@ -379,8 +379,8 @@ export async function GET(request: Request) {
  * Admin assignment and Admin completion are intentionally disabled.
  *
  * Automatic dispatch assigns Runner jobs.
- * The Runner completes the Runner-side workflow.
- * The Customer confirms completion or raises a dispute.
+ * Runner completion is projected directly to the Customer errand.
+ * Customer rating and support actions remain separate.
  */
 export async function POST(request: Request) {
   const auth = await authenticateAdmin(request);
@@ -393,7 +393,7 @@ export async function POST(request: Request) {
     {
       ok: false,
       error:
-        "Admin assignment and Admin completion are disabled. Automatic dispatch handles Runner assignment, and the Runner and Customer control the completion workflow.",
+        "Admin assignment and Admin completion are disabled. Automatic dispatch handles Runner assignment, and the Runner controls errand completion.",
     },
     {
       status: 405,
