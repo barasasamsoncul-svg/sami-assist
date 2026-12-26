@@ -47,7 +47,7 @@ test("Customer Share action opens the platform-native share sheet with a newly-c
 test("shared ride page detects iOS and Android and links to their app stores", () => {
   const page = read("../apps/website/features/errands/components/SharedRideTrackingPage.tsx");
   assert.match(page, /Android/i);
-  assert.match(page, /iPad\|iPhone\|iPod/);
+  assert.match(page, /iPad|iPhone|iPod/);
   assert.match(page, /navigator\.maxTouchPoints/);
   assert.match(page, /play\.google\.com\/store\/apps\/details\?id=com\.sami\.errands/);
   assert.match(page, /NEXT_PUBLIC_SAMI_IOS_APP_STORE_URL/);

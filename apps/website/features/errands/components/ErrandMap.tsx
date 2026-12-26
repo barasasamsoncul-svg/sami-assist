@@ -87,6 +87,8 @@ export default function ErrandMap({
   const markersRef = useRef<Record<string, any>>({});
   const routeLineRef = useRef<any>(null);
   const movedRef = useRef(false);
+  const lastFramedDestinationsRef = useRef<string | null>(null);
+  const hasFramedLiveMarkerRef = useRef(false);
   const selectedStopRef = useRef<"pickup" | "destination">("pickup");
   const callbacksRef = useRef({ onPickupChange, onDestinationChange, onRouteCalculated });
   const pointsRef = useRef({ pickup, destination, provider, mode });
@@ -211,11 +213,27 @@ export default function ErrandMap({
     }
 
     const displayPoints = configs.filter(c => c.point).map(c => [c.point!.lat, c.point!.lng]);
-    if (!movedRef.current && displayPoints.length === 1) map.setView(displayPoints[0], 15);
-    if (!movedRef.current && displayPoints.length > 1) {
-      const bounds = L.latLngBounds(displayPoints);
-      if (bounds.isValid()) map.fitBounds(bounds.pad(0.22), { maxZoom: 15 });
+    const destinationFrameKey = [
+      pickup ? `pickup:${pickup.lat}:${pickup.lng}` : "",
+      destination ? `destination:${destination.lat}:${destination.lng}` : "",
+      ...additionalDestinations.map((point) => `stop:${point.lat}:${point.lng}`),
+    ].join("|");
+    const destinationChanged =
+      lastFramedDestinationsRef.current !== destinationFrameKey;
+    const firstLiveFixArrived =
+      Boolean(provider) && !hasFramedLiveMarkerRef.current;
+
+    // Frame once for the route and first live fix. Later GPS updates move
+    // the Runner marker without repeatedly moving the recipient's camera.
+    if (!movedRef.current && (destinationChanged || firstLiveFixArrived)) {
+      if (displayPoints.length === 1) map.setView(displayPoints[0], 15);
+      if (displayPoints.length > 1) {
+        const bounds = L.latLngBounds(displayPoints);
+        if (bounds.isValid()) map.fitBounds(bounds.pad(0.22), { maxZoom: 15 });
+      }
+      lastFramedDestinationsRef.current = destinationFrameKey;
     }
+    if (provider) hasFramedLiveMarkerRef.current = true;
   }, [pickup?.lat, pickup?.lng, destination?.lat, destination?.lng, provider?.lat, provider?.lng, additionalDestinations, liveMarkerLabel, mode, mapReady, applyPoint, pickup, destination, provider]);
 
   useEffect(() => {
