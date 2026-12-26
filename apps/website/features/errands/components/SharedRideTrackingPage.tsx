@@ -1,9 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import ErrandMap, { type LocationPoint } from "@/apps/website/features/errands/components/ErrandMap";
+import ErrandMap from "@/apps/website/features/errands/components/ErrandMap";
 
-type SharedDestination = LocationPoint & { label: string };
+type SharedDestination = {
+  latitude: number;
+  longitude: number;
+  label: string;
+};
 type SharedRideResponse = {
   destinations: SharedDestination[];
   runnerLocation: {

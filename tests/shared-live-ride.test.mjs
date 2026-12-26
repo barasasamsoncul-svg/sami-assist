@@ -61,6 +61,8 @@ test("shared map shows no pickup and can draw multiple destination markers", () 
   assert.match(map, /additionalDestinations/);
   assert.match(map, /liveMarkerLabel/);
   assert.match(map, /showTrackingCoordinates/);
+  assert.match(map, /firstLiveFixArrived/);
+  assert.match(map, /lastFramedDestinationsRef\.current !== destinationFrameKey/);
   assert.match(page, /pickup=\{null\}/);
   assert.match(page, /additionalDestinations=\{additionalDestinations\}/);
   assert.match(page, /locationVisibilityNote=/);

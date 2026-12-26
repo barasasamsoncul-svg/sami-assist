@@ -1647,6 +1647,120 @@ async function payPendingRouteChange() {
     { featureType: "water", elementType: "geometry", stylers: [{ color: "#DDEAF7" }] },
   ];
 
+useFocusEffect(
+  useCallback(() => {
+    let active = true;
+
+    if (!id || !runnerTrackingActive || isRunnerUiPreview) {
+      setShareLinkActive(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    void apiRequest<{ active: boolean }>(
+      `/api/customer/errands/${encodeURIComponent(id)}/share-link`,
+    )
+      .then((result) => {
+        if (active) setShareLinkActive(result.active === true);
+      })
+      .catch(() => {
+        if (active) setShareLinkActive(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [id, runnerTrackingActive, isRunnerUiPreview]),
+);
+
+async function shareLiveRide() {
+  if (!id || sharingRide || !runnerTrackingActive || isRunnerUiPreview) return;
+
+  setSharingRide(true);
+  try {
+    const result = await apiRequest<{
+      shareUrl: string;
+      expiresAt: string;
+    }>(
+      `/api/customer/errands/${encodeURIComponent(id)}/share-link`,
+      { method: "POST" },
+    );
+
+    if (
+      typeof result.shareUrl !== "string" ||
+      !/^https:\/\//i.test(result.shareUrl)
+    ) {
+      throw new Error("SaMi did not return a valid live tracking link.");
+    }
+
+    setShareLinkActive(true);
+    await Share.share(
+      {
+        title: "Share live SaMi tracking",
+        message: `Track my SaMi ride live: ${result.shareUrl}`,
+        url: result.shareUrl,
+      },
+      {
+        dialogTitle: "Share live SaMi tracking",
+      },
+    );
+  } catch (cause) {
+    showOverlay({
+      type: "error",
+      title: "Could not share live tracking",
+      message:
+        cause instanceof Error
+          ? cause.message
+          : "SaMi could not create the live tracking link. Please try again.",
+      showState: false,
+      primaryAction: {
+        label: "Close",
+        onClick: hideOverlay,
+      },
+    });
+  } finally {
+    setSharingRide(false);
+  }
+}
+
+async function stopSharingLiveRide() {
+  if (!id || !shareLinkActive) return;
+
+  try {
+    await apiRequest(
+      `/api/customer/errands/${encodeURIComponent(id)}/share-link`,
+      { method: "DELETE" },
+    );
+    setShareLinkActive(false);
+    showOverlay({
+      type: "success",
+      title: "Live link disabled",
+      message: "Anyone with the previous link can no longer view this ride.",
+      showState: false,
+      primaryAction: {
+        label: "Done",
+        onClick: hideOverlay,
+      },
+    });
+  } catch (cause) {
+    showOverlay({
+      type: "error",
+      title: "Could not stop sharing",
+      message:
+        cause instanceof Error
+          ? cause.message
+          : "SaMi could not disable the live tracking link.",
+      showState: false,
+      primaryAction: {
+        label: "Close",
+        onClick: hideOverlay,
+      },
+    });
+  }
+}
+
+
   if (loading && !errand) return <SafeAreaView style={common.screen}><ActivityIndicator style={{ flex: 1 }} color={colors.blue} /></SafeAreaView>;
   if (!errand) return <SafeAreaView style={common.screen}><Text style={common.error}>{error || "Delivery details are unavailable."}</Text></SafeAreaView>;
 
@@ -2825,118 +2939,6 @@ onPress={openRunnerContactActions}
 
 <View>
         
-useFocusEffect(
-  useCallback(() => {
-    let active = true;
-
-    if (!id || !runnerTrackingActive || isRunnerUiPreview) {
-      setShareLinkActive(false);
-      return () => {
-        active = false;
-      };
-    }
-
-    void apiRequest<{ active: boolean }>(
-      `/api/customer/errands/${encodeURIComponent(id)}/share-link`,
-    )
-      .then((result) => {
-        if (active) setShareLinkActive(result.active === true);
-      })
-      .catch(() => {
-        if (active) setShareLinkActive(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [id, runnerTrackingActive, isRunnerUiPreview]),
-);
-
-async function shareLiveRide() {
-  if (!id || sharingRide || !runnerTrackingActive || isRunnerUiPreview) return;
-
-  setSharingRide(true);
-  try {
-    const result = await apiRequest<{
-      shareUrl: string;
-      expiresAt: string;
-    }>(
-      `/api/customer/errands/${encodeURIComponent(id)}/share-link`,
-      { method: "POST" },
-    );
-
-    if (
-      typeof result.shareUrl !== "string" ||
-      !/^https:\/\//i.test(result.shareUrl)
-    ) {
-      throw new Error("SaMi did not return a valid live tracking link.");
-    }
-
-    setShareLinkActive(true);
-    await Share.share(
-      {
-        title: "Share live SaMi tracking",
-        message: `Track my SaMi ride live: ${result.shareUrl}`,
-        url: result.shareUrl,
-      },
-      {
-        dialogTitle: "Share live SaMi tracking",
-      },
-    );
-  } catch (cause) {
-    showOverlay({
-      type: "error",
-      title: "Could not share live tracking",
-      message:
-        cause instanceof Error
-          ? cause.message
-          : "SaMi could not create the live tracking link. Please try again.",
-      showState: false,
-      primaryAction: {
-        label: "Close",
-        onClick: hideOverlay,
-      },
-    });
-  } finally {
-    setSharingRide(false);
-  }
-}
-
-async function stopSharingLiveRide() {
-  if (!id || !shareLinkActive) return;
-
-  try {
-    await apiRequest(
-      `/api/customer/errands/${encodeURIComponent(id)}/share-link`,
-      { method: "DELETE" },
-    );
-    setShareLinkActive(false);
-    showOverlay({
-      type: "success",
-      title: "Live link disabled",
-      message: "Anyone with the previous link can no longer view this ride.",
-      showState: false,
-      primaryAction: {
-        label: "Done",
-        onClick: hideOverlay,
-      },
-    });
-  } catch (cause) {
-    showOverlay({
-      type: "error",
-      title: "Could not stop sharing",
-      message:
-        cause instanceof Error
-          ? cause.message
-          : "SaMi could not disable the live tracking link.",
-      showState: false,
-      primaryAction: {
-        label: "Close",
-        onClick: hideOverlay,
-      },
-    });
-  }
-}
 
 {/* SHARE LIVE RIDE */}
         <Pressable
