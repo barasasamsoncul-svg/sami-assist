@@ -27,8 +27,7 @@ async function paymentTotal(client: PoolClient, errandId: string) {
            AND record_type = 'refund'
            AND method = 'M-Pesa'
            AND status IN ('recorded','reconciled')), 0)
-       - COALESCE((SELECT SUM(amount) FROM public.mpesa_reversal_outbox
-         WHERE errand_id = $1::uuid AND status = 'succeeded'), 0)::numeric AS amount`,
+        AS amount`,
     [errandId],
   );
   return Number(result.rows[0]?.amount ?? 0);
