@@ -23,6 +23,9 @@ type Errand = {
   service_payment_method?: string | null;
   payment_status?: string | null;
   created_at?: string | null;
+  activity_at?: string | null;
+  customer_charge_amount?: string | number | null;
+  customer_payment_count?: string | number | null;
   transport_type?: string | null;
   runner_name?: string | null;
 };
@@ -35,6 +38,15 @@ function displayDate(value?: string | null) {
   if (!Number.isFinite(date.getTime())) return "";
   return date.toLocaleDateString("en-KE", { day: "numeric", month: "short" }) + ", " +
     date.toLocaleTimeString("en-KE", { hour: "numeric", minute: "2-digit" });
+}
+
+function customerCharge(item: Errand): number {
+  const recordedCount = Number(item.customer_payment_count || 0);
+  const recordedAmount = Number(item.customer_charge_amount || 0);
+  if (item.status === "cancelled" || recordedCount > 0) return recordedAmount;
+  if (item.service_payment_method === "cash") return 0;
+  if (item.service_payment_method === "in_app" && item.payment_status !== "paid") return 0;
+  return Number(item.service_fee_amount || 0);
 }
 
 function monthKey(value?: string | null) {
@@ -100,14 +112,14 @@ export default function ErrandsScreen() {
   const historyItems = useMemo(
     () => items
       .filter((item) => ["completed", "cancelled"].includes(item.status))
-      .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()),
+      .sort((a, b) => new Date(b.activity_at || b.created_at || 0).getTime() - new Date(a.activity_at || a.created_at || 0).getTime()),
     [items],
   );
 
   const groupedHistory = useMemo(() => {
     const groups = new Map<string, Errand[]>();
     for (const item of historyItems) {
-      const key = monthKey(item.created_at);
+      const key = monthKey(item.activity_at || item.created_at);
       groups.set(key, [...(groups.get(key) || []), item]);
     }
     return Array.from(groups.entries());
@@ -207,11 +219,11 @@ export default function ErrandsScreen() {
                           {item.pickup_location || "Pickup location unavailable"}
                         </Text>
                         <Text style={{ color: colors.textMuted, fontSize: 12 }}>
-                          {displayDate(item.created_at)}{item.status === "cancelled" ? " · Cancelled" : ""}
+                          {displayDate(item.activity_at || item.created_at)}{item.status === "cancelled" ? " · Cancelled" : ""}
                         </Text>
                       </View>
                       <Text numberOfLines={1} style={{ color: colors.textMuted, fontSize: 13, fontWeight: "600", marginLeft: 3 }}>
-                        KES {Number(item.service_fee_amount || 0).toLocaleString("en-KE", { maximumFractionDigits: 2 })}
+                        KES {customerCharge(item).toLocaleString("en-KE", { maximumFractionDigits: 2 })}
                       </Text>
                     </Pressable>
                   ))}

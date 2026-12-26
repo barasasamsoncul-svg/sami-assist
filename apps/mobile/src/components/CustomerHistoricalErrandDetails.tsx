@@ -251,18 +251,19 @@ export default function CustomerHistoricalErrandDetails({ errand, events, paymen
   const fare = asNumber(errand.transport_fare_amount);
   const discount = asNumber(errand.discount_amount);
   const method = errand.service_payment_method === "in_app" ? "M-Pesa" :
-    errand.service_payment_method === "cash" ? "Cash" : "Not recorded";
+    errand.service_payment_method === "cash" ? "Cash" : servicePayments[0]?.method || "Not recorded";
   const cashRecorded = servicePayments
     .filter((item) => item.method.toLowerCase() === "cash")
     .reduce((total, item) => total + Number(item.amount || 0), 0);
   const recordedServicePayments = servicePayments.reduce((total, item) => total + Number(item.amount || 0), 0);
   const receiptAvailable = servicePayments.length > 0;
 
-  const completionEvent = [...events].reverse().find((event) =>
-    event.to_status === "completed" ||
-    /(errand_completed|completion_confirmed|completion_accepted)/i.test(event.event_type || ""),
+  const terminalEvent = [...events].reverse().find((event) =>
+    event.to_status === errand.status ||
+    (errand.status === "completed" && /(errand_completed|completion_confirmed|completion_accepted)/i.test(event.event_type || "")) ||
+    (errand.status === "cancelled" && /cancel/i.test(event.event_type || "")),
   );
-  const completedAt = completionEvent?.created_at || errand.created_at;
+  const activityAt = terminalEvent?.created_at || errand.created_at;
 
   const pickupTime = findEventTime(
     events,
@@ -322,7 +323,7 @@ export default function CustomerHistoricalErrandDetails({ errand, events, paymen
         ).join("; "),
         ...(refunds.length ? ["Refunds: " + refunds.map((item) => formatAmount(item.amount)).join(", ")] : []),
         "Payment status: " + (errand.service_payment_method === "cash"
-          ? (cashRecorded + 0.01 >= serviceFee ? "Cash recorded" : "Cash collection not fully recorded")
+          ? (serviceFee <= 0 ? "No cash due" : cashRecorded + 0.01 >= serviceFee ? "Cash recorded" : "Cash collection not fully recorded")
           : (errand.payment_status || "unpaid")),
       ];
       await Share.share({ title: "SaMi Errand Payment Receipt", message: lines.join("\n") });
@@ -366,7 +367,7 @@ export default function CustomerHistoricalErrandDetails({ errand, events, paymen
                 : "Errand details"}
             </Text>
             <Text style={{ color: colors.textMuted, fontSize: 12 }}>
-              {completedAt ? new Date(completedAt).toLocaleDateString("en-KE", { weekday: "short", day: "numeric", month: "short" }) : transportLabel(errand.transport_type)}
+              {activityAt ? new Date(activityAt).toLocaleDateString("en-KE", { weekday: "short", day: "numeric", month: "short" }) : transportLabel(errand.transport_type)}
             </Text>
           </View>
           <View style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: colors.blueSoft }}>
@@ -502,7 +503,7 @@ export default function CustomerHistoricalErrandDetails({ errand, events, paymen
               </Text>
               <Text style={{ color: colors.textMuted, fontSize: 10 }}>
                 {errand.service_payment_method === "cash"
-                  ? (cashRecorded + 0.01 >= serviceFee ? "Cash recorded" : "Cash collection not recorded")
+                  ? (serviceFee <= 0 ? "No cash due" : cashRecorded + 0.01 >= serviceFee ? "Cash recorded" : "Cash collection not recorded")
                   : (errand.payment_status === "paid" ? "Payment confirmed" : "Payment pending")}
               </Text>
             </View>
