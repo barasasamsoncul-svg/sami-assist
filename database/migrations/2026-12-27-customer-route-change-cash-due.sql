@@ -1,4 +1,3 @@
-BEGIN;
 
 ALTER TABLE public.errands
   ADD COLUMN IF NOT EXISTS cash_due_amount numeric(12,2) NOT NULL DEFAULT 0
@@ -15,4 +14,3 @@ INSERT INTO public.schema_migrations(version)
 VALUES ('2026-12-27-customer-route-change-cash-due')
 ON CONFLICT (version) DO NOTHING;
 
-COMMIT;
