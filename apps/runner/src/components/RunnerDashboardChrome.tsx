@@ -619,7 +619,25 @@ export function SaMiRunnerDashboardChrome({
           ) : null}
         </Pressable>
 
-        <View style={styles.headerRightSpacer} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Share SaMi Runner invitation"
+          accessibilityHint="Open the share menu to invite someone to SaMi Runner."
+          onPress={handleInviteFriends}
+          style={({ pressed }) => [
+            styles.hamburgerButton,
+            {
+              backgroundColor: navy,
+              opacity: pressed ? 0.78 : 1,
+            },
+          ]}
+        >
+          <Ionicons
+            name="share-social-outline"
+            size={22}
+            color="#FFFFFF"
+          />
+        </Pressable>
       </View>
 
       {/*
