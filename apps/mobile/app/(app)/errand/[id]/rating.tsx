@@ -10,7 +10,7 @@ import {
 } from "react-native";
 import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { apiRequest } from "@/api";
 import { useSaMiTheme } from "@/theme";
@@ -35,6 +35,7 @@ export default function CustomerRunnerRatingScreen() {
   const params = useLocalSearchParams<{ id?: string | string[] }>();
   const errandId = Array.isArray(params.id) ? params.id[0] : params.id;
   const { colors, spacing } = useSaMiTheme();
+  const insets = useSafeAreaInsets();
 
   const [ratingData, setRatingData] = useState<RatingResponse | null>(null);
   const [score, setScore] = useState(0);
