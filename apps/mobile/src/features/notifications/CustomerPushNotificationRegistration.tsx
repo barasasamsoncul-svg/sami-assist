@@ -175,7 +175,7 @@ async function registerCustomerPushToken(
           },
         },
       ],
-    )catch((cause) => {
+    ).catch((cause) => {
       console.warn(
         "[SaMi Customer Notifications] Call actions could not be registered.",
         cause instanceof Error ? cause.message : "Unknown error",
