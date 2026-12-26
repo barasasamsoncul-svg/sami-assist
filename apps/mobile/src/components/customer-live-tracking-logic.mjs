@@ -29,6 +29,24 @@ export function shouldAnimateRunnerFix(
   return captureGapMs > 0 && captureGapMs <= 12_000;
 }
 
+export function getRunnerTransportMarkerType(vehicleType) {
+  switch (typeof vehicleType === "string" ? vehicleType.trim().toLowerCase() : "") {
+    case "bike":
+    case "bicycle":
+      return "bicycle";
+    case "motorbike":
+    case "motorcycle":
+      return "motorbike";
+    case "vehicle":
+    case "car":
+    case "van":
+    case "other":
+      return "vehicle";
+    default:
+      return null;
+  }
+}
+
 export function getRunnerMarkerRotation(headingDegrees, speedMetersPerSecond, isFresh, transportType) {
   if (
     transportType !== "bicycle" &&

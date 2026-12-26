@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   getRunnerMarkerRotation,
+  getRunnerTransportMarkerType,
   isCurrentRunnerLocationRequest,
   isRunnerFixTimestampOrdered,
   shouldAnimateRunnerFix,
@@ -23,11 +24,26 @@ test("Customer live tracking renders only the transport-mode icon for the Runner
   assert.match(screen, /AnimatedRunnerMarker = Marker\.Animated as unknown as ComponentType/);
   assert.match(marker, /accessibilityLabel=/);
   assert.match(marker, /<Ionicons[\s\S]*name=\{/);
-  assert.match(marker, /errand\.transport_type/);
+  assert.match(screen, /getRunnerTransportMarkerType\(customerRunnerVehicle\?\.vehicleType\)/);
+  assert.match(marker, /runnerMarkerTransportType/);
+  assert.doesNotMatch(marker, /errand\.transport_type/);
   assert.doesNotMatch(marker, /\btitle=|\bdescription=|pinColor=/);
   assert.match(marker, /name="motorbike"/);
   assert.match(marker, /"bicycle"/);
   assert.match(marker, /"car"/);
+});
+
+test("approved Runner vehicle aliases select the correct moving transport glyph", () => {
+  assert.equal(getRunnerTransportMarkerType("bike"), "bicycle");
+  assert.equal(getRunnerTransportMarkerType("bicycle"), "bicycle");
+  assert.equal(getRunnerTransportMarkerType("motorbike"), "motorbike");
+  assert.equal(getRunnerTransportMarkerType("motorcycle"), "motorbike");
+  assert.equal(getRunnerTransportMarkerType("vehicle"), "vehicle");
+  assert.equal(getRunnerTransportMarkerType("car"), "vehicle");
+  assert.equal(getRunnerTransportMarkerType("van"), "vehicle");
+  assert.equal(getRunnerTransportMarkerType("other"), "vehicle");
+  assert.equal(getRunnerTransportMarkerType(null), null);
+  assert.equal(getRunnerTransportMarkerType("unknown"), null);
 });
 
 test("fresh Runner GPS fixes animate only across a short, continuous fresh interval", () => {
@@ -112,9 +128,11 @@ test("Customer tracking wires request serialization, errand epochs, route refitt
   assert.match(screen, /Animated\.parallel\(\[/);
   assert.match(screen, /animatedCoordinate\.setValue\(nextRegion\)/);
   assert.ok(
-    screen.includes("}, [id, lifecycle.status, errand?.transport_type]);"),
-    "Runner location polling must refresh when the loaded transport type changes",
+    screen.includes("}, [id, runnerTrackingActive, runnerMarkerTransportType]);"),
+    "Runner location refresh must follow the accepted dispatch state and resolved vehicle type",
   );
+  assert.match(screen, /lifecycle\.lifecycle\?\.dispatch\.status === "accepted"/);
+  assert.match(screen, /if \(!runnerTrackingActive\) return;/);
   assert.ok(
     screen.includes('{runner &&\n  runnerAnimatedCoordinateRef.current &&\n  (errand.transport_type === "bicycle" ||'),
     "The transport marker must wait until a supported transport type is known",
@@ -129,11 +147,24 @@ test("Customer live location API remains scoped to the assigned Runner and activ
   assert.match(endpoint, /e\.customer_id = \$2/);
   assert.match(endpoint, /j\.accepted_runner_id = \$2::uuid/);
   assert.match(endpoint, /j\.customer_errand_ref = \$1/);
+  assert.match(endpoint, /j\.status IN \('accepted', 'in_progress'\)/);
+  assert.doesNotMatch(endpoint, /customer_runner_assignment_projection/);
   assert.match(endpoint, /j\.status IN \(\s*'accepted',\s*'in_progress'/);
   assert.match(endpoint, /LOCATION_FRESHNESS_SECONDS = 90/);
   assert.match(endpoint, /isFresh:/);
   assert.match(publisher, /INSERT INTO public\.runner_live_locations/);
   assert.match(publisher, /activeJob\.status === "accepted" \|\| activeJob\.status === "in_progress"/);
   assert.match(runnerService, /publishRunnerLocation\(/);
+  assert.match(runnerService, /export async function publishRunnerLocationNow/);
+  assert.match(runnerService, /await startRunnerLocationTracking\(\)/);
   assert.match(runnerService, /MIN_PUBLISH_INTERVAL_MS = 5_000/);
+
+  const customerVehicleEndpoint = read("../app/api/customer/errands/[id]/runner-vehicle/route.ts");
+  assert.match(customerVehicleEndpoint, /j\.customer_errand_ref = \$1/);
+  assert.match(customerVehicleEndpoint, /j\.accepted_runner_id IS NOT NULL/);
+  assert.doesNotMatch(customerVehicleEndpoint, /customer_runner_assignment_projection/);
+
+  const dashboard = read("../apps/runner/src/features/runner-dashboard/useRunnerDashboard.ts");
+  assert.match(dashboard, /void publishRunnerLocationNow\(\)\.catch/);
+  assert.match(dashboard, /Immediate accepted-job location publish failed/);
 });

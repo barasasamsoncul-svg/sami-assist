@@ -23,8 +23,6 @@ type CustomerErrandAccess = {
   id: string;
   status: string;
   provider_id: string | null;
-  runner_ref: string | null;
-  runner_job_status: string | null;
 };
 
 type RunnerVehicleRow = {
@@ -106,14 +104,9 @@ export async function GET(
         `SELECT
            e.id::text AS id,
            e.status,
-           e.provider_id::text AS provider_id,
-           p.runner_ref,
-           p.runner_job_status
+           e.provider_id::text AS provider_id
 
          FROM public.errands AS e
-
-         LEFT JOIN public.customer_runner_assignment_projection AS p
-           ON p.errand_id = e.id
 
          WHERE e.id = $1::uuid
            AND e.customer_id = $2
@@ -133,9 +126,7 @@ export async function GET(
     }
 
     if (
-      !isUuid(errand.runner_ref) ||
-      !ACTIVE_STATUSES.has(errand.status) ||
-      !ACTIVE_STATUSES.has(errand.runner_job_status ?? "")
+      !["assigned", ...ACTIVE_STATUSES].includes(errand.status)
     ) {
       return emptyVehicleResponse();
     }
@@ -158,7 +149,6 @@ export async function GET(
            ON v.runner_id = a.id
 
          WHERE j.customer_errand_ref = $1
-           AND j.accepted_runner_id = $2::uuid
 
            AND j.source_projection->>'source'
              = 'automatic_dispatch'
@@ -168,6 +158,7 @@ export async function GET(
              'in_progress',
              'completion_submitted'
            )
+           AND j.accepted_runner_id IS NOT NULL
 
            AND a.account_status = 'active'
            AND a.verification_status = 'approved'
@@ -176,12 +167,13 @@ export async function GET(
            AND v.is_active = true
 
          ORDER BY
+           j.accepted_at DESC NULLS LAST,
            v.approved_at DESC NULLS LAST,
            v.updated_at DESC,
            v.created_at DESC
 
          LIMIT 1`,
-        [errand.id, errand.runner_ref],
+        [errand.id],
       );
 
     const row = runnerResult.rows[0];

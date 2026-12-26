@@ -25,6 +25,7 @@ import {
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import {
   getRunnerMarkerRotation,
+  getRunnerTransportMarkerType,
   isCurrentRunnerLocationRequest,
   isRunnerFixTimestampOrdered,
   shouldAnimateRunnerFix,
@@ -248,6 +249,12 @@ const paymentNeedsAttention =
     const assignedRunnerRef =
   lifecycle.runner?.runnerRef ?? null;
 
+  const runnerTrackingActive =
+    lifecycle.lifecycle?.dispatch.status === "accepted" ||
+    ["accepted", "in_progress", "completion_submitted"].includes(
+      lifecycle.status || "",
+    );
+
 useFocusEffect(
   useCallback(() => {
     let active = true;
@@ -324,7 +331,7 @@ useFocusEffect(
   useCallback(() => {
     let active = true;
 
-    if (!id || !assignedRunnerRef || isRunnerUiPreview) {
+    if (!id || !runnerTrackingActive || isRunnerUiPreview) {
       setCustomerRunnerVehicle(null);
       setCustomerRunnerVehicleLoading(false);
 
@@ -364,7 +371,7 @@ useFocusEffect(
     };
   }, [
     id,
-    assignedRunnerRef,
+    runnerTrackingActive,
     isRunnerUiPreview,
   ]),
 );
@@ -472,6 +479,8 @@ function cancelSearch() {
   useState<string | null>(null);
   const [customerRunnerVehicle, setCustomerRunnerVehicle] =
   useState<RunnerVehicleResponse["vehicle"]>(null);
+  const runnerMarkerTransportType =
+    getRunnerTransportMarkerType(customerRunnerVehicle?.vehicleType);
   const [customerVerification, setCustomerVerification] =
   useState<CustomerErrandVerification | null>(null);
   const [copiedVerificationKey, setCopiedVerificationKey] =
@@ -1075,7 +1084,7 @@ const sheetPanResponder = useMemo(
   const refreshRunnerLocation = useCallback(async () => {
     if (
       !id ||
-      !["accepted", "in_progress", "completion_submitted"].includes(lifecycle.status || "") ||
+      !runnerTrackingActive ||
       runnerLocationRequestInFlightRef.current
     ) {
       return;
@@ -1175,7 +1184,7 @@ const sheetPanResponder = useMemo(
                 response.location.headingDegrees,
                 response.location.speedMetersPerSecond,
                 response.location.isFresh,
-                errand?.transport_type,
+                runnerMarkerTransportType,
               ),
             );
           } else {
@@ -1210,14 +1219,14 @@ const sheetPanResponder = useMemo(
         setLocationLoading(false);
       }
     }
-  }, [id, lifecycle.status, errand?.transport_type]);
+  }, [id, runnerTrackingActive, runnerMarkerTransportType]);
 
   useEffect(() => {
-    if (!["accepted", "in_progress", "completion_submitted"].includes(lifecycle.status || "")) return;
+    if (!runnerTrackingActive) return;
     void refreshRunnerLocation();
     const timer = setInterval(() => { void refreshRunnerLocation(); }, 4000);
     return () => clearInterval(timer);
-  }, [refreshRunnerLocation, lifecycle.status]);
+  }, [refreshRunnerLocation, runnerTrackingActive]);
 
   useEffect(() => {
     if (!lifecycle.lifecycle || !lifecycle.status) return;
@@ -1694,9 +1703,7 @@ async function payPendingRouteChange() {
           {destination ? <Marker coordinate={destination} title="Drop-off" description={errand.destination_location || "Drop-off location"} pinColor={colors.amber} /> : null}
 {runner &&
   runnerAnimatedCoordinateRef.current &&
-  (errand.transport_type === "bicycle" ||
-    errand.transport_type === "motorbike" ||
-    errand.transport_type === "vehicle") ? (
+  runnerMarkerTransportType ? (
   <AnimatedRunnerMarker
     coordinate={runnerAnimatedCoordinateRef.current}
     anchor={{ x: 0.5, y: 0.5 }}
@@ -1704,15 +1711,15 @@ async function payPendingRouteChange() {
     rotation={runnerMarkerRotation ?? 0}
     zIndex={20}
     accessibilityLabel={
-      errand.transport_type === "bicycle"
+      runnerMarkerTransportType === "bicycle"
         ? "Runner on bicycle"
-        : errand.transport_type === "motorbike"
+        : runnerMarkerTransportType === "motorbike"
           ? "Runner on motorbike"
           : "Runner in vehicle"
     }
   >
     <View pointerEvents="none" style={{ alignItems: "center", justifyContent: "center" }}>
-      {errand.transport_type === "motorbike" ? (
+      {runnerMarkerTransportType === "motorbike" ? (
         <MaterialCommunityIcons
           name="motorbike"
           size={32}
@@ -1720,7 +1727,7 @@ async function payPendingRouteChange() {
         />
       ) : (
         <Ionicons
-          name={errand.transport_type === "bicycle" ? "bicycle" : "car"}
+          name={runnerMarkerTransportType === "bicycle" ? "bicycle" : "car"}
           size={32}
           color={runnerLocationIsFresh ? colors.blue : colors.textMuted}
         />

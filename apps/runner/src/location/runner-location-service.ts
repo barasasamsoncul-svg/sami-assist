@@ -574,6 +574,32 @@ export async function requestRunnerCurrentLocation(): Promise<RunnerLocationFix>
 }
 
 /**
+ * Publishes a current GPS fix immediately after an errand is accepted.
+ * The continuous background task remains responsible for subsequent updates.
+ */
+export async function publishRunnerLocationNow(): Promise<void> {
+  await startRunnerLocationTracking();
+
+  const fix = await requestRunnerCurrentLocation();
+
+  await publishRunnerLocation({
+    latitude: fix.latitude,
+    longitude: fix.longitude,
+    accuracy: fix.horizontalAccuracyMeters,
+    heading: fix.bearing,
+    speed: fix.speedMetersPerSecond,
+  });
+
+  // Keep the background publisher's distance/time gate in sync with this
+  // explicit first accepted-job update.
+  lastPublishedAt = Date.now();
+  lastPublishedCoordinates = {
+    latitude: fix.latitude,
+    longitude: fix.longitude,
+  };
+}
+
+/**
  * Requests foreground and background location permissions.
  */
 export async function requestRunnerLocationPermissions(): Promise<void> {

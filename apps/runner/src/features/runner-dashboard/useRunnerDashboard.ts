@@ -8,6 +8,7 @@ import {
   startRunnerLocationTracking,
   stopRunnerLocationTracking,
   subscribeToRunnerLocation,
+  publishRunnerLocationNow,
 } from "@/location/runner-location-service";
 
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -1431,6 +1432,13 @@ const shouldPollIncomingErrand = Boolean(
       try {
         await acceptRunnerJob(job.id);
 
+        void publishRunnerLocationNow().catch((cause) => {
+          console.warn(
+            "[SaMi Runner] Immediate accepted-job location publish failed.",
+            cause instanceof Error ? cause.message : "Unknown location error.",
+          );
+        });
+
         if (!mountedRef.current) return;
 
         await loadDashboard(true);
@@ -1480,6 +1488,13 @@ const shouldPollIncomingErrand = Boolean(
 
     try {
       await acceptRunnerJob(incomingErrand.id);
+
+      void publishRunnerLocationNow().catch((cause) => {
+        console.warn(
+          "[SaMi Runner] Immediate accepted-job location publish failed.",
+          cause instanceof Error ? cause.message : "Unknown location error.",
+        );
+      });
 
       if (!mountedRef.current) return;
 
