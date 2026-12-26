@@ -17,7 +17,7 @@ test("Customer is moved from live tracking to completion payment at destination"
 test("Customer completion payment waits for recorded cash or provider-confirmed M-PESA and Runner completion", () => {
   const endpoint = read("../app/api/customer/errands/[id]/completion-payment/route.ts");
   const screen = read("../apps/mobile/app/(app)/errand/[id]/completion-payment.tsx");
-  const checkout = read("../app/api/payments/mpesa/checkout/route.ts");
+  const callback = read("../app/api/payments/mpesa/callback/route.ts");
   assert.ok(endpoint.includes('errand.payment_status === "paid"'));
   assert.ok(endpoint.includes("payment_records"));
   assert.ok(endpoint.includes('runnerJob.status === "completed"'));
@@ -26,7 +26,9 @@ test("Customer completion payment waits for recorded cash or provider-confirmed 
   assert.ok(screen.includes("/api/payments/mpesa/checkout"));
   assert.ok(screen.includes("setInterval"));
   assert.ok(screen.includes("readyForRating"));
-  assert.ok(checkout.includes("payment_status = 'paid'"));
+  assert.ok(callback.includes("payment_status = 'paid'"));
+  assert.ok(callback.includes("status='succeeded'"));
+  assert.ok(callback.includes("M-PESA payment was confirmed by the payment provider."));
 });
 
 test("Customer Runner rating allows a reason or comment below three stars and optional comment at three or above", () => {
