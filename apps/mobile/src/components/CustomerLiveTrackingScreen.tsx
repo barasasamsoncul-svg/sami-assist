@@ -1794,10 +1794,10 @@ async function payPendingRouteChange() {
     elevation: 8,
     overflow: "hidden",
   }}
+  {...sheetPanResponder.panHandlers}
 >
 {/* FULL-WIDTH SHEET DRAG AREA */}
 <View
-  {...sheetPanResponder.panHandlers}
   onLayout={(event) => {
     setSheetHandleHeight(event.nativeEvent.layout.height);
   }}
