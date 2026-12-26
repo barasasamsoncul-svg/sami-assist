@@ -113,8 +113,13 @@ test("route changes remain proposals until required Runner approval and M-PESA p
   assert.match(routeApi, /pending_route_change = \$2::jsonb/);
   assert.match(routeApi, /runnerApprovalRequired/);
   assert.match(routeApi, /additionalPaymentAmount/);
-  assert.match(routeApi, /addedStops = tripStarted\s*\?\s*routeStops\.slice/);
-  assert.match(routeApi, /addedStops = tripStarted[\s\S]*routeStops\.filter/);
+  assert.match(routeApi, /const sameStop = \(left: RouteStop, right: RouteStop\)/);
+  assert.match(routeApi, /const addedStops = routeStops\.filter/);
+  assert.match(routeApi, /const removedStops = previousStops\.filter/);
+  assert.match(routeApi, /const routeStopsChanged = !routeStopsUnchanged/);
+  assert.match(routeApi, /requiresRunnerApproval\s*=\s*tripStarted\s*&&\s*\(routeStopsChanged/);
+  assert.match(routeApi, /completedStopsCount/);
+  assert.match(routeApi, /completedStopsPreserved/);
   assert.match(routeApi, /record_type = 'refund'/);
   assert.match(routeApi, /Manually recorded by operations/);
   assert.match(routeApi, /routeApplied: false/);
@@ -219,11 +224,14 @@ test("active-trip route edits are append-only and always require Runner approval
   const routeScreen = read("../apps/mobile/src/components/RouteSelectionScreen.tsx");
 
   assert.match(routeApi, /const tripStarted =/);
-  assert.match(routeApi, /existingStopsPreserved/);
+  assert.match(routeApi, /completedStopsPreserved/);
+  assert.match(routeApi, /completedStopsCount/);
+  assert.match(routeApi, /route_stop_index/);
   assert.match(routeApi, /pickupUnchanged/);
   assert.match(routeApi, /deliveryUnchanged/);
-  assert.match(routeApi, /routeStops\.slice\(previousStops\.length\)/);
-  assert.match(routeApi, /requiresRunnerApproval\s*=\s*tripStarted\s*&&\s*\(addedStops\.length > 0 \|\| !pickupUnchanged \|\| !deliveryUnchanged\)/);
+  assert.match(routeApi, /routeStopsChanged/);
+  assert.match(routeApi, /removedStops/);
+  assert.match(routeApi, /requiresRunnerApproval/);
   assert.match(tracking, /activeTripStopAdditionOnly/);
   assert.match(tracking, /activeTripStopAdditionOnly: activeTripStopAdditionOnly \? "1" : "0"/);
   assert.match(routeScreen, /activeTripStopAdditionOnly/);
