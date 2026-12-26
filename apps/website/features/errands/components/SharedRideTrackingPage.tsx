@@ -6,12 +6,14 @@ import ErrandMap, { type LocationPoint } from "@/apps/website/features/errands/c
 type SharedDestination = LocationPoint & { label: string };
 type SharedRideResponse = {
   destinations: SharedDestination[];
-  runnerLocation: (LocationPoint & {
+  runnerLocation: {
+    latitude: number;
+    longitude: number;
     headingDegrees: number | null;
     speedMetersPerSecond: number | null;
     capturedAt: string;
     ageSeconds: number;
-  }) | null;
+  } | null;
   expiresAt: string;
   serverTime: string;
 };
@@ -69,7 +71,15 @@ export default function SharedRideTrackingPage({ token }: { token: string }) {
           throw new Error("The ride destination is unavailable.");
         }
         if (active) {
-          setData(next);
+          setData((previous) => {
+            const sameDestinations =
+              previous &&
+              JSON.stringify(previous.destinations) === JSON.stringify(next.destinations);
+            return {
+              ...next,
+              destinations: sameDestinations ? previous.destinations : next.destinations,
+            };
+          });
           setUnavailable(false);
           setRefreshError(false);
           setLoading(false);

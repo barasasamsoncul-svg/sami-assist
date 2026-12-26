@@ -28,6 +28,7 @@ declare global {
 }
 
 const DEFAULT_CENTER: [number, number] = [-1.286389, 36.817223];
+const EMPTY_ADDITIONAL_DESTINATIONS: Array<LocationPoint & { label: string }> = [];
 
 function loadLeaflet(): Promise<void> {
   if (typeof window === "undefined") return Promise.reject(new Error("Maps are only available in a browser."));
@@ -75,7 +76,7 @@ export default function ErrandMap({
   onPickupChange,
   onDestinationChange,
   onRouteCalculated,
-  additionalDestinations = [],
+  additionalDestinations = EMPTY_ADDITIONAL_DESTINATIONS,
   trackingDescription,
   liveMarkerLabel = "Provider",
   locationVisibilityNote,
