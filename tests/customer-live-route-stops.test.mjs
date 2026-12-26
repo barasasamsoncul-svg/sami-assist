@@ -73,8 +73,8 @@ test("Customer live tracking locks route edits from the authoritative Runner sta
   assert.doesNotMatch(screen, /etaText/);
   assert.match(screen, /paymentCategoryLabel/);
   assert.ok(screen.includes("You will pay ${paymentAmountText} in cash to your Runner"));
-  assert.match(locationApi, /j\\.errand_stage/);
-  assert.match(locationApi, /j\\.route_stop_index/);
+  assert.match(locationApi, /j\.errand_stage/);
+  assert.match(locationApi, /j\.route_stop_index/);
   assert.match(locationApi, /errandStage: runnerErrandStage/);
 });
 
