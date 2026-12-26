@@ -92,12 +92,12 @@ export default function CustomerRunnerRatingScreen() {
     }, []),
   );
 
-  const requiresReasonOrComment = score > 0 && score < 3;
+  const requiresReason = score > 0 && score < 3;
   const canSubmit = Boolean(
     ratingData?.canRate &&
     score >= 1 &&
     !submitting &&
-    (!requiresReasonOrComment || Boolean(reasonId) || Boolean(comment.trim())),
+    (!requiresReason || Boolean(reasonId)),
   );
 
   const submitRating = useCallback(async () => {
@@ -205,10 +205,10 @@ export default function CustomerRunnerRatingScreen() {
                 {score ? `${score} out of 5 stars` : "Tap a star to rate"}
               </Text>
 
-              {requiresReasonOrComment ? (
+              {requiresReason ? (
                 <View style={{ gap: spacing.md }}>
                   <Text style={{ color: colors.text, fontSize: 14, fontWeight: "900" }}>
-                    What went wrong? Choose a reason or leave a comment.
+                    Choose a reason for the low rating. You can add a comment below.
                   </Text>
                   {ratingData?.reasons?.length ? (
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.sm }}>
@@ -246,7 +246,7 @@ export default function CustomerRunnerRatingScreen() {
 
               <View style={{ gap: spacing.sm }}>
                 <Text style={{ color: colors.text, fontSize: 13, fontWeight: "800" }}>
-                  {requiresReasonOrComment ? "Comment (or choose a reason above)" : "Leave a comment (optional)"}
+                  {"Leave a comment (optional)"}
                 </Text>
                 <TextInput
                   value={comment}

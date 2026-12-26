@@ -402,7 +402,7 @@ export default function CustomerHistoricalErrandDetails({ errand, events, paymen
               </View>
               {ratingScore > 0 && ratingScore < 3 ? (
                 <View style={{ width: "100%", gap: spacing.sm }}>
-                  <Text style={{ color: colors.text, fontSize: 12, fontWeight: "800" }}>What went wrong? Choose a reason or leave a comment.</Text>
+                  <Text style={{ color: colors.text, fontSize: 12, fontWeight: "800" }}>Choose a reason for the low rating. You can add a comment below.</Text>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
                     {(ratingData?.reasons || []).map((reason) => {
                       const selected = reasonId === reason.id;
@@ -427,7 +427,7 @@ export default function CustomerHistoricalErrandDetails({ errand, events, paymen
                 editable={!ratingSubmitting}
                 multiline
                 maxLength={1200}
-                placeholder={ratingScore > 0 && ratingScore < 3 ? "Add an optional comment" : "Leave a comment (optional)"}
+                placeholder={"Leave a comment (optional)"}
                 placeholderTextColor={colors.textMuted}
                 textAlignVertical="top"
                 style={{ width: "100%", minHeight: 72, borderRadius: 12, padding: spacing.md, color: colors.text, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }}
