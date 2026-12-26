@@ -545,11 +545,13 @@ const toggleSpeaker = useCallback(() => {
     }
 
     async function pollCallState() {
-      const activeCallId = callIdRef.current;
+      const waitingForAnswer = isIncomingCall && !acceptIncoming && Boolean(activeIncomingCallId);
+      const activeCallId = callIdRef.current ||
+        (waitingForAnswer ? activeIncomingCallId : "");
 
       if (
         !activeCallId ||
-        !localPeer ||
+        (!localPeer && !waitingForAnswer) ||
         pollBusy ||
         cancelled ||
         callAccessUnavailable
@@ -582,7 +584,7 @@ const toggleSpeaker = useCallback(() => {
             );
             stopAudioSession();
 
-            localPeer.close();
+            localPeer?.close();
             localPeer = null;
 
             peerRef.current = null;
@@ -597,6 +599,34 @@ const toggleSpeaker = useCallback(() => {
 
             return;
           }
+        }
+
+        if (waitingForAnswer) {
+          if (!sync.call) {
+            setError("This incoming call is no longer available.");
+            setCall((current) =>
+              current ? { ...current, status: "ended" } : current,
+            );
+            setPeerState("ended");
+            endNativeCall(activeCallId, "unanswered");
+            return;
+          }
+
+          if (sync.call.status !== "ringing") {
+            setError("This call was answered on another device.");
+            setCall({ ...sync.call, status: "ended" });
+            setPeerState("ended");
+            endNativeCall(activeCallId, "remoteEnded");
+            return;
+          }
+
+          // The offer is intentionally not applied until this device accepts.
+          // Keep only the call state cursor current while the incoming screen waits.
+          afterRef.current = Math.max(
+            afterRef.current,
+            Number(sync.nextAfter) || 0,
+          );
+          return;
         }
 
         for (const signal of sync.signals ?? []) {
@@ -721,6 +751,10 @@ const toggleSpeaker = useCallback(() => {
         if (isIncomingCall && !acceptIncoming) {
           callIdRef.current = "";
           setPeerState("ringing");
+          pollTimer = setInterval(() => {
+            void pollCallState();
+          }, 2000);
+          void pollCallState();
           return;
         }
 

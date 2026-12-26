@@ -808,3 +808,19 @@ test("Android incoming calls use the native CallStyle channel as the only ringto
     assert.match(notification, /NotificationCompat\.CallStyle\.forIncomingCall/);
   }
 });
+
+test("pending incoming call screens poll server state until accepted or ended", () => {
+  const customer = read("../apps/mobile/src/features/errands/customer-voice-call.ts");
+  const runner = read("../apps/runner/app/(app)/errand/[id]/voice-call.tsx");
+
+  for (const source of [customer, runner]) {
+    assert.match(source, /const waitingForAnswer =/);
+    assert.match(source, /waitingForAnswer ? activeIncomingCallId : ""/);
+    assert.match(
+      source,
+      /pollTimer = setInterval\(\(\) => \{\s*void pollCallState\(\);\s*\}, 2000\)/,
+    );
+    assert.match(source, /if \(waitingForAnswer\) \{[\s\S]*?This call was answered on another device/);
+    assert.match(source, /This incoming call is no longer available/);
+  }
+});
