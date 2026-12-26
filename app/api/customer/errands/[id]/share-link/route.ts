@@ -58,7 +58,7 @@ async function hasAcceptedRunner(errandId: string, errandStatus: string): Promis
        AND j.source_projection->>'source' = 'automatic_dispatch'
        AND (
          j.status IN ('accepted', 'in_progress')
-         OR ($2::text = 'completion_submitted' AND j.status = 'completed')
+         OR ($2::text IN ('in_progress', 'completion_submitted') AND j.status = 'completed')
        )
        AND j.accepted_runner_id IS NOT NULL
      ORDER BY j.accepted_at DESC NULLS LAST
