@@ -326,7 +326,8 @@ export default function CustomerHistoricalErrandDetails({ errand, events, paymen
     if (!receiptAvailable || receiptBusy) return;
     setReceiptBusy(true);
     try {
-      const base = process.env.EXPO_PUBLIC_SAMI_API_URL?.trim().replace(/\\/+$/, "");
+      let base = process.env.EXPO_PUBLIC_SAMI_API_URL?.trim() || "";
+      while (base.endsWith("/")) base = base.slice(0, -1);
       const token = await SecureStore.getItemAsync("sami_errands_access_token");
       if (!base || !token || !FileSystem.documentDirectory) {
         throw new Error("Your SaMi session or download storage is unavailable.");

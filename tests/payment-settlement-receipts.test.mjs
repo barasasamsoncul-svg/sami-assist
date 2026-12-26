@@ -93,6 +93,7 @@ test("completion creates one automatic PDF receipt email and supports manual res
   assert.ok(ui.includes("Resend receipt"));
   assert.ok(ui.includes("Download receipt"));
   assert.ok(ui.includes("expo-file-system/legacy"));
+  assert.ok(ui.includes('while (base.endsWith("/"))'));
 });
 
 test("platform recovery includes receipt, reversal and payment push retry workers", () => {
