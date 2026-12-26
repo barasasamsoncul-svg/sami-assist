@@ -411,45 +411,44 @@ useFocusEffect(
 }
 
 function cancelSearch() {
-  if (cancelling || !id) return;
+  if (cancelling || !id || !lifecycle.canCancel) return;
 
   showOverlay({
     type: "warning",
     title: "Cancel this delivery?",
     message:
-      "SaMi will stop the active Runner search and withdraw any outstanding offer. This delivery request will be cancelled.",
+      "You can cancel before the Runner verifies pickup. Once pickup is verified and the item is with the Runner, cancellation must be arranged through SaMi support.",
     showState: false,
-
     primaryAction: {
       label: "Cancel delivery",
       onClick: async () => {
         hideOverlay();
         setCancelling(true);
-
         const cancelledSuccessfully = await lifecycle.cancel({
-          reason:
-            "Customer cancelled while waiting for Runner acceptance.",
+          reason: "Customer cancelled before pickup handoff.",
         });
-
         setCancelling(false);
-
         if (!cancelledSuccessfully) {
           showOverlay({
             type: "error",
             title: "Cancellation failed",
-            message:
-              lifecycle.error ||
+            message: lifecycle.error ||
               "SaMi could not cancel this delivery. Refresh and try again.",
             showState: false,
+          });
+        } else if (errand?.service_payment_method === "in_app" &&
+          errand.payment_status === "paid") {
+          showOverlay({
+            type: "info",
+            title: "Delivery cancelled",
+            message: "Your delivery is cancelled. Your confirmed M-PESA payment has been flagged for SaMi support to review for a refund.",
+            showState: false,
+            primaryAction: { label: "Continue", onClick: hideOverlay },
           });
         }
       },
     },
-
-    secondaryAction: {
-      label: "Keep delivery",
-      onClick: hideOverlay,
-    },
+    secondaryAction: { label: "Keep delivery", onClick: hideOverlay },
   });
 }
 
@@ -2860,52 +2859,32 @@ onPress={openRunnerContactActions}
           />
         </Pressable>
 
-        {/* CANCEL DELIVERY */}
-        <Pressable
-          accessibilityRole="button"
-          onPress={() =>
-            showOverlay({
-              type: "warning",
-              title: "Cancel delivery",
-              message:
-                "The cancellation flow will be connected after UI and navigation work. This preview does not cancel your delivery.",
-              showState: false,
-              primaryAction: {
-                label: "Keep delivery",
-                onClick: hideOverlay,
-              },
-            })
-          }
-          style={{
-            minHeight: spacing.xxxl * 1.5,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: spacing.md,
-          }}
-        >
-          <Ionicons
-            name="close-circle-outline"
-            size={20}
-            color={colors.red}
-          />
-
-          <Text
+        {/* CANCEL DELIVERY — AVAILABLE ONLY BEFORE PICKUP HANDOFF */}
+        {lifecycle.canCancel ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Cancel delivery"
+            disabled={cancelling}
+            onPress={cancelSearch}
             style={{
-              flex: 1,
-              color: colors.red,
-              fontSize: 13,
-              fontWeight: "700",
+              minHeight: spacing.xxxl * 1.5,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: spacing.md,
+              opacity: cancelling ? 0.55 : 1,
             }}
           >
-            Cancel delivery
-          </Text>
-
-          <Ionicons
-            name="chevron-forward"
-            size={17}
-            color={colors.textMuted}
-          />
-        </Pressable>
+            {cancelling ? (
+              <ActivityIndicator size="small" color={colors.red} />
+            ) : (
+              <Ionicons name="close-circle-outline" size={20} color={colors.red} />
+            )}
+            <Text style={{ flex: 1, color: colors.red, fontSize: 13, fontWeight: "700" }}>
+              {cancelling ? "Cancelling delivery…" : "Cancel delivery"}
+            </Text>
+            <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
+          </Pressable>
+        ) : null}
     </View>
   </View>
 ) : null}

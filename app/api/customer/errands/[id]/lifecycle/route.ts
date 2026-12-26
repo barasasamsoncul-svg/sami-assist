@@ -322,13 +322,17 @@ export async function GET(
     }
 
     const runnerDispatchResult = await runnerDatabasePool().query<{
+      job_id: string;
       job_status: string;
+      errand_stage: string | null;
       accepted_runner_id: string | null;
       dispatch_status: string | null;
       search_deadline_at: Date | string | null;
     }>(
       `SELECT
+         j.id::text AS job_id,
          j.status AS job_status,
+         j.errand_stage,
          j.accepted_runner_id::text AS accepted_runner_id,
          d.dispatch_status,
          d.search_deadline_at
@@ -432,11 +436,27 @@ export async function GET(
         ? projectedRunner
         : null;
 
-    const canCancel =
-      CANCELLABLE_STATUSES.has(typedStatus) &&
-      dispatchStatus !== "accepted" &&
-      dispatchStatus !== "cancelled" &&
-      !isAutomaticRunnerAssignment;
+    let pickupHasBeenVerified = false;
+    if (runnerDispatch?.accepted_runner_id) {
+      const verificationResult = await query<{ pickup_verified_at: Date | string | null }>(
+        `SELECT pickup_verified_at
+         FROM public.customer_errand_verification_codes
+         WHERE errand_id = $1::uuid
+         LIMIT 1`,
+        [errand.id],
+      );
+      pickupHasBeenVerified = Boolean(verificationResult.rows[0]?.pickup_verified_at);
+    }
+
+    const canCancelBeforeRunner = CANCELLABLE_STATUSES.has(typedStatus) &&
+      dispatchStatus !== "cancelled";
+    const canCancelBeforePickup =
+      ["assigned", "accepted", "in_progress"].includes(typedStatus) &&
+      Boolean(runnerDispatch?.accepted_runner_id) &&
+      ["accepted", "in_progress"].includes(runnerDispatch?.job_status ?? "") &&
+      ["accepted", "pickup_en_route", "pickup_arrived"].includes(runnerDispatch?.errand_stage ?? "") &&
+      !pickupHasBeenVerified;
+    const canCancel = canCancelBeforeRunner || canCancelBeforePickup;
 
     const lifecycle = {
       errand: {

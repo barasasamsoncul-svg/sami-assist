@@ -1,9 +1,10 @@
-
 import { NextResponse } from "next/server";
+import type { PoolClient } from "pg";
 
 import { getCurrentUser } from "@/lib/auth";
-import { databasePool } from "@/lib/db";
+import { databasePool as customerDatabasePool } from "@/lib/db";
 import { databasePool as runnerDatabasePool } from "@/apps/runner/server/db";
+import { enqueueVoiceCallState } from "@/lib/notifications/voice-call-state-queue";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -12,301 +13,324 @@ type RouteContext = {
   params: Promise<{ id: string }> | { id: string };
 };
 
-type ErrandStatusRow = {
-  id: string;
-  public_code: string;
-  status: string;
-};
-
-function respond(
-  message: string,
-  status: number,
-) {
+function respond(message: string, status: number) {
   return NextResponse.json(
     { error: message },
-    {
-      status,
-      headers: {
-        "Cache-Control": "no-store, private",
-      },
-    },
+    { status, headers: { "Cache-Control": "no-store, private" } },
   );
 }
 
-function isRecord(
-  value: unknown,
-): value is Record<string, unknown> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value)
-  );
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function validErrandId(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.trim().length > 0 &&
-    value.trim().length <= 128
-  );
+  return typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
 
-export async function POST(
-  request: Request,
-  context: RouteContext,
-) {
-  let user;
+async function rollback(client: PoolClient | null) {
+  if (client) await client.query("ROLLBACK").catch(() => undefined);
+}
 
-  try {
-    user = await getCurrentUser(request);
-  } catch {
-    return respond(
-      "Could not verify your account.",
-      503,
-    );
+export async function POST(request: Request, context: RouteContext) {
+  const user = await getCurrentUser(request).catch(() => null);
+  if (!user) return respond("Authentication is required.", 401);
+  if (user.role !== "customer") return respond("Customer access is required.", 403);
+
+  const { id } = await context.params;
+  if (!validErrandId(id)) return respond("Invalid errand identifier.", 400);
+
+  const body: unknown = await request.json().catch(() => ({}));
+  if (!isRecord(body)) return respond("Invalid cancellation request.", 400);
+  if (body.reason !== undefined && typeof body.reason !== "string") {
+    return respond("Invalid cancellation reason.", 400);
   }
-
-  if (!user) {
-    return respond(
-      "Authentication is required.",
-      401,
-    );
-  }
-
-  if (user.role !== "customer") {
-    return respond(
-      "Customer access is required.",
-      403,
-    );
-  }
-
-  const params = await context.params;
-  const id = params?.id;
-
-  if (!validErrandId(id)) {
-    return respond(
-      "Invalid errand identifier.",
-      400,
-    );
-  }
-
-  let body: unknown = {};
-
-  try {
-    const rawBody = await request.text();
-
-    if (rawBody.trim()) {
-      body = JSON.parse(rawBody);
-    }
-  } catch {
-    return respond(
-      "Invalid cancellation request.",
-      400,
-    );
-  }
-
-  if (!isRecord(body)) {
-    return respond(
-      "Invalid cancellation request.",
-      400,
-    );
-  }
-
-  const suppliedReason = body.reason;
-
-  if (
-    suppliedReason !== undefined &&
-    typeof suppliedReason !== "string"
-  ) {
-    return respond(
-      "Invalid cancellation reason.",
-      400,
-    );
-  }
-
-  const reason =
-    typeof suppliedReason === "string"
-      ? suppliedReason.trim()
-      : "";
-
+  const reason = typeof body.reason === "string" ? body.reason.trim() : "";
   if (reason.length > 1000) {
-    return respond(
-      "The cancellation reason cannot exceed 1000 characters.",
-      400,
-    );
+    return respond("The cancellation reason cannot exceed 1000 characters.", 400);
   }
+  const cancellationReason = reason || "Cancelled by customer before pickup handoff.";
 
-  const cancellationReason =
-    reason ||
-    "Cancelled by customer before runner assignment.";
-
-  let client;
+  let runnerClient: PoolClient | null = null;
+  let customerClient: PoolClient | null = null;
+  let runnerTransactionOpen = false;
+  let customerTransactionOpen = false;
+  let runnerCommitted = false;
 
   try {
-    client = await databasePool().connect();
-  } catch (cause) {
-    console.error(
-      "[Customer errand cancellation] Database connection failed.",
-      cause instanceof Error
-        ? cause.message
-        : "Unknown error",
-    );
+    // Keep the same lock order as Runner stage changes and route approval:
+    // Runner job first, then the corresponding Customer errand.
+    runnerClient = await runnerDatabasePool().connect();
+    await runnerClient.query("BEGIN");
+    runnerTransactionOpen = true;
 
-    return respond(
-      "Your errand could not be cancelled. Please try again.",
-      503,
-    );
-  }
-
-  let transactionStarted = false;
-
-  try {
-    await client.query("BEGIN");
-    transactionStarted = true;
-
-    const result = await client.query<ErrandStatusRow>(
-      `SELECT
-         id::text AS id,
-         public_code,
-         status
-       FROM public.errands
-       WHERE id::text = $1
-         AND customer_id = $2
+    const runnerJobResult = await runnerClient.query<{
+      id: string;
+      status: string;
+      errand_stage: string | null;
+      accepted_runner_id: string | null;
+    }>(
+      `SELECT id::text AS id, status, errand_stage,
+              accepted_runner_id::text AS accepted_runner_id
+       FROM public.runner_jobs
+       WHERE customer_errand_ref = $1
        FOR UPDATE`,
-      [id.trim(), user.id],
+      [id],
     );
+    const runnerJob = runnerJobResult.rows[0] ?? null;
 
-    const errand = result.rows[0];
+    customerClient = await customerDatabasePool().connect();
+    await customerClient.query("BEGIN");
+    customerTransactionOpen = true;
 
+    const errandResult = await customerClient.query<{
+      id: string;
+      public_code: string;
+      status: string;
+      service_payment_method: string;
+      payment_status: string;
+    }>(
+      `SELECT id::text AS id, public_code, status,
+              service_payment_method, payment_status
+       FROM public.errands
+       WHERE id = $1::uuid
+         AND customer_id = $2::uuid
+       FOR UPDATE`,
+      [id, user.id],
+    );
+    const errand = errandResult.rows[0];
     if (!errand) {
-      await client.query("ROLLBACK");
-      transactionStarted = false;
-
-      return respond(
-        "Errand not found.",
-        404,
-      );
+      await rollback(customerClient);
+      customerTransactionOpen = false;
+      await rollback(runnerClient);
+      runnerTransactionOpen = false;
+      return respond("Errand not found.", 404);
     }
 
-    /*
-     * The Customer App may cancel only before assignment.
-     *
-     * Assigned errands require coordination with the separate
-     * Runner system. This endpoint must not independently alter
-     * Runner database records.
-     */
-    if (
-      !["requested", "quoted"].includes(errand.status)
-    ) {
-      await client.query("ROLLBACK");
-      transactionStarted = false;
-
-      return respond(
-        "This errand can no longer be cancelled through this screen.",
-        409,
-      );
-    }
-
-    // Stop the Runner-side search before committing the Customer cancellation.
-    // Runner acceptance locks the same job row, so an already accepted job
-    // cannot be cancelled by this pre-assignment action.
-    const runnerClient = await runnerDatabasePool().connect();
-    try {
-      await runnerClient.query("BEGIN");
-      const runnerJobResult = await runnerClient.query<{ id: string; status: string; accepted_runner_id: string | null }>(
-        `SELECT id::text AS id, status, accepted_runner_id::text AS accepted_runner_id
-         FROM public.runner_jobs WHERE customer_errand_ref = $1 FOR UPDATE`,
-        [errand.id],
-      );
-      const runnerJob = runnerJobResult.rows[0];
-      if (runnerJob && (runnerJob.status !== "offered" || runnerJob.accepted_runner_id)) {
-        await runnerClient.query("ROLLBACK");
-        await client.query("ROLLBACK");
-        transactionStarted = false;
-        return respond("A Runner has already accepted this errand. It can no longer be cancelled from the waiting screen.", 409);
-      }
-      if (runnerJob) {
-        await runnerClient.query(
-          `UPDATE public.runner_jobs SET status = 'cancelled', cancelled_at = now(), updated_at = now()
-           WHERE id = $1::uuid AND status = 'offered' AND accepted_runner_id IS NULL`,
-          [runnerJob.id],
-        );
-        await runnerClient.query(
-          `UPDATE public.runner_dispatch_state SET dispatch_status = 'cancelled', current_runner_id = NULL,
-           next_attempt_at = NULL, exhausted_at = NULL, updated_at = now() WHERE job_id = $1::uuid`,
-          [runnerJob.id],
-        );
-        await runnerClient.query(
-          `UPDATE public.runner_job_offers SET offer_status = 'withdrawn', responded_at = COALESCE(responded_at, now())
-           WHERE job_id = $1::uuid AND offer_status = 'offered'`,
-          [runnerJob.id],
-        );
-        await runnerClient.query(
-          `INSERT INTO public.runner_job_events (job_id, event_type, from_status, to_status, note)
-           VALUES ($1::uuid, 'customer_cancelled', 'offered', 'cancelled', 'Customer cancelled while waiting for Runner acceptance.')`,
-          [runnerJob.id],
-        );
-        await runnerClient.query(
-          `INSERT INTO public.runner_job_cancellations (job_id, customer_errand_ref, runner_id, cancelled_by, cancellation_stage, reason_code, reason)
-           VALUES ($1::uuid, $2, NULL, 'customer', 'offered', 'customer_cancelled_before_acceptance', $3)`,
-          [runnerJob.id, errand.id, cancellationReason],
-        );
-      }
+    if (errand.status === "cancelled" && runnerJob?.status === "cancelled") {
+      await customerClient.query("COMMIT");
+      customerTransactionOpen = false;
       await runnerClient.query("COMMIT");
-    } catch (runnerCause) {
-      await runnerClient.query("ROLLBACK").catch(() => undefined);
-      throw runnerCause;
-    } finally {
-      runnerClient.release();
+      runnerTransactionOpen = false;
+      runnerCommitted = true;
+      return NextResponse.json({
+        ok: true,
+        status: "cancelled",
+        message: "This delivery is already cancelled.",
+        refundReviewRequired:
+          errand.service_payment_method === "in_app" && errand.payment_status === "paid",
+      }, { headers: { "Cache-Control": "no-store, private" } });
     }
 
-    const updated = await client.query<{ id: string }>(
-      `UPDATE public.errands
-       SET
-         status = 'cancelled',
-         cancellation_reason = $3,
-         version = version + 1,
-         updated_at = now()
-       WHERE id::text = $1
-         AND customer_id = $2
-         AND status IN ('requested', 'quoted')
-       RETURNING id::text AS id`,
-      [
-        errand.id,
-        user.id,
-        cancellationReason,
-      ],
-    );
+    if (!["requested", "quoted", "assigned", "accepted", "in_progress"].includes(errand.status)) {
+      await rollback(customerClient);
+      customerTransactionOpen = false;
+      await rollback(runnerClient);
+      runnerTransactionOpen = false;
+      return respond("This delivery can no longer be cancelled.", 409);
+    }
 
-    if (!updated.rows[0]) {
-      await client.query("ROLLBACK");
-      transactionStarted = false;
+    let cancellationStage: "offered" | "accepted" | "in_progress" = "offered";
+    let runnerId: string | null = null;
+    if (runnerJob && runnerJob.status !== "cancelled") {
+      if (runnerJob.status === "offered" && !runnerJob.accepted_runner_id) {
+        cancellationStage = "offered";
+      } else if (
+        runnerJob.status === "accepted" &&
+        runnerJob.errand_stage === "accepted" &&
+        runnerJob.accepted_runner_id
+      ) {
+        cancellationStage = "accepted";
+        runnerId = runnerJob.accepted_runner_id;
+      } else if (
+        runnerJob.status === "in_progress" &&
+        ["pickup_en_route", "pickup_arrived"].includes(runnerJob.errand_stage ?? "") &&
+        runnerJob.accepted_runner_id
+      ) {
+        cancellationStage = "in_progress";
+        runnerId = runnerJob.accepted_runner_id;
+      } else {
+        await rollback(customerClient);
+        customerTransactionOpen = false;
+        await rollback(runnerClient);
+        runnerTransactionOpen = false;
+        return respond(
+          "This delivery can only be cancelled before the Runner verifies pickup. The item may already be with the Runner; contact SaMi support to arrange a return.",
+          409,
+        );
+      }
 
-      return respond(
-        "The errand could not be cancelled because its status changed.",
-        409,
+      if (runnerId) {
+        const pickupVerification = await customerClient.query<{
+          pickup_verified_at: string | null;
+          pickup_verified_runner_ref: string | null;
+        }>(
+          `SELECT pickup_verified_at::text, pickup_verified_runner_ref::text
+           FROM public.customer_errand_verification_codes
+           WHERE errand_id = $1::uuid
+           LIMIT 1`,
+          [errand.id],
+        );
+        const verified = pickupVerification.rows[0];
+        if (verified?.pickup_verified_at) {
+          await rollback(customerClient);
+          customerTransactionOpen = false;
+          await rollback(runnerClient);
+          runnerTransactionOpen = false;
+          return respond(
+            "Pickup has already been verified. This delivery cannot be cancelled in the app; contact SaMi support to arrange a return.",
+            409,
+          );
+        }
+      }
+
+      const endedCalls = await runnerClient.query<{ id: string }>(
+        `UPDATE public.runner_job_voice_calls
+         SET status = 'ended',
+             ended_at = COALESCE(ended_at, now()),
+             updated_at = now()
+         WHERE job_id = $1::uuid
+           AND status IN ('ringing', 'active')
+         RETURNING id::text AS id`,
+        [runnerJob.id],
       );
+      for (const call of endedCalls.rows) {
+        await enqueueVoiceCallState(call.id, "ended", () =>
+          runnerClient!.query(
+            `INSERT INTO public.runner_job_voice_call_state_outbox (call_id, status)
+             VALUES ($1::uuid, 'ended')
+             ON CONFLICT (call_id, status) DO NOTHING`,
+            [call.id],
+          ),
+        );
+      }
+
+      await runnerClient.query(
+        `UPDATE public.runner_jobs
+         SET status = 'cancelled',
+             cancelled_at = COALESCE(cancelled_at, now()),
+             updated_at = now()
+         WHERE id = $1::uuid
+           AND status IN ('offered', 'accepted', 'in_progress')`,
+        [runnerJob.id],
+      );
+      await runnerClient.query(
+        `UPDATE public.runner_dispatch_state
+         SET dispatch_status = 'cancelled',
+             current_runner_id = NULL,
+             next_attempt_at = NULL,
+             exhausted_at = NULL,
+             updated_at = now()
+         WHERE job_id = $1::uuid`,
+        [runnerJob.id],
+      );
+      await runnerClient.query(
+        `UPDATE public.runner_job_offers
+         SET offer_status = 'withdrawn',
+             responded_at = COALESCE(responded_at, now())
+         WHERE job_id = $1::uuid
+           AND offer_status IN ('offered', 'accepted')`,
+        [runnerJob.id],
+      );
+      await runnerClient.query(
+        `INSERT INTO public.runner_job_events
+           (job_id, event_type, from_status, to_status, note)
+         VALUES ($1::uuid, 'customer_cancelled', $2, 'cancelled', $3)`,
+        [
+          runnerJob.id,
+          runnerJob.status,
+          "Customer cancelled the delivery before pickup verification.",
+        ],
+      );
+      const existingCancellation = await runnerClient.query(
+        `SELECT id FROM public.runner_job_cancellations
+         WHERE job_id = $1::uuid
+           AND cancelled_by = 'customer'
+           AND reason_code = 'customer_cancelled_before_pickup'
+         LIMIT 1`,
+        [runnerJob.id],
+      );
+      if (!existingCancellation.rows[0]) {
+        await runnerClient.query(
+          `INSERT INTO public.runner_job_cancellations
+             (job_id, customer_errand_ref, runner_id, cancelled_by,
+              cancellation_stage, reason_code, reason)
+           VALUES ($1::uuid, $2, $3::uuid, 'customer', $4,
+                   'customer_cancelled_before_pickup', $5)`,
+          [runnerJob.id, errand.id, runnerId, cancellationStage, cancellationReason],
+        );
+      }
+
+      if (runnerId) {
+        await runnerClient.query(
+          `INSERT INTO public.runner_presence_locations
+             (runner_id, latitude, longitude, accuracy_meters,
+              heading_degrees, speed_meters_per_second, captured_at)
+           SELECT runner_id, latitude, longitude, accuracy_meters,
+                  heading_degrees, speed_meters_per_second, captured_at
+           FROM public.runner_live_locations
+           WHERE runner_id = $1::uuid
+             AND job_id = $2::uuid
+             AND captured_at >= now() - interval '90 seconds'
+           ON CONFLICT (runner_id)
+           DO UPDATE SET
+             latitude = EXCLUDED.latitude,
+             longitude = EXCLUDED.longitude,
+             accuracy_meters = EXCLUDED.accuracy_meters,
+             heading_degrees = EXCLUDED.heading_degrees,
+             speed_meters_per_second = EXCLUDED.speed_meters_per_second,
+             captured_at = EXCLUDED.captured_at`,
+          [runnerId, runnerJob.id],
+        );
+        await runnerClient.query(
+          `DELETE FROM public.runner_live_locations
+           WHERE runner_id = $1::uuid AND job_id = $2::uuid`,
+          [runnerId, runnerJob.id],
+        );
+        await runnerClient.query(
+          `UPDATE public.runner_availability AS v
+           SET is_online = true, last_heartbeat_at = now(), updated_at = now()
+           FROM public.runner_accounts AS a
+           WHERE v.runner_id = $1::uuid
+             AND a.id = v.runner_id
+             AND a.account_status = 'active'
+             AND a.verification_status = 'approved'`,
+          [runnerId],
+        );
+      }
+    } else if (!["requested", "quoted"].includes(errand.status)) {
+      await rollback(customerClient);
+      customerTransactionOpen = false;
+      await rollback(runnerClient);
+      runnerTransactionOpen = false;
+      return respond("The Runner assignment could not be verified. Refresh the delivery and try again.", 409);
     }
 
-    await client.query(
-      `INSERT INTO public.errand_events (
-         errand_id,
-         actor_id,
-         event_type,
-         from_status,
-         to_status,
-         note,
-         metadata
-       )
-       VALUES (
-         $1,
-         $2,
-         'customer_cancelled',
-         $3,
-         'cancelled',
-         $4,
-         $5::jsonb
-       )`,
+    const updated = await customerClient.query(
+      `UPDATE public.errands
+       SET status = 'cancelled',
+           cancellation_reason = $3,
+           version = version + 1,
+           updated_at = now()
+       WHERE id = $1::uuid
+         AND customer_id = $2::uuid
+         AND status IN ('requested', 'quoted', 'assigned', 'accepted', 'in_progress')
+       RETURNING id::text AS id`,
+      [errand.id, user.id, cancellationReason],
+    );
+    if (!updated.rows[0]) {
+      await rollback(customerClient);
+      customerTransactionOpen = false;
+      await rollback(runnerClient);
+      runnerTransactionOpen = false;
+      return respond("The delivery could not be cancelled because its status changed.", 409);
+    }
+
+    await customerClient.query(
+      `INSERT INTO public.errand_events
+         (errand_id, actor_id, event_type, from_status, to_status, note, metadata)
+       VALUES ($1::uuid, $2::uuid, 'customer_cancelled', $3, 'cancelled', $4, $5::jsonb)`,
       [
         errand.id,
         user.id,
@@ -315,19 +339,30 @@ export async function POST(
         JSON.stringify({
           source: "customer_app",
           publicCode: errand.public_code,
+          runnerJobId: runnerJob?.id ?? null,
+          runnerRef: runnerId,
+          cancellationStage,
+          pickupVerified: false,
+          refundReviewRequired:
+            errand.service_payment_method === "in_app" && errand.payment_status === "paid",
         }),
       ],
     );
-
-    await client.query(
+    await customerClient.query(
       `UPDATE public.customer_runner_dispatch_outbox
-       SET status = 'pending', available_at = now(), locked_until = NULL, last_error = NULL, updated_at = now()
+       SET status = 'pending', available_at = now(), locked_until = NULL,
+           last_error = NULL, updated_at = now()
        WHERE errand_id = $1::uuid`,
       [errand.id],
     );
 
-    await client.query("COMMIT");
-    transactionStarted = false;
+    // Commit the Runner cancellation first. If the Customer commit must be
+    // retried, the cancelled Runner job makes the retry idempotent.
+    await runnerClient.query("COMMIT");
+    runnerTransactionOpen = false;
+    runnerCommitted = true;
+    await customerClient.query("COMMIT");
+    customerTransactionOpen = false;
 
     const dispatchSecret = process.env.CRON_SECRET?.trim();
     if (dispatchSecret) {
@@ -337,40 +372,33 @@ export async function POST(
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + dispatchSecret },
         body: JSON.stringify({ errandId: errand.id }),
         cache: "no-store",
-      }).catch((wakeError) => console.error("[SaMi cancellation] Runner dispatch reconciliation wake failed.", wakeError instanceof Error ? wakeError.message : "Unknown error"));
+      }).catch((wakeError) => console.error(
+        "[SaMi cancellation] Runner dispatch reconciliation wake failed.",
+        wakeError instanceof Error ? wakeError.message : "Unknown error",
+      ));
     }
 
-    return NextResponse.json(
-      {
-        ok: true,
-        message: "Your errand has been cancelled.",
-        status: "cancelled",
-      },
-      {
-        headers: {
-          "Cache-Control": "no-store, private",
-        },
-      },
-    );
+    return NextResponse.json({
+      ok: true,
+      status: "cancelled",
+      message: "Your delivery has been cancelled.",
+      refundReviewRequired:
+        errand.service_payment_method === "in_app" && errand.payment_status === "paid",
+    }, { headers: { "Cache-Control": "no-store, private" } });
   } catch (cause) {
-    if (transactionStarted) {
-      await client.query("ROLLBACK").catch(
-        () => undefined,
-      );
-    }
-
+    if (customerTransactionOpen) await rollback(customerClient);
+    if (runnerTransactionOpen) await rollback(runnerClient);
     console.error(
       "[Customer errand cancellation]",
-      cause instanceof Error
-        ? cause.message
-        : "Unknown error",
+      cause instanceof Error ? cause.message : "Unknown error",
+      { runnerCommitted },
     );
-
     return respond(
-      "Your errand could not be cancelled. Please try again.",
+      "Your delivery could not be cancelled. Refresh and try again.",
       503,
     );
   } finally {
-    client.release();
+    customerClient?.release();
+    runnerClient?.release();
   }
 }
