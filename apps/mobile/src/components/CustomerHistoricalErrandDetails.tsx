@@ -34,6 +34,8 @@ type PaymentRecord = {
 type ErrandEvent = {
   id: string;
   event_type: string;
+  from_status?: string | null;
+  to_status?: string | null;
   note?: string | null;
   created_at: string;
   metadata?: Record<string, unknown> | string | null;
@@ -256,6 +258,12 @@ export default function CustomerHistoricalErrandDetails({ errand, events, paymen
   const recordedServicePayments = servicePayments.reduce((total, item) => total + Number(item.amount || 0), 0);
   const receiptAvailable = servicePayments.length > 0;
 
+  const completionEvent = [...events].reverse().find((event) =>
+    event.to_status === "completed" ||
+    /(errand_completed|completion_confirmed|completion_accepted)/i.test(event.event_type || ""),
+  );
+  const completedAt = completionEvent?.created_at || errand.created_at;
+
   const pickupTime = findEventTime(
     events,
     /(pickup.*(arriv|verif|complete|start)|((arriv|verif|complete).*pickup))/i,
@@ -358,7 +366,7 @@ export default function CustomerHistoricalErrandDetails({ errand, events, paymen
                 : "Errand details"}
             </Text>
             <Text style={{ color: colors.textMuted, fontSize: 12 }}>
-              {errand.created_at ? new Date(errand.created_at).toLocaleDateString("en-KE", { weekday: "short", day: "numeric", month: "short" }) : transportLabel(errand.transport_type)}
+              {completedAt ? new Date(completedAt).toLocaleDateString("en-KE", { weekday: "short", day: "numeric", month: "short" }) : transportLabel(errand.transport_type)}
             </Text>
           </View>
           <View style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: colors.blueSoft }}>

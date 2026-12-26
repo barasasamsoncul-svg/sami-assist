@@ -145,6 +145,7 @@ export default function CustomerErrandRouteOverview({
           provider={Platform.OS === "android" ? PROVIDER_GOOGLE : undefined}
           style={{ flex: 1, backgroundColor: colors.mapBackground }}
           initialRegion={initialRegion}
+          pointerEvents="none"
           mapType="standard"
           onMapReady={() => setMapReady(true)}
           scrollEnabled={false}
@@ -167,7 +168,6 @@ export default function CustomerErrandRouteOverview({
           {pickup ? (
             <Marker
               coordinate={coordinate(pickup)}
-              title="Pickup"
               tracksViewChanges={false}
               pinColor={colors.green}
             />
@@ -176,8 +176,6 @@ export default function CustomerErrandRouteOverview({
             <Marker
               key={stop.label + "-" + index}
               coordinate={coordinate(stop)}
-              title={stop.label}
-              description={"Stop " + (index + 1)}
               tracksViewChanges={false}
               pinColor={colors.amber}
             />
@@ -185,7 +183,6 @@ export default function CustomerErrandRouteOverview({
           {destination ? (
             <Marker
               coordinate={coordinate(destination)}
-              title="Destination"
               tracksViewChanges={false}
               pinColor={colors.navy}
             />
