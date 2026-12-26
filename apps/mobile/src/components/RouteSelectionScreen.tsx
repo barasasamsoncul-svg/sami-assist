@@ -493,6 +493,9 @@ export default function RouteSelectionScreen({
     routeEditable?: string;
     routeEditTarget?: string;
     addStopOnOpen?: string;
+    removeStopIndex?: string;
+    focusStopIndex?: string;
+    completedStopsCount?: string;
     activeTripStopAdditionOnly?: string;
     serviceFeeAmount?: string;
     itemSize?: string;
@@ -506,12 +509,18 @@ export default function RouteSelectionScreen({
   const activeTripStopAdditionOnly =
     isLiveTrackingEdit &&
     routeEditParams.activeTripStopAdditionOnly === "1";
-  const routeEditTarget: "pickup" | "delivery" | "add_stop" | "all" =
-    ["pickup", "delivery", "add_stop", "all"].includes(routeEditParams.routeEditTarget || "")
-      ? routeEditParams.routeEditTarget as "pickup" | "delivery" | "add_stop" | "all"
+  const routeEditTarget: "pickup" | "delivery" | "add_stop" | "stops" | "all" =
+    ["pickup", "delivery", "add_stop", "stops", "all"].includes(routeEditParams.routeEditTarget || "")
+      ? routeEditParams.routeEditTarget as "pickup" | "delivery" | "add_stop" | "stops" | "all"
       : routeEditParams.addStopOnOpen === "1"
         ? "add_stop"
         : "all";
+  const completedStopsCount = Math.max(
+    0,
+    Math.floor(Number(routeEditParams.completedStopsCount) || 0),
+  );
+  const removeStopIndex = Number(routeEditParams.removeStopIndex);
+  const focusStopIndex = Number(routeEditParams.focusStopIndex);
 
   const reviewEditApplied = useRef(false);
 const {
@@ -668,15 +677,21 @@ const inputRefs = useRef<Record<LocationSlot, TextInputHandle | null>>({
       const index = stopIndexForSlot(slot);
       return index !== null && !stops[index];
     }
+    if (routeEditTarget === "stops") {
+      const index = stopIndexForSlot(slot);
+      return index !== null && index >= completedStopsCount;
+    }
     return routeEditTarget === "all" && !activeTripStopAdditionOnly;
   }
 
   const canAddStops =
     !isLiveTrackingEdit ||
-    (routeEditTarget === "add_stop" ||
-      (routeEditTarget === "all" && !activeTripStopAdditionOnly));
+    routeEditTarget === "add_stop" ||
+    routeEditTarget === "stops" ||
+    (routeEditTarget === "all" && !activeTripStopAdditionOnly);
   const canRemoveStops =
     !isLiveTrackingEdit ||
+    routeEditTarget === "stops" ||
     (routeEditTarget === "all" && !activeTripStopAdditionOnly);
   const canSwapLocations =
     !isLiveTrackingEdit ||
@@ -955,7 +970,11 @@ useEffect(() => {
   }
 
   function removeStop(index: number) {
-    if (!canEditLiveRoute || !canRemoveStops) return;
+    if (
+      !canEditLiveRoute ||
+      !canRemoveStops ||
+      (isLiveTrackingEdit && index < completedStopsCount)
+    ) return;
     setStops((current) => current.filter((_, currentIndex) => currentIndex !== index));
     setFocusedSlot(null);
     setMapPickerSlot(null);
@@ -1147,11 +1166,21 @@ function cancelMapPicker() {
     } catch {
       showRouteError("The saved additional stops could not be restored. Please review the route.");
     }
+    const shouldRemoveStopOnOpen =
+      isLiveTrackingEdit &&
+      routeEditTarget === "stops" &&
+      Number.isInteger(removeStopIndex) &&
+      removeStopIndex >= completedStopsCount &&
+      removeStopIndex >= 0 &&
+      removeStopIndex < parsedStops.length;
+    const editableStops = shouldRemoveStopOnOpen
+      ? parsedStops.filter((_, index) => index !== removeStopIndex)
+      : parsedStops;
     const shouldAddStop =
       isLiveTrackingEdit &&
       (routeEditTarget === "add_stop" || routeEditParams.addStopOnOpen === "1") &&
-      parsedStops.length < MAX_ROUTE_STOPS;
-    setStops(shouldAddStop ? [...parsedStops, null] : parsedStops);
+      editableStops.length < MAX_ROUTE_STOPS;
+    setStops(shouldAddStop ? [...editableStops, null] : editableStops);
     parsedStops.forEach((_, index) => {
       const slot = STOP_LOCATION_SLOTS[index];
       if (slot) {
@@ -1160,12 +1189,23 @@ function cancelMapPicker() {
       }
     });
     if (shouldAddStop) {
-      const slot = STOP_LOCATION_SLOTS[parsedStops.length];
+      const slot = STOP_LOCATION_SLOTS[editableStops.length];
       if (slot) {
         setFocusedSlot(slot);
         setSearchEnabled(false);
         setSearchText("");
       }
+    } else if (
+      isLiveTrackingEdit &&
+      routeEditTarget === "stops" &&
+      Number.isInteger(focusStopIndex) &&
+      focusStopIndex >= completedStopsCount &&
+      focusStopIndex >= 0 &&
+      focusStopIndex < editableStops.length
+    ) {
+      setFocusedSlot(STOP_LOCATION_SLOTS[focusStopIndex]);
+      setSearchEnabled(false);
+      setSearchText("");
     }
     if (["bicycle", "motorbike", "vehicle"].includes(routeEditParams.transportType || "")) {
       setSelectedTransport(routeEditParams.transportType as TransportType);
@@ -2837,7 +2877,8 @@ style={[
                   <View style={{ flex: 1, minWidth: 0 }}>
                     {renderLocationField(slot, place)}
                   </View>
-                  {canRemoveStops ? (
+                  {canRemoveStops &&
+                    (!isLiveTrackingEdit || index >= completedStopsCount) ? (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Remove stop ${index + 1}`}
