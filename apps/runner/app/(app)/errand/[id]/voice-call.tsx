@@ -1165,6 +1165,7 @@ if (cancelled) return;
   }
 
   cancelled = true;
+  startedRef.current = false;
 
   stopAudioSession();
 
