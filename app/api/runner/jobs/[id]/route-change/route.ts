@@ -105,7 +105,7 @@ export async function POST(request: Request, context: RouteContext) {
     }
     if (
       !["accepted", "in_progress"].includes(job.status) ||
-      !["pickup_en_route", "pickup_arrived", "delivery_in_progress"].includes(job.errand_stage)
+      !["accepted", "pickup_en_route", "pickup_arrived", "delivery_in_progress"].includes(job.errand_stage)
     ) {
       await runnerClient.query("ROLLBACK");
       return errorResponse(
@@ -308,7 +308,7 @@ export async function POST(request: Request, context: RouteContext) {
            payment_method = CASE WHEN service_payment_method = 'cash' THEN 'Cash' ELSE payment_method END,
            paid_at = CASE
              WHEN service_payment_method = 'cash' THEN NULL
-             WHEN $20 THEN COALESCE(paid_at, now())
+             WHEN $22 THEN COALESCE(paid_at, now())
              ELSE NULL
            END,
            version = version + 1,
@@ -348,8 +348,12 @@ export async function POST(request: Request, context: RouteContext) {
       [errand.id, errand.status, JSON.stringify({ routeChangeId: proposal.id, runnerRef: auth.runner.id, stopCount: proposal.routeStops.length })],
     );
 
+    const mPesaTargetAmount = Math.max(
+      0,
+      Number(proposal.serviceFeeAmount) - Number(proposal.cashDueAmount ?? errand.cash_due_amount ?? 0),
+    );
     const surplusRefund = errand.service_payment_method === "in_app"
-      ? Math.max(0, Math.round((alreadyPaid - Number(proposal.serviceFeeAmount)) * 100) / 100)
+      ? Math.max(0, Math.round((alreadyPaid - mPesaTargetAmount) * 100) / 100)
       : 0;
     if (surplusRefund > 0.009) {
       const refund = await queueMpesRefund(customerClient, {

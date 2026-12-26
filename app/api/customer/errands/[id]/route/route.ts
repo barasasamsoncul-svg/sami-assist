@@ -409,10 +409,12 @@ export async function PATCH(request: Request, context: RouteContext) {
       return responseError("This edit only permits changing the selected route location. Keep the other route locations unchanged.", 409);
     }
 
-    const tripStarted =
+    const runnerAssigned =
       Boolean(latestRunnerJob) &&
-      ["pickup_en_route", "pickup_arrived", "delivery_in_progress"].includes(currentRunnerStage) &&
       ["accepted", "in_progress"].includes(latestRunnerJob?.status ?? "");
+    const tripStarted =
+      runnerAssigned &&
+      ["pickup_en_route", "pickup_arrived", "delivery_in_progress"].includes(currentRunnerStage);
 
     if (tripStarted && editTarget === "all") {
       await client.query("ROLLBACK");
@@ -449,7 +451,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     );
     const routeStopsChanged = !routeStopsUnchanged;
     const requiresRunnerApproval =
-      tripStarted &&
+      (tripStarted || (runnerAssigned && addedStops.length > 0)) &&
       (routeStopsChanged || addedStops.length > 0 || !pickupUnchanged || !deliveryUnchanged);
 
     const succeededPayments = await client.query(
@@ -478,11 +480,11 @@ export async function PATCH(request: Request, context: RouteContext) {
       roundMoney(Number(errand.cash_due_provider_earning_amount ?? 0)),
     );
     const cashDueAmount = errand.service_payment_method === "in_app"
-      ? tripStarted && addedStops.length > 0
+      ? runnerAssigned && addedStops.length > 0
         ? Math.max(0, roundMoney(serviceFee - amountAlreadyPaid))
         : Math.min(previousCashDueAmount, Math.max(0, roundMoney(serviceFee - amountAlreadyPaid)))
       : 0;
-    const addedStopProviderEarning = tripStarted && addedStops.length > 0
+    const addedStopProviderEarning = runnerAssigned && addedStops.length > 0
       ? Math.max(0, roundMoney(providerEarningAmount - Number(errand.provider_earning_amount ?? 0)))
       : 0;
     const cashDueProviderEarningAmount = errand.service_payment_method === "in_app"
@@ -555,7 +557,7 @@ export async function PATCH(request: Request, context: RouteContext) {
           user.id,
           errand.status,
           requiresRunnerApproval
-            ? "Customer requested a route change during an active journey. Runner approval is required."
+            ? "Customer requested a route change while a Runner is assigned. Runner approval is required."
             : "Customer requested a route update that requires an additional in-app service-fee payment.",
           JSON.stringify({
             routeChangeId,
