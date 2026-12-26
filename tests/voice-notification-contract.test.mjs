@@ -224,26 +224,76 @@ test("message retries reuse a unique client message ID across the Runner databas
   assert.match(runnerUi, /body: \{ message, clientMessageId \}/);
 });
 
-test("Android call decline is persisted before dismissing and retried on resume", () => {
+test("incoming call notification taps open the call screen without accepting or declining", () => {
   for (const app of ["mobile", "runner"]) {
-    const store = read(`../apps/${app}/src/features/notifications/pending-call-declines.ts`);
-    const task = read(
-      app === "mobile"
-        ? "../apps/mobile/src/features/notifications/CustomerCallNotificationTask.ts"
-        : "../apps/runner/src/features/notifications/RunnerCallNotificationTask.ts",
-    );
     const navigation = read(
       app === "mobile"
         ? "../apps/mobile/src/features/notifications/CustomerNotificationNavigation.tsx"
         : "../apps/runner/src/features/notifications/RunnerNotificationNavigation.tsx",
     );
-    assert.match(store, /SecureStore\.setItemAsync/);
-    assert.match(task, /await enqueuePendingCallDecline/);
-    assert.match(navigation, /getPendingCallDeclines/);
-    assert.match(navigation, /acknowledgePendingCallDecline/);
-    assert.match(navigation, /setTimeout/);
-    assert.match(navigation, /state === "active"/);
+    const task = read(
+      app === "mobile"
+        ? "../apps/mobile/src/features/notifications/CustomerCallNotificationTask.ts"
+        : "../apps/runner/src/features/notifications/RunnerCallNotificationTask.ts",
+    );
+    const registration = read(
+      app === "mobile"
+        ? "../apps/mobile/src/features/notifications/CustomerPushNotificationRegistration.tsx"
+        : "../apps/runner/src/features/notifications/RunnerPushNotificationRegistration.tsx",
+    );
+    const incomingStart = navigation.indexOf('if (data?.type === "incoming_voice_call")');
+    const incomingEnd = navigation.indexOf('if (\n        action === Notifications.DEFAULT_ACTION_IDENTIFIER', incomingStart);
+    assert.ok(incomingStart >= 0 && incomingEnd > incomingStart);
+    const incomingNavigation = navigation.slice(incomingStart, incomingEnd);
+    assert.match(incomingNavigation, /acceptIncoming: "0"/);
+    assert.doesNotMatch(incomingNavigation, /action: "answer"|action: "reject"/);
+    assert.match(registration, /identifier: "open_call"/);
+    assert.doesNotMatch(registration, /identifier: "answer"|identifier: "decline"/);
+    assert.match(task, /Leave call notification taps to the foreground navigation bridge/);
+    assert.match(task, /task\.data\.type === "incoming_voice_call"[\s\S]*?return;/);
   }
+});
+
+test("incoming call screens use an explicit in-screen swipe to accept or decline", () => {
+  const customerScreen = read("../apps/mobile/app/(app)/errand/[id]/runner-call.tsx");
+  const customerVoice = read("../apps/mobile/src/features/errands/customer-voice-call.ts");
+  const runnerScreen = read("../apps/runner/app/(app)/errand/[id]/voice-call.tsx");
+
+  assert.match(customerScreen, /isIncomingPending/);
+  assert.match(customerScreen, /gesture\.dx >= 64/);
+  assert.match(customerScreen, /gesture\.dx <= -64/);
+  assert.match(customerScreen, /voiceCall\.rejectIncomingCall\(\)/);
+  assert.match(customerVoice, /if \(isIncomingCall && !acceptIncoming\)/);
+  assert.ok(
+    customerVoice.indexOf("if (isIncomingCall && !acceptIncoming)") <
+      customerVoice.indexOf("await requestMicrophonePermission()"),
+  );
+  assert.match(runnerScreen, /isIncomingPending/);
+  assert.match(runnerScreen, /gesture\.dx >= 64/);
+  assert.match(runnerScreen, /gesture\.dx <= -64/);
+  assert.match(runnerScreen, /rejectIncomingCall\(\)/);
+  assert.match(runnerScreen, /if \(activeIncomingCallId && !userAcceptedIncoming\)/);
+  assert.ok(
+    runnerScreen.indexOf("if (activeIncomingCallId && !userAcceptedIncoming)") <
+      runnerScreen.indexOf("await requestMicrophonePermission()"),
+  );
+});
+
+test("both call screens retrieve and render the other participant's profile photo", () => {
+  const customerScreen = read("../apps/mobile/app/(app)/errand/[id]/runner-call.tsx");
+  const runnerScreen = read("../apps/runner/app/(app)/errand/[id]/voice-call.tsx");
+  const runnerPhotoApi = read("../app/api/customer/errands/[id]/runner-photo/route.ts");
+  const customerPhotoApi = read("../app/api/runner/jobs/[id]/customer-photo/route.ts");
+
+  assert.match(customerScreen, /\/runner-photo/);
+  assert.match(customerScreen, /source=\{\{ uri: runnerAvatarUrl \}\}/);
+  assert.match(runnerScreen, /\/customer-photo/);
+  assert.match(runnerScreen, /source=\{\{ uri: customerAvatarUrl \}\}/);
+  assert.match(runnerPhotoApi, /document_type = 'profile_photo'/);
+  assert.match(runnerPhotoApi, /review_status = 'approved'/);
+  assert.match(customerPhotoApi, /authenticateRunner/);
+  assert.match(customerPhotoApi, /isCustomerAvatarKey/);
+  assert.match(customerPhotoApi, /status IN \('accepted', 'in_progress'\)/);
 });
 
 test("Runner Mapbox CocoaPods specification name matches its podspec filename", () => {
