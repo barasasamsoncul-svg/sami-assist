@@ -104,14 +104,14 @@ export async function GET(
            payment_status,
            service_payment_method,
            CASE
-             WHEN EXISTS (
-               SELECT 1
+             WHEN COALESCE((
+               SELECT SUM(pr.amount)
                FROM public.payment_records AS pr
                WHERE pr.errand_id = e.id
                  AND pr.record_type = 'service_payment'
                  AND pr.method = 'Cash'
                  AND pr.status IN ('recorded', 'reconciled')
-             ) THEN 'recorded'
+             ), 0) + 0.01 >= e.service_fee_amount THEN 'recorded'
              ELSE 'not_recorded'
            END AS cash_collection_status
          FROM public.errands AS e

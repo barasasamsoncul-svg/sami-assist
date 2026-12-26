@@ -42,4 +42,6 @@ INSERT INTO public.schema_migrations(version)
 VALUES ('2026-12-26-runner-service-rating-reasons')
 ON CONFLICT (version) DO NOTHING;
 
+GRANT SELECT ON public.runner_service_rating_reasons TO sami_runner_app;
+
 COMMIT;
