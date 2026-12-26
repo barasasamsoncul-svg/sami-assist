@@ -38,6 +38,7 @@ type RouteProposal = {
   additionalPaymentAmount: number;
   runnerApprovalRequired: boolean;
   runnerApprovalStatus: string;
+  completedStopsCount?: number;
 };
 
 function validId(value: string) {
@@ -73,8 +74,9 @@ export async function POST(request: Request, context: RouteContext) {
     customer_errand_ref: string;
     status: string;
     errand_stage: string;
+    route_stop_index: number | string;
   }>(
-    `SELECT customer_errand_ref, status, errand_stage
+    `SELECT customer_errand_ref, status, errand_stage, route_stop_index
      FROM public.runner_jobs
      WHERE id = $1
        AND accepted_runner_id = $2
@@ -99,7 +101,7 @@ export async function POST(request: Request, context: RouteContext) {
     await customerClient.query("BEGIN");
     const selected = await customerClient.query(
       `SELECT id, customer_id, status, service_payment_method, pending_route_change,
-              pickup_location, pickup_latitude, pickup_longitude
+              pickup_location, pickup_latitude, pickup_longitude, route_stops
        FROM public.errands
        WHERE id = $1::uuid
        FOR UPDATE`,
@@ -120,6 +122,35 @@ export async function POST(request: Request, context: RouteContext) {
     ) {
       await customerClient.query("ROLLBACK");
       return errorResponse("There is no pending route change awaiting your decision.", 409);
+    }
+
+    if (action === "accept") {
+      const completedStopsCount = Math.max(
+        0,
+        Math.floor(Number(job.route_stop_index) || 0),
+      );
+      const currentStops = Array.isArray(errand.route_stops)
+        ? errand.route_stops as Array<{ label: string; latitude: number | string; longitude: number | string }>
+        : [];
+      const sameCompletedStop = (current: typeof currentStops[number], proposed: typeof proposal.routeStops[number]) =>
+        Boolean(
+          proposed &&
+          current.label === proposed.label &&
+          Math.abs(Number(current.latitude) - Number(proposed.latitude)) <= 0.000001 &&
+          Math.abs(Number(current.longitude) - Number(proposed.longitude)) <= 0.000001
+        );
+
+      for (let index = 0; index < completedStopsCount; index += 1) {
+        const current = currentStops[index];
+        const proposed = proposal.routeStops[index];
+        if (!current || !proposed || !sameCompletedStop(current, proposed)) {
+          await customerClient.query("ROLLBACK");
+          return errorResponse(
+            "A stop was completed after this change was requested. Refresh the errand and submit a new change for the remaining stops.",
+            409,
+          );
+        }
+      }
     }
 
     if (
