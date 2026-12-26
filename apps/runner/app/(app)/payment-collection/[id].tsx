@@ -45,6 +45,7 @@ export default function RunnerPaymentCollectionScreen() {
   const [loading, setLoading] = useState(true);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
+  const completionNavigationRef = useRef(false);
 
   const loadPayment = useCallback(async (showSpinner = true) => {
     if (!jobId?.trim()) {
@@ -140,8 +141,6 @@ return;
       payment?.paymentMethod === "in_app" &&
       payment?.paymentStatus !== "paid"
     );
-
-  const completionNavigationRef = useRef(false);
 
   useEffect(() => {
     if (!jobId || completionNavigationRef.current || !(isPaid || isCashCollected)) return;
