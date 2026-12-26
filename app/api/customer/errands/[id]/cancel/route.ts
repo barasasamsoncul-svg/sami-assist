@@ -299,7 +299,7 @@ export async function POST(request: Request, context: RouteContext) {
           [runnerId],
         );
       }
-    } else if (!["requested", "quoted"].includes(errand.status)) {
+    } else if (!runnerJob && !["requested", "quoted"].includes(errand.status)) {
       await rollback(customerClient);
       customerTransactionOpen = false;
       await rollback(runnerClient);

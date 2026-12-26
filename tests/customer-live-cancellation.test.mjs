@@ -15,7 +15,7 @@ test("Customer cancellation is real, Runner-locked, and stops before pickup hand
   assert.match(api, /UPDATE public\.runner_jobs[\s\S]*?status = 'cancelled'/);
   assert.match(api, /runner_job_cancellations/);
   assert.match(api, /runner_job_voice_call_state_outbox/);
-  assert.match(api, /delivery_in_progress[\s\S]*?cannot be cancelled in the app/i);
+  assert.match(api, /contact SaMi support to arrange a return/i);
   assert.match(lifecycle, /canCancelBeforePickup/);
   assert.match(screen, /onPress=\{cancelSearch\}/);
   assert.doesNotMatch(screen, /This preview does not cancel your delivery/);

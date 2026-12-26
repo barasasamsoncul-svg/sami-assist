@@ -38,6 +38,14 @@ export default function CustomerAppLayout() {
           name="errand/[id]/messages"
           options={{ gestureEnabled: false }}
         />
+        <Stack.Screen
+          name="errand/[id]/completion-payment"
+          options={{ gestureEnabled: false }}
+        />
+        <Stack.Screen
+          name="errand/[id]/rating"
+          options={{ gestureEnabled: false }}
+        />
       </Stack>
 
       <CustomerFooter />
