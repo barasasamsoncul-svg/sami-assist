@@ -27,6 +27,7 @@ test("Customer completion payment waits for recorded cash or provider-confirmed 
   assert.ok(screen.includes("setInterval"));
   assert.ok(screen.includes("readyForRating"));
   assert.ok(callback.includes("payment_status = 'paid'"));
+  assert.ok(callback.includes("Confirming M-PESA STK Push callback")) === false;
   assert.ok(callback.includes("status='succeeded'"));
   assert.ok(callback.includes("M-PESA payment was confirmed by the payment provider."));
 });
