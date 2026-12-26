@@ -17,6 +17,38 @@ function nairobiTimestamp(): string {
   return map.year + map.month + map.day + map.hour + map.minute + map.second;
 }
 
+type CachedToken = { cacheKey: string; value: string; expiresAt: number };
+let cachedToken: CachedToken | null = null;
+
+async function getDarajaToken(base: string, consumerKey: string, consumerSecret: string) {
+  const cacheKey = base + "|" + consumerKey;
+  if (cachedToken && cachedToken.cacheKey === cacheKey && cachedToken.expiresAt > Date.now() + 30000) {
+    return cachedToken.value;
+  }
+
+  const tokenResponse = await fetch(
+    base + "/oauth/v1/generate?grant_type=client_credentials",
+    {
+      headers: {
+        Authorization: "Basic " + Buffer.from(consumerKey + ":" + consumerSecret).toString("base64"),
+      },
+      cache: "no-store",
+      signal: AbortSignal.timeout(12000),
+    },
+  );
+  const tokenBody = await tokenResponse.json().catch(() => ({})) as Record<string, unknown>;
+  if (!tokenResponse.ok || typeof tokenBody.access_token !== "string") {
+    throw new Error("Safaricom OAuth could not authorize STK status reconciliation.");
+  }
+  const lifetimeSeconds = Number(tokenBody.expires_in ?? 3600);
+  cachedToken = {
+    cacheKey,
+    value: tokenBody.access_token,
+    expiresAt: Date.now() + Math.max(60, lifetimeSeconds - 60) * 1000,
+  };
+  return tokenBody.access_token;
+}
+
 export async function queryStkPushStatus(checkoutRequestId: string) {
   const environment = process.env.MPESA_ENV === "production" ? "production" : "sandbox";
   const shortcode = process.env.MPESA_SHORTCODE?.trim() || "";
@@ -34,27 +66,14 @@ export async function queryStkPushStatus(checkoutRequestId: string) {
   const base = environment === "production"
     ? "https://api.safaricom.co.ke"
     : "https://sandbox.safaricom.co.ke";
-  const tokenResponse = await fetch(
-    base + "/oauth/v1/generate?grant_type=client_credentials",
-    {
-      headers: {
-        Authorization: "Basic " + Buffer.from(consumerKey + ":" + consumerSecret).toString("base64"),
-      },
-      cache: "no-store",
-      signal: AbortSignal.timeout(12000),
-    },
-  );
-  const tokenBody = await tokenResponse.json().catch(() => ({})) as Record<string, unknown>;
-  if (!tokenResponse.ok || typeof tokenBody.access_token !== "string") {
-    throw new Error("Safaricom OAuth could not authorize STK status reconciliation.");
-  }
+  const accessToken = await getDarajaToken(base, consumerKey, consumerSecret);
 
   const timestamp = nairobiTimestamp();
   const password = Buffer.from(shortcode + passkey + timestamp).toString("base64");
   const response = await fetch(base + "/mpesa/stkpushquery/v1/query", {
     method: "POST",
     headers: {
-      Authorization: "Bearer " + tokenBody.access_token,
+      Authorization: "Bearer " + accessToken,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({

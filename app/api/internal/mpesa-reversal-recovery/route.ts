@@ -56,7 +56,7 @@ export async function POST(request: Request) {
   }
 
   const results: Array<{ id: string; status: string; error?: string }> = [];
-  for (let index = 0; index < 5; index += 1) {
+  for (let index = 0; index < 3; index += 1) {
     const client = await databasePool().connect();
     let item: { id: string; receipt: string; amount: string; errand_id: string; public_code: string; attempt_count: number } | null = null;
     try {

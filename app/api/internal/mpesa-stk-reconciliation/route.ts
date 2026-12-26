@@ -22,7 +22,7 @@ export async function POST(request: Request) {
        AND created_at <= now() - interval '90 seconds'
        AND (last_status_checked_at IS NULL OR last_status_checked_at <= now() - interval '60 seconds')
      ORDER BY COALESCE(last_status_checked_at, created_at) ASC, created_at ASC
-     LIMIT 8`,
+     LIMIT 3`,
   );
 
   const results: Array<{ attemptId: string; status: string; manualReviewRequired: boolean; description: string }> = [];
