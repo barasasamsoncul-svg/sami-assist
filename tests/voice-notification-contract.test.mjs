@@ -784,6 +784,10 @@ test("Android CallStyle notification body taps open the same pending call screen
   assert.match(customerManager, /actionPendingIntent\\([\\s\\S]*?ACTION_OPEN/);
   assert.match(customerManager, /setContentIntent\\(openCallIntent\\)/);
   assert.doesNotMatch(customerManager, /setFullScreenIntent|SaMiIncomingCallActivity/);
+  for (const app of ["mobile", "runner"]) {
+    const manifest = read(`../apps/${app}/modules/sami-voip/android/src/main/AndroidManifest.xml`);
+    assert.doesNotMatch(manifest, /SaMiIncomingCallActivity/);
+  }
   assert.match(customerReceiver, /ACTION_OPEN -> "open"/);
   assert.match(customerBridge, /action\\.action === "open"/);
   assert.match(customerBridge, /acceptIncoming: "0"/);
