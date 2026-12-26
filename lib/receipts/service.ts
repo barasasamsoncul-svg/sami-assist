@@ -16,7 +16,6 @@ type ReceiptErrand = {
   completed_at: string | null;
   service_fee_amount: string | number;
   transport_fare_amount: string | number | null;
-  discount_amount: string | number | null;
   item_budget_amount: string | number | null;
   service_payment_method: string;
   payment_status: string;
@@ -36,7 +35,7 @@ export async function buildErrandReceipt(errandId: string) {
     `SELECT e.id::text AS id, e.public_code, e.status, e.title, e.category,
             e.description, e.pickup_location, e.destination_location,
             e.created_at::text AS created_at, e.completed_at::text AS completed_at,
-            e.service_fee_amount, e.transport_fare_amount, e.discount_amount,
+            e.service_fee_amount, e.transport_fare_amount,
             e.item_budget_amount, e.service_payment_method, e.payment_status,
             e.currency, u.full_name AS customer_name, u.email AS customer_email,
             p.runner_full_name AS runner_name
@@ -93,7 +92,7 @@ export async function buildErrandReceipt(errandId: string) {
     `Pickup: ${errand.pickup_location || "Not recorded"}`,
     `Destination: ${errand.destination_location || "Not recorded"}`,
     `Transport fare component: ${amount(errand.transport_fare_amount)}`,
-    `Discount: ${amount(errand.discount_amount)}`,
+    "Discount: No discount recorded",
     `Service fee total: ${amount(fee)}`,
     `Payment method: ${errand.service_payment_method === "in_app" ? "M-PESA (paid to SaMi)" : "Cash (collected by Runner)"}`,
     `Payment status: ${errand.service_payment_method === "cash" ? "Cash collection records shown below" : errand.payment_status}`,

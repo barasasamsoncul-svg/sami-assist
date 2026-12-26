@@ -39,6 +39,8 @@ test("M-PESA cancellation reverses all verified successful STK receipts, and onl
   assert.ok(callback.includes("if (resultCode === 0)"));
   assert.ok(callback.includes("SET status='succeeded'"));
   assert.ok(callback.includes("record_type, amount"));
+  assert.ok(callback.includes("recorded_by, runner_ref, record_type"));
+  assert.ok(callback.includes("reversal.customer_id"));
   assert.ok(migration.includes("UNIQUE (payment_attempt_id)"));
 });
 
@@ -84,6 +86,7 @@ test("completion creates one automatic PDF receipt email and supports manual res
   assert.ok(route.includes('"Content-Type": "application/pdf"'));
   assert.ok(route.includes("kind='manual_resend'"));
   assert.ok(service.includes("Goods purchased from a seller are separate."));
+  assert.ok(!service.includes("e.discount_amount"));
   assert.ok(pdf.includes("%PDF-1.4"));
   assert.ok(sender.includes('contentType: "application/pdf"'));
   assert.ok(ui.includes("Resend receipt"));
