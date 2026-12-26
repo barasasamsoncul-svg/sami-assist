@@ -102,6 +102,20 @@ type ErrandData = {
   app_payment_checkout_status?: string | null;
 };
 type DetailResponse = { errand: ErrandData };
+type CustomerPaymentStatusResponse = {
+  paymentStatus: string;
+  checkoutStatus: string | null;
+  confirmed: boolean;
+  dispatchQueued: boolean;
+  errandStatus: string;
+  latestAttempt: {
+    id: string;
+    status: string;
+    statusCheckCount: number;
+    lastCheckedAt: string | null;
+    manualReviewRequired: boolean;
+  } | null;
+};
 type RunnerNavigationProgress = {
   stage: "pickup" | "delivery";
   etaSeconds: number;
@@ -474,6 +488,9 @@ function cancelSearch() {
     isFresh: boolean;
   } | null>(null);
   const [errand, setErrand] = useState<ErrandData | null>(null);
+  const [manualPaymentReviewRequired, setManualPaymentReviewRequired] = useState(false);
+  const [paymentReconciliationBusy, setPaymentReconciliationBusy] = useState(false);
+  const [paymentReconciliationError, setPaymentReconciliationError] = useState("");
   const [route, setRoute] = useState<Point[]>([]);
   const [runner, setRunner] = useState<Point | null>(null);
   const [runnerCapturedAt, setRunnerCapturedAt] = useState<string | null>(null);
@@ -1014,6 +1031,90 @@ const sheetPanResponder = useMemo(
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load the delivery route."); }
     finally { setLoading(false); }
   }, [id]);
+
+  const refreshCustomerPaymentStatus = useCallback(async () => {
+    if (!id) return;
+    const response = await apiRequest<CustomerPaymentStatusResponse>(
+      `/api/customer/errands/${encodeURIComponent(id)}/payment-status`,
+    );
+    setManualPaymentReviewRequired(
+      Boolean(response.latestAttempt?.manualReviewRequired) &&
+      response.paymentStatus !== "paid",
+    );
+    if (response.paymentStatus === "paid" || response.confirmed) {
+      setPaymentReconciliationError("");
+    }
+    return response;
+  }, [id]);
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      let inFlight = false;
+
+      const refresh = async () => {
+        if (
+          !active ||
+          inFlight ||
+          !id ||
+          errand?.service_payment_method !== "in_app" ||
+          errand.payment_status === "paid"
+        ) {
+          if (active && errand?.payment_status === "paid") {
+            setManualPaymentReviewRequired(false);
+          }
+          return;
+        }
+
+        inFlight = true;
+        try {
+          const response = await apiRequest<CustomerPaymentStatusResponse>(
+            `/api/customer/errands/${encodeURIComponent(id)}/payment-status`,
+          );
+          if (!active) return;
+          setManualPaymentReviewRequired(
+            Boolean(response.latestAttempt?.manualReviewRequired) &&
+            response.paymentStatus !== "paid",
+          );
+        } catch {
+          // Keep the last server-confirmed review state during a temporary network failure.
+        } finally {
+          inFlight = false;
+        }
+      };
+
+      void refresh();
+      const timer = setInterval(() => void refresh(), 15000);
+      return () => {
+        active = false;
+        clearInterval(timer);
+      };
+    }, [id, errand?.service_payment_method, errand?.payment_status]),
+  );
+
+  const reconcileCustomerPayment = useCallback(async () => {
+    if (!id || paymentReconciliationBusy) return;
+    setPaymentReconciliationBusy(true);
+    setPaymentReconciliationError("");
+    try {
+      await apiRequest(
+        `/api/customer/errands/${encodeURIComponent(id)}/payment-status`,
+        { method: "POST" },
+      );
+      await Promise.all([
+        refreshCustomerPaymentStatus(),
+        loadErrand(),
+        lifecycle.refresh(),
+      ]);
+    } catch (cause) {
+      const message = cause instanceof Error
+        ? cause.message
+        : "Safaricom could not be reached. Your payment remains protected from a duplicate charge.";
+      setPaymentReconciliationError(message);
+    } finally {
+      setPaymentReconciliationBusy(false);
+    }
+  }, [id, paymentReconciliationBusy, refreshCustomerPaymentStatus, loadErrand, lifecycle.refresh]);
   useFocusEffect(
   useCallback(() => {
     // Refresh the canonical Customer route when returning from editing,
@@ -2780,6 +2881,52 @@ onPress={openRunnerContactActions}
         <Text style={{ color: colors.textMuted, fontSize: 12 }}>
           Your original route remains active. You can request a different route change.
         </Text>
+      </View>
+    ) : null}
+
+    {manualPaymentReviewRequired && errand?.service_payment_method === "in_app" && errand.payment_status !== "paid" ? (
+      <View style={{
+        padding: spacing.md,
+        borderRadius: spacing.lg,
+        backgroundColor: colors.warningSoft,
+        borderWidth: 1,
+        borderColor: colors.warning,
+        gap: spacing.sm,
+      }}>
+        <Text style={{ color: colors.text, fontSize: 13, fontWeight: "900" }}>
+          M-PESA payment needs verification
+        </Text>
+        <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
+          Safaricom has not returned a final result yet. SaMi can check the original payment request again. This does not start a new M-PESA charge.
+        </Text>
+        {paymentReconciliationError ? (
+          <Text style={{ color: colors.danger, fontSize: 12, lineHeight: 18 }}>
+            {paymentReconciliationError}
+          </Text>
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          disabled={paymentReconciliationBusy}
+          onPress={() => void reconcileCustomerPayment()}
+          style={{
+            minHeight: 46,
+            borderRadius: spacing.md,
+            alignItems: "center",
+            justifyContent: "center",
+            flexDirection: "row",
+            gap: spacing.sm,
+            backgroundColor: colors.navy,
+            opacity: paymentReconciliationBusy ? 0.65 : 1,
+          }}
+        >
+          {paymentReconciliationBusy ? (
+            <ActivityIndicator color={colors.white} />
+          ) : (
+            <Text style={{ color: colors.white, fontSize: 13, fontWeight: "900" }}>
+              Check M-PESA payment
+            </Text>
+          )}
+        </Pressable>
       </View>
     ) : null}
   </View>
