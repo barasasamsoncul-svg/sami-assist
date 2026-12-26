@@ -18,8 +18,6 @@ type PushInput = {
   androidDataOnly?: boolean;
   platform?: "android" | "ios";
   throwOnError?: boolean;
-  /** Require an Expo receipt confirming handoff to FCM/APNs before treating a critical push as delivered. */
-  verifyProviderReceipt?: boolean;
 };
 
 type PushDevice = {
@@ -45,35 +43,11 @@ type ExpoResponse = {
   }>;
 };
 
-type ExpoReceipt = {
-  status?: "ok" | "error";
-  message?: string;
-  details?: {
-    error?: string;
-  };
-};
-
-type ExpoReceiptResponse = {
-  data?: Record<string, ExpoReceipt>;
-  errors?: Array<{
-    code?: string;
-    message?: string;
-  }>;
-};
-
-type AcceptedTicket = {
-  receiptId: string;
-  deviceId: string;
-};
-
 const EXPO_PUSH_URL =
   "https://exp.host/--/api/v2/push/send";
-const EXPO_PUSH_RECEIPTS_URL =
-  "https://exp.host/--/api/v2/push/getReceipts";
 
 const BATCH_SIZE = 100;
 const MAX_ATTEMPTS = 3;
-const RECEIPT_RETRY_DELAYS_MS = [1000, 1500, 2500] as const;
 
 function delay(milliseconds: number) {
   return new Promise((resolve) =>
@@ -138,134 +112,6 @@ async function sendBatch(
   }
 
   return null;
-}
-
-
-async function fetchPushReceipts(
-  receiptIds: string[],
-): Promise<ExpoReceiptResponse> {
-  const accessToken = process.env.EXPO_ACCESS_TOKEN?.trim();
-  const response = await fetch(EXPO_PUSH_RECEIPTS_URL, {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-      ...(accessToken
-        ? { Authorization: `Bearer ${accessToken}` }
-        : {}),
-    },
-    body: JSON.stringify({ ids: receiptIds }),
-    signal: AbortSignal.timeout(10000),
-    cache: "no-store",
-  });
-
-  const payload = (await response.json().catch(() => null)) as ExpoReceiptResponse | null;
-  if (!response.ok || !payload) {
-    throw new Error(
-      `Expo Push receipt API rejected the request (HTTP ${response.status}).`,
-    );
-  }
-  if (payload.errors?.length) {
-    throw new Error(
-      payload.errors.map((entry) => entry.message || entry.code || "Unknown receipt API error").join("; "),
-    );
-  }
-  return payload;
-}
-
-/**
- * Expo tickets only confirm that Expo queued a push. Receipts confirm whether
- * FCM/APNs accepted it. Receipts do not prove that the OS displayed it.
- */
-async function verifyProviderReceipts(
-  batch: PushDevice[],
-  tickets: ExpoTicket[],
-): Promise<{ acceptedByProvider: number; rejectedByProvider: number; pending: number }> {
-  const accepted: AcceptedTicket[] = tickets.flatMap((ticket, index) => {
-    const device = batch[index];
-    return ticket.status === "ok" && ticket.id && device
-      ? [{ receiptId: ticket.id, deviceId: device.id }]
-      : [];
-  });
-
-  if (accepted.length === 0) {
-    throw new Error("Expo returned no receipt IDs for accepted push tickets.");
-  }
-
-  const pendingIds = new Set(accepted.map((entry) => entry.receiptId));
-  const receipts = new Map<string, ExpoReceipt>();
-  let lastLookupError: string | null = null;
-
-  for (const waitMs of RECEIPT_RETRY_DELAYS_MS) {
-    await delay(waitMs);
-    try {
-      const result = await fetchPushReceipts([...pendingIds]);
-      lastLookupError = null;
-      for (const [receiptId, receipt] of Object.entries(result.data ?? {})) {
-        if (pendingIds.has(receiptId)) {
-          receipts.set(receiptId, receipt);
-          pendingIds.delete(receiptId);
-        }
-      }
-      if (pendingIds.size === 0) break;
-    } catch (cause) {
-      lastLookupError = cause instanceof Error ? cause.message : "Unknown receipt lookup error";
-    }
-  }
-
-  const invalidDeviceIds: string[] = [];
-  const providerErrors: string[] = [];
-  let acceptedByProvider = 0;
-
-  for (const entry of accepted) {
-    const receipt = receipts.get(entry.receiptId);
-    if (receipt?.status === "ok") {
-      acceptedByProvider += 1;
-      continue;
-    }
-    if (receipt?.status === "error") {
-      const code = receipt.details?.error ?? "unknown";
-      if (code === "DeviceNotRegistered") invalidDeviceIds.push(entry.deviceId);
-      providerErrors.push(
-        `${code}: ${receipt.message ?? "FCM/APNs rejected the push."}`,
-      );
-    }
-  }
-
-  if (invalidDeviceIds.length > 0) {
-    await query(
-      `UPDATE public.notification_push_devices
-       SET is_active = false, updated_at = now()
-       WHERE id = ANY($1::uuid[])`,
-      [invalidDeviceIds],
-    );
-  }
-
-  const pending = pendingIds.size;
-  const rejectedByProvider = providerErrors.length;
-  if (acceptedByProvider === 0) {
-    const reasons = [
-      ...providerErrors,
-      ...(pending > 0
-        ? [`${pending} receipt(s) still pending after the verification window.`]
-        : []),
-      ...(lastLookupError ? [`Receipt lookup failed: ${lastLookupError}`] : []),
-    ];
-    throw new Error(
-      `Expo/FCM did not confirm delivery to any provider: ${reasons.join(" ")}`,
-    );
-  }
-
-  if (rejectedByProvider > 0 || pending > 0) {
-    console.warn("[SaMi Push] Some provider receipts were not successful.", {
-      acceptedByProvider,
-      rejectedByProvider,
-      pending,
-      providerErrors,
-    });
-  }
-
-  return { acceptedByProvider, rejectedByProvider, pending };
 }
 
 export async function sendExpoPushToAccount(
@@ -359,6 +205,22 @@ export async function sendExpoPushToAccount(
 
       const acceptedTickets = tickets.filter((ticket) => ticket.status === "ok").length;
 
+      // Keep the Expo ticket ID for incoming-call investigations. An OK ticket
+      // confirms Expo accepted the request, not that FCM or the device received it.
+      if (input.data.type === "incoming_voice_call") {
+        tickets.forEach((ticket, index) => {
+          if (ticket.status === "ok" && ticket.id) {
+            console.info("[SaMi Push] Incoming-call Expo ticket issued; provider receipt pending.", {
+              accountType: input.accountType,
+              platform: batch[index]?.device_platform ?? input.platform ?? "unknown",
+              callId: input.data.callId ?? null,
+              deviceId: batch[index]?.id ?? null,
+              ticketId: ticket.id,
+            });
+          }
+        });
+      }
+
       const invalidDeviceIds = tickets.reduce<string[]>((ids, ticket, index) => {
         if (
           ticket.status === "error" &&
@@ -399,19 +261,6 @@ export async function sendExpoPushToAccount(
         throw new Error(
           "Expo did not accept a notification for any registered device.",
         );
-      }
-
-      if (input.verifyProviderReceipt && acceptedTickets > 0) {
-        const receiptSummary = await verifyProviderReceipts(batch, tickets);
-        console.info("[SaMi Push] Expo provider receipt verification completed.", {
-          accountType: input.accountType,
-          platform: input.platform ?? "all",
-          notificationType: input.data.type ?? "unknown",
-          callId: input.data.callId ?? null,
-          acceptedByProvider: receiptSummary.acceptedByProvider,
-          rejectedByProvider: receiptSummary.rejectedByProvider,
-          pending: receiptSummary.pending,
-        });
       }
     }
   } catch (cause) {

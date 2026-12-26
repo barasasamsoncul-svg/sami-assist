@@ -11,7 +11,6 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import org.json.JSONArray
 import org.json.JSONObject
@@ -33,40 +32,20 @@ internal object SaMiCallNotificationManager {
   private const val PENDING_ACTIONS_KEY = "pending_call_actions"
   private const val RING_TIMEOUT_MS = 45_000L
 
-  fun showIncomingCall(context: Context, payload: Map<String, String>): Boolean {
+  fun showIncomingCall(context: Context, payload: Map<String, String>) {
     val callId = payload["callId"]?.trim().orEmpty()
-    if (!isUuid(callId)) {
-      android.util.Log.e("SaMiCallNotification", "Rejected incoming call with missing or malformed callId.")
-      return false
-    }
+    if (!isUuid(callId)) return
 
     val appContext = context.applicationContext
     val notificationManager =
       appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     createChannel(notificationManager)
 
-    if (!NotificationManagerCompat.from(appContext).areNotificationsEnabled()) {
-      android.util.Log.e("SaMiCallNotification", "Incoming call received but app notifications are disabled. package=${appContext.packageName} callId=$callId")
-      return false
-    }
-
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      val channelImportance = notificationManager.getNotificationChannel(CHANNEL_ID)?.importance
-      if (channelImportance == NotificationManager.IMPORTANCE_NONE) {
-        android.util.Log.e("SaMiCallNotification", "Incoming call received but the incoming-call channel is blocked. package=${appContext.packageName} channel=$CHANNEL_ID callId=$callId")
-        return false
-      }
-      android.util.Log.i("SaMiCallNotification", "Incoming-call channel ready. package=${appContext.packageName} channel=$CHANNEL_ID importance=$channelImportance")
-    }
-
     val notificationId = notificationId(callId)
     try {
-      if (notificationManager.activeNotifications.any { it.id == notificationId }) {
-        android.util.Log.i("SaMiCallNotification", "Incoming-call notification already exists. package=${appContext.packageName} callId=$callId")
-        return true
-      }
-    } catch (cause: SecurityException) {
-      android.util.Log.w("SaMiCallNotification", "Could not inspect active notifications before posting. package=${appContext.packageName}", cause)
+      if (notificationManager.activeNotifications.any { it.id == notificationId }) return
+    } catch (_: SecurityException) {
+      // Posting below will report a missing notification permission.
     }
 
     val callerName = payload["callerName"]
@@ -122,14 +101,8 @@ internal object SaMiCallNotificationManager {
 
     try {
       notificationManager.notify(notificationId, notification)
-      android.util.Log.i(
-        "SaMiCallNotification",
-        "Posted incoming CallStyle notification. package=${appContext.packageName} channel=$CHANNEL_ID callId=$callId notificationId=$notificationId"
-      )
-      return true
     } catch (cause: SecurityException) {
-      android.util.Log.e("SaMiCallNotification", "Android denied posting the incoming call notification. package=${appContext.packageName} callId=$callId", cause)
-      return false
+      android.util.Log.e("SaMiCallNotification", "Incoming call notification permission is unavailable.", cause)
     }
   }
 

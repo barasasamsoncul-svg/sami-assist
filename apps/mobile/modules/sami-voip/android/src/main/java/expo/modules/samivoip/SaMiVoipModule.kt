@@ -44,6 +44,7 @@ class SaMiVoipModule : Module() {
     Function("showIncomingCall") { payload: Map<String, String> ->
       val context = appContext.reactContext ?: return@Function false
       SaMiCallNotificationManager.showIncomingCall(context, payload)
+      true
     }
     Function("dismissIncomingCall") { callId: String ->
       appContext.reactContext?.let {
