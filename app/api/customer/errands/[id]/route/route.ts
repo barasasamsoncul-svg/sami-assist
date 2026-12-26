@@ -472,9 +472,28 @@ export async function PATCH(request: Request, context: RouteContext) {
       [id],
     );
     const amountAlreadyPaid = roundMoney(Number(succeededPayments.rows[0]?.amount ?? 0));
+    const previousCashDueAmount = Math.max(0, roundMoney(Number(errand.cash_due_amount ?? 0)));
+    const previousCashDueProviderEarningAmount = Math.max(
+      0,
+      roundMoney(Number(errand.cash_due_provider_earning_amount ?? 0)),
+    );
+    const cashDueAmount = errand.service_payment_method === "in_app"
+      ? tripStarted && addedStops.length > 0
+        ? Math.max(0, roundMoney(serviceFee - amountAlreadyPaid))
+        : Math.min(previousCashDueAmount, Math.max(0, roundMoney(serviceFee - amountAlreadyPaid)))
+      : 0;
+    const addedStopProviderEarning = tripStarted && addedStops.length > 0
+      ? Math.max(0, roundMoney(providerEarningAmount - Number(errand.provider_earning_amount ?? 0)))
+      : 0;
+    const cashDueProviderEarningAmount = errand.service_payment_method === "in_app"
+      ? Math.min(
+          providerEarningAmount,
+          Math.max(0, roundMoney(previousCashDueProviderEarningAmount + addedStopProviderEarning)),
+        )
+      : 0;
     const additionalPaymentAmount =
       errand.service_payment_method === "in_app"
-        ? Math.max(0, roundMoney(serviceFee - amountAlreadyPaid))
+        ? Math.max(0, roundMoney(serviceFee - amountAlreadyPaid - cashDueAmount))
         : 0;
     const requiresPayment = additionalPaymentAmount > 0;
     const routeChangeId = randomUUID();
@@ -510,6 +529,9 @@ export async function PATCH(request: Request, context: RouteContext) {
         ? Math.max(0, roundMoney(amountAlreadyPaid - serviceFee))
         : 0,
       additionalPaymentAmount,
+      cashDueAmount,
+      cashDueProviderEarningAmount,
+      cashCollectionAtCompletion: cashDueAmount > 0,
       paymentRequired: requiresPayment,
       paymentStatus: requiresPayment ? "not_started" : "not_required",
       runnerApprovalRequired: requiresRunnerApproval,
@@ -542,6 +564,8 @@ export async function PATCH(request: Request, context: RouteContext) {
             dropoffChanged: !deliveryUnchanged,
             addedStopCount: addedStops.length,
             additionalPaymentAmount,
+            cashDueAmount,
+            cashCollectionAtCompletion: cashDueAmount > 0,
             requiresRunnerApproval,
             servicePaymentMethod: errand.service_payment_method,
           }),
@@ -559,6 +583,8 @@ export async function PATCH(request: Request, context: RouteContext) {
             requiresRunnerApproval,
             requiresPayment,
             additionalPaymentAmount,
+            cashDueAmount,
+            cashCollectionAtCompletion: cashDueAmount > 0,
             addedStops,
           },
           errand: updatedErrand,

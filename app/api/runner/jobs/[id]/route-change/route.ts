@@ -39,6 +39,8 @@ type RouteProposal = {
   paymentRequired: boolean;
   paymentStatus: string;
   additionalPaymentAmount: number;
+  cashDueAmount?: number;
+  cashDueProviderEarningAmount?: number;
   runnerApprovalRequired: boolean;
   runnerApprovalStatus: string;
   completedStopsCount?: number;
@@ -116,7 +118,8 @@ export async function POST(request: Request, context: RouteContext) {
     await customerClient.query("BEGIN");
     const selected = await customerClient.query(
       `SELECT id, customer_id, status, service_payment_method, pending_route_change,
-              pickup_location, pickup_latitude, pickup_longitude, route_stops, currency
+              pickup_location, pickup_latitude, pickup_longitude, route_stops, currency,
+              provider_earning_amount, cash_due_amount, cash_due_provider_earning_amount
        FROM public.errands
        WHERE id = $1::uuid
        FOR UPDATE`,
@@ -268,7 +271,10 @@ export async function POST(request: Request, context: RouteContext) {
     );
         const alreadyPaid = Number(paidResult.rows[0]?.amount ?? 0);
     const inAppPaid = errand.service_payment_method === "in_app" &&
-      alreadyPaid + 0.01 >= Number(proposal.serviceFeeAmount);
+      alreadyPaid + 0.01 >= Math.max(
+        0,
+        Number(proposal.serviceFeeAmount) - Number(proposal.cashDueAmount ?? errand.cash_due_amount ?? 0),
+      );
     proposal.status = "applied";
     proposal.paymentStatus = errand.service_payment_method === "in_app" ? (inAppPaid ? "succeeded" : "not_required") : "not_required";
 
@@ -292,9 +298,11 @@ export async function POST(request: Request, context: RouteContext) {
            provider_earning_amount = $17,
            transport_quote_snapshot = $18::jsonb,
            pending_route_change = $19::jsonb,
+           cash_due_amount = $20,
+           cash_due_provider_earning_amount = $21,
            payment_status = CASE
              WHEN service_payment_method = 'cash' THEN 'unpaid'
-             WHEN $20 THEN 'paid'
+             WHEN $22 THEN 'paid'
              ELSE 'unpaid'
            END,
            payment_method = CASE WHEN service_payment_method = 'cash' THEN 'Cash' ELSE payment_method END,
@@ -326,6 +334,8 @@ export async function POST(request: Request, context: RouteContext) {
         proposal.providerEarningAmount,
         JSON.stringify(proposal.transportQuoteSnapshot),
         JSON.stringify(proposal),
+        Number(proposal.cashDueAmount ?? errand.cash_due_amount ?? 0),
+        Number(proposal.cashDueProviderEarningAmount ?? errand.cash_due_provider_earning_amount ?? 0),
         inAppPaid,
       ],
     );

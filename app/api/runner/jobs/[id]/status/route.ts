@@ -193,7 +193,7 @@ export async function POST(
 
     ratingScore = score;
 
-    if (score <= 3) {
+    if (score < 3) {
       if (
         typeof reasonId !== "string" ||
         !isUuid(reasonId)
@@ -462,7 +462,7 @@ export async function POST(
     if (
       action === "submit_completion" &&
       ratingScore !== null &&
-      ratingScore <= 3 &&
+      ratingScore < 3 &&
       ratingReasonId
     ) {
       const reasonResult = await customerQuery<{
@@ -501,10 +501,12 @@ export async function POST(
         service_payment_method: string;
         service_fee_amount: number | string;
         provider_earning_amount: number | string;
+        cash_due_amount: number | string | null;
+        cash_due_provider_earning_amount: number | string | null;
         currency: string | null;
       }>(
         `SELECT payment_status, service_payment_method, service_fee_amount,
-                provider_earning_amount, currency
+                provider_earning_amount, cash_due_amount, cash_due_provider_earning_amount, currency
          FROM public.errands
          WHERE id = $1
          LIMIT 1`,
@@ -525,6 +527,26 @@ export async function POST(
             "The M-PESA service payment must be confirmed by the payment provider before completion.",
             409,
           );
+        }
+        const cashDueAmount = Math.max(0, Number(payment.cash_due_amount ?? 0));
+        if (cashDueAmount > 0) {
+          const collection = await customerQuery<{ amount: number | string }>(
+            `SELECT COALESCE(SUM(amount), 0)::numeric AS amount
+             FROM public.payment_records
+             WHERE errand_id = $1
+               AND record_type = 'service_payment'
+               AND method = 'Cash'
+               AND status IN ('recorded', 'reconciled')`,
+            [job.customer_errand_ref],
+          );
+          const collectedAmount = Number(collection.rows[0]?.amount ?? 0);
+          if (!Number.isFinite(cashDueAmount) || collectedAmount + 0.01 < cashDueAmount) {
+            await client.query("ROLLBACK");
+            return errorResponse(
+              "Collect and record the approved additional-stop cash charge before submitting completion.",
+              409,
+            );
+          }
         }
       } else if (payment.service_payment_method === "cash") {
         const collection = await customerQuery<{ amount: number | string }>(
@@ -634,7 +656,7 @@ export async function POST(
           job.customer_errand_ref,
           auth.runner.id,
           ratingScore,
-          ratingScore !== null && ratingScore <= 3
+          ratingScore !== null && ratingScore < 3
             ? ratingReasonLabel
             : null,
         ],
@@ -723,7 +745,9 @@ export async function POST(
     ) {
       // Customer errand is the source of truth for the latest approved route fee.
       // Never settle from a stale Runner projection after a route change.
-      const netPayout = Number(completionPayment.provider_earning_amount ?? 0);
+      const totalNetEarning = Number(completionPayment.provider_earning_amount ?? 0);
+      const cashPaidEarning = Math.max(0, Number(completionPayment.cash_due_provider_earning_amount ?? 0));
+      const netPayout = Math.max(0, Math.round((totalNetEarning - cashPaidEarning) * 100) / 100);
       const serviceFee = Number(completionPayment.service_fee_amount ?? 0);
       const currency = completionPayment.currency?.trim() || "KES";
       if (

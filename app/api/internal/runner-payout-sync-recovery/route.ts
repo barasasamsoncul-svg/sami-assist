@@ -98,7 +98,7 @@ export async function POST(request: Request) {
 
           if (job.status === "completed" && job.accepted_runner_id) {
             const customerState = await customerDatabasePool().query(
-              "SELECT service_payment_method, payment_status FROM public.errands WHERE id=$1::uuid LIMIT 1",
+              "SELECT service_payment_method, payment_status, cash_due_provider_earning_amount FROM public.errands WHERE id=$1::uuid LIMIT 1",
               [item.errand_id],
             );
             const errand = customerState.rows[0];
@@ -106,7 +106,11 @@ export async function POST(request: Request) {
             if (errand.service_payment_method === "in_app" && errand.payment_status !== "paid") {
               throw new Error("Completed in-app Runner job is not backed by a verified Customer payment.");
             }
-            if (errand.service_payment_method === "in_app" && errand.payment_status === "paid" && Number(item.payout_amount) > 0) {
+            const walletPayout = Math.max(
+              0,
+              Math.round((Number(item.payout_amount) - Number(errand.cash_due_provider_earning_amount ?? 0)) * 100) / 100,
+            );
+            if (errand.service_payment_method === "in_app" && errand.payment_status === "paid" && walletPayout > 0) {
               await client.query(
                 `INSERT INTO public.runner_wallet_transactions
                   (runner_id,job_id,customer_errand_ref,transaction_type,amount,currency,description)
@@ -115,7 +119,7 @@ export async function POST(request: Request) {
                  ON CONFLICT (job_id,transaction_type) DO UPDATE
                  SET amount=EXCLUDED.amount, currency=EXCLUDED.currency,
                      description=EXCLUDED.description`,
-                [job.accepted_runner_id, job.id, item.errand_id, Number(item.payout_amount), item.currency],
+                [job.accepted_runner_id, job.id, item.errand_id, walletPayout, item.currency],
               );
             }
           }
