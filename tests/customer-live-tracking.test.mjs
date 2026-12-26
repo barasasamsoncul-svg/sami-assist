@@ -77,6 +77,29 @@ test("the map reframes on route changes or explicit invalidation, not on every G
   assert.equal(shouldFrameCustomerTrackingRoute(true, 700, 1, true), false);
 });
 
+test("Customer tracking sheet handles vertical swipes across its full overlay", () => {
+  const screen = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
+  const handleMarker = screen.indexOf("{/* FULL-WIDTH SHEET DRAG AREA */}");
+  const sheetRootStart = screen.lastIndexOf("<Animated.View", handleMarker);
+  const rootOpeningEnd = screen.indexOf(">", screen.indexOf('overflow: "hidden"', sheetRootStart));
+  const rootClose = screen.indexOf("</Animated.View>", handleMarker);
+  const contentMarker = screen.indexOf("{/* CONTENT-SIZED TRACKING PANEL */}", handleMarker);
+
+  assert.ok(handleMarker >= 0 && sheetRootStart >= 0, "Tracking sheet root must exist");
+  assert.ok(rootOpeningEnd > sheetRootStart, "Tracking sheet root must open correctly");
+  assert.ok(
+    screen.slice(sheetRootStart, rootOpeningEnd).includes("{...sheetPanResponder.panHandlers}"),
+    "Vertical gesture responder must be attached to the full overlay",
+  );
+  assert.ok(contentMarker > handleMarker && rootClose > contentMarker,
+    "The sheet content must remain inside the gesture-enabled overlay");
+  assert.equal(
+    screen.slice(handleMarker, contentMarker).includes("{...sheetPanResponder.panHandlers}"),
+    false,
+    "Gesture handling must not be limited to the top handle",
+  );
+});
+
 test("Customer tracking wires request serialization, errand epochs, route refitting and animated fixes", () => {
   const screen = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
   assert.match(screen, /runnerLocationRequestInFlightRef\.current/);
