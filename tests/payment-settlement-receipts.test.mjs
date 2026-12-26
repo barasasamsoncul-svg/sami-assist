@@ -42,6 +42,7 @@ test("M-PESA cancellation reverses all verified successful STK receipts, and onl
   const mobileErrand = read("../apps/mobile/app/(app)/errand/[id].tsx");
   const reversal = read("../app/api/internal/mpesa-reversal-recovery/route.ts");
   const callback = read("../app/api/payments/mpesa/reversal-callback/route.ts");
+  const reversalInbox = read("../lib/payments/mpesa/reversal-callback-inbox.ts");
   const migration = read("../database/migrations/2026-12-26-sami-settlement-receipts.sql");
   assert.ok(cancel.includes("queueAllRemainingMpesRefunds"));
   assert.ok(cancel.includes("getErrandRefundSummary"));
@@ -61,12 +62,12 @@ test("M-PESA cancellation reverses all verified successful STK receipts, and onl
   assert.ok(reversal.includes("/mpesa/reversal/v1/request"));
   assert.ok(reversal.includes("SecurityCredential"));
   assert.ok(reversal.includes("status='unknown'"));
-  assert.ok(callback.includes("if (resultCode === 0)"));
-  assert.ok(callback.includes("SET status='succeeded'"));
-  assert.ok(callback.includes("record_type, amount"));
-  assert.ok(callback.includes("recorded_by, runner_ref, record_type"));
-  assert.ok(callback.includes("VALUES ($1::uuid, NULL, 'safaricom-reversal'"));
-  assert.ok(!callback.includes("reversal.customer_id"));
+  assert.ok(reversalInbox.includes("if (resultCode === 0)"));
+  assert.ok(reversalInbox.includes("SET status='succeeded'"));
+  assert.ok(reversalInbox.includes("record_type, amount"));
+  assert.ok(reversalInbox.includes("recorded_by, runner_ref, record_type"));
+  assert.ok(reversalInbox.includes("VALUES ($1::uuid, NULL, 'safaricom-reversal'"));
+  assert.ok(!reversalInbox.includes("reversal.customer_id"));
   const hardeningMigration = read("../database/migrations/2026-12-27-sami-settlement-hardening.sql");
   assert.ok(migration.includes("UNIQUE (payment_attempt_id)"));
   assert.ok(hardeningMigration.includes("DROP CONSTRAINT IF EXISTS mpesa_reversal_outbox_payment_attempt_id_key"));
