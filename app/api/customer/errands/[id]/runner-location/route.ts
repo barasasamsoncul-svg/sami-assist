@@ -311,9 +311,8 @@ export async function GET(
         }
       : null;
 
-    // Retrieve the location from the Runner database.
-    // Require the job, Runner identity and Customer errand reference
-    // to match the trusted Customer assignment projection.
+    // Retrieve the latest location for the exact accepted Runner job
+    // resolved above. Both job and Runner IDs remain part of the match.
     const runnerResult =
       await runnerDatabasePool().query<RunnerLocationRow>(
         `SELECT

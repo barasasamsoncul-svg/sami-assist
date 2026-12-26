@@ -134,8 +134,8 @@ test("Customer tracking wires request serialization, errand epochs, route refitt
   assert.match(screen, /lifecycle\.lifecycle\?\.dispatch\.status === "accepted"/);
   assert.match(screen, /if \(!runnerTrackingActive\) return;/);
   assert.ok(
-    screen.includes('{runner &&\n  runnerAnimatedCoordinateRef.current &&\n  (errand.transport_type === "bicycle" ||'),
-    "The transport marker must wait until a supported transport type is known",
+    screen.includes('{runner &&\n  runnerAnimatedCoordinateRef.current &&\n  runnerMarkerTransportType ? ('),
+    "The transport marker must wait for the assigned Runner vehicle type",
   );
 });
 
