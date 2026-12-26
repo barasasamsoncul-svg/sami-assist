@@ -82,7 +82,7 @@ export async function GET(request: Request, context: RouteContext) {
        WHERE s.errand_id = $1::uuid
          AND s.created_by = $2::uuid
          AND s.revoked_at IS NULL
-         AND s.expires_at > now()
+         AND (s.expires_at IS NULL OR s.expires_at > now())
          AND e.customer_id = $2::uuid
          AND e.status = ANY($3::text[])
      ) AS active`,
@@ -144,37 +144,15 @@ export async function POST(request: Request, context: RouteContext) {
       return respond("Live sharing becomes available after a Runner accepts the ride.", 409);
     }
 
-    const rate = await client.query<{ count: number }>(
-      `SELECT count(*)::integer AS count
-       FROM public.errand_live_share_links
-       WHERE errand_id = $1::uuid
-         AND created_by = $2::uuid
-         AND created_at > now() - interval '10 minutes'`,
-      [errand.id, user.id],
-    );
-    if ((rate.rows[0]?.count ?? 0) >= 8) {
-      await client.query("ROLLBACK");
-      return respond("Too many share links were created. Please try again in a few minutes.", 429);
-    }
-
-    // Only the SHA-256 digest is stored. Creating a new link invalidates
-    // every earlier link for this errand.
+    // Each share action creates a separate link. Previously shared links
+    // stay valid until this errand reaches a terminal status.
     const token = randomBytes(32).toString("base64url");
     const tokenHash = createHash("sha256").update(token).digest("hex");
-
-    await client.query(
-      `UPDATE public.errand_live_share_links
-       SET revoked_at = now()
-       WHERE errand_id = $1::uuid
-         AND created_by = $2::uuid
-         AND revoked_at IS NULL`,
-      [errand.id, user.id],
-    );
 
     const inserted = await client.query<{ expires_at: string }>(
       `INSERT INTO public.errand_live_share_links
          (errand_id, created_by, token_hash, expires_at)
-       VALUES ($1::uuid, $2::uuid, $3, now() + interval '24 hours')
+       VALUES ($1::uuid, $2::uuid, $3, NULL)
        RETURNING expires_at::text AS expires_at`,
       [errand.id, user.id, tokenHash],
     );
@@ -202,29 +180,3 @@ export async function POST(request: Request, context: RouteContext) {
   }
 }
 
-export async function DELETE(request: Request, context: RouteContext) {
-  const user = await getCurrentUser(request).catch(() => null);
-  if (!user || user.role !== "customer") {
-    return respond("Sign in with your Customer account to stop live sharing.", 401);
-  }
-
-  const errandId = await resolveErrandId(context);
-  if (!errandId) return respond("A valid errand is required.", 400);
-
-  await databasePool().query(
-    `UPDATE public.errand_live_share_links AS s
-     SET revoked_at = now()
-     FROM public.errands AS e
-     WHERE s.errand_id = $1::uuid
-       AND s.created_by = $2::uuid
-       AND s.revoked_at IS NULL
-       AND e.id = s.errand_id
-       AND e.customer_id = $2::uuid`,
-    [errandId, user.id],
-  );
-
-  return NextResponse.json(
-    { revoked: true },
-    { headers: { "Cache-Control": "no-store, private" } },
-  );
-}

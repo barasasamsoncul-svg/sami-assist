@@ -5,10 +5,10 @@ CREATE TABLE IF NOT EXISTS public.errand_live_share_links (
   errand_id uuid NOT NULL REFERENCES public.errands(id) ON DELETE CASCADE,
   created_by uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   token_hash text NOT NULL UNIQUE CHECK (token_hash ~ '^[a-f0-9]{64}$'),
-  expires_at timestamptz NOT NULL,
+  expires_at timestamptz,
   revoked_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
-  CHECK (expires_at > created_at),
+  CHECK (expires_at IS NULL OR expires_at > created_at),
   CHECK (revoked_at IS NULL OR revoked_at >= created_at)
 );
 

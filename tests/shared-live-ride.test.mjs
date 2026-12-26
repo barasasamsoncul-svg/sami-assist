@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
-test("Customer can create, inspect and revoke a private live-ride link", () => {
+test("Customer can create and inspect share links without invalidating previous recipients", () => {
   const endpoint = read("../app/api/customer/errands/[id]/share-link/route.ts");
   assert.match(endpoint, /getCurrentUser\(request\)/);
   assert.match(endpoint, /user\.role !== "customer"/);
@@ -12,17 +12,20 @@ test("Customer can create, inspect and revoke a private live-ride link", () => {
   assert.match(endpoint, /randomBytes\(32\)\.toString\("base64url"\)/);
   assert.match(endpoint, /createHash\("sha256"\)/);
   assert.match(endpoint, /tokenHash/);
-  assert.match(endpoint, /revoked_at = now\(\)/);
-  assert.match(endpoint, /expires_at > now\(\)/);
-  assert.match(endpoint, /interval '24 hours'/);
-  assert.match(endpoint, /export async function DELETE/);
+  assert.match(endpoint, /s\.expires_at IS NULL OR s\.expires_at > now\(\)/);
+  assert.match(endpoint, /VALUES \(\$1::uuid, \$2::uuid, \$3, NULL\)/);
+  assert.doesNotMatch(endpoint, /interval '24 hours'/);
+  assert.doesNotMatch(endpoint, /export async function DELETE/);
+  const postHandler = endpoint.slice(endpoint.indexOf("export async function POST"));
+  assert.doesNotMatch(postHandler, /UPDATE public\.errand_live_share_links[\s\S]*SET revoked_at/);
+  assert.doesNotMatch(postHandler, /Too many share links/);
 });
 
 test("public live-ride endpoint exposes Runner GPS and destination points, never pickup or account details", () => {
   const endpoint = read("../app/api/public/shared-rides/[token]/route.ts");
   assert.match(endpoint, /s\.token_hash = \$1/);
   assert.match(endpoint, /s\.revoked_at IS NULL/);
-  assert.match(endpoint, /s\.expires_at > now\(\)/);
+  assert.match(endpoint, /s\.expires_at IS NULL OR s\.expires_at > now\(\)/);
   assert.match(endpoint, /runner_live_locations/);
   assert.match(endpoint, /runner_vehicles/);
   assert.match(endpoint, /runnerTransportType/);
@@ -42,8 +45,9 @@ test("Customer Share action opens the platform-native share sheet with a newly-c
   assert.match(screen, /\/share-link/);
   assert.match(screen, /Share\.share\(/);
   assert.match(screen, /dialogTitle: "Share live SaMi tracking"/);
-  assert.match(screen, /Stop sharing live link/);
-  assert.match(screen, /method: "DELETE"/);
+  assert.doesNotMatch(screen, /Stop sharing live link/);
+  assert.doesNotMatch(screen, /stopSharingLiveRide/);
+  assert.doesNotMatch(screen, /method: "DELETE"/);
   assert.doesNotMatch(screen, /device sharing action will be connected/);
 });
 
@@ -77,8 +81,12 @@ test("shared tracking tokens have an explicit expiry and a stored digest only", 
   const migration = read("../database/migrations/2026-12-26-customer-shared-live-tracking.sql");
   const endpoint = read("../app/api/customer/errands/[id]/share-link/route.ts");
   assert.match(migration, /token_hash text NOT NULL UNIQUE/);
-  assert.match(migration, /expires_at timestamptz NOT NULL/);
+  assert.match(migration, /expires_at timestamptz,/);
   assert.match(migration, /revoked_at timestamptz/);
+  const lifetimeMigration = read("../database/migrations/2026-12-26-customer-shared-live-tracking-lifetime.sql");
+  assert.match(lifetimeMigration, /ALTER COLUMN expires_at DROP NOT NULL/);
+  assert.match(lifetimeMigration, /SET expires_at = NULL,[\s\S]*revoked_at = NULL/);
+  assert.match(lifetimeMigration, /'completion_submitted'/);
   assert.match(endpoint, /tokenHash/);
   assert.doesNotMatch(endpoint, /INSERT INTO public\.errand_live_share_links[\s\S]{0,240}token[,\s]/);
 });

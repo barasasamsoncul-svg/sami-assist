@@ -127,7 +127,7 @@ export async function GET(_request: Request, context: RouteContext) {
        INNER JOIN public.errands AS e ON e.id = s.errand_id
        WHERE s.token_hash = $1
          AND s.revoked_at IS NULL
-         AND s.expires_at > now()
+         AND (s.expires_at IS NULL OR s.expires_at > now())
          AND e.status = ANY($2::text[])
        LIMIT 1`,
       [tokenHash, [...ACTIVE_ERRAND_STATUSES]],

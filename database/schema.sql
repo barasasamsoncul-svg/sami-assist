@@ -326,10 +326,10 @@ CREATE INDEX IF NOT EXISTS voip_push_devices_active_environment_idx
   WHERE is_active = true;
 
 ),
-  expires_at timestamptz NOT NULL,
+  expires_at timestamptz,
   revoked_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
-  CHECK (expires_at > created_at),
+  CHECK (expires_at IS NULL OR expires_at > created_at),
   CHECK (revoked_at IS NULL OR revoked_at >= created_at)
 );
 CREATE INDEX IF NOT EXISTS errand_live_share_links_errand_created_idx
