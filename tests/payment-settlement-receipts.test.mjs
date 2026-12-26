@@ -13,6 +13,14 @@ test("new in-app requests are held until the verified full M-PESA callback relea
   assert.ok(callback.includes("fullyPaid && errand.status === \"requested\" && !attempt.route_change_id"));
   assert.ok(callback.includes("paymentConfirmed: true"));
   assert.ok(callback.includes("status === \"cancelled\""));
+  const lateCancelledPayment = callback.slice(
+    callback.indexOf('if (errand.status === "cancelled")'),
+    callback.indexOf("const callbackRouteChangeId"),
+  );
+  assert.ok(lateCancelledPayment.includes('errand.service_payment_method !== "in_app"'));
+  assert.ok(lateCancelledPayment.includes("SET status='succeeded'"));
+  assert.ok(lateCancelledPayment.includes("INSERT INTO payment_records"));
+  assert.ok(lateCancelledPayment.includes("mpesa_reversal_outbox"));
   assert.ok(status.includes('errand.payment_status === "paid"'));
   assert.ok(!create.includes("In-app payment is selected"));
 });
