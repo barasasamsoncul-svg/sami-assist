@@ -1544,7 +1544,8 @@ async function payPendingRouteChange() {
 }
 
         function openRouteEditor(
-  editTarget: "pickup" | "delivery" | "add_stop" | "all" = "all",
+  editTarget: "pickup" | "delivery" | "add_stop" | "stops" | "all" = "all",
+  stopOptions?: { removeIndex?: number; focusIndex?: number },
 ) {
   if (
     !canEditTrackedRoute ||
@@ -1603,6 +1604,15 @@ async function payPendingRouteChange() {
       routeEditable: "1",
       routeEditTarget: editTarget,
       activeTripStopAdditionOnly: activeTripStopAdditionOnly ? "1" : "0",
+      completedStopsCount: String(runnerRouteStopIndex),
+      removeStopIndex:
+        stopOptions?.removeIndex !== undefined
+          ? String(stopOptions.removeIndex)
+          : "",
+      focusStopIndex:
+        stopOptions?.focusIndex !== undefined
+          ? String(stopOptions.focusIndex)
+          : "",
       addStopOnOpen: editTarget === "add_stop" ? "1" : "0",
 
       accountMode: "personal",
@@ -2473,31 +2483,48 @@ onPress={openRunnerContactActions}
       ) : null}
     </View>
 
-    {Array.isArray(errand.route_stops) ? errand.route_stops.map((stop, index) => (
-      <View
-        key={`route-stop-${index}`}
-        style={{ flexDirection: "row", alignItems: "flex-start", gap: spacing.md }}
-      >
-        <Ionicons name="flag-outline" size={18} color={colors.amber} />
-        <View style={{ flex: 1, gap: spacing.xs }}>
-          <Text style={common.eyebrow}>STOP {index + 1}</Text>
-          <Text style={{ color: colors.text, fontSize: 13, fontWeight: "700" }}>
-            {stop.label}
-          </Text>
+    {Array.isArray(errand.route_stops) ? errand.route_stops.map((stop, index) => {
+      const stopCanBeChanged =
+        canEditTrackedRoute && index >= runnerRouteStopIndex;
+      return (
+        <View
+          key={`route-stop-${index}`}
+          style={{ flexDirection: "row", alignItems: "flex-start", gap: spacing.md }}
+        >
+          <Ionicons name="flag-outline" size={18} color={colors.amber} />
+          <View style={{ flex: 1, gap: spacing.xs }}>
+            <Text style={common.eyebrow}>
+              STOP {index + 1}{index < runnerRouteStopIndex ? " · COMPLETED" : ""}
+            </Text>
+            <Text style={{ color: colors.text, fontSize: 13, fontWeight: "700" }}>
+              {stop.label}
+            </Text>
+          </View>
+          {stopCanBeChanged ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Edit stop ${index + 1}`}
+              onPress={() => openRouteEditor("stops", { focusIndex: index })}
+              hitSlop={8}
+              style={{ padding: spacing.xs }}
+            >
+              <Ionicons name="pencil-outline" size={17} color={colors.blue} />
+            </Pressable>
+          ) : null}
+          {stopCanBeChanged ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Remove stop ${index + 1}`}
+              onPress={() => openRouteEditor("stops", { removeIndex: index })}
+              hitSlop={8}
+              style={{ padding: spacing.xs }}
+            >
+              <Ionicons name="trash-outline" size={17} color={colors.red} />
+            </Pressable>
+          ) : null}
         </View>
-        {canEditTrackedRoute && !activeTripStopAdditionOnly ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Edit stop ${index + 1}`}
-            onPress={() => openRouteEditor("all")}
-            hitSlop={8}
-            style={{ padding: spacing.xs }}
-          >
-            <Ionicons name="pencil-outline" size={17} color={colors.blue} />
-          </Pressable>
-        ) : null}
-      </View>
-    )) : null}
+      );
+    }) : null}
 
     {canEditTrackedRoute && (errand.route_stops?.length ?? 0) < 5 ? (
       <Pressable
