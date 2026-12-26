@@ -37,7 +37,7 @@ export default function CustomerErrandRouteOverview({
   height = 220,
 }: Props) {
   const { colors } = useSaMiTheme();
-  const mapRef = useRef<MapView>(null);
+  const mapRef = useRef<MapView | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const [route, setRoute] = useState<[number, number][]>([]);
   const [routeLoading, setRouteLoading] = useState(false);
