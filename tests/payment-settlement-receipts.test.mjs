@@ -25,6 +25,7 @@ test("new in-app requests are held until the verified full M-PESA callback relea
   assert.ok(!create.includes("In-app payment is selected"));
   assert.ok(create.includes("Customer must complete upfront M-PESA before operations can assign"));
   assert.ok(create.includes("Customer must complete upfront M-PESA before a Runner can accept"));
+  assert.ok(create.includes("(e.service_payment_method <> 'in_app' OR e.payment_status='paid')"));
   const checkout = read("../app/api/payments/mpesa/checkout/route.ts");
   const runnerDispatch = read("../app/api/internal/runner-dispatch/route.ts");
   assert.ok(checkout.includes("errand.status !== \"requested\" || errand.provider_id !== null"));
