@@ -180,8 +180,6 @@ export default function CustomerHistoricalErrandDetails({ errand, events, paymen
     } catch (cause) {
       setRatingData(null);
       setRatingError(cause instanceof Error ? cause.message : "Rating details could not be loaded.");
-    } finally {
-    }
   }, [errand.id, errand.status]);
 
   useEffect(() => { void loadRating(); }, [loadRating]);
@@ -194,8 +192,8 @@ export default function CustomerHistoricalErrandDetails({ errand, events, paymen
 
   const submitRating = useCallback(async () => {
     if (!ratingVisible || ratingScore < 1 || ratingSubmitting) return;
-    if (ratingScore < 3 && !reasonId && !comment.trim()) {
-      setRatingError("For ratings below 3 stars, choose a reason or leave a comment.");
+    if (ratingScore < 3 && !reasonId) {
+      setRatingError("Choose a reason for ratings below 3 stars.");
       return;
     }
 
@@ -272,7 +270,7 @@ export default function CustomerHistoricalErrandDetails({ errand, events, paymen
   const deliveryTime = findEventTime(
     events,
     /(delivery.*(arriv|complete)|drop.?off.*(arriv|complete)|(arriv|complete).*destination)/i,
-  );
+  ) ?? (errand.status === "completed" ? formatTime(terminalEvent?.created_at) : null);
 
   const distanceMeters = asNumber(errand.route_distance_meters);
   const durationSeconds = asNumber(errand.route_duration_seconds);
@@ -429,7 +427,7 @@ export default function CustomerHistoricalErrandDetails({ errand, events, paymen
                 editable={!ratingSubmitting}
                 multiline
                 maxLength={1200}
-                placeholder={ratingScore > 0 && ratingScore < 3 ? "Add a comment or choose a reason" : "Leave a comment (optional)"}
+                placeholder={ratingScore > 0 && ratingScore < 3 ? "Add an optional comment" : "Leave a comment (optional)"}
                 placeholderTextColor={colors.textMuted}
                 textAlignVertical="top"
                 style={{ width: "100%", minHeight: 72, borderRadius: 12, padding: spacing.md, color: colors.text, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }}
