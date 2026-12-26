@@ -211,11 +211,14 @@ export async function GET(
        FROM public.runner_jobs AS j
        WHERE j.customer_errand_ref = $1
          AND j.source_projection->>'source' = 'automatic_dispatch'
-         AND j.status IN ('accepted', 'in_progress')
+         AND (
+           j.status IN ('accepted', 'in_progress')
+           OR ($2::text = 'completion_submitted' AND j.status = 'completed')
+         )
          AND j.accepted_runner_id IS NOT NULL
        ORDER BY j.accepted_at DESC NULLS LAST
        LIMIT 1`,
-      [errand.id],
+      [errand.id, errand.status],
     );
     const runnerJob = runnerJobResult.rows[0] ?? null;
 
@@ -313,46 +316,30 @@ export async function GET(
 
     // Retrieve the latest location for the exact accepted Runner job
     // resolved above. Both job and Runner IDs remain part of the match.
-    const runnerResult =
-      await runnerDatabasePool().query<RunnerLocationRow>(
-        `SELECT
-           l.latitude,
-           l.longitude,
-           l.accuracy_meters,
-           l.heading_degrees,
-           l.speed_meters_per_second,
-           l.captured_at::text AS captured_at,
-           GREATEST(
-             0,
-             FLOOR(EXTRACT(EPOCH FROM (now() - l.captured_at)))
-           )::integer AS age_seconds
-
-         FROM public.runner_live_locations AS l
-
-         INNER JOIN public.runner_jobs AS j
-           ON j.id = l.job_id
-
-         WHERE j.id = $1::uuid
-           AND j.accepted_runner_id = $2::uuid
-           AND l.runner_id = $2::uuid
-
-           AND j.source_projection->>'source'
-             = 'automatic_dispatch'
-
-           AND j.status IN (
-             'accepted',
-             'in_progress'
-           )
-           AND l.captured_at <= now()
-
-         ORDER BY l.captured_at DESC
-
-         LIMIT 1`,
-        [
-          runnerJobId,
-          runnerId,
-        ],
-      );
+    const runnerResult = runnerJob.status === "completed"
+      ? await runnerDatabasePool().query<RunnerLocationRow>(
+          `SELECT latitude, longitude, accuracy_meters, heading_degrees,
+                  speed_meters_per_second, captured_at::text AS captured_at,
+                  GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (now() - captured_at))))::integer AS age_seconds
+           FROM public.runner_job_completion_location_snapshots
+           WHERE job_id = $1::uuid AND runner_id = $2::uuid AND captured_at <= now()
+           LIMIT 1`,
+          [runnerJobId, runnerId],
+        )
+      : await runnerDatabasePool().query<RunnerLocationRow>(
+          `SELECT l.latitude, l.longitude, l.accuracy_meters, l.heading_degrees,
+                  l.speed_meters_per_second, l.captured_at::text AS captured_at,
+                  GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (now() - l.captured_at))))::integer AS age_seconds
+           FROM public.runner_live_locations AS l
+           INNER JOIN public.runner_jobs AS j ON j.id = l.job_id
+           WHERE j.id = $1::uuid AND j.accepted_runner_id = $2::uuid
+             AND l.runner_id = $2::uuid
+             AND j.source_projection->>'source' = 'automatic_dispatch'
+             AND j.status IN ('accepted', 'in_progress') AND l.captured_at <= now()
+           ORDER BY l.captured_at DESC
+           LIMIT 1`,
+          [runnerJobId, runnerId],
+        );
 
     const row = runnerResult.rows[0];
         const locationAgeSeconds = row
