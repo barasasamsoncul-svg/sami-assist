@@ -104,7 +104,7 @@ test("shared tracking migration dependency is explicitly ordered", () => {
   const runner = read("../scripts/migrate-database.mjs");
   assert.match(runner, /MIGRATION_PRIORITY/);
   assert.match(runner, /2026-12-26-customer-shared-live-tracking\.sql/);
-  assert.match(runner, /2026-12-26-customer-shared-live-tracking-z-lifetime\.sql/);
+  assert.match(runner, /2026-12-26-customer-shared-live-trackingz-lifetime\.sql/);
   const schema = read("../database/schema.sql");
   assert.equal((schema.match(/CREATE TABLE IF NOT EXISTS public\.errand_live_share_links/g) || []).length, 1);
   assert.match(schema, /token_hash text NOT NULL UNIQUE CHECK \(token_hash ~ '\^\[a-f0-9\]\{64\}\$'\),/);
