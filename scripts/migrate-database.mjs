@@ -19,6 +19,12 @@ const MIGRATIONS_DIRS = [
   path.join(ROOT_DIR, "apps", "admin", "database", "migrations"),
 ];
 
+// The lifetime upgrade depends on the share-link table-creation migration.
+const MIGRATION_PRIORITY = new Map([
+  ["2026-12-26-customer-shared-live-tracking.sql", 0],
+  ["2026-12-26-customer-shared-live-tracking-z-lifetime.sql", 1],
+]);
+
 // Prevent simultaneous shared-database migration executions.
 const MIGRATION_LOCK_ID = "73420520261104";
 
@@ -43,11 +49,12 @@ async function getMigrationFiles() {
     )
   )
     .flat()
-    .sort(
-      (a, b) =>
-        a.file.localeCompare(b.file) ||
-        a.directory.localeCompare(b.directory),
-    );
+    .sort((a, b) => {
+      const priorityA = MIGRATION_PRIORITY.get(a.file);
+      const priorityB = MIGRATION_PRIORITY.get(b.file);
+      if (priorityA !== undefined && priorityB !== undefined) return priorityA - priorityB;
+      return a.file.localeCompare(b.file) || a.directory.localeCompare(b.directory);
+    });
 
   // Prevent ambiguous migration versions across directories.
   const versions = new Map();
