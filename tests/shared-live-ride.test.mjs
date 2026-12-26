@@ -36,6 +36,7 @@ test("public live-ride endpoint exposes Runner GPS and destination points, never
   assert.match(endpoint, /route_stops/);
   assert.match(endpoint, /destinations,/);
   assert.match(endpoint, /runnerLocation,/);
+  assert.match(endpoint, /j\.status IN \('accepted', 'in_progress', 'completion_submitted'\)/);
   assert.doesNotMatch(endpoint, /pickup_latitude|pickup_longitude|pickup_location|customer_id|runner_name|public_code/);
 });
 

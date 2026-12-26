@@ -166,7 +166,7 @@ export async function GET(_request: Request, context: RouteContext) {
        FROM public.runner_jobs AS j
        WHERE j.customer_errand_ref = $1
          AND j.source_projection->>'source' = 'automatic_dispatch'
-         AND j.status IN ('accepted', 'in_progress')
+         AND j.status IN ('accepted', 'in_progress', 'completion_submitted')
          AND j.accepted_runner_id IS NOT NULL
        ORDER BY j.accepted_at DESC NULLS LAST
        LIMIT 1`,
@@ -200,7 +200,7 @@ export async function GET(_request: Request, context: RouteContext) {
          AND j.accepted_runner_id = $2::uuid
          AND l.runner_id = $2::uuid
          AND j.source_projection->>'source' = 'automatic_dispatch'
-         AND j.status IN ('accepted', 'in_progress')
+         AND j.status IN ('accepted', 'in_progress', 'completion_submitted')
          AND l.captured_at <= now()
        ORDER BY l.captured_at DESC
        LIMIT 1`,
