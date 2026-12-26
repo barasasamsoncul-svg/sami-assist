@@ -2667,7 +2667,7 @@ onPress={openRunnerContactActions}
         </Text>
         {Number(pendingRouteChange.cashDueAmount ?? 0) > 0 ? (
           <Text style={{ color: colors.text, fontSize: 12, lineHeight: 18, fontWeight: "700" }}>
-            No additional M-PESA payment is required for these stops. If approved, {pendingRouteAmountText(Number(pendingRouteChange.cashDueAmount))} is collected by the Runner in cash at completion.
+            No additional M-PESA payment is required for these stops. If approved, KES {Number(pendingRouteChange.cashDueAmount).toLocaleString("en-KE", { maximumFractionDigits: 2 })} is collected by the Runner in cash at completion.
           </Text>
         ) : null}
         {pendingRouteChange.pickupLabel &&
