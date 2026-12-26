@@ -861,16 +861,21 @@ function continueCompletionFlow(
     return;
   }
 
-  // Never treat pending in-app payment as cash.
-  if (
-    paymentStatus === "pending" ||
-    paymentMethod === "in_app"
-  ) {
+  // M-PESA must clear through the provider callback. Keep the Runner on
+  // the payment screen, which polls the authoritative Customer payment state.
+  if (paymentMethod === "in_app") {
+    router.push({
+      pathname: "/(app)/payment-collection/[id]",
+      params: { id: currentJob.id },
+    } as never);
+    return;
+  }
+
+  if (paymentStatus === "pending") {
     Alert.alert(
       "Payment not confirmed",
-      "The customer's M-Pesa payment has not been confirmed. Wait for payment confirmation before continuing.",
+      "The customer's M-PESA payment is still awaiting provider confirmation.",
     );
-
     return;
   }
 
