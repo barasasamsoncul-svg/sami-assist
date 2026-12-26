@@ -936,6 +936,6 @@ if (voiceCall.error === "This call couldn't be started right now.") {
           </View>
         )}
     </View>
-    </SafeAreaView
+    </SafeAreaView>
   );
 }
