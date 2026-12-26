@@ -599,7 +599,7 @@ const activeRunnerStageIndex = customerRunner
             method: "POST",
             body: fields,
           })
-        : await dispatchPost<{ message?: string }>("errandAction", {
+        : await dispatchPost<{ message?: string; refundMessage?: string }>("errandAction", {
             id: errand.id,
             errandAction: action,
             ...fields,
