@@ -8,6 +8,8 @@ import { POST as recoverVoiceCallInvitations } from "../voice-call-invitation-re
 import { POST as recoverReceiptEmails } from "../receipt-email-recovery/route";
 import { POST as recoverMpesReversals } from "../mpesa-reversal-recovery/route";
 import { POST as recoverPaymentDueNotifications } from "../payment-due-notification-recovery/route";
+import { POST as recoverRunnerPayoutSync } from "../runner-payout-sync-recovery/route";
+import { POST as recoverMpesaStkReconciliation } from "../mpesa-stk-reconciliation/route";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -59,6 +61,16 @@ const RECOVERY_TASKS: Array<{
     name: "payment-due-notifications",
     path: "/api/internal/payment-due-notification-recovery",
     handler: recoverPaymentDueNotifications,
+  },
+  {
+    name: "runner-payout-sync",
+    path: "/api/internal/runner-payout-sync-recovery",
+    handler: recoverRunnerPayoutSync,
+  },
+  {
+    name: "mpesa-stk-reconciliation",
+    path: "/api/internal/mpesa-stk-reconciliation",
+    handler: recoverMpesaStkReconciliation,
   },
 ];
 

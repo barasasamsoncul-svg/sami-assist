@@ -1,6 +1,8 @@
 import { NextResponse, after } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { databasePool } from "@/lib/db";
+import { enqueueRunnerPayoutSync } from "@/lib/payments/runner-payout-sync";
+import { queueMpesRefund } from "@/lib/payments/mpesa/refund-queue";
 
 export const runtime = "nodejs";
 const text = (value: unknown, max = 500) => typeof value === "string" ? value.trim().slice(0,max) : "";
@@ -53,23 +55,25 @@ export async function POST(request: Request) {
       await client.query("UPDATE payment_attempts SET status='failed',provider_result_code=$2,provider_result_description=$3,callback_payload=$4::jsonb,updated_at=now() WHERE id=$1", [attempt.id,resultCode,resultDescription,JSON.stringify(payload)]);
 
       const paidResult = await client.query(
-        `SELECT
-         COALESCE((SELECT SUM(amount) FROM payment_attempts
+      `SELECT
+         COALESCE((SELECT SUM(amount) FROM public.payment_attempts
            WHERE errand_id = $1 AND status = 'succeeded'), 0)
-         + COALESCE((SELECT SUM(amount) FROM payment_records
+         + COALESCE((SELECT SUM(amount) FROM public.payment_records
            WHERE errand_id = $1
              AND record_type = 'service_payment'
              AND method = 'M-Pesa'
              AND status IN ('recorded', 'reconciled')
              AND notes = 'Manually recorded by operations.'), 0)
-         - COALESCE((SELECT SUM(amount) FROM payment_records
+         - COALESCE((SELECT SUM(amount) FROM public.payment_records
            WHERE errand_id = $1
              AND record_type = 'refund'
              AND method = 'M-Pesa'
-             AND status IN ('recorded', 'reconciled')), 0)::numeric AS amount`,
-        [errandId],
-      );
-      const alreadyPaid = Number(paidResult.rows[0]?.amount ?? 0);
+             AND status IN ('recorded', 'reconciled')), 0)
+         - COALESCE((SELECT SUM(amount) FROM public.mpesa_reversal_outbox
+           WHERE errand_id = $1 AND status <> 'succeeded'), 0)::numeric AS amount`,
+      [errandId],
+    );
+          const alreadyPaid = Number(paidResult.rows[0]?.amount ?? 0);
       const paymentStatus = errand.service_payment_method === "in_app" &&
         alreadyPaid + 0.01 >= Number(errand.service_fee_amount ?? 0)
           ? "paid"
@@ -139,13 +143,13 @@ export async function POST(request: Request) {
         "INSERT INTO payment_records(errand_id,recorded_by,record_type,amount,currency,method,reference,status,notes,idempotency_key) VALUES($1,$2,'service_payment',$3,'KES','M-Pesa',$4,'recorded','Confirmed by the M-PESA STK Push callback after cancellation; reversal queued.',$5) ON CONFLICT(errand_id,idempotency_key) DO NOTHING",
         [errandId, attempt.customer_id, Number(attempt.amount), receipt, "mpesa-stk-" + checkoutId],
       );
-      await client.query(
-        `INSERT INTO public.mpesa_reversal_outbox
-          (errand_id, payment_attempt_id, customer_id, original_receipt, amount)
-         VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5)
-         ON CONFLICT (payment_attempt_id) DO NOTHING`,
-        [errandId, attempt.id, attempt.customer_id, receipt, Number(attempt.amount)],
-      );
+      await queueMpesRefund(client, {
+        errandId,
+        customerId: attempt.customer_id,
+        amount: Number(attempt.amount),
+        idempotencyPrefix: `late-cancel:${errandId}:${attempt.id}`,
+        reason: "Late successful M-PESA payment arrived after Customer cancellation.",
+      });
       await client.query(
         "INSERT INTO errand_events(errand_id,actor_id,event_type,from_status,to_status,note,metadata) VALUES($1,$2,'cancelled_errand_payment_reversal_queued',$3,$3,'M-PESA payment arrived after cancellation; the original payment was recorded and a full reversal was queued.',$4::jsonb)",
         [errandId, attempt.customer_id, errand.status, JSON.stringify({ checkoutRequestId: checkoutId, receipt, amount: actualAmount })],
@@ -205,12 +209,20 @@ export async function POST(request: Request) {
     );
 
     const paidResult = await client.query(
-      "SELECT COALESCE(SUM(amount), 0)::numeric AS amount FROM payment_attempts WHERE errand_id = $1 AND status = 'succeeded'",
+      `SELECT
+         COALESCE((SELECT SUM(amount) FROM payment_attempts
+           WHERE errand_id=$1 AND status='succeeded'),0)
+         - COALESCE((SELECT SUM(amount) FROM public.payment_records
+           WHERE errand_id=$1 AND record_type='refund' AND method='M-Pesa'
+             AND status IN ('recorded','reconciled')),0)
+         - COALESCE((SELECT SUM(amount) FROM public.mpesa_reversal_outbox
+           WHERE errand_id=$1 AND status<>'succeeded'),0)::numeric AS amount`,
       [errandId],
     );
     const totalPaid = Number(paidResult.rows[0]?.amount ?? 0);
 
     let shouldDispatchErrand = false;
+    let shouldWakePlatformRecovery = false;
     let routeChangeApplied = false;
     const routeChangeId = callbackRouteChangeId;
     const pending = callbackPending;
@@ -281,9 +293,34 @@ export async function POST(request: Request) {
           ],
         );
         routeChangeApplied = true;
+        const surplusRefundAmount = Math.max(0, Math.round((totalPaid - targetServiceFee) * 100) / 100);
+        if (surplusRefundAmount > 0.009) {
+          const refund = await queueMpesRefund(client, {
+            errandId,
+            customerId: attempt.customer_id,
+            amount: surplusRefundAmount,
+            idempotencyPrefix: `route-reduction:${routeChangeId}`,
+            reason: "Route change applied with a lower service fee; refund the M-PESA surplus.",
+          });
+          shouldWakePlatformRecovery = shouldWakePlatformRecovery || refund.queuedCount > 0;
+          if (refund.unallocatedAmount > 0.009) {
+            await client.query(
+              `INSERT INTO errand_events(errand_id,actor_id,event_type,from_status,to_status,note,metadata)
+               VALUES($1,$2,'mpesa_refund_reconciliation_required',$3,$3,
+                 'The route change has a surplus with no reversible STK receipt for part of the amount.',$4::jsonb)`,
+              [errandId, attempt.customer_id, errand.status, JSON.stringify({ routeChangeId, unallocatedAmount: refund.unallocatedAmount })],
+            );
+          }
+        }
+        await enqueueRunnerPayoutSync(client, {
+          errandId,
+          payoutAmount: Number(pending.providerEarningAmount),
+          currency: String(errand.currency || "KES"),
+        });
+        shouldWakePlatformRecovery = true;
         await client.query(
           "INSERT INTO errand_events(errand_id,actor_id,event_type,from_status,to_status,note,metadata) VALUES($1,$2,'route_change_applied',$3,$3,'The Runner-approved route change was applied after the additional M-PESA amount cleared.',$4::jsonb)",
-          [errandId,attempt.customer_id,errand.status,JSON.stringify({routeChangeId,receipt,amount:Number(attempt.amount),totalPaid})],
+          [errandId,attempt.customer_id,errand.status,JSON.stringify({routeChangeId,receipt,amount:Number(attempt.amount),totalPaid,surplusRefundAmount})],
         );
       } else {
         const proposalPaid = totalPaid + 0.01 >= targetServiceFee;
@@ -325,17 +362,18 @@ export async function POST(request: Request) {
     ]);
     await client.query("INSERT INTO notifications(user_id,kind,title,body,href,entity_type,entity_id) VALUES($1,'payment','Errand service fee payment confirmed',$2,'/','errand',$3)", [attempt.customer_id,errand.public_code+" · M-PESA payment confirmed.",errandId]);
     await client.query("COMMIT");
-    if (shouldDispatchErrand) {
+    if (shouldDispatchErrand || shouldWakePlatformRecovery) {
       after(async () => {
         const secret = process.env.CRON_SECRET?.trim();
         if (!secret) return;
         const base = process.env.APP_URL?.trim() || new URL(request.url).origin;
-        await fetch(new URL("/api/internal/runner-dispatch", base), {
+        const path = shouldDispatchErrand ? "/api/internal/runner-dispatch" : "/api/internal/platform-recovery";
+        await fetch(new URL(path, base), {
           method: "POST",
           headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ errandId }),
+          ...(shouldDispatchErrand ? { body: JSON.stringify({ errandId }) } : {}),
           cache: "no-store",
-        }).catch((cause) => console.error("[SaMi M-PESA] Initial dispatch wake failed.", cause instanceof Error ? cause.message : "unknown"));
+        }).catch((cause) => console.error("[SaMi M-PESA] Payment recovery wake failed.", cause instanceof Error ? cause.message : "unknown"));
       });
     }
     return ack(routeChangeApplied

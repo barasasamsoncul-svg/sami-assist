@@ -34,3 +34,25 @@ The application uses `APP_URL` to build the public callback URLs, with the activ
 ## Database migrations
 
 The Customer migration is under `database/migrations`; the Runner wallet migration is under `apps/runner/database/migrations`. Both are applied by the existing production migration workflow when the change is promoted through the production branch and the corresponding migration URL secrets are configured.
+
+
+## STK Push recovery and operations reconciliation
+
+Automatic STK recovery uses Daraja's M-PESA Express Query endpoint. It reuses the existing checkout credentials:
+- `MPESA_ENV`
+- `MPESA_SHORTCODE`
+- `MPESA_CONSUMER_KEY`
+- `MPESA_CONSUMER_SECRET`
+- `MPESA_PASSKEY`
+
+Confirm the Daraja application is enabled for M-PESA Express Query in the selected environment. No additional API secret is required.
+
+The recovery worker queries unresolved attempts through the existing platform-recovery schedule. A query result of `ResultCode=4999` is still processing and must not unlock another payment. A confirmed non-zero final ResultCode marks the attempt failed and permits a retry. A result of `ResultCode=0` without the receipt callback is not sufficient to mark payment paid; it moves to manual reconciliation instead.
+
+Customers can use **Check M-PESA status** on the errand details screen. A pending or verification-pending attempt remains blocked from a second checkout.
+
+Admins can review these attempts in **Admin → Errands → M-PESA payments requiring reconciliation**. Only after comparing the receipt and exact amount with Safaricom or the business statement should the Admin choose:
+- **Verified paid** to save the original receipt and settle/dispatch an eligible errand.
+- **Verified failed** to record a confirmed failure and make a new checkout eligible.
+
+Every decision requires an operations note and is written to the errand event history. The reconciliation endpoint accepts only the isolated SaMi Admin session and same-origin requests.

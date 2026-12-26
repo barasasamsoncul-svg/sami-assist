@@ -39,18 +39,35 @@ function configuration() {
   if (!["CustomerPayBillOnline", "CustomerBuyGoodsOnline"].includes(transactionType)) missing.push("MPESA_TRANSACTION_TYPE (CustomerPayBillOnline or CustomerBuyGoodsOnline)");
   return { environment, shortcode, consumerKey, consumerSecret, passkey, callbackToken, transactionType, missing };
 }
-async function markAttemptFailed(
+async function updateAttemptStatus(
   id: string,
   errandId: string,
   routeChangeId: string,
+  status: "failed" | "verification_pending",
   message: string,
+  providerResponse: Record<string, unknown> = {},
 ) {
   const client = await databasePool().connect();
   try {
     await client.query("BEGIN");
     const attempt = await client.query(
-      "UPDATE payment_attempts SET status='failed',provider_result_description=$2,updated_at=now() WHERE id=$1 AND status='initiating' RETURNING id",
-      [id, message.slice(0, 500)],
+      `UPDATE payment_attempts
+       SET status=$2,
+           provider_result_description=$3,
+           checkout_request_id=COALESCE(NULLIF($4,''),checkout_request_id),
+           merchant_request_id=COALESCE(NULLIF($5,''),merchant_request_id),
+           provider_response=CASE WHEN $6::jsonb='{}'::jsonb THEN provider_response ELSE $6::jsonb END,
+           updated_at=now()
+       WHERE id=$1 AND status IN ('initiating','pending','verification_pending')
+       RETURNING id`,
+      [
+        id,
+        status,
+        message.slice(0, 500),
+        text(providerResponse.CheckoutRequestID, 200),
+        text(providerResponse.MerchantRequestID, 200),
+        JSON.stringify(providerResponse),
+      ],
     );
     if (attempt.rowCount) {
       const errandResult = await client.query(
@@ -72,7 +89,9 @@ async function markAttemptFailed(
            WHERE errand_id = $1
              AND record_type = 'refund'
              AND method = 'M-Pesa'
-             AND status IN ('recorded', 'reconciled')), 0)::numeric AS amount`,
+             AND status IN ('recorded', 'reconciled')), 0)
+         - COALESCE((SELECT SUM(amount) FROM public.mpesa_reversal_outbox
+           WHERE errand_id = $1 AND status <> 'succeeded'), 0)::numeric AS amount`,
         [errandId],
       );
       const totalPaid = Number(paidResult.rows[0]?.amount ?? 0);
@@ -81,6 +100,7 @@ async function markAttemptFailed(
         totalPaid + 0.01 >= Number(errand.service_fee_amount ?? 0)
           ? "paid"
           : "unpaid";
+      const checkoutStatus = status === "failed" ? "failed" : "verification_pending";
 
       if (
         routeChangeId &&
@@ -90,24 +110,43 @@ async function markAttemptFailed(
         const pending = errand.pending_route_change as Record<string, unknown>;
         const targetFee = Number(pending.serviceFeeAmount ?? 0);
         pending.status = "awaiting_payment";
-        pending.paymentStatus = "failed";
+        pending.paymentStatus = status;
         pending.additionalPaymentAmount = Number.isFinite(targetFee)
           ? Math.max(0, Math.round((targetFee - totalPaid) * 100) / 100)
           : Number(pending.additionalPaymentAmount ?? 0);
         await client.query(
-          "UPDATE errands SET pending_route_change = $2::jsonb, app_payment_checkout_status = 'failed', payment_status = $3, version = version + 1, updated_at = now() WHERE id = $1",
-          [errandId, JSON.stringify(pending), paymentStatus],
+          "UPDATE errands SET pending_route_change = $2::jsonb, app_payment_checkout_status = $3, payment_status = $4, version = version + 1, updated_at = now() WHERE id = $1",
+          [errandId, JSON.stringify(pending), checkoutStatus, paymentStatus],
         );
       } else {
         await client.query(
-          "UPDATE errands SET app_payment_checkout_status='failed', payment_status = $2, version = version + 1, updated_at = now() WHERE id = $1",
-          [errandId, paymentStatus],
+          "UPDATE errands SET app_payment_checkout_status=$2, payment_status = $3, version = version + 1, updated_at = now() WHERE id = $1",
+          [errandId, checkoutStatus, paymentStatus],
         );
       }
+      await client.query(
+        `INSERT INTO errand_events
+          (errand_id,actor_id,event_type,from_status,to_status,note,metadata)
+         SELECT $1::uuid, NULL, $2, e.status, e.status, $3, $4::jsonb
+         FROM public.errands e WHERE e.id=$1::uuid`,
+        [
+          errandId,
+          status === "failed" ? "service_payment_checkout_failed" : "service_payment_checkout_ambiguous",
+          message.slice(0, 500),
+          JSON.stringify({
+            paymentAttemptId: id,
+            routeChangeId: routeChangeId || null,
+            checkoutRequestId: text(providerResponse.CheckoutRequestID, 200) || null,
+          }),
+        ],
+      );
     }
     await client.query("COMMIT");
-  } catch { await client.query("ROLLBACK").catch(()=>undefined); }
-  finally { client.release(); }
+  } catch {
+    await client.query("ROLLBACK").catch(() => undefined);
+  } finally {
+    client.release();
+  }
 }
 
 export async function POST(request: Request) {
@@ -207,6 +246,9 @@ export async function POST(request: Request) {
   } finally { client.release(); }
 
   const baseUrl = config.environment === "production" ? "https://api.safaricom.co.ke" : "https://sandbox.safaricom.co.ke";
+  let stkRequestStarted = false;
+  let definitiveStkRejection = false;
+  let stkResponsePayload: Record<string, unknown> = {};
   try {
     const authResponse = await fetch(baseUrl + "/oauth/v1/generate?grant_type=client_credentials", {
       method: "GET",
@@ -221,6 +263,7 @@ export async function POST(request: Request) {
     const callbackUrl = new URL(process.env.MPESA_CALLBACK_URL || "/api/payments/mpesa/callback", new URL(request.url).origin);
     callbackUrl.searchParams.set("token", config.callbackToken);
     const accountReference = "SE" + randomBytes(5).toString("hex").toUpperCase();
+    stkRequestStarted = true;
     const stkResponse = await fetch(baseUrl + "/mpesa/stkpush/v1/processrequest", {
       method: "POST",
       headers: { Authorization: "Bearer " + authData.access_token, "Content-Type": "application/json" },
@@ -241,8 +284,16 @@ export async function POST(request: Request) {
       })
     });
     const stkData: any = await stkResponse.json().catch(() => ({}));
-    if (!stkResponse.ok || String(stkData.ResponseCode ?? "") !== "0" || !stkData.CheckoutRequestID) {
-      const detail = text(stkData.errorMessage || stkData.ResponseDescription || stkData.ResponseDesc, 400) || "The payment provider did not accept the checkout request.";
+    stkResponsePayload = stkData && typeof stkData === "object" ? stkData : {};
+    const responseCode = text(stkData.ResponseCode, 20);
+    if (responseCode && responseCode !== "0" && stkResponse.status < 500) {
+      definitiveStkRejection = true;
+    }
+    if (!stkResponse.ok || responseCode !== "0" || !stkData.CheckoutRequestID) {
+      const detail = text(stkData.errorMessage || stkData.ResponseDescription || stkData.ResponseDesc, 400)
+        || (responseCode === "0"
+          ? "Safaricom accepted the STK request but did not return its checkout identifier. Payment verification is required."
+          : "The payment provider did not confirm whether the STK request was accepted.");
       throw new Error(detail);
     }
     await query(
@@ -262,7 +313,24 @@ export async function POST(request: Request) {
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : "The payment provider could not start checkout.";
-    await markAttemptFailed(attemptId,errandId,routeChangeId,message);
-    return fail(message,502);
+    const attemptStatus = !stkRequestStarted || definitiveStkRejection
+      ? "failed"
+      : "verification_pending";
+    await updateAttemptStatus(
+      attemptId,
+      errandId,
+      routeChangeId,
+      attemptStatus,
+      message,
+      stkResponsePayload,
+    );
+    return NextResponse.json({
+      error: message,
+      paymentStatus: attemptStatus,
+      manualReviewRequired: attemptStatus === "verification_pending",
+      message: attemptStatus === "verification_pending"
+        ? "Do not send another payment yet. SaMi is checking the original STK request with Safaricom."
+        : message,
+    }, { status: 502, headers: { "Cache-Control": "no-store" } });
   }
 }

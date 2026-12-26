@@ -1,4 +1,6 @@
 import { NextResponse, after } from "next/server";
+import { queueAllRemainingMpesRefunds } from "@/lib/payments/mpesa/refund-queue";
+import { describeRefundSummary, getErrandRefundSummary } from "@/lib/payments/mpesa/refund-summary";
 import type { PoolClient } from "pg";
 
 import { getCurrentUser } from "@/lib/auth";
@@ -109,27 +111,18 @@ export async function POST(request: Request, context: RouteContext) {
     }
 
     if (errand.status === "cancelled" && (!runnerJob || runnerJob.status === "cancelled")) {
-      const refundState = await customerClient.query<{
-        has_pending: boolean;
-        has_confirmed: boolean;
-        has_failed: boolean;
-      }>(
-        `SELECT
-           COALESCE(bool_or(status IN ('queued','initiating','submitted','unknown')), false) AS has_pending,
-           COALESCE(bool_or(status = 'succeeded'), false) AS has_confirmed,
-           COALESCE(bool_or(status = 'failed'), false) AS has_failed
-         FROM public.mpesa_reversal_outbox
-         WHERE errand_id = $1::uuid`,
+      const refundSummary = await getErrandRefundSummary(customerClient, errand.id);
+      const unallocated = await customerClient.query<{ amount: string | number }>(
+        `SELECT COALESCE(SUM((metadata->>'unallocatedAmount')::numeric),0)::numeric(12,2)::text AS amount
+         FROM public.errand_events
+         WHERE errand_id=$1::uuid
+           AND event_type='mpesa_refund_reconciliation_required'`,
         [errand.id],
       );
-      const reversal = refundState.rows[0];
-      const refundStatus = reversal?.has_confirmed
-        ? "confirmed"
-        : reversal?.has_pending
-          ? "pending"
-          : reversal?.has_failed
-            ? "failed"
-            : "not_required";
+      const unallocatedAmount = Number(unallocated.rows[0]?.amount ?? 0);
+      const refundStatus = unallocatedAmount > 0.009
+        ? "partial"
+        : refundSummary.status;
       await customerClient.query("COMMIT");
       customerTransactionOpen = false;
       await runnerClient.query("COMMIT");
@@ -139,15 +132,13 @@ export async function POST(request: Request, context: RouteContext) {
         ok: true,
         status: "cancelled",
         message: "This delivery is already cancelled.",
-        refundReviewRequired: refundStatus === "pending" || refundStatus === "confirmed",
+        refundReviewRequired: refundSummary.reviewRequired || unallocatedAmount > 0.009,
         refundStatus,
-        refundMessage: refundStatus === "confirmed"
-          ? "Safaricom confirmed your M-PESA refund."
-          : refundStatus === "pending"
-            ? "Your M-PESA reversal is being processed; the refund is not confirmed yet."
-            : refundStatus === "failed"
-              ? "Safaricom did not complete the reversal. SaMi support must reconcile this refund."
-              : "No confirmed M-PESA payment needs reversal.",
+        refundAmount: refundSummary.confirmedAmount,
+        refundOutstandingAmount: refundSummary.outstandingAmount + unallocatedAmount,
+        refundMessage: unallocatedAmount > 0.009
+          ? describeRefundSummary(refundSummary) + ` ${unallocatedAmount.toLocaleString("en-KE")} KES has no matching STK receipt and needs SaMi support review.`
+          : describeRefundSummary(refundSummary),
       }, { headers: { "Cache-Control": "no-store, private" } });
     }
 
@@ -356,27 +347,29 @@ export async function POST(request: Request, context: RouteContext) {
     }
 
     let refundQueued = false;
+    let refundUnallocatedAmount = 0;
     if (errand.service_payment_method === "in_app") {
-      const successfulAttempts = await customerClient.query(
-        `SELECT id::text AS id, provider_receipt, amount
-         FROM public.payment_attempts
-         WHERE errand_id = $1::uuid
-           AND status = 'succeeded'
-           AND NULLIF(BTRIM(provider_receipt), '') IS NOT NULL
-         FOR UPDATE`,
-        [errand.id],
-      );
-      refundQueued = successfulAttempts.rows.length > 0;
-      for (const payment of successfulAttempts.rows) {
-        const reversal = await customerClient.query(
-          `INSERT INTO public.mpesa_reversal_outbox
-            (errand_id, payment_attempt_id, customer_id, original_receipt, amount)
-           VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5)
-           ON CONFLICT (payment_attempt_id) DO NOTHING
-           RETURNING id`,
-          [errand.id, payment.id, user.id, payment.provider_receipt, Number(payment.amount)],
+      const queued = await queueAllRemainingMpesRefunds(customerClient, {
+        errandId: errand.id,
+        customerId: user.id,
+        idempotencyPrefix: `cancellation:${errand.id}`,
+        reason: "Customer cancelled the errand; return all remaining M-PESA service-fee payments.",
+      });
+      refundQueued = queued.queuedCount > 0;
+      refundUnallocatedAmount = queued.unallocatedAmount;
+      if (refundUnallocatedAmount > 0.009) {
+        await customerClient.query(
+          `INSERT INTO public.errand_events
+            (errand_id,actor_id,event_type,from_status,to_status,note,metadata)
+           VALUES ($1::uuid,$2::uuid,'mpesa_refund_reconciliation_required',$3,$3,
+             'Some paid M-PESA amount has no reversible STK receipt and needs operations review.',$4::jsonb)`,
+          [
+            errand.id,
+            user.id,
+            errand.status,
+            JSON.stringify({ unallocatedAmount: refundUnallocatedAmount }),
+          ],
         );
-        refundQueued = refundQueued || Boolean(reversal.rowCount);
       }
     }
 
@@ -444,13 +437,21 @@ export async function POST(request: Request, context: RouteContext) {
       ));
     }
 
+    const refundSummary = await getErrandRefundSummary(customerClient, errand.id);
+    const refundStatus = refundUnallocatedAmount > 0.009
+      ? "partial"
+      : refundSummary.status;
     return NextResponse.json({
       ok: true,
       status: "cancelled",
       message: "Your delivery has been cancelled.",
-      refundReviewRequired: refundQueued,
-      refundStatus: refundQueued ? "pending" : "not_required",
-      refundMessage: refundQueued ? "Your M-PESA reversal is queued. The refund is confirmed only after Safaricom reports success." : "No confirmed M-PESA payment needed reversal.",
+      refundReviewRequired: refundSummary.reviewRequired || refundUnallocatedAmount > 0.009,
+      refundStatus,
+      refundAmount: refundSummary.confirmedAmount,
+      refundOutstandingAmount: refundSummary.outstandingAmount + refundUnallocatedAmount,
+      refundMessage: refundUnallocatedAmount > 0.009
+        ? describeRefundSummary(refundSummary) + ` ${refundUnallocatedAmount.toLocaleString("en-KE")} KES has no matching STK receipt and needs SaMi support review.`
+        : describeRefundSummary(refundSummary),
     }, { headers: { "Cache-Control": "no-store, private" } });
   } catch (cause) {
     if (customerTransactionOpen) await rollback(customerClient);

@@ -886,11 +886,9 @@ const activeRunnerStageIndex = customerRunner
 
       await load(false);
     } catch (e) {
-      setError(
-        e instanceof Error
-          ? e.message
-          : "M-PESA checkout could not be started.",
-      );
+      await load(false);
+      setNotice("The STK request did not return a final confirmation. Check M-PESA status before trying again; do not send another payment while the first attempt is pending.");
+      setError("");
     } finally {
       setWorking("");
     }

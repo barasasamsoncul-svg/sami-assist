@@ -230,7 +230,13 @@ export async function POST(
     customerGuardTransactionOpen = false;
   };
 
-  let completionPayment: { payment_status: string; service_payment_method: string; service_fee_amount: number | string } | null = null;
+  let completionPayment: {
+    payment_status: string;
+    service_payment_method: string;
+    service_fee_amount: number | string;
+    provider_earning_amount: number | string;
+    currency: string | null;
+  } | null = null;
 
   const endedVoiceCalls: Array<{
     id: string;
@@ -494,8 +500,11 @@ export async function POST(
         payment_status: string;
         service_payment_method: string;
         service_fee_amount: number | string;
+        provider_earning_amount: number | string;
+        currency: string | null;
       }>(
-        `SELECT payment_status, service_payment_method, service_fee_amount
+        `SELECT payment_status, service_payment_method, service_fee_amount,
+                provider_earning_amount, currency
          FROM public.errands
          WHERE id = $1
          LIMIT 1`,
@@ -712,24 +721,38 @@ export async function POST(
       completionPayment?.service_payment_method === "in_app" &&
       completionPayment.payment_status === "paid"
     ) {
-      const netPayout = Number(job.runner_payout_amount ?? 0);
+      // Customer errand is the source of truth for the latest approved route fee.
+      // Never settle from a stale Runner projection after a route change.
+      const netPayout = Number(completionPayment.provider_earning_amount ?? 0);
       const serviceFee = Number(completionPayment.service_fee_amount ?? 0);
-      if (serviceFee > 0 && (!Number.isFinite(netPayout) || netPayout <= 0 || netPayout > serviceFee)) {
-        throw new Error("The stored Runner net payout is missing or invalid; completion was not committed.");
+      const currency = completionPayment.currency?.trim() || "KES";
+      if (
+        serviceFee > 0 &&
+        (!Number.isFinite(netPayout) || netPayout <= 0 || netPayout > serviceFee)
+      ) {
+        throw new Error("The final Customer net payout is missing or invalid; completion was not committed.");
       }
+      await client.query(
+        `UPDATE public.runner_jobs
+         SET runner_payout_amount=$2, currency=$3, updated_at=now()
+         WHERE id=$1::uuid`,
+        [id, netPayout, currency],
+      );
       if (netPayout > 0) {
         await client.query(
           `INSERT INTO public.runner_wallet_transactions
             (runner_id, job_id, customer_errand_ref, transaction_type, amount, currency, description)
            VALUES ($1::uuid,$2::uuid,$3,'service_earning',$4,$5,$6)
-           ON CONFLICT (job_id, transaction_type) DO NOTHING`,
+           ON CONFLICT (job_id, transaction_type) DO UPDATE
+           SET amount=EXCLUDED.amount, currency=EXCLUDED.currency,
+               description=EXCLUDED.description`,
           [
             auth.runner.id,
             id,
             job.customer_errand_ref,
             netPayout,
-            job.currency?.trim() || "KES",
-            "Completed in-app errand · net amount after SaMi commission",
+            currency,
+            "Completed in-app errand · final net amount after SaMi commission",
           ],
         );
       }

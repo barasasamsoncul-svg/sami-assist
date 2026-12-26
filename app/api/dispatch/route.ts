@@ -1,4 +1,6 @@
 import { after, NextResponse } from "next/server";
+import { queueAllRemainingMpesRefunds } from "@/lib/payments/mpesa/refund-queue";
+import { describeRefundSummary, getErrandRefundSummary } from "@/lib/payments/mpesa/refund-summary";
 import bcrypt from "bcryptjs";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { databasePool, query } from "@/lib/db";
@@ -2378,6 +2380,10 @@ const {
     const client = await databasePool().connect();
     let resultMessage = "";
     let refundQueued = false;
+    let refundStatus = "not_required";
+    let refundReviewRequired = false;
+    let refundMessage = "No confirmed M-PESA payment needed reversal.";
+    let refundOutstandingAmount = 0;
     let notifyTarget: {id:string;kind:string;title:string;body:string;errandId:string}|null = null;
     try {
       await client.query("BEGIN");
@@ -2484,23 +2490,29 @@ const {
         next="cancelled";eventNote=reason||"Errand cancelled by "+user.role+".";
         await client.query("UPDATE errands SET status=$2,cancellation_reason=$3,version=version+1,updated_at=now() WHERE id=$1",[id,next,reason||null]);
         if (canCustomer && e.service_payment_method === "in_app") {
-          const attempts = await client.query(
-            `SELECT id::text AS id, provider_receipt, amount
-             FROM public.payment_attempts
-             WHERE errand_id = $1::uuid
-               AND status = 'succeeded'
-               AND NULLIF(BTRIM(provider_receipt), '') IS NOT NULL
-             FOR UPDATE`,
-            [id],
-          );
-          refundQueued = attempts.rows.length > 0;
-          for (const payment of attempts.rows) {
+          const queued = await queueAllRemainingMpesRefunds(client, {
+            errandId: id,
+            customerId: e.customer_id,
+            idempotencyPrefix: `generic-cancellation:${id}`,
+            reason: "Customer cancelled the errand through the generic errand-action endpoint.",
+          });
+          refundQueued = queued.queuedCount > 0;
+          const summary = await getErrandRefundSummary(client, id);
+          refundStatus = queued.unallocatedAmount > 0.009
+            ? "partial"
+            : summary.status;
+          refundReviewRequired = summary.reviewRequired || queued.unallocatedAmount > 0.009;
+          refundOutstandingAmount = summary.outstandingAmount + queued.unallocatedAmount;
+          refundMessage = queued.unallocatedAmount > 0.009
+            ? describeRefundSummary(summary) + ` ${queued.unallocatedAmount.toLocaleString("en-KE")} KES has no matching STK receipt and needs SaMi support review.`
+            : describeRefundSummary(summary);
+          if (queued.unallocatedAmount > 0.009) {
             await client.query(
-              `INSERT INTO public.mpesa_reversal_outbox
-                (errand_id, payment_attempt_id, customer_id, original_receipt, amount)
-               VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5)
-               ON CONFLICT (payment_attempt_id) DO NOTHING`,
-              [id, payment.id, e.customer_id, payment.provider_receipt, Number(payment.amount)],
+              `INSERT INTO public.errand_events
+                (errand_id,actor_id,event_type,from_status,to_status,note,metadata)
+               VALUES ($1::uuid,$2::uuid,'mpesa_refund_reconciliation_required',$3,$3,
+                 'Some paid M-PESA amount has no reversible STK receipt; operations review is required.',$4::jsonb)`,
+              [id, e.customer_id, previous, JSON.stringify({ unallocatedAmount: queued.unallocatedAmount })],
             );
           }
         }
@@ -2591,10 +2603,10 @@ const {
       ok: true,
       message: resultMessage,
       status: undefined,
-      refundStatus: refundQueued ? "pending" : "not_required",
-      refundMessage: refundQueued
-        ? "Your M-PESA reversal is queued. The refund is confirmed only after Safaricom reports success."
-        : "No confirmed M-PESA payment needed reversal.",
+      refundStatus,
+      refundReviewRequired,
+      refundOutstandingAmount,
+      refundMessage,
     });
   }
 

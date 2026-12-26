@@ -1,10 +1,12 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import { databasePool as runnerDatabasePool } from "@/apps/runner/server/db";
 import type { PoolClient } from "pg";
 import { errorResponse, isRecord } from "@/apps/runner/server/http";
 import { databasePool } from "@/lib/db";
+import { enqueueRunnerPayoutSync } from "@/lib/payments/runner-payout-sync";
+import { queueMpesRefund } from "@/lib/payments/mpesa/refund-queue";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -114,7 +116,7 @@ export async function POST(request: Request, context: RouteContext) {
     await customerClient.query("BEGIN");
     const selected = await customerClient.query(
       `SELECT id, customer_id, status, service_payment_method, pending_route_change,
-              pickup_location, pickup_latitude, pickup_longitude, route_stops
+              pickup_location, pickup_latitude, pickup_longitude, route_stops, currency
        FROM public.errands
        WHERE id = $1::uuid
        FOR UPDATE`,
@@ -259,10 +261,12 @@ export async function POST(request: Request, context: RouteContext) {
            WHERE errand_id = $1::uuid
              AND record_type = 'refund'
              AND method = 'M-Pesa'
-             AND status IN ('recorded', 'reconciled')), 0)::numeric AS amount`,
+             AND status IN ('recorded', 'reconciled')), 0)
+         - COALESCE((SELECT SUM(amount) FROM public.mpesa_reversal_outbox
+           WHERE errand_id = $1::uuid AND status <> 'succeeded'), 0)::numeric AS amount`,
       [errand.id],
     );
-    const alreadyPaid = Number(paidResult.rows[0]?.amount ?? 0);
+        const alreadyPaid = Number(paidResult.rows[0]?.amount ?? 0);
     const inAppPaid = errand.service_payment_method === "in_app" &&
       alreadyPaid + 0.01 >= Number(proposal.serviceFeeAmount);
     proposal.status = "applied";
@@ -333,8 +337,51 @@ export async function POST(request: Request, context: RouteContext) {
          $3::jsonb)`,
       [errand.id, errand.status, JSON.stringify({ routeChangeId: proposal.id, runnerRef: auth.runner.id, stopCount: proposal.routeStops.length })],
     );
+
+    const surplusRefund = errand.service_payment_method === "in_app"
+      ? Math.max(0, Math.round((alreadyPaid - Number(proposal.serviceFeeAmount)) * 100) / 100)
+      : 0;
+    if (surplusRefund > 0.009) {
+      const refund = await queueMpesRefund(customerClient, {
+        errandId: errand.id,
+        customerId: errand.customer_id,
+        amount: surplusRefund,
+        idempotencyPrefix: `route-reduction:${proposal.id}`,
+        reason: "Runner-approved route reduction returned the excess M-PESA service fee.",
+      });
+      if (refund.unallocatedAmount > 0.009) {
+        await customerClient.query(
+          `INSERT INTO public.errand_events
+            (errand_id,actor_id,event_type,from_status,to_status,note,metadata)
+           VALUES ($1::uuid,NULL,'mpesa_refund_reconciliation_required',$2,$2,
+             'The approved route reduction created a surplus with no reversible STK receipt for part of the amount.',$3::jsonb)`,
+          [errand.id, errand.status, JSON.stringify({ routeChangeId: proposal.id, unallocatedAmount: refund.unallocatedAmount })],
+        );
+      }
+    }
+
+    await enqueueRunnerPayoutSync(customerClient, {
+      errandId: errand.id,
+      payoutAmount: Number(proposal.providerEarningAmount),
+      currency: String(errand.currency || "KES"),
+    });
+    await runnerClient.query(
+      "UPDATE public.runner_jobs SET runner_payout_amount=$2, currency=$3, updated_at=now() WHERE id=$1::uuid",
+      [id, Number(proposal.providerEarningAmount), String(errand.currency || "KES")],
+    );
+
     await customerClient.query("COMMIT");
-      await runnerClient.query("COMMIT");
+    await runnerClient.query("COMMIT");
+    after(async () => {
+      const secret = process.env.CRON_SECRET?.trim();
+      if (!secret) return;
+      const base = process.env.APP_URL?.trim() || new URL(request.url).origin;
+      await fetch(new URL("/api/internal/platform-recovery", base), {
+        method: "POST",
+        headers: { Authorization: `Bearer ${secret}` },
+        cache: "no-store",
+      }).catch((cause) => console.error("[SaMi Runner route change] Settlement recovery wake failed.", cause instanceof Error ? cause.message : "unknown"));
+    });
 
     return NextResponse.json(
       { ok: true, action: "accepted", routeApplied: true, message: "Route change approved and the route has been updated." },

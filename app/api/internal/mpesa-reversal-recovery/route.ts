@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { databasePool } from "@/lib/db";
+import { processPendingReversalCallbacks } from "@/lib/payments/mpesa/reversal-callback-inbox";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,6 +29,8 @@ async function accessToken(base: string) {
 
 export async function POST(request: Request) {
   if (!authorized(request)) return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+
+  const callbackResults = await processPendingReversalCallbacks(10);
   await databasePool().query(
     `UPDATE public.mpesa_reversal_outbox
      SET status='unknown', last_error='Reversal worker stopped after marking this item initiating; reconcile Safaricom before any retry.',
@@ -154,5 +157,10 @@ export async function POST(request: Request) {
       results.push({ id: item.id, status: "unknown", error: message });
     }
   }
-  return NextResponse.json({ ok: results.every((item) => item.status === "submitted"), results }, { status: results.some((item) => item.status === "unknown" || item.status === "failed" || item.status === "error") ? 503 : 200, headers: { "Cache-Control": "no-store" } });
+  const finalCallbackResults = await processPendingReversalCallbacks(10);
+  return NextResponse.json({
+    ok: results.every((item) => item.status === "submitted") && [...callbackResults, ...finalCallbackResults].every((item) => item.status === "succeeded" || item.status === "failed"),
+    results,
+    callbackResults: [...callbackResults, ...finalCallbackResults],
+  }, { status: results.some((item) => item.status === "unknown" || item.status === "failed" || item.status === "error") ? 503 : 200, headers: { "Cache-Control": "no-store" } });
 }

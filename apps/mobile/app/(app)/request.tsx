@@ -285,7 +285,7 @@ export default function RequestScreen() {
   }
 
   async function submit() {
-    setBusy(true); setError(""); setSuccess(""); setPaymentFeedback(""); setPaymentNeedsRetry(false); setPaymentConfirmed(false); setCreatedErrandId(""); setCreatedServiceFee(null);
+    setBusy(true); setError(""); setSuccess(""); setPaymentFeedback(""); setPaymentNeedsRetry(false); setPaymentNeedsReview(false); setPaymentConfirmed(false); setCreatedErrandId(""); setCreatedServiceFee(null);
     try {
       if (title.trim().length < 3 || description.trim().length < 5 || serviceArea.trim().length < 2) throw new Error("Add a clear task title, task details and service area.");
       if ((pickupLocation.trim() || destinationLocation.trim()) && !route && !(Number(manualDistance) > 0)) throw new Error("Choose the map points or enter a valid estimated distance.");
