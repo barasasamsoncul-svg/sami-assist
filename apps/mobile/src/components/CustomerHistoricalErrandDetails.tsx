@@ -183,6 +183,7 @@ export default function CustomerHistoricalErrandDetails({ errand, events, paymen
     } catch (cause) {
       setRatingData(null);
       setRatingError(cause instanceof Error ? cause.message : "Rating details could not be loaded.");
+    }
   }, [errand.id, errand.status]);
 
   useEffect(() => { void loadRating(); }, [loadRating]);
