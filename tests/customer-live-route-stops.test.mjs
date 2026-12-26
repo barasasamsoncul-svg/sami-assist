@@ -241,6 +241,30 @@ test("active-trip route edits are append-only and always require Runner approval
 
 
 
+test("Customer can edit or remove remaining route stops without altering completed stops", () => {
+  const routeScreen = read("../apps/mobile/src/components/RouteSelectionScreen.tsx");
+  const tracking = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
+  const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
+  const runnerDecision = read("../app/api/runner/jobs/[id]/route-change/route.ts");
+  const runnerApi = read("../apps/runner/src/api.ts");
+  const runnerUi = read("../apps/runner/src/features/runner-dashboard/components/RunnerErrandExperience.tsx");
+
+  assert.match(routeScreen, /removeStopIndex\?\.trim\(\)[\s\S]*Number\.NaN/);
+  assert.match(routeScreen, /focusStopIndex\?\.trim\(\)[\s\S]*Number\.NaN/);
+  assert.match(routeScreen, /shouldRemoveStopOnOpen/);
+  assert.match(tracking, /Remove stop/);
+  assert.match(tracking, /Edit stop/);
+  assert.match(routeApi, /editTargetValue === "stops"/);
+  assert.match(routeApi, /completedStopsPreserved/);
+  assert.match(routeApi, /const removedStops = previousStops\.filter/);
+  assert.match(routeApi, /routeStopsChanged/);
+  assert.match(routeApi, /requiresRunnerApproval/);
+  assert.match(runnerDecision, /sameCompletedStop/);
+  assert.match(runnerDecision, /A stop was completed after this change was requested/);
+  assert.match(runnerApi, /removedStops\?: Array/);
+  assert.match(runnerUi, /Remove: \{stop\.label\}/);
+});
+
 test("Runner route approval shows the proposed net payout before acceptance", () => {
   const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
   const jobsApi = read("../app/api/runner/jobs/route.ts");
