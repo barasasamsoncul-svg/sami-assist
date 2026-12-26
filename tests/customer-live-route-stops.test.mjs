@@ -120,6 +120,7 @@ test("route changes remain proposals until Runner approval or required M-PESA pa
   assert.match(routeApi, /const routeStopsChanged = !routeStopsUnchanged/);
   assert.match(routeApi, /requiresRunnerApproval\s*=\s*\(tripStarted\s*\|\|\s*\(runnerAssigned\s*&&\s*addedStops\.length\s*>\s*0\)\)/);
   assert.match(routeApi, /cashDueAmount/);
+  assert.match(routeApi, /providerEarningAmount \* cashDueAmount \/ serviceFee/);
   assert.match(routeApi, /cashCollectionAtCompletion/);
   assert.match(routeApi, /completedStopsCount/);
   assert.match(routeApi, /completedStopsPreserved/);

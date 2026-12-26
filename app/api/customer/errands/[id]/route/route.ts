@@ -475,22 +475,15 @@ export async function PATCH(request: Request, context: RouteContext) {
     );
     const amountAlreadyPaid = roundMoney(Number(succeededPayments.rows[0]?.amount ?? 0));
     const previousCashDueAmount = Math.max(0, roundMoney(Number(errand.cash_due_amount ?? 0)));
-    const previousCashDueProviderEarningAmount = Math.max(
-      0,
-      roundMoney(Number(errand.cash_due_provider_earning_amount ?? 0)),
-    );
     const cashDueAmount = errand.service_payment_method === "in_app"
       ? runnerAssigned && addedStops.length > 0
         ? Math.max(0, roundMoney(serviceFee - amountAlreadyPaid))
         : Math.min(previousCashDueAmount, Math.max(0, roundMoney(serviceFee - amountAlreadyPaid)))
       : 0;
-    const addedStopProviderEarning = runnerAssigned && addedStops.length > 0
-      ? Math.max(0, roundMoney(providerEarningAmount - Number(errand.provider_earning_amount ?? 0)))
-      : 0;
-    const cashDueProviderEarningAmount = errand.service_payment_method === "in_app"
+    const cashDueProviderEarningAmount = errand.service_payment_method === "in_app" && serviceFee > 0
       ? Math.min(
           providerEarningAmount,
-          Math.max(0, roundMoney(previousCashDueProviderEarningAmount + addedStopProviderEarning)),
+          Math.max(0, roundMoney(providerEarningAmount * cashDueAmount / serviceFee)),
         )
       : 0;
     const additionalPaymentAmount =
