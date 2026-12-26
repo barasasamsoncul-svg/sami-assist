@@ -89,7 +89,7 @@ test("shared tracking tokens have an explicit expiry and a stored digest only", 
   assert.match(migration, /token_hash text NOT NULL UNIQUE/);
   assert.match(migration, /expires_at timestamptz,/);
   assert.match(migration, /revoked_at timestamptz/);
-  const lifetimeMigration = read("../database/migrations/2026-12-26-customer-shared-live-trackingz-lifetime.sql");
+  const lifetimeMigration = read("../database/migrations/2026-12-26-customer-shared-live-tracking-lifetime.sql");
   assert.match(lifetimeMigration, /ALTER COLUMN expires_at DROP NOT NULL/);
   assert.match(lifetimeMigration, /SET expires_at = NULL,[\s\S]*revoked_at = NULL/);
   assert.match(lifetimeMigration, /'completion_submitted'/);
@@ -99,15 +99,12 @@ test("shared tracking tokens have an explicit expiry and a stored digest only", 
 
 test("shared tracking migration dependency is explicitly ordered", () => {
   const baseName = "2026-12-26-customer-shared-live-tracking.sql";
-  const lifetimeName = "2026-12-26-customer-shared-live-trackingz-lifetime.sql";
-  assert.deepEqual(
-    [baseName, lifetimeName].sort((a, b) => a.localeCompare(b)),
-    [baseName, lifetimeName],
-  );
+  const lifetimeName = "2026-12-26-customer-shared-live-tracking-lifetime.sql";
   const runner = read("../scripts/migrate-database.mjs");
   assert.match(runner, /MIGRATION_PRIORITY/);
-  assert.match(runner, /2026-12-26-customer-shared-live-tracking\.sql/);
-  assert.match(runner, /2026-12-26-customer-shared-live-trackingz-lifetime\.sql/);
+  assert.match(runner, /\["2026-12-26-customer-shared-live-tracking\.sql", 0\]/);
+  assert.match(runner, /\["2026-12-26-customer-shared-live-tracking-lifetime\.sql", 1\]/);
+  assert.match(runner, /return priorityA - priorityB/);
   const schema = read("../database/schema.sql");
   assert.equal((schema.match(/CREATE TABLE IF NOT EXISTS public\.errand_live_share_links/g) || []).length, 1);
   assert.match(schema, /token_hash text NOT NULL UNIQUE CHECK \(token_hash ~ '\^\[a-f0-9\]\{64\}\$'\),/);
