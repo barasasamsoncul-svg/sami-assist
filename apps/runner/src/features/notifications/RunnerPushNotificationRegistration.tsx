@@ -180,7 +180,7 @@ async function registerRunnerPushToken(
           },
         },
       ],
-    )catch((cause) => {
+    ).catch((cause) => {
       console.warn(
         "[SaMi Runner Notifications] Call actions could not be registered.",
         cause instanceof Error ? cause.message : "Unknown error",
