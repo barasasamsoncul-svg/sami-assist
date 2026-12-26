@@ -22,7 +22,9 @@ type CompletionPayment = {
     currency: string;
     paymentMethod: "cash" | "in_app" | string;
     paymentStatus: string;
+    cashDueAmount: number;
     cashCollectedAmount: number;
+    cashOutstandingAmount: number;
     paymentConfirmed: boolean;
   };
   runner: {
@@ -210,6 +212,31 @@ export default function CustomerCompletionPaymentScreen() {
                     <ActivityIndicator size="small" color={colors.warning} />
                     <Text style={{ color: colors.textMuted, fontSize: 12, fontWeight: "700" }}>
                       {refreshing ? "Checking Runner confirmation…" : "Waiting for Runner confirmation"}
+                    </Text>
+                  </View>
+                </View>
+              ) : isInApp && payment.cashDueAmount > 0 ? (
+                <View style={{
+                  padding: spacing.lg,
+                  borderRadius: 16,
+                  backgroundColor: colors.warningSoft,
+                  borderColor: colors.warning,
+                  borderWidth: 1,
+                  gap: spacing.sm,
+                }}>
+                  <Text style={{ color: colors.text, fontSize: 15, fontWeight: "900" }}>
+                    Additional stop charge · cash due
+                  </Text>
+                  <Text style={{ color: colors.text, fontSize: 13, lineHeight: 19 }}>
+                    Your original M-PESA payment remains confirmed. The Runner must collect {formatAmount(payment.cashOutstandingAmount, payment.currency)} in cash for the approved additional stop before the errand can be completed.
+                  </Text>
+                  <Text style={{ color: colors.textMuted, fontSize: 12 }}>
+                    Cash recorded: {formatAmount(payment.cashCollectedAmount, payment.currency)} of {formatAmount(payment.cashDueAmount, payment.currency)}
+                  </Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
+                    <ActivityIndicator size="small" color={colors.warning} />
+                    <Text style={{ color: colors.textMuted, fontSize: 12, fontWeight: "700" }}>
+                      {refreshing ? "Checking Runner collection…" : "Waiting for Runner to record cash"}
                     </Text>
                   </View>
                 </View>
