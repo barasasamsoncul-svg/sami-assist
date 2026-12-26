@@ -1523,6 +1523,10 @@ export type RunnerServicePayment = {
   paymentStatus: string;
   paymentMethod: string;
   cashCollectionStatus: "recorded" | "not_recorded";
+  serviceFeeAmount: number;
+  cashDueAmount: number;
+  cashCollectedAmount: number;
+  cashOutstandingAmount: number;
   extraCharges: {
     key: string;
     label: string;

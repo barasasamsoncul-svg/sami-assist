@@ -36,7 +36,9 @@ type CustomerErrandPaymentRow = {
   distance_fee_amount: number | string;
   item_size_fee_amount: number | string;
   value_surcharge_amount: number | string;
-  cash_collection_status: "recorded" | "not_recorded";
+  cash_due_amount?: number | string | null;
+  cash_collected_amount?: number | string;
+  pending_route_change?: { id?: string } | null;
 };
 
 function isUuid(value: string): boolean {
@@ -103,17 +105,16 @@ export async function GET(
            currency,
            payment_status,
            service_payment_method,
-           CASE
-             WHEN COALESCE((
-               SELECT SUM(pr.amount)
-               FROM public.payment_records AS pr
-               WHERE pr.errand_id = e.id
-                 AND pr.record_type = 'service_payment'
-                 AND pr.method = 'Cash'
-                 AND pr.status IN ('recorded', 'reconciled')
-             ), 0) + 0.01 >= e.service_fee_amount THEN 'recorded'
-             ELSE 'not_recorded'
-           END AS cash_collection_status
+           cash_due_amount,
+           pending_route_change,
+           COALESCE((
+             SELECT SUM(pr.amount)
+             FROM public.payment_records AS pr
+             WHERE pr.errand_id = e.id
+               AND pr.record_type = 'service_payment'
+               AND pr.method = 'Cash'
+               AND pr.status IN ('recorded', 'reconciled')
+           ), 0)::numeric AS cash_collected_amount
          FROM public.errands AS e
          WHERE e.id = $1
          LIMIT 1`,
@@ -129,9 +130,15 @@ export async function GET(
       );
     }
 
-    const amount = Number(errand.service_fee_amount);
+    const serviceFeeAmount = Number(errand.service_fee_amount);
+    const cashDueAmount = errand.service_payment_method === "cash"
+      ? serviceFeeAmount
+      : Math.max(0, Number(errand.cash_due_amount ?? 0));
+    const cashCollectedAmount = Math.max(0, Number(errand.cash_collected_amount ?? 0));
+    const cashOutstandingAmount = Math.max(0, Math.round((cashDueAmount - cashCollectedAmount) * 100) / 100);
+    const amount = cashDueAmount > 0 ? cashDueAmount : serviceFeeAmount;
 
-    if (!Number.isFinite(amount) || amount < 0) {
+    if (!Number.isFinite(serviceFeeAmount) || serviceFeeAmount < 0 || !Number.isFinite(cashDueAmount)) {
       return errorResponse(
         "The saved customer service fee is invalid.",
         409,
@@ -169,7 +176,11 @@ export async function GET(
           currency: errand.currency?.trim() || "KES",
           paymentStatus: errand.payment_status,
           paymentMethod: errand.service_payment_method,
-          cashCollectionStatus: errand.cash_collection_status,
+          serviceFeeAmount,
+          cashDueAmount,
+          cashCollectedAmount,
+          cashOutstandingAmount,
+          cashCollectionStatus: cashOutstandingAmount <= 0.01 ? "recorded" : "not_recorded",
           extraCharges,
         },
       },
@@ -260,7 +271,9 @@ export async function POST(
              service_fee_amount,
              currency,
              payment_status,
-             service_payment_method
+             service_payment_method,
+             cash_due_amount,
+             pending_route_change
            FROM public.errands
            WHERE id = $1
            FOR UPDATE`,
@@ -279,24 +292,31 @@ export async function POST(
         );
       }
 
-      const amount = Number(errand.service_fee_amount);
+      const serviceFeeAmount = Number(errand.service_fee_amount);
+      const cashDueAmount = Math.max(0, Number(errand.cash_due_amount ?? 0));
+      const amount = errand.service_payment_method === "cash"
+        ? serviceFeeAmount
+        : errand.service_payment_method === "in_app" && errand.payment_status === "paid"
+          ? cashDueAmount
+          : 0;
       const currency = errand.currency?.trim() || "KES";
 
-      // Idempotent response: never charge or record the same
-      // service fee a second time.
+      // A verified in-app payment remains paid. Only its separately
+      // approved route-addition cash balance may be collected here.
       if (
         errand.service_payment_method === "in_app" &&
-        errand.payment_status === "paid"
+        errand.payment_status === "paid" &&
+        amount <= 0.01
       ) {
         await customerClient.query("COMMIT");
         transactionStarted = false;
 
         return NextResponse.json({
           ok: true,
-          message: "The in-app M-PESA service fee is already confirmed as paid.",
+          message: "No additional cash is due. The in-app M-PESA payment is already confirmed.",
           paymentStatus: "paid",
           collectionStatus: "not_required",
-          amount,
+          amount: 0,
           currency,
           alreadyRecorded: true,
         });
@@ -306,8 +326,11 @@ export async function POST(
       // but it deliberately never changes errands.payment_status to "paid".
       // In-app payment must be verified by the payment provider.
       if (
-        errand.service_payment_method !== "cash" ||
-        errand.payment_status === "pending"
+        !(
+          errand.service_payment_method === "cash" ||
+          (errand.service_payment_method === "in_app" && errand.payment_status === "paid" && amount > 0)
+        ) ||
+        (errand.service_payment_method === "in_app" && errand.payment_status !== "paid")
       ) {
         await customerClient.query("ROLLBACK");
         transactionStarted = false;
@@ -363,7 +386,7 @@ export async function POST(
         return NextResponse.json({
           ok: true,
           message: "The cash service-fee collection is already recorded.",
-          paymentStatus: "unpaid",
+          paymentStatus: errand.service_payment_method === "in_app" ? "paid" : "unpaid",
           collectionStatus: "recorded",
           amount,
           currency,
@@ -379,8 +402,10 @@ export async function POST(
         );
       }
 
-      const idempotencyKey =
-        `runner-cash-service-fee:${auth.runner.id}`;
+      const routeChangeId = errand.pending_route_change?.id || "approved-route-change";
+      const idempotencyKey = errand.service_payment_method === "cash"
+        ? "runner-cash-service-fee:" + auth.runner.id
+        : "runner-cash-route-change:" + auth.runner.id + ":" + routeChangeId;
 
       const inserted = await customerClient.query<{
         id: string;
@@ -419,7 +444,9 @@ export async function POST(
           auth.runner.id,
           amount,
           currency,
-          `Cash service fee collected by Runner ${auth.runner.id}.`,
+          (errand.service_payment_method === "cash"
+            ? "Cash service fee collected by Runner "
+            : "Approved additional-stop cash charge collected by Runner ") + auth.runner.id + ".",
           idempotencyKey,
         ],
       );
@@ -463,23 +490,22 @@ export async function POST(
         paymentRecordId = previous.id;
       }
 
-      const updated = await customerClient.query(
-        `UPDATE public.errands
-         SET payment_status = 'unpaid',
-             payment_method = 'Cash',
-             payment_reference = NULL,
-             paid_at = NULL,
-             version = version + 1,
-             updated_at = now()
-         WHERE id = $1
-           AND service_payment_method = 'cash'`,
-        [errand.id],
-      );
-
-      if (updated.rowCount !== 1) {
-        throw new Error(
-          "The customer payment status could not be updated.",
+      if (errand.service_payment_method === "cash") {
+        const updated = await customerClient.query(
+          `UPDATE public.errands
+           SET payment_status = 'unpaid',
+               payment_method = 'Cash',
+               payment_reference = NULL,
+               paid_at = NULL,
+               version = version + 1,
+               updated_at = now()
+           WHERE id = $1
+             AND service_payment_method = 'cash'`,
+          [errand.id],
         );
+        if (updated.rowCount !== 1) {
+          throw new Error("The cash service payment status could not be updated.");
+        }
       }
 
       await customerClient.query(
@@ -512,6 +538,7 @@ export async function POST(
             amount,
             currency,
             method: "Cash",
+            collectionReason: errand.service_payment_method === "cash" ? "service_fee" : "approved_route_change",
           }),
         ],
       );
@@ -522,8 +549,10 @@ export async function POST(
       return NextResponse.json(
         {
           ok: true,
-          message: "Cash collection recorded. Cash does not change the in-app payment status.",
-          paymentStatus: "unpaid",
+          message: errand.service_payment_method === "cash"
+            ? "Cash collection recorded. Cash does not change the in-app payment status."
+            : "Approved additional-stop cash collection recorded. The original M-PESA payment remains paid.",
+          paymentStatus: errand.service_payment_method === "in_app" ? "paid" : "unpaid",
           collectionStatus: "recorded",
           amount,
           currency,
