@@ -61,6 +61,7 @@ export default function RunnerVoipCallBridge() {
                 params: {
                   id: action.jobId,
                   callId: action.callId,
+                  acceptIncoming: "1",
                   customerName: action.callerName || "Customer",
                 },
               } as never);
