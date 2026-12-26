@@ -135,10 +135,12 @@ export default function RunnerErrandVoiceCallScreen() {
     customerName?: string | string[];
     customerAvatarUrl?: string | string[];
     customerRating?: string | string[];
+    acceptIncoming?: string | string[];
   }>();
 
   const jobId = parameterValue(params.id).trim();
   const incomingCallId = parameterValue(params.callId).trim();
+  const nativeAcceptedIncoming = parameterValue(params.acceptIncoming) === "1";
   const customerName =
     parameterValue(params.customerName).trim() || "Customer";
   const customerAvatarUrl =
@@ -173,6 +175,8 @@ export default function RunnerErrandVoiceCallScreen() {
   const [remoteAudioReady, setRemoteAudioReady] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [finishing, setFinishing] = useState(false);
+  const [userAcceptedIncoming, setUserAcceptedIncoming] = useState(nativeAcceptedIncoming);
+  const [incomingActionBusy, setIncomingActionBusy] = useState(false);
 
   const peerRef = useRef<RTCPeerConnection | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -390,6 +394,40 @@ const toggleSpeaker = useCallback(() => {
       }
     }
   }, [endpoint, jobId, stopAudioSession]);
+
+  const rejectIncomingCall = useCallback(async (): Promise<boolean> => {
+    const targetCallId =
+      incomingCallId ||
+      (call?.callerType === "customer" ? call.id : "");
+    if (!endpoint || !targetCallId || call?.status !== "ringing" || finishingRef.current) {
+      return false;
+    }
+
+    setIncomingActionBusy(true);
+    try {
+      await apiRequest(endpoint, {
+        method: "POST",
+        body: { action: "reject", callId: targetCallId },
+      });
+      callStatusRef.current = "rejected";
+      setCall((current) =>
+        current ? { ...current, status: "rejected" } : current,
+      );
+      setPeerState("rejected");
+      endNativeCall(targetCallId, "remoteEnded");
+      clearRunnerCallMiniPlayer(jobId);
+      return true;
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "The incoming call could not be declined. Please try again.",
+      );
+      return false;
+    } finally {
+      setIncomingActionBusy(false);
+    }
+  }, [endpoint, jobId, incomingCallId, call?.id, call?.callerType, call?.status]);
 
   const minimizeCall=useCallback(()=>{
     const current=getRunnerCallMiniPlayer();
@@ -706,6 +744,8 @@ const toggleSpeaker = useCallback(() => {
       }
     }
 
+    let activeIncomingCallId = "";
+
     async function start() {
       if (startedRef.current) return;
 
@@ -751,7 +791,15 @@ const initialSync = await apiRequest<VoiceCallSync>(
             );
           }
 
-          callIdRef.current = incomingCallId;
+          activeIncomingCallId = incomingCallId;
+          updateCall(initialSync.call);
+        } else if (
+          initialSync.call &&
+          initialSync.call.status === "ringing" &&
+          initialSync.call.callerType === "customer" &&
+          initialSync.call.calleeType === "runner"
+        ) {
+          activeIncomingCallId = initialSync.call.id;
           updateCall(initialSync.call);
         } else if (
           initialSync.call &&
@@ -760,6 +808,19 @@ const initialSync = await apiRequest<VoiceCallSync>(
           throw new Error(
             "Another voice call is already ringing or connected for this errand.",
           );
+        }
+
+        // Opening the notification only shows this incoming-call screen.
+        // The Runner must explicitly swipe to accept before microphone or
+        // WebRTC resources are created and before the server receives answer.
+        if (activeIncomingCallId && !userAcceptedIncoming) {
+          callIdRef.current = "";
+          setPeerState("ringing");
+          return;
+        }
+
+        if (activeIncomingCallId) {
+          callIdRef.current = activeIncomingCallId;
         }
 
 const iceServers = initialSync.iceServers ?? [];
@@ -785,7 +846,7 @@ if (cancelled) return;
         }
 
         streamRef.current = localStream;
-        startAudioSession(!incomingCallId);
+        startAudioSession(!activeIncomingCallId);
         localStream.getAudioTracks().forEach((track) => {
           track.enabled = !mutedRef.current;
         });
@@ -833,11 +894,11 @@ if (cancelled) return;
             setError("");
             if (
               (Platform.OS === "ios" || Platform.OS === "android") &&
-              incomingCallId &&
+              activeIncomingCallId &&
               !nativeAnswerFulfilledRef.current
             ) {
               const pendingAnswer = getPendingVoipCallActions().find(
-                (item) => item.action === "answer" && item.callId === incomingCallId,
+                (item) => item.action === "answer" && item.callId === activeIncomingCallId,
               );
               if (pendingAnswer) {
                 completeNativeVoipCallAnswer(pendingAnswer.actionId, true);
@@ -886,7 +947,7 @@ if (cancelled) return;
           });
         };
 
-        if (incomingCallId) {
+        if (activeIncomingCallId) {
           // Apply the Customer's offer and any initial candidates.
           const initialSignals = initialSync.signals ?? [];
 
@@ -922,7 +983,7 @@ if (cancelled) return;
               method: "POST",
               body: {
                 action: "answer",
-                callId: incomingCallId,
+                callId: activeIncomingCallId,
                 answer:
                   peer.localDescription?.toJSON() ||
                   answer.toJSON(),
@@ -1015,7 +1076,7 @@ if (cancelled) return;
 
             // Reject an incoming invitation if audio setup failed.
             if (
-              incomingCallId &&
+              activeIncomingCallId &&
               callIdRef.current &&
               callStatusRef.current === "ringing"
             ) {
@@ -1025,13 +1086,13 @@ if (cancelled) return;
                   method: "POST",
                   body: {
                     action: "reject",
-                    callId: incomingCallId,
+                    callId: activeIncomingCallId,
                   },
                 },
               ).then(() => true, () => false);
 
               if (rejectConfirmed) {
-                endNativeCall(incomingCallId, "failed");
+                endNativeCall(activeIncomingCallId, "failed");
                 callStatusRef.current = "rejected";
 
                 setCall((current) =>
@@ -1097,6 +1158,7 @@ if (cancelled) return;
   endpoint,
   jobId,
   incomingCallId,
+  userAcceptedIncoming,
   updateCall,
   startAudioSession,
   stopAudioSession,
@@ -1110,8 +1172,8 @@ if (cancelled) return;
 
   useEffect(()=>{
     if(!jobId)return;
-    setRunnerCallMiniPlayer({jobId,callId:incomingCallId,customerName,status:"Connecting…",duration:"",minimized:false});
-  },[jobId,incomingCallId]);
+    setRunnerCallMiniPlayer({jobId,callId:incomingCallId,customerName,status:incomingCallId && !userAcceptedIncoming ? "Incoming call" : "Connecting…",duration:"",minimized:false});
+  },[jobId,incomingCallId,userAcceptedIncoming]);
 
 const statusLabel = connected
   ? duration
