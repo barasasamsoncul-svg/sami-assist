@@ -28,3 +28,7 @@ export declare function shouldFrameCustomerTrackingRoute(
   routePointCount: number,
   routeNeedsFrame: boolean,
 ): boolean;
+
+export declare function getRunnerTransportMarkerType(
+  vehicleType: string | null | undefined,
+): "bicycle" | "motorbike" | "vehicle" | null;
