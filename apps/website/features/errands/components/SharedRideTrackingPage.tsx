@@ -10,6 +10,7 @@ type SharedDestination = {
 };
 type SharedRideResponse = {
   destinations: SharedDestination[];
+  runnerTransportType: "bicycle" | "motorbike" | "vehicle" | null;
   runnerLocation: {
     latitude: number;
     longitude: number;
@@ -121,6 +122,15 @@ export default function SharedRideTrackingPage({ token }: { token: string }) {
     }));
   }, [data?.destinations]);
 
+  const runnerMarkerGlyph =
+    data?.runnerTransportType === "bicycle"
+      ? "🚲"
+      : data?.runnerTransportType === "motorbike"
+        ? "🏍️"
+        : data?.runnerTransportType === "vehicle"
+          ? "🚗"
+          : "↗";
+
   const storeLinks =
     platform === "android"
       ? [{ label: "Get SaMi on Google Play", href: ANDROID_STORE_URL }]
@@ -187,6 +197,7 @@ export default function SharedRideTrackingPage({ token }: { token: string }) {
                   : null}
                 additionalDestinations={additionalDestinations}
                 liveMarkerLabel="Runner"
+                liveMarkerGlyph={runnerMarkerGlyph}
                 trackingDescription="Live Runner position and the delivery destinations only. Pickup and personal errand details are not shared."
                 locationVisibilityNote="This private link shows only the Runner’s live position and delivery destinations."
                 showTrackingCoordinates={false}

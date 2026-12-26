@@ -24,6 +24,9 @@ test("public live-ride endpoint exposes Runner GPS and destination points, never
   assert.match(endpoint, /s\.revoked_at IS NULL/);
   assert.match(endpoint, /s\.expires_at > now\(\)/);
   assert.match(endpoint, /runner_live_locations/);
+  assert.match(endpoint, /runner_vehicles/);
+  assert.match(endpoint, /runnerTransportType/);
+  assert.match(endpoint, /normalizeRunnerTransportType/);
   assert.match(endpoint, /j\.accepted_runner_id = \$2::uuid/);
   assert.match(endpoint, /LOCATION_FRESHNESS_SECONDS = 90/);
   assert.match(endpoint, /destination_latitude/);
@@ -60,12 +63,14 @@ test("shared map shows no pickup and can draw multiple destination markers", () 
   const page = read("../apps/website/features/errands/components/SharedRideTrackingPage.tsx");
   assert.match(map, /additionalDestinations/);
   assert.match(map, /liveMarkerLabel/);
+  assert.match(map, /liveMarkerGlyph/);
   assert.match(map, /showTrackingCoordinates/);
   assert.match(map, /firstLiveFixArrived/);
   assert.match(map, /lastFramedDestinationsRef\.current !== destinationFrameKey/);
   assert.match(page, /pickup=\{null\}/);
   assert.match(page, /additionalDestinations=\{additionalDestinations\}/);
   assert.match(page, /locationVisibilityNote=/);
+  assert.match(page, /liveMarkerGlyph=\{runnerMarkerGlyph\}/);
 });
 
 test("shared tracking tokens have an explicit expiry and a stored digest only", () => {

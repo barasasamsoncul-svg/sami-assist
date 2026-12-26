@@ -28,6 +28,16 @@ type Destination = {
   longitude: number;
 };
 
+type RunnerTransportType = "bicycle" | "motorbike" | "vehicle" | null;
+
+function normalizeRunnerTransportType(value: unknown): RunnerTransportType {
+  const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (normalized === "bike" || normalized === "bicycle") return "bicycle";
+  if (normalized === "motorbike" || normalized === "motorcycle") return "motorbike";
+  if (normalized === "vehicle" || normalized === "car" || normalized === "van" || normalized === "other") return "vehicle";
+  return null;
+}
+
 const ACTIVE_ERRAND_STATUSES = [
   "assigned",
   "accepted",
@@ -132,10 +142,27 @@ export async function GET(_request: Request, context: RouteContext) {
     const runnerJobResult = await runnerDatabasePool().query<{
       job_id: string;
       runner_id: string;
+      vehicle_type: string | null;
     }>(
       `SELECT
          j.id::text AS job_id,
-         j.accepted_runner_id::text AS runner_id
+         j.accepted_runner_id::text AS runner_id,
+         (
+           SELECT v.vehicle_type
+           FROM public.runner_accounts AS a
+           INNER JOIN public.runner_vehicles AS v
+             ON v.runner_id = a.id
+           WHERE a.id = j.accepted_runner_id
+             AND a.account_status = 'active'
+             AND a.verification_status = 'approved'
+             AND v.status = 'approved'
+             AND v.is_active = true
+           ORDER BY
+             v.approved_at DESC NULLS LAST,
+             v.updated_at DESC,
+             v.created_at DESC
+           LIMIT 1
+         ) AS vehicle_type
        FROM public.runner_jobs AS j
        WHERE j.customer_errand_ref = $1
          AND j.source_projection->>'source' = 'automatic_dispatch'
@@ -217,6 +244,7 @@ export async function GET(_request: Request, context: RouteContext) {
       {
         destinations,
         runnerLocation,
+        runnerTransportType: normalizeRunnerTransportType(runnerJob.vehicle_type),
         expiresAt: share.expires_at,
         serverTime: new Date().toISOString(),
       },

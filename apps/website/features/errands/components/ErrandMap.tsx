@@ -16,6 +16,7 @@ type Props = {
   additionalDestinations?: Array<LocationPoint & { label: string }>;
   trackingDescription?: string;
   liveMarkerLabel?: string;
+  liveMarkerGlyph?: string;
   locationVisibilityNote?: string;
   showTrackingCoordinates?: boolean;
 };
@@ -79,6 +80,7 @@ export default function ErrandMap({
   additionalDestinations = EMPTY_ADDITIONAL_DESTINATIONS,
   trackingDescription,
   liveMarkerLabel = "Provider",
+  liveMarkerGlyph = "↗",
   locationVisibilityNote,
   showTrackingCoordinates = true,
 }: Props) {
@@ -171,7 +173,7 @@ export default function ErrandMap({
         glyph: String(index + 1),
         draggable: false,
       })),
-      { key: "provider", point: current.provider, label: liveMarkerLabel + " live location", color: "#2b5cff", glyph: "↗", draggable: false },
+      { key: "provider", point: current.provider, label: liveMarkerLabel + " live location", color: "#2b5cff", glyph: liveMarkerGlyph, draggable: false },
     ];
 
     const activeMarkerKeys = new Set(configs.map((config) => config.key));
