@@ -15,7 +15,7 @@ type RouteContext = {
 type ShareRow = {
   errand_id: string;
   status: string;
-  expires_at: string;
+  expires_at: string | null;
   destination_location: string | null;
   destination_latitude: number | string | null;
   destination_longitude: number | string | null;
@@ -142,11 +142,13 @@ export async function GET(_request: Request, context: RouteContext) {
     const runnerJobResult = await runnerDatabasePool().query<{
       job_id: string;
       runner_id: string;
+      status: string;
       vehicle_type: string | null;
     }>(
       `SELECT
          j.id::text AS job_id,
          j.accepted_runner_id::text AS runner_id,
+         j.status,
          (
            SELECT v.vehicle_type
            FROM public.runner_accounts AS a
@@ -166,16 +168,37 @@ export async function GET(_request: Request, context: RouteContext) {
        FROM public.runner_jobs AS j
        WHERE j.customer_errand_ref = $1
          AND j.source_projection->>'source' = 'automatic_dispatch'
-         AND j.status IN ('accepted', 'in_progress', 'completion_submitted')
+         AND (
+           j.status IN ('accepted', 'in_progress')
+           OR ($2::text = 'completion_submitted' AND j.status = 'completed')
+         )
          AND j.accepted_runner_id IS NOT NULL
        ORDER BY j.accepted_at DESC NULLS LAST
        LIMIT 1`,
-      [share.errand_id],
+      [share.errand_id, share.status],
     );
 
     const runnerJob = runnerJobResult.rows[0];
     if (!runnerJob) return unavailable();
 
+    const locationQuery = runnerJob.status === "completed"
+      ? `SELECT latitude, longitude, heading_degrees, speed_meters_per_second,
+                captured_at::text AS captured_at,
+                GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (now() - captured_at))))::integer AS age_seconds
+         FROM public.runner_job_completion_location_snapshots
+         WHERE job_id = $1::uuid AND runner_id = $2::uuid AND captured_at <= now()
+         LIMIT 1`
+      : `SELECT l.latitude, l.longitude, l.heading_degrees, l.speed_meters_per_second,
+                l.captured_at::text AS captured_at,
+                GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (now() - l.captured_at))))::integer AS age_seconds
+         FROM public.runner_live_locations AS l
+         INNER JOIN public.runner_jobs AS j ON j.id = l.job_id
+         WHERE j.id = $1::uuid AND j.accepted_runner_id = $2::uuid
+           AND l.runner_id = $2::uuid
+           AND j.source_projection->>'source' = 'automatic_dispatch'
+           AND j.status IN ('accepted', 'in_progress') AND l.captured_at <= now()
+         ORDER BY l.captured_at DESC
+         LIMIT 1`;
     const locationResult = await runnerDatabasePool().query<{
       latitude: number | string;
       longitude: number | string;
@@ -183,29 +206,7 @@ export async function GET(_request: Request, context: RouteContext) {
       speed_meters_per_second: number | string | null;
       captured_at: string;
       age_seconds: number | string;
-    }>(
-      `SELECT
-         l.latitude,
-         l.longitude,
-         l.heading_degrees,
-         l.speed_meters_per_second,
-         l.captured_at::text AS captured_at,
-         GREATEST(
-           0,
-           FLOOR(EXTRACT(EPOCH FROM (now() - l.captured_at)))
-         )::integer AS age_seconds
-       FROM public.runner_live_locations AS l
-       INNER JOIN public.runner_jobs AS j ON j.id = l.job_id
-       WHERE j.id = $1::uuid
-         AND j.accepted_runner_id = $2::uuid
-         AND l.runner_id = $2::uuid
-         AND j.source_projection->>'source' = 'automatic_dispatch'
-         AND j.status IN ('accepted', 'in_progress', 'completion_submitted')
-         AND l.captured_at <= now()
-       ORDER BY l.captured_at DESC
-       LIMIT 1`,
-      [runnerJob.job_id, runnerJob.runner_id],
-    );
+    }>(locationQuery, [runnerJob.job_id, runnerJob.runner_id]);
 
     const row = locationResult.rows[0];
     let runnerLocation: null | {
@@ -215,6 +216,7 @@ export async function GET(_request: Request, context: RouteContext) {
       speedMetersPerSecond: number | null;
       capturedAt: string;
       ageSeconds: number;
+      isFinal: boolean;
     } = null;
 
     if (row) {
@@ -225,7 +227,7 @@ export async function GET(_request: Request, context: RouteContext) {
         latitude !== null &&
         longitude !== null &&
         Number.isFinite(ageSeconds) &&
-        ageSeconds <= LOCATION_FRESHNESS_SECONDS
+        (runnerJob.status === "completed" || ageSeconds <= LOCATION_FRESHNESS_SECONDS)
       ) {
         const heading = row.heading_degrees === null ? null : Number(row.heading_degrees);
         const speed = row.speed_meters_per_second === null ? null : Number(row.speed_meters_per_second);
@@ -236,6 +238,7 @@ export async function GET(_request: Request, context: RouteContext) {
           speedMetersPerSecond: speed !== null && Number.isFinite(speed) && speed >= 0 ? speed : null,
           capturedAt: row.captured_at,
           ageSeconds,
+          isFinal: runnerJob.status === "completed",
         };
       }
     }
@@ -260,6 +263,16 @@ export async function GET(_request: Request, context: RouteContext) {
       "[Public shared ride tracking]",
       cause instanceof Error ? cause.message : "Unknown error.",
     );
-    return unavailable();
+    return NextResponse.json(
+      { error: "Live tracking is temporarily unavailable. Please retry shortly." },
+      {
+        status: 503,
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate",
+          Pragma: "no-cache",
+          "Retry-After": "5",
+        },
+      },
+    );
   }
 }
