@@ -108,7 +108,28 @@ export async function POST(request: Request, context: RouteContext) {
       return respond("Errand not found.", 404);
     }
 
-    if (errand.status === "cancelled" && runnerJob?.status === "cancelled") {
+    if (errand.status === "cancelled" && (!runnerJob || runnerJob.status === "cancelled")) {
+      const refundState = await customerClient.query<{
+        has_pending: boolean;
+        has_confirmed: boolean;
+        has_failed: boolean;
+      }>(
+        `SELECT
+           COALESCE(bool_or(status IN ('queued','initiating','submitted','unknown')), false) AS has_pending,
+           COALESCE(bool_or(status = 'succeeded'), false) AS has_confirmed,
+           COALESCE(bool_or(status = 'failed'), false) AS has_failed
+         FROM public.mpesa_reversal_outbox
+         WHERE errand_id = $1::uuid`,
+        [errand.id],
+      );
+      const reversal = refundState.rows[0];
+      const refundStatus = reversal?.has_confirmed
+        ? "confirmed"
+        : reversal?.has_pending
+          ? "pending"
+          : reversal?.has_failed
+            ? "failed"
+            : "not_required";
       await customerClient.query("COMMIT");
       customerTransactionOpen = false;
       await runnerClient.query("COMMIT");
@@ -118,12 +139,15 @@ export async function POST(request: Request, context: RouteContext) {
         ok: true,
         status: "cancelled",
         message: "This delivery is already cancelled.",
-        refundReviewRequired:
-          errand.service_payment_method === "in_app" && errand.payment_status === "paid",
-        refundStatus: errand.service_payment_method === "in_app" && errand.payment_status === "paid" ? "processing" : "not_required",
-        refundMessage: errand.service_payment_method === "in_app" && errand.payment_status === "paid"
-          ? "Your M-PESA reversal is queued or awaiting Safaricom confirmation."
-          : "No confirmed M-PESA payment needs reversal.",
+        refundReviewRequired: refundStatus === "pending" || refundStatus === "confirmed",
+        refundStatus,
+        refundMessage: refundStatus === "confirmed"
+          ? "Safaricom confirmed your M-PESA refund."
+          : refundStatus === "pending"
+            ? "Your M-PESA reversal is being processed; the refund is not confirmed yet."
+            : refundStatus === "failed"
+              ? "Safaricom did not complete the reversal. SaMi support must reconcile this refund."
+              : "No confirmed M-PESA payment needs reversal.",
       }, { headers: { "Cache-Control": "no-store, private" } });
     }
 

@@ -34,6 +34,9 @@ test("M-PESA cancellation reverses all verified successful STK receipts, and onl
   const migration = read("../database/migrations/2026-12-26-sami-settlement-receipts.sql");
   assert.ok(cancel.includes("status = 'succeeded'"));
   assert.ok(cancel.includes("ON CONFLICT (payment_attempt_id) DO NOTHING"));
+  assert.ok(cancel.includes("(!runnerJob || runnerJob.status === 'cancelled')"));
+  assert.ok(cancel.includes("has_confirmed"));
+  assert.ok(cancel.includes('refundStatus === "confirmed"'));
   assert.ok(mobileErrand.includes("/api/customer/errands/"));
   assert.ok(mobileErrand.includes("/cancel"));
   assert.ok(mobileErrand.includes("actionResult?.refundMessage"));
