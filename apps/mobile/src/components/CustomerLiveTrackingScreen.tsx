@@ -240,6 +240,11 @@ const paymentNeedsAttention =
   hideOverlay,
 } = useSaMiTheme();
   const lifecycle = useCustomerErrandLifecycle({ errandId: id, pollingInterval: 5000 });
+  const completionNavigationRef = useRef(false);
+
+  useEffect(() => {
+    completionNavigationRef.current = false;
+  }, [id]);
   const runnerForDisplay =
   lifecycle.runner ??
   (isRunnerUiPreview
@@ -1228,11 +1233,28 @@ const sheetPanResponder = useMemo(
   }, [refreshRunnerLocation, runnerTrackingActive]);
 
   useEffect(() => {
-    if (!lifecycle.lifecycle || !lifecycle.status) return;
+    if (!lifecycle.lifecycle || !lifecycle.status || !id || isRunnerUiPreview) return;
+
+    const runnerAtDestination =
+      lifecycle.status === "in_progress" &&
+      lifecycle.runner?.errandStage === "delivery_arrived";
+    const runnerSubmittedCompletion = lifecycle.status === "completion_submitted";
+
+    if (runnerAtDestination || runnerSubmittedCompletion) {
+      if (!completionNavigationRef.current) {
+        completionNavigationRef.current = true;
+        router.replace({
+          pathname: "/(app)/errand/[id]/completion-payment",
+          params: { id },
+        } as never);
+      }
+      return;
+    }
+
     if (["cancelled", "disputed", "completed"].includes(lifecycle.status)) {
       router.replace({ pathname: "/(app)/errand/[id]", params: { id, details: "1" } } as never);
     }
-  }, [id, lifecycle.lifecycle, lifecycle.status]);
+  }, [id, isRunnerUiPreview, lifecycle.lifecycle, lifecycle.status, lifecycle.runner?.errandStage]);
 function frameRoute() {
   const points = [
     ...(route.length ? route : []),

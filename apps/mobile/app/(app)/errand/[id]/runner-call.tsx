@@ -77,6 +77,8 @@ const params = useLocalSearchParams<{
   const [runnerAvatarUrl, setRunnerAvatarUrl] = useState<string | null>(
     fallbackAvatar || null,
   );
+  const [runnerRatingAverage, setRunnerRatingAverage] = useState<number | null>(null);
+  const [runnerRatingCount, setRunnerRatingCount] = useState(0);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -90,11 +92,21 @@ const params = useLocalSearchParams<{
       }
 
       try {
-        const [result, approvedPhoto] = await Promise.all([
+        const [result, approvedPhoto, lifecycleResult] = await Promise.all([
           getCustomerRunnerConversation(errandId),
           apiRequest<{ photoUrl: string | null }>(
             `/api/customer/errands/${encodeURIComponent(errandId)}/runner-photo`,
           ).catch(() => ({ photoUrl: null })),
+          apiRequest<{
+            lifecycle?: {
+              runner?: {
+                ratingAverage?: number | null;
+                ratingCount?: number;
+              } | null;
+            };
+          }>(
+            `/api/customer/errands/${encodeURIComponent(errandId)}/lifecycle`,
+          ).catch(() => ({ lifecycle: undefined })),
         ]);
 
         if (!active) return;
@@ -109,6 +121,15 @@ const params = useLocalSearchParams<{
             null,
         );
         setAvatarFailed(false);
+        const average = lifecycleResult.lifecycle?.runner?.ratingAverage;
+        setRunnerRatingAverage(
+          typeof average === "number" && Number.isFinite(average) && average > 0
+            ? average
+            : null,
+        );
+        setRunnerRatingCount(
+          Math.max(0, Number(lifecycleResult.lifecycle?.runner?.ratingCount ?? 0) || 0),
+        );
         
       } catch (cause) {
         if (!active) return;
@@ -570,18 +591,27 @@ if (voiceCall.error === "This call couldn't be started right now.") {
             {runnerName}
           </Text>
 
-          <Text
+          <View
+            accessibilityLabel={
+              runnerRatingAverage !== null
+                ? `Runner rating ${runnerRatingAverage.toFixed(1)} out of 5, ${runnerRatingCount} ratings`
+                : "New Runner, no ratings yet"
+            }
             style={{
-              color: colors.textMuted,
-              fontSize: 12,
-              fontWeight: "700",
-              letterSpacing: 1.1,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 6,
               marginTop: spacing.sm,
-              textTransform: "uppercase",
             }}
           >
-            SaMi voice call
-          </Text>
+            <Ionicons name="star" size={15} color={colors.amber} />
+            <Text style={{ color: colors.textMuted, fontSize: 12, fontWeight: "800" }}>
+              {runnerRatingAverage !== null
+                ? `${runnerRatingAverage.toFixed(1)} · ${runnerRatingCount} ratings`
+                : "New Runner · No ratings yet"}
+            </Text>
+          </View>
 
           {/* CALL STATUS */}
           <View
