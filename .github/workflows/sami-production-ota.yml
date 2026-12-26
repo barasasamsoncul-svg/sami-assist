@@ -183,6 +183,7 @@ jobs:
                   apps/runner/package-lock.json|\
                   apps/runner/assets/icon.png|\
                   apps/runner/assets/adaptive-icon.png|\
+                  apps/runner/assets/splash-logo.png|\
                   apps/runner/plugins/*|\
                   apps/runner/modules/sami-mapbox/*|\
                   apps/runner/modules/sami-voip/*|\
@@ -755,8 +756,8 @@ jobs:
           set -euo pipefail
 
           node <<'NODE'
-          const fs = require("node:fs");
-          const { execFileSync } = require("node:child_process");
+                    const fs = require("node:fs");
+            const { execFileSync } = require("node:child_process");
 
             const trackedFiles = execFileSync(
               "git",
@@ -765,6 +766,8 @@ jobs:
                 "-z",
                 "--",
                 "apps/runner/.gitignore",
+                "apps/runner/google-services.json",
+                "apps/runner/plugins",
                 "apps/runner/modules/sami-mapbox/android",
                 "apps/runner/modules/sami-voip/android",
               ],
@@ -780,7 +783,11 @@ jobs:
             const voipPrefix =
               "apps/runner/modules/sami-voip/android/";
 
+            const pluginPrefix = "apps/runner/plugins/";
+            const googleServicesFile = "apps/runner/google-services.json";
+
             const nativePrefixes = [mapboxPrefix, voipPrefix];
+            const fingerprintDirectories = [...nativePrefixes, pluginPrefix];
 
             const preserveLfFiles = new Set([
               `${mapboxPrefix}src/main/java/com/sami/runner/mapbox/SaMiMapboxNavigationLocationProvider.kt`,
@@ -790,7 +797,8 @@ jobs:
               file =>
                 (
                   file === "apps/runner/.gitignore" ||
-                  nativePrefixes.some(prefix => file.startsWith(prefix))
+                  file === googleServicesFile ||
+                  fingerprintDirectories.some(prefix => file.startsWith(prefix))
                 ) &&
                 !preserveLfFiles.has(file),
             );
@@ -804,42 +812,54 @@ jobs:
                 throw new Error("Missing tracked native fingerprint inputs: " + prefix);
               }
             }
+
+            if (!files.includes(googleServicesFile)) {
+              throw new Error("Runner google-services.json was not found in Git.");
+            }
+
+            if (!files.some(file => file.startsWith(pluginPrefix))) {
+              throw new Error("Runner Expo config plugins were not found in Git.");
+            }
+
             let normalizedCount = 0;
             let binarySkipped = 0;
 
             for (const file of files) {
-            const bytes = fs.readFileSync(file);
+              const bytes = fs.readFileSync(file);
 
-            if (bytes.includes(0)) {
-              binarySkipped++;
-              continue;
+              if (bytes.includes(0)) {
+                binarySkipped++;
+                continue;
+              }
+
+              const original = bytes.toString("utf8");
+              const windowsText = original.replace(/\r?\n/g, "\r\n");
+
+              if (windowsText !== original) {
+                fs.writeFileSync(file, windowsText, "utf8");
+              }
+
+              const verified = fs.readFileSync(file, "utf8");
+
+              if (/(?<!\r)\n/.test(verified)) {
+                throw new Error("CRLF normalization failed: " + file);
+              }
+
+              normalizedCount++;
             }
 
-            const original = bytes.toString("utf8");
-            const windowsText = original.replace(/\r?\n/g, "\r\n");
-
-            if (windowsText !== original) {
-              fs.writeFileSync(file, windowsText, "utf8");
-            }
-
-            const verified = fs.readFileSync(file, "utf8");
-
-            if (/(?<!\r)\n/.test(verified)) {
-              throw new Error("CRLF normalization failed: " + file);
-            }
-
-            normalizedCount++;
-          }
-
-          console.log(
-            `Windows fingerprint inputs recreated: ${normalizedCount} text files; ${binarySkipped} binary files skipped.`,
-          );
+            console.log(
+              `Windows fingerprint inputs recreated: ${normalizedCount} text files; ${binarySkipped} binary files skipped.`,
+            );
           NODE
 
-          git ls-files --eol -- \
-            apps/runner/.gitignore \
-            apps/runner/modules/sami-mapbox/android \
-            apps/runner/modules/sami-voip/android
+                git ls-files --eol -- \
+          apps/runner/.gitignore \
+          apps/runner/google-services.json \
+          apps/runner/plugins \
+          apps/runner/modules/sami-mapbox/android \
+          apps/runner/modules/sami-voip/android
+            
 
       - name: Verify registered local APK fallback fingerprint
         if: steps.eas-runtime.outputs.matches != 'true'
