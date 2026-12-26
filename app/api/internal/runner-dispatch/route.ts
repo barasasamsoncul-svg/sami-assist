@@ -28,6 +28,8 @@ type CustomerErrand = {
   status: string;
   created_at_epoch_ms: string;
   provider_id: string | null;
+  service_payment_method: string;
+  payment_status: string;
 
   pickup_location: string | null;
   pickup_latitude: number | string | null;
@@ -211,6 +213,8 @@ async function loadCustomerErrand(
         )::bigint::text AS created_at_epoch_ms,
 
         e.provider_id::text AS provider_id,
+       e.service_payment_method,
+       e.payment_status,
 
        e.pickup_location,
        e.pickup_latitude,
@@ -342,6 +346,18 @@ async function projectAndDispatch(
     );
 
     return "failed";
+  }
+
+  // Initial in-app service fees must be fully verified before a Runner sees
+  // the request. Keep any stale outbox pending so the verified callback can
+  // release it without creating a duplicate dispatch record.
+  if (errand.service_payment_method === "in_app" && errand.payment_status !== "paid") {
+    await scheduleOutboxRetry(
+      item.id,
+      null,
+      "Blocked from Runner dispatch until the full upfront M-PESA service fee is verified.",
+    );
+    return "waiting";
   }
 
   // Do not dispatch a cancelled, completed, or legacy-provider

@@ -23,6 +23,15 @@ test("new in-app requests are held until the verified full M-PESA callback relea
   assert.ok(lateCancelledPayment.includes("mpesa_reversal_outbox"));
   assert.ok(status.includes('errand.payment_status === "paid"'));
   assert.ok(!create.includes("In-app payment is selected"));
+  assert.ok(create.includes("Customer must complete upfront M-PESA before operations can assign"));
+  assert.ok(create.includes("Customer must complete upfront M-PESA before a Runner can accept"));
+  const checkout = read("../app/api/payments/mpesa/checkout/route.ts");
+  const runnerDispatch = read("../app/api/internal/runner-dispatch/route.ts");
+  assert.ok(checkout.includes("errand.status !== \"requested\" || errand.provider_id !== null"));
+  assert.ok(checkout.includes("!routeChangeId"));
+  assert.ok(runnerDispatch.includes("errand.payment_status !== \"paid\""));
+  assert.ok(runnerDispatch.includes("Blocked from Runner dispatch until the full upfront M-PESA"));
+  assert.ok(mobileErrand.includes('errand.status === "requested"'));
 });
 
 test("M-PESA cancellation reverses all verified successful STK receipts, and only Safaricom success records a refund", () => {

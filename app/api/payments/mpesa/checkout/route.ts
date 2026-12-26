@@ -135,11 +135,15 @@ export async function POST(request: Request) {
   let publicCode = "";
   try {
     await client.query("BEGIN");
-    const r = await client.query("SELECT id,public_code,customer_id,status,service_fee_amount,service_payment_method,payment_status,pending_route_change FROM errands WHERE id=$1 AND customer_id=$2 FOR UPDATE", [errandId,user.id]);
+    const r = await client.query("SELECT id,public_code,customer_id,provider_id,status,service_fee_amount,service_payment_method,payment_status,pending_route_change FROM errands WHERE id=$1 AND customer_id=$2 FOR UPDATE", [errandId,user.id]);
     const errand = r.rows[0];
     if (!errand) { await client.query("ROLLBACK"); return fail("Errand not found or access is not permitted.",404); }
     if (errand.service_payment_method !== "in_app") { await client.query("ROLLBACK"); return fail("This errand is set to cash. M-PESA checkout is only available for in-app service payments.",409); }
-    if (["cancelled","disputed"].includes(errand.status)) { await client.query("ROLLBACK"); return fail("This errand cannot start a new payment in its current status.",409); }
+    if (["cancelled","disputed","completed","completion_submitted"].includes(errand.status)) { await client.query("ROLLBACK"); return fail("This errand cannot start a new payment in its current status.",409); }
+    if (!routeChangeId && (errand.status !== "requested" || errand.provider_id !== null)) {
+      await client.query("ROLLBACK");
+      return fail("The initial M-PESA service fee must be paid before the errand is assigned or started. A new payment cannot be initiated during or after delivery.",409);
+    }
     const active = await client.query("SELECT id,status,created_at FROM payment_attempts WHERE errand_id=$1 AND status IN ('initiating','pending','verification_pending') ORDER BY created_at DESC LIMIT 1", [errandId]);
     if (active.rowCount) { await client.query("ROLLBACK"); return fail("A payment request is already pending for this errand. Check the customer’s phone and wait for its result before trying again.",409); }
 

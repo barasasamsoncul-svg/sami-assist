@@ -1926,7 +1926,8 @@ const activeRunnerStageIndex = customerRunner
             {isCustomer &&
             errand.service_payment_method === "in_app" &&
             errand.payment_status !== "paid" &&
-            !["cancelled", "disputed"].includes(errand.status) ? (
+            errand.status === "requested" &&
+            !errand.provider_id ? (
               <View style={common.card}>
                 <Text
                   style={{

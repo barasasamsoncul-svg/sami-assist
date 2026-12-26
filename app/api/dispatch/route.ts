@@ -2390,6 +2390,9 @@ const {
       let eventType = act;
       if (act === "assign") {
         if (user.role !== "admin" || !["requested","declined"].includes(previous)) throw new Error("Only operations can assign a new or declined errand.");
+        if (e.service_payment_method === "in_app" && e.payment_status !== "paid") {
+          throw new Error("The Customer must complete upfront M-PESA before operations can assign this errand.");
+        }
         const providerId = text(body.providerId,80);
         const provider = await client.query("SELECT u.id,pp.service_area,pp.service_categories FROM users u JOIN provider_profiles pp ON pp.user_id=u.id WHERE u.id=$1 AND u.role='provider' AND u.is_active=true AND pp.approval_status='approved' AND pp.available=true",[providerId]);
         if (!provider.rowCount) throw new Error("Choose an active, approved provider marked available.");
@@ -2415,6 +2418,9 @@ const {
           const assignedToMe = e.provider_id === user.id && previous === "assigned";
           const openRequest = !e.provider_id && previous === "requested";
           if (!assignedToMe && !openRequest) throw new Error("This request has already been accepted or is no longer available.");
+          if (e.service_payment_method === "in_app" && e.payment_status !== "paid") {
+            throw new Error("The Customer must complete upfront M-PESA before a Runner can accept this errand.");
+          }
 
           // Lock the provider profile while checking availability and active work. This prevents
           // accepting two open requests concurrently from different browser tabs.
