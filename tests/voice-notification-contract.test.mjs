@@ -815,7 +815,7 @@ test("pending incoming call screens poll server state until accepted or ended", 
 
   for (const source of [customer, runner]) {
     assert.match(source, /const waitingForAnswer =/);
-    assert.match(source, /waitingForAnswer\\s*\\?\\s*activeIncomingCallId\\s*:\\s*""/);
+    assert.ok(source.includes('(waitingForAnswer ? activeIncomingCallId : "")'));
     assert.match(
       source,
       /pollTimer = setInterval\(\(\) => \{\s*void pollCallState\(\);\s*\}, 2000\)/,
