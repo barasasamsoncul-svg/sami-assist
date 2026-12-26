@@ -824,3 +824,12 @@ test("pending incoming call screens poll server state until accepted or ended", 
     assert.match(source, /This incoming call is no longer available/);
   }
 });
+
+
+test("incoming-call Expo tickets are logged with receipt IDs without claiming device delivery", () => {
+  const push = read("../lib/notifications/expo-push.ts");
+  assert.match(push, /Incoming-call Expo ticket issued; provider receipt pending/);
+  assert.match(push, /ticketId: ticket\.id/);
+  assert.match(push, /input\.data\.type === "incoming_voice_call"/);
+  assert.doesNotMatch(push, /getReceipts|verifyProviderReceipts/);
+});

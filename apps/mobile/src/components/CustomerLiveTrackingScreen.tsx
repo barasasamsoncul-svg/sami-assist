@@ -15,6 +15,7 @@ import {
   Platform,
   Modal,
   Linking,
+  Share,
 } from "react-native";
 import MapView, { AnimatedRegion, Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
 import {
@@ -682,6 +683,57 @@ const openRunnerDataCall = useCallback(() => {
     params: { id },
   } as never);
 }, [id, canMessageRunner, activeCallPlayer, showOverlay]);
+
+const shareDeliveryDetails = useCallback(async () => {
+  if (!errand) return;
+
+  const stops = Array.isArray(errand.route_stops)
+    ? errand.route_stops
+        .map((stop, index) => {
+          const label = stop.label?.trim();
+          return label ? `Stop ${index + 1}: ${label}` : null;
+        })
+        .filter((value): value is string => Boolean(value))
+    : [];
+
+  const message = [
+    "SaMi delivery details",
+    `Reference: ${errand.public_code}`,
+    `Task: ${errand.title}`,
+    `Status: ${errand.status.replaceAll("_", " ")}`,
+    errand.pickup_location ? `Pickup: ${errand.pickup_location}` : null,
+    ...stops,
+    errand.destination_location
+      ? `Destination: ${errand.destination_location}`
+      : null,
+    "",
+    "Shared from SaMi.",
+  ]
+    .filter((line): line is string => Boolean(line))
+    .join("\n");
+
+  try {
+    await Share.share(
+      {
+        title: "SaMi delivery details",
+        message,
+      },
+      {
+        dialogTitle: "Share delivery details",
+      },
+    );
+  } catch (cause) {
+    showOverlay({
+      type: "error",
+      title: "Could not share delivery details",
+      message:
+        cause instanceof Error
+          ? cause.message
+          : "SaMi could not open the sharing menu. Please try again.",
+      showState: false,
+    });
+  }
+}, [errand, showOverlay]);
 
 const callRunnerCellular = useCallback(async () => {
   setRunnerContactActionsVisible(false);
@@ -2844,7 +2896,46 @@ onPress={openRunnerContactActions}
 <View>
         
 
-{/* CONTACT RUNNER */}
+{/* SHARE DELIVERY DETAILS */}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Share delivery details"
+          accessibilityHint="Share the errand reference, status and route addresses using another app."
+          onPress={() => void shareDeliveryDetails()}
+          style={{
+            minHeight: spacing.xxxl * 1.5,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: spacing.md,
+            borderBottomWidth: 1,
+            borderBottomColor: colors.border,
+          }}
+        >
+          <Ionicons
+            name="share-outline"
+            size={20}
+            color={colors.text}
+          />
+
+          <Text
+            style={{
+              flex: 1,
+              color: colors.text,
+              fontSize: 13,
+              fontWeight: "600",
+            }}
+          >
+            Share delivery details
+          </Text>
+
+          <Ionicons
+            name="chevron-forward"
+            size={17}
+            color={colors.textMuted}
+          />
+        </Pressable>
+
+        {/* CONTACT RUNNER */}
         <Pressable
           accessibilityRole="button"
           onPress={openRunnerContactActions}
