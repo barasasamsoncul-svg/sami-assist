@@ -100,7 +100,10 @@ test("shared tracking tokens have an explicit expiry and a stored digest only", 
 test("shared tracking migration dependency is explicitly ordered", () => {
   const baseName = "2026-12-26-customer-shared-live-tracking.sql";
   const lifetimeName = "2026-12-26-customer-shared-live-trackingz-lifetime.sql";
-  assert.deepEqual([baseName, lifetimeName].sort(), [baseName, lifetimeName]);
+  assert.deepEqual(
+    [baseName, lifetimeName].sort((a, b) => a.localeCompare(b)),
+    [baseName, lifetimeName],
+  );
   const runner = read("../scripts/migrate-database.mjs");
   assert.match(runner, /MIGRATION_PRIORITY/);
   assert.match(runner, /2026-12-26-customer-shared-live-tracking\.sql/);
