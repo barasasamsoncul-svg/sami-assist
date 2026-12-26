@@ -182,6 +182,8 @@ export type RunnerJob = {
   valueSurchargeAmount?: number | null;
   servicePaymentStatus?: string | null;
   servicePaymentMethod?: string | null;
+  /** Outstanding approved route-change cash collected directly from the Customer. */
+  cashDueAmount?: number | null;
 };
 
 export type RunnerAuthenticatedAccount = {
