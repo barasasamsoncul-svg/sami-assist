@@ -1,25 +1,39 @@
-const MIGRATION_PRIORITY = new Map([
-  ["2026-12-26-customer-shared-live-tracking.sql", 0],
-  ["2026-12-26-customer-shared-live-tracking-lifetime.sql", 1],
-]);
+const MIGRATION_DEPENDENCIES = [
+  [
+    "2026-12-26-customer-shared-live-tracking.sql",
+    "2026-12-26-customer-shared-live-tracking-lifetime.sql",
+  ],
+];
 
 export function sortMigrationFiles(files) {
-  return [...files].sort((a, b) => {
-    const dateA = a.file.slice(0, 10);
-    const dateB = b.file.slice(0, 10);
+  const sorted = [...files].sort(
+    (a, b) =>
+      a.file.localeCompare(b.file) ||
+      a.directory.localeCompare(b.directory),
+  );
 
-    if (dateA !== dateB) {
-      return dateA.localeCompare(dateB);
+  // Move each dependent migration directly after its prerequisite without
+  // changing the lexical order of unrelated migration files.
+  for (const [prerequisiteFile, dependentFile] of MIGRATION_DEPENDENCIES) {
+    const dependentIndex = sorted.findIndex(
+      (migration) => migration.file === dependentFile,
+    );
+    const prerequisiteIndex = sorted.findIndex(
+      (migration) => migration.file === prerequisiteFile,
+    );
+
+    if (
+      prerequisiteIndex >= 0 &&
+      dependentIndex >= 0 &&
+      dependentIndex < prerequisiteIndex
+    ) {
+      const [dependent] = sorted.splice(dependentIndex, 1);
+      const currentPrerequisiteIndex = sorted.findIndex(
+        (migration) => migration.file === prerequisiteFile,
+      );
+      sorted.splice(currentPrerequisiteIndex + 1, 0, dependent);
     }
+  }
 
-    const priorityA = MIGRATION_PRIORITY.get(a.file);
-    const priorityB = MIGRATION_PRIORITY.get(b.file);
-
-    if (priorityA !== undefined && priorityB !== undefined) {
-      return priorityA - priorityB;
-    }
-
-    return a.file.localeCompare(b.file) ||
-      a.directory.localeCompare(b.directory);
-  });
+  return sorted;
 }
