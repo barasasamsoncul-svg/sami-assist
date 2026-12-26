@@ -62,6 +62,7 @@ export default function CustomerVoipCallBridge() {
                 params: {
                   id: action.errandId,
                   callId: action.callId,
+                  acceptIncoming: "1",
                   runnerName: action.callerName || "Your Runner",
                 },
               } as never);
