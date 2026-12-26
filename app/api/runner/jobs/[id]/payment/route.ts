@@ -136,11 +136,7 @@ export async function GET(
       : Math.max(0, Number(errand.cash_due_amount ?? 0));
     const cashCollectedAmount = Math.max(0, Number(errand.cash_collected_amount ?? 0));
     const cashOutstandingAmount = Math.max(0, Math.round((cashDueAmount - cashCollectedAmount) * 100) / 100);
-    const amount = errand.service_payment_method === "cash"
-      ? cashOutstandingAmount
-      : cashDueAmount > 0
-        ? cashOutstandingAmount
-        : serviceFeeAmount;
+    const amount = cashOutstandingAmount;
 
     if (!Number.isFinite(serviceFeeAmount) || serviceFeeAmount < 0 || !Number.isFinite(cashDueAmount)) {
       return errorResponse(
@@ -516,14 +512,17 @@ export async function POST(
          VALUES (
            $1,
            NULL,
-           'runner_cash_service_payment_recorded',
-           $2,
            $2,
            $3,
-           $4::jsonb
+           $3,
+           $4,
+           $5::jsonb
          )`,
         [
           errand.id,
+          errand.service_payment_method === "cash"
+            ? "runner_cash_service_payment_recorded"
+            : "runner_cash_route_change_payment_recorded",
           errand.status,
           `Runner recorded cash collection of ${currency} ${amount.toFixed(2)}.`,
           JSON.stringify({

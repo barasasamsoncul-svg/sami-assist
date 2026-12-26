@@ -105,7 +105,7 @@ test("incoming Runner offers prefer canonical Customer route and payout", () => 
   assert.match(incoming, /customerRoute\?\.provider_earning_amount/);
 });
 
-test("route changes remain proposals until required Runner approval and M-PESA payment clear", () => {
+test("route changes remain proposals until Runner approval or required M-PESA payment clears", () => {
   const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
   const runnerDecision = read("../app/api/runner/jobs/[id]/route-change/route.ts");
   const checkout = read("../app/api/payments/mpesa/checkout/route.ts");
@@ -118,7 +118,9 @@ test("route changes remain proposals until required Runner approval and M-PESA p
   assert.match(routeApi, /const addedStops = routeStops\.filter/);
   assert.match(routeApi, /const removedStops = previousStops\.filter/);
   assert.match(routeApi, /const routeStopsChanged = !routeStopsUnchanged/);
-  assert.match(routeApi, /requiresRunnerApproval\s*=\s*tripStarted\s*&&\s*\(routeStopsChanged/);
+  assert.match(routeApi, /requiresRunnerApproval\s*=\s*\(tripStarted\s*\|\|\s*\(runnerAssigned\s*&&\s*addedStops\.length\s*>\s*0\)\)/);
+  assert.match(routeApi, /cashDueAmount/);
+  assert.match(routeApi, /cashCollectionAtCompletion/);
   assert.match(routeApi, /completedStopsCount/);
   assert.match(routeApi, /completedStopsPreserved/);
   assert.match(routeApi, /record_type = 'refund'/);
@@ -146,7 +148,7 @@ test("cash collections stay out of errand-level paid status while still allowing
   const adminDispatch = read("../app/api/dispatch/route.ts");
   const cashScreenApi = read("../apps/runner/src/api.ts");
   const cashScreen = read("../apps/runner/app/(app)/payment-collection/[id].tsx");
-  const migration = read("../database/migrations/2026-12-25-customer-route-change-approval.sql");
+  const migration = read("../database/migrations/2026-12-27-customer-route-change-cash-due.sql");
 
   assert.match(cashPayment, /SET payment_status = 'unpaid'/);
   assert.match(cashPayment, /collectionStatus: "recorded"/);
@@ -158,15 +160,19 @@ test("cash collections stay out of errand-level paid status while still allowing
   assert.match(adminDispatch, /act==="mark_paid"&&e\.service_payment_method==="in_app"&&method!=="M-Pesa"/);
   assert.match(adminDispatch, /SET payment_status='unpaid',payment_method='Cash'/);
   assert.match(adminDispatch, /act==="recordRefund"&&e\.service_payment_method!=="in_app"/);
-  assert.match(cashPayment, /cash_collection_status/);
-  assert.match(cashPayment, /alreadyCollected \+ 0\.01 >= amount/);
-  assert.match(cashPayment, /cashCollectionStatus: errand\.cash_collection_status/);
+  assert.match(cashPayment, /cash_due_amount/);
+  assert.match(cashPayment, /cash_collected_amount/);
+  assert.match(cashPayment, /cashOutstandingAmount/);
+  assert.match(cashPayment, /cashDueAmount - alreadyCollected/);
+  assert.match(cashPayment, /cashCollectionStatus: cashOutstandingAmount <= 0\.01/);
+  assert.match(runnerStatus, /Collect and record the approved additional-stop cash charge before submitting completion/);
   assert.match(cashScreenApi, /cashCollectionStatus: "recorded" \| "not_recorded"/);
   assert.match(cashScreenApi, /collectionStatus: "recorded"/);
   assert.match(cashScreen, /const isCashCollected/);
   assert.match(cashScreen, /Cash collection already recorded/);
-  assert.match(migration, /WHERE service_payment_method = 'cash'/);
-  assert.match(migration, /payment_status = 'unpaid'/);
+  assert.match(migration, /ADD COLUMN IF NOT EXISTS cash_due_amount/);
+  assert.match(migration, /ADD COLUMN IF NOT EXISTS cash_due_provider_earning_amount/);
+  assert.match(migration, /cash_due_amount >= 0/);
 });
 
 test("Runner receives canonical stops, approves post-start additions, and advances each waypoint", () => {
@@ -202,7 +208,7 @@ test("Customer only commits an applied route and shows pending approval/payment 
   assert.match(tracking, /Pay additional amount/);
   assert.match(tracking, /routeChangeId: pendingRouteChange\.id/);
   assert.match(tracking, /setInterval\(\(\) => \{\s*void loadErrand\(\)/);
-  assert.match(routeApi, /Customer requested a route change during an active journey/);
+  assert.match(routeApi, /Customer requested a route change while a Runner is assigned/);
 });
 
 test("Runner navigation advances through requested stops before the final drop-off", () => {
