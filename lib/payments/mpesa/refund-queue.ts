@@ -31,6 +31,7 @@ export async function queueMpesRefund(
               SELECT SUM(r.amount)
               FROM public.mpesa_reversal_outbox r
               WHERE r.payment_attempt_id = p.id
+         AND r.status <> 'failed'
             ),0)::numeric(12,2)::text AS "reservedAmount"
      FROM public.payment_attempts p
      WHERE p.errand_id = $1::uuid
@@ -48,7 +49,20 @@ export async function queueMpesRefund(
       `INSERT INTO public.mpesa_reversal_outbox
         (errand_id, payment_attempt_id, customer_id, original_receipt, amount, idempotency_key)
        VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5,$6)
-       ON CONFLICT (idempotency_key) DO NOTHING
+       ON CONFLICT (idempotency_key) DO UPDATE
+       SET status = 'queued',
+           attempt_count = 0,
+           available_at = now(),
+           originator_conversation_id = NULL,
+           conversation_id = NULL,
+           request_payload = '{}'::jsonb,
+           response_payload = '{}'::jsonb,
+           result_payload = '{}'::jsonb,
+           submitted_at = NULL,
+           completed_at = NULL,
+           last_error = NULL,
+           updated_at = now()
+       WHERE public.mpesa_reversal_outbox.status = 'failed'
        RETURNING id`,
       [
         input.errandId,
@@ -85,6 +99,7 @@ export async function queueAllRemainingMpesRefunds(
        SELECT SUM(r.amount) AS total
        FROM public.mpesa_reversal_outbox r
        WHERE r.payment_attempt_id = p.id
+         AND r.status <> 'failed'
      ) reserved ON true
      WHERE p.errand_id = $1::uuid
        AND p.status = 'succeeded'
