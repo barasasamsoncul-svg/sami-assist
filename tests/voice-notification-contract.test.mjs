@@ -770,6 +770,27 @@ test("native call-watch URL prefers the current Vercel deployment over the produ
   assert.match(token, /SAMI_PUBLIC_APP_URL or a Vercel deployment URL must be available/);
 });
 
+test("Android CallStyle notification body taps open the same pending call screen", () => {
+  const customerManager = read("../apps/mobile/modules/sami-voip/android/src/main/java/expo/modules/samivoip/SaMiCallNotificationManager.kt");
+  const runnerManager = read("../apps/runner/modules/sami-voip/android/src/main/java/expo/modules/samivoip/SaMiCallNotificationManager.kt");
+  const customerReceiver = read("../apps/mobile/modules/sami-voip/android/src/main/java/expo/modules/samivoip/SaMiCallActionReceiver.kt");
+  const runnerReceiver = read("../apps/runner/modules/sami-voip/android/src/main/java/expo/modules/samivoip/SaMiCallActionReceiver.kt");
+  const customerBridge = read("../apps/mobile/src/features/notifications/CustomerVoipCallBridge.tsx");
+  const runnerBridge = read("../apps/runner/src/features/notifications/RunnerVoipCallBridge.tsx");
+
+  assert.equal(customerManager, runnerManager);
+  assert.equal(customerReceiver, runnerReceiver);
+  assert.match(customerManager, /ACTION_OPEN/);
+  assert.match(customerManager, /actionPendingIntent\\([\\s\\S]*?ACTION_OPEN/);
+  assert.match(customerManager, /setContentIntent\\(openCallIntent\\)/);
+  assert.doesNotMatch(customerManager, /setFullScreenIntent|SaMiIncomingCallActivity/);
+  assert.match(customerReceiver, /ACTION_OPEN -> "open"/);
+  assert.match(customerBridge, /action\\.action === "open"/);
+  assert.match(customerBridge, /acceptIncoming: "0"/);
+  assert.match(runnerBridge, /action\\.action === "open"/);
+  assert.match(runnerBridge, /acceptIncoming: "0"/);
+});
+
 test("Android incoming calls use the native CallStyle channel as the only ringtone source", () => {
   for (const app of ["mobile", "runner"]) {
     const listener = read(
