@@ -43,6 +43,12 @@ on:
       - "!apps/runner/assets/adaptive-icon.png"
 
   workflow_dispatch:
+            inputs:
+              publish_runner:
+                description: "Publish Runner Android OTA after runtime verification"
+                required: true
+                type: boolean
+                default: false
 
 permissions:
   contents: read
@@ -73,6 +79,7 @@ jobs:
         shell: bash
         env:
           EVENT_BEFORE: ${{ github.event.before }}
+          PUBLISH_RUNNER: ${{ inputs.publish_runner }}
         run: |
           set -euo pipefail
 
@@ -189,7 +196,11 @@ jobs:
               done <<< "$CHANGED_FILES"
             fi
           fi
-
+                  if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" &&
+                "$GITHUB_REF" == "refs/heads/main" &&
+                "$PUBLISH_RUNNER" == "true" ]]; then
+            RUNNER_CHANGED=true
+          fi
           echo "customer_changed=$CUSTOMER_CHANGED" >> "$GITHUB_OUTPUT"
           echo "customer_native=$CUSTOMER_NATIVE" >> "$GITHUB_OUTPUT"
           echo "runner_changed=$RUNNER_CHANGED" >> "$GITHUB_OUTPUT"
@@ -747,50 +758,56 @@ jobs:
           const fs = require("node:fs");
           const { execFileSync } = require("node:child_process");
 
-          const trackedFiles = execFileSync(
-            "git",
-            [
-              "ls-files",
-              "-z",
-              "--",
-              "apps/runner/.gitignore",
-              "apps/runner/modules/sami-mapbox/android",
-            ],
-            { encoding: null },
-          )
-            .toString("utf8")
-            .split("\0")
-            .filter(Boolean);
+            const trackedFiles = execFileSync(
+              "git",
+              [
+                "ls-files",
+                "-z",
+                "--",
+                "apps/runner/.gitignore",
+                "apps/runner/modules/sami-mapbox/android",
+                "apps/runner/modules/sami-voip/android",
+              ],
+              { encoding: null },
+            )
+              .toString("utf8")
+              .split("\0")
+              .filter(Boolean);
 
-          const nativePrefix =
-            "apps/runner/modules/sami-mapbox/android/";
+            const mapboxPrefix =
+              "apps/runner/modules/sami-mapbox/android/";
 
-          const preserveLfFiles = new Set([
-            `${nativePrefix}src/main/java/com/sami/runner/mapbox/SaMiMapboxNavigationLocationProvider.kt`,
-          ]);
+            const voipPrefix =
+              "apps/runner/modules/sami-voip/android/";
 
-          const files = trackedFiles.filter(
-            file =>
-              (file === "apps/runner/.gitignore" || file.startsWith(nativePrefix)) &&
-              !preserveLfFiles.has(file),
-          );
+            const nativePrefixes = [mapboxPrefix, voipPrefix];
 
-          if (!files.includes("apps/runner/.gitignore")) {
-            throw new Error("Runner .gitignore was not found in Git.");
-          }
+            const preserveLfFiles = new Set([
+              `${mapboxPrefix}src/main/java/com/sami/runner/mapbox/SaMiMapboxNavigationLocationProvider.kt`,
+            ]);
 
-          if (!files.some((file) => file.startsWith(nativePrefix))) {
-            throw new Error("SaMi Mapbox Android native files were not found.");
-          }
+            const files = trackedFiles.filter(
+              file =>
+                (
+                  file === "apps/runner/.gitignore" ||
+                  nativePrefixes.some(prefix => file.startsWith(prefix))
+                ) &&
+                !preserveLfFiles.has(file),
+            );
 
-          let normalizedCount = 0;
-          let binarySkipped = 0;
-
-          for (const file of files) {
-            if (!fs.existsSync(file)) {
-              throw new Error("Tracked fingerprint input is missing: " + file);
+            if (!files.includes("apps/runner/.gitignore")) {
+              throw new Error("Runner .gitignore was not found in Git.");
             }
 
+            for (const prefix of nativePrefixes) {
+              if (!files.some(file => file.startsWith(prefix))) {
+                throw new Error("Missing tracked native fingerprint inputs: " + prefix);
+              }
+            }
+            let normalizedCount = 0;
+            let binarySkipped = 0;
+
+            for (const file of files) {
             const bytes = fs.readFileSync(file);
 
             if (bytes.includes(0)) {
@@ -819,7 +836,10 @@ jobs:
           );
           NODE
 
-          git ls-files --eol -- apps/runner/.gitignore apps/runner/modules/sami-mapbox/android
+          git ls-files --eol -- \
+            apps/runner/.gitignore \
+            apps/runner/modules/sami-mapbox/android \
+            apps/runner/modules/sami-voip/android
 
       - name: Verify registered local APK fallback fingerprint
         if: steps.eas-runtime.outputs.matches != 'true'
