@@ -9,7 +9,7 @@ CREATE INDEX IF NOT EXISTS payment_attempts_stk_reconciliation_idx
   ON public.payment_attempts(status, last_status_checked_at, created_at)
   WHERE status IN ('initiating','pending','verification_pending');
 
-DO $
+DO $$
 BEGIN
   IF EXISTS (
     SELECT 1
@@ -20,7 +20,7 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Duplicate M-PESA provider receipts exist; reconcile before applying receipt uniqueness.';
   END IF;
-END $;
+END $$;
 
 CREATE UNIQUE INDEX IF NOT EXISTS payment_attempts_provider_receipt_unique
   ON public.payment_attempts(provider_receipt)
