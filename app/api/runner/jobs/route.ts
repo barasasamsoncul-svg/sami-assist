@@ -48,6 +48,7 @@ type CustomerProfileRow = {
   currency: string | null;
   payment_status: string | null;
   service_payment_method: string | null;
+  cash_due_amount: number | string | null;
   route_stops: Array<{ label: string; latitude: number; longitude: number }> | null;
   pending_route_change: Record<string, unknown> | null;
   pickup_location: string | null;
@@ -147,6 +148,8 @@ function shapeJob(
 
     servicePaymentMethod:
       customer?.service_payment_method ?? null,
+
+    cashDueAmount: nullableNumber(customer?.cash_due_amount ?? null),
   };
 }
 
@@ -239,6 +242,7 @@ const active = await query<RunnerJobRow>(
                e.currency,
                e.payment_status,
                e.service_payment_method,
+               e.cash_due_amount,
                e.route_stops,
                e.pending_route_change,
                e.pickup_location,
