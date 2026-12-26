@@ -163,6 +163,12 @@ test("Customer live location API remains scoped to the assigned Runner and activ
   assert.match(customerVehicleEndpoint, /j\.customer_errand_ref = \$1/);
   assert.match(customerVehicleEndpoint, /j\.accepted_runner_id IS NOT NULL/);
   assert.doesNotMatch(customerVehicleEndpoint, /customer_runner_assignment_projection/);
+  assert.match(
+    customerVehicleEndpoint,
+    /j\.status = 'completed'[\s\S]*\$2::text IN \('in_progress', 'completion_submitted'\)/,
+    "The approved vehicle must remain available while the Customer confirms Runner completion",
+  );
+  assert.match(customerVehicleEndpoint, /\[errand\.id, errand\.status\]/);
 
   const dashboard = read("../apps/runner/src/features/runner-dashboard/useRunnerDashboard.ts");
   assert.match(dashboard, /void publishRunnerLocationNow\(\)\.catch/);

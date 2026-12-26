@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
-import { query as runnerQuery } from "@/apps/runner/server/db";
+import { databasePool as runnerDatabasePool } from "@/apps/runner/server/db";
+import type { PoolClient } from "pg";
 import { errorResponse, isRecord } from "@/apps/runner/server/http";
 import { databasePool } from "@/lib/db";
 
@@ -70,34 +71,46 @@ export async function POST(request: Request, context: RouteContext) {
   }
   const action = body.action as "accept" | "decline";
 
-  const jobResult = await runnerQuery<{
-    customer_errand_ref: string;
-    status: string;
-    errand_stage: string;
-    route_stop_index: number | string;
-  }>(
-    `SELECT customer_errand_ref, status, errand_stage, route_stop_index
-     FROM public.runner_jobs
-     WHERE id = $1
-       AND accepted_runner_id = $2
-       AND source_projection->>'source' = 'automatic_dispatch'
-     LIMIT 1`,
-    [id, auth.runner.id],
-  );
-  const job = jobResult.rows[0];
-  if (!job) return errorResponse("This active errand was not found for your Runner account.", 404);
-  if (
-    !["accepted", "in_progress"].includes(job.status) ||
-    !["pickup_en_route", "pickup_arrived", "delivery_in_progress"].includes(job.errand_stage)
-  ) {
-    return errorResponse(
-      "Route changes must be reviewed before the Runner confirms arrival at drop-off.",
-      409,
-    );
-  }
+  // Lock the Runner job first, matching the lock order used by the status
+  // endpoint. This prevents a stop-arrival transition racing an approval.
+  const runnerClient = await runnerDatabasePool().connect();
+  let customerClient: PoolClient | null = null;
 
-  const customerClient = await databasePool().connect();
   try {
+    await runnerClient.query("BEGIN");
+
+    const jobResult = await runnerClient.query<{
+      customer_errand_ref: string;
+      status: string;
+      errand_stage: string;
+      route_stop_index: number | string;
+    }>(
+      `SELECT customer_errand_ref, status, errand_stage, route_stop_index
+       FROM public.runner_jobs
+       WHERE id = $1
+         AND accepted_runner_id = $2
+         AND source_projection->>'source' = 'automatic_dispatch'
+       LIMIT 1
+       FOR UPDATE`,
+      [id, auth.runner.id],
+    );
+    const job = jobResult.rows[0];
+    if (!job) {
+      await runnerClient.query("ROLLBACK");
+      return errorResponse("This active errand was not found for your Runner account.", 404);
+    }
+    if (
+      !["accepted", "in_progress"].includes(job.status) ||
+      !["pickup_en_route", "pickup_arrived", "delivery_in_progress"].includes(job.errand_stage)
+    ) {
+      await runnerClient.query("ROLLBACK");
+      return errorResponse(
+        "Route changes must be reviewed before the Runner confirms arrival at drop-off.",
+        409,
+      );
+    }
+
+    customerClient = await databasePool().connect();
     await customerClient.query("BEGIN");
     const selected = await customerClient.query(
       `SELECT id, customer_id, status, service_payment_method, pending_route_change,
@@ -110,6 +123,7 @@ export async function POST(request: Request, context: RouteContext) {
     const errand = selected.rows[0];
     if (!errand) {
       await customerClient.query("ROLLBACK");
+      await runnerClient.query("ROLLBACK");
       return errorResponse("The Customer errand could not be found.", 404);
     }
 
@@ -121,6 +135,7 @@ export async function POST(request: Request, context: RouteContext) {
       proposal.status !== "awaiting_runner"
     ) {
       await customerClient.query("ROLLBACK");
+      await runnerClient.query("ROLLBACK");
       return errorResponse("There is no pending route change awaiting your decision.", 409);
     }
 
@@ -145,6 +160,7 @@ export async function POST(request: Request, context: RouteContext) {
         const proposed = proposal.routeStops[index];
         if (!current || !proposed || !sameCompletedStop(current, proposed)) {
           await customerClient.query("ROLLBACK");
+          await runnerClient.query("ROLLBACK");
           return errorResponse(
             "A stop was completed after this change was requested. Refresh the errand and submit a new change for the remaining stops.",
             409,
@@ -168,6 +184,7 @@ export async function POST(request: Request, context: RouteContext) {
         sameCoordinate(proposal.pickupLng, errand.pickup_longitude);
       if (!pickupStillMatches) {
         await customerClient.query("ROLLBACK");
+        await runnerClient.query("ROLLBACK");
         return errorResponse(
           "The Runner has already arrived at the original pickup. This pending request can no longer move pickup; submit a drop-off-only change instead.",
           409,
@@ -191,6 +208,7 @@ export async function POST(request: Request, context: RouteContext) {
         [errand.id, errand.status, JSON.stringify({ routeChangeId: proposal.id, runnerRef: auth.runner.id })],
       );
       await customerClient.query("COMMIT");
+      await runnerClient.query("COMMIT");
       return NextResponse.json(
         { ok: true, action: "declined", routeApplied: false, message: "The route change was declined. Your current route remains unchanged." },
         { headers: { "Cache-Control": "no-store, private" } },
@@ -213,6 +231,7 @@ export async function POST(request: Request, context: RouteContext) {
         [errand.id, errand.status, JSON.stringify({ routeChangeId: proposal.id, runnerRef: auth.runner.id, additionalPaymentAmount: proposal.additionalPaymentAmount })],
       );
       await customerClient.query("COMMIT");
+      await runnerClient.query("COMMIT");
       return NextResponse.json(
         {
           ok: true,
@@ -315,19 +334,22 @@ export async function POST(request: Request, context: RouteContext) {
       [errand.id, errand.status, JSON.stringify({ routeChangeId: proposal.id, runnerRef: auth.runner.id, stopCount: proposal.routeStops.length })],
     );
     await customerClient.query("COMMIT");
+      await runnerClient.query("COMMIT");
 
     return NextResponse.json(
       { ok: true, action: "accepted", routeApplied: true, message: "Route change approved and the route has been updated." },
       { headers: { "Cache-Control": "no-store, private" } },
     );
   } catch (cause) {
-    await customerClient.query("ROLLBACK").catch(() => undefined);
+    await customerClient?.query("ROLLBACK").catch(() => undefined);
+    await runnerClient.query("ROLLBACK").catch(() => undefined);
     console.error(
       "[SaMi Runner route change] Decision failed.",
       cause instanceof Error ? cause.message : "Unknown error",
     );
     return errorResponse("The route-change decision could not be saved. Refresh the errand and try again.", 503);
   } finally {
-    customerClient.release();
+    customerClient?.release();
+    runnerClient.release();
   }
 }

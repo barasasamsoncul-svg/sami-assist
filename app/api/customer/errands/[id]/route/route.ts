@@ -131,7 +131,7 @@ export async function PATCH(request: Request, context: RouteContext) {
   const editTargetValue = input.editTarget;
   if (
     editTargetValue !== undefined &&
-    !["pickup", "delivery", "add_stop", "all"].includes(String(editTargetValue))
+    !["pickup", "delivery", "add_stop", "stops", "all"].includes(String(editTargetValue))
   ) {
     return responseError("Choose a valid route edit target.", 400);
   }

@@ -15,7 +15,6 @@ import {
   Platform,
   Modal,
   Linking,
-  Share,
 } from "react-native";
 import MapView, { AnimatedRegion, Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
 import {
@@ -504,7 +503,6 @@ const [runnerRouteStopIndex, setRunnerRouteStopIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [locationLoading, setLocationLoading] = useState(false);
   const [retrying, setRetrying] = useState(false);
-const [sharingRide, setSharingRide] = useState(false);
 const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState("");
 const [viewportHeight, setViewportHeight] = useState(0);
@@ -1645,55 +1643,6 @@ async function payPendingRouteChange() {
     { featureType: "road", elementType: "geometry", stylers: [{ color: "#FFFFFF" }] },
     { featureType: "water", elementType: "geometry", stylers: [{ color: "#DDEAF7" }] },
   ];
-
-async function shareLiveRide() {
-  if (!id || sharingRide || !runnerTrackingActive || isRunnerUiPreview) return;
-
-  setSharingRide(true);
-  try {
-    const result = await apiRequest<{
-      shareUrl: string;
-      expiresAt: string | null;
-    }>(
-      `/api/customer/errands/${encodeURIComponent(id)}/share-link`,
-      { method: "POST" },
-    );
-
-    if (
-      typeof result.shareUrl !== "string" ||
-      !/^https:\/\//i.test(result.shareUrl)
-    ) {
-      throw new Error("SaMi did not return a valid live tracking link.");
-    }
-
-    await Share.share(
-      {
-        title: "Share live SaMi tracking",
-        message: `Track my SaMi ride live: ${result.shareUrl}`,
-        url: result.shareUrl,
-      },
-      {
-        dialogTitle: "Share live SaMi tracking",
-      },
-    );
-  } catch (cause) {
-    showOverlay({
-      type: "error",
-      title: "Could not share live tracking",
-      message:
-        cause instanceof Error
-          ? cause.message
-          : "SaMi could not create the live tracking link. Please try again.",
-      showState: false,
-      primaryAction: {
-        label: "Close",
-        onClick: hideOverlay,
-      },
-    });
-  } finally {
-    setSharingRide(false);
-  }
-}
 
   if (loading && !errand) return <SafeAreaView style={common.screen}><ActivityIndicator style={{ flex: 1 }} color={colors.blue} /></SafeAreaView>;
   if (!errand) return <SafeAreaView style={common.screen}><Text style={common.error}>{error || "Delivery details are unavailable."}</Text></SafeAreaView>;
@@ -2874,47 +2823,7 @@ onPress={openRunnerContactActions}
 <View>
         
 
-{/* SHARE LIVE RIDE */}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ disabled: sharingRide || !runnerTrackingActive }}
-          disabled={sharingRide || !runnerTrackingActive}
-          onPress={shareLiveRide}
-          style={{
-            minHeight: spacing.xxxl * 1.5,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: spacing.md,
-            borderBottomWidth: 1,
-            borderBottomColor: colors.border,
-            opacity: sharingRide || !runnerTrackingActive ? 0.55 : 1,
-          }}
-        >
-          <Ionicons
-            name={sharingRide ? "hourglass-outline" : "share-outline"}
-            size={20}
-            color={colors.text}
-          />
-
-          <Text
-            style={{
-              flex: 1,
-              color: colors.text,
-              fontSize: 13,
-              fontWeight: "600",
-            }}
-          >
-            {sharingRide ? "Preparing link…" : "Share live ride"}
-          </Text>
-
-          <Ionicons
-            name="chevron-forward"
-            size={17}
-            color={colors.textMuted}
-          />
-        </Pressable>
-
-        {/* CONTACT RUNNER */}
+{/* CONTACT RUNNER */}
         <Pressable
           accessibilityRole="button"
           onPress={openRunnerContactActions}

@@ -13,12 +13,6 @@ type Props = {
   onPickupChange?: (point: LocationPoint, label?: string) => void;
   onDestinationChange?: (point: LocationPoint, label?: string) => void;
   onRouteCalculated?: (route: CalculatedRoadRoute | null) => void;
-  additionalDestinations?: Array<LocationPoint & { label: string }>;
-  trackingDescription?: string;
-  liveMarkerLabel?: string;
-  liveMarkerGlyph?: string;
-  locationVisibilityNote?: string;
-  showTrackingCoordinates?: boolean;
 };
 
 declare global {
@@ -29,7 +23,6 @@ declare global {
 }
 
 const DEFAULT_CENTER: [number, number] = [-1.286389, 36.817223];
-const EMPTY_ADDITIONAL_DESTINATIONS: Array<LocationPoint & { label: string }> = [];
 
 function loadLeaflet(): Promise<void> {
   if (typeof window === "undefined") return Promise.reject(new Error("Maps are only available in a browser."));
@@ -77,20 +70,12 @@ export default function ErrandMap({
   onPickupChange,
   onDestinationChange,
   onRouteCalculated,
-  additionalDestinations = EMPTY_ADDITIONAL_DESTINATIONS,
-  trackingDescription,
-  liveMarkerLabel = "Provider",
-  liveMarkerGlyph = "↗",
-  locationVisibilityNote,
-  showTrackingCoordinates = true,
 }: Props) {
   const mapElement = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<any>(null);
   const markersRef = useRef<Record<string, any>>({});
   const routeLineRef = useRef<any>(null);
   const movedRef = useRef(false);
-  const lastFramedDestinationsRef = useRef<string | null>(null);
-  const hasFramedLiveMarkerRef = useRef(false);
   const selectedStopRef = useRef<"pickup" | "destination">("pickup");
   const callbacksRef = useRef({ onPickupChange, onDestinationChange, onRouteCalculated });
   const pointsRef = useRef({ pickup, destination, provider, mode });
@@ -164,25 +149,9 @@ export default function ErrandMap({
     const current = { pickup, destination, provider };
     const configs: Array<{ key: string; point: LocationPoint | null; label: string; color: string; glyph: string; draggable: boolean }> = [
       { key: "pickup", point: current.pickup, label: "Pickup", color: "#16836d", glyph: "P", draggable: mode === "pick" },
-      { key: "destination", point: current.destination, label: "Final destination", color: "#d97706", glyph: "D", draggable: mode === "pick" },
-      ...additionalDestinations.map((point, index) => ({
-        key: `additional-destination-${index}`,
-        point,
-        label: point.label,
-        color: "#d97706",
-        glyph: String(index + 1),
-        draggable: false,
-      })),
-      { key: "provider", point: current.provider, label: liveMarkerLabel + " live location", color: "#2b5cff", glyph: liveMarkerGlyph, draggable: false },
+      { key: "destination", point: current.destination, label: "Drop-off", color: "#d97706", glyph: "D", draggable: mode === "pick" },
+      { key: "provider", point: current.provider, label: "Provider live location", color: "#2b5cff", glyph: "↗", draggable: false },
     ];
-
-    const activeMarkerKeys = new Set(configs.map((config) => config.key));
-    for (const key of Object.keys(markersRef.current)) {
-      if (!activeMarkerKeys.has(key)) {
-        map.removeLayer(markersRef.current[key]);
-        delete markersRef.current[key];
-      }
-    }
 
     for (const config of configs) {
       const oldMarker = markersRef.current[config.key];
@@ -199,7 +168,7 @@ export default function ErrandMap({
         });
         const marker = L.marker([config.point.lat, config.point.lng], { icon, draggable: config.draggable, title: config.label })
           .addTo(map)
-          .bindPopup(document.createTextNode(config.label));
+          .bindPopup(config.label);
         if (config.draggable) {
           marker.on("dragend", (event: any) => {
             const latlng = event.target.getLatLng();
@@ -215,28 +184,12 @@ export default function ErrandMap({
     }
 
     const displayPoints = configs.filter(c => c.point).map(c => [c.point!.lat, c.point!.lng]);
-    const destinationFrameKey = [
-      pickup ? `pickup:${pickup.lat}:${pickup.lng}` : "",
-      destination ? `destination:${destination.lat}:${destination.lng}` : "",
-      ...additionalDestinations.map((point) => `stop:${point.lat}:${point.lng}`),
-    ].join("|");
-    const destinationChanged =
-      lastFramedDestinationsRef.current !== destinationFrameKey;
-    const firstLiveFixArrived =
-      Boolean(provider) && !hasFramedLiveMarkerRef.current;
-
-    // Frame once for the route and first live fix. Later GPS updates move
-    // the Runner marker without repeatedly moving the recipient's camera.
-    if (!movedRef.current && (destinationChanged || firstLiveFixArrived)) {
-      if (displayPoints.length === 1) map.setView(displayPoints[0], 15);
-      if (displayPoints.length > 1) {
-        const bounds = L.latLngBounds(displayPoints);
-        if (bounds.isValid()) map.fitBounds(bounds.pad(0.22), { maxZoom: 15 });
-      }
-      lastFramedDestinationsRef.current = destinationFrameKey;
+    if (!movedRef.current && displayPoints.length === 1) map.setView(displayPoints[0], 15);
+    if (!movedRef.current && displayPoints.length > 1) {
+      const bounds = L.latLngBounds(displayPoints);
+      if (bounds.isValid()) map.fitBounds(bounds.pad(0.22), { maxZoom: 15 });
     }
-    if (provider) hasFramedLiveMarkerRef.current = true;
-  }, [pickup?.lat, pickup?.lng, destination?.lat, destination?.lng, provider?.lat, provider?.lng, additionalDestinations, liveMarkerLabel, mode, mapReady, applyPoint, pickup, destination, provider]);
+  }, [pickup?.lat, pickup?.lng, destination?.lat, destination?.lng, provider?.lat, provider?.lng, mode, mapReady, applyPoint, pickup, destination, provider]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -336,7 +289,7 @@ export default function ErrandMap({
       <div className="errand-map-heading">
         <div>
           <h3>{mode === "pick" ? "Choose locations on the map" : "Live errand map"}</h3>
-          <p>{mode === "pick" ? "Search a place, use your location, or click and drag either marker. Road distance updates the service fee." : trackingDescription || "Shows the pickup, destination and latest provider location shared from their device."}</p>
+          <p>{mode === "pick" ? "Search a place, use your location, or click and drag either marker. Road distance updates the service fee." : "Shows the pickup, destination and latest provider location shared from their device."}</p>
         </div>
         {mode === "pick" && <button type="button" className="map-location-button" onClick={useMyLocation} disabled={locationBusy}>{locationBusy ? "Finding you…" : "◎ Use my location"}</button>}
       </div>
@@ -358,12 +311,12 @@ export default function ErrandMap({
         <div ref={mapElement} className="errand-map-canvas" aria-label="Interactive map showing errand locations" />
       </div>
       <div className="errand-map-footer">
-        <div className="map-legend">{pickup && <span><i className="pickup"></i> Pickup</span>}{(destination || additionalDestinations.length > 0) && <span><i className="destination"></i> Destinations</span>}{mode === "track" && <span><i className="provider"></i> {liveMarkerLabel}</span>}</div>
+        <div className="map-legend"><span><i className="pickup"></i> Pickup</span><span><i className="destination"></i> Drop-off</span>{mode === "track" && <span><i className="provider"></i> Provider</span>}</div>
         {mode === "pick" && routeInfo ? <div className="map-route-stats"><b>{routeInfo.distanceKm.toFixed(1)} km road distance</b><span>About {routeInfo.durationMinutes} min by road</span></div> : null}
-        {mode === "track" && <div className="map-route-stats"><b>{provider ? liveMarkerLabel + " location available" : "Waiting for live location"}</b><span>{provider ? (showTrackingCoordinates ? "Coordinates: " + pointLabel(provider) : "Live position is updating on the map.") : "The live location will appear when the Runner shares a fresh GPS position."}</span></div>}
+        {mode === "track" && <div className="map-route-stats"><b>{provider ? "Provider location available" : "Waiting for provider GPS"}</b><span>{provider ? "Coordinates: " + pointLabel(provider) : "The provider must share location while the task is active."}</span></div>}
       </div>
       {mapStatus && <p className="errand-map-status" role="status">{mapStatus}</p>}
-      <p className="map-attribution-note">Map data © OpenStreetMap contributors · {mode === "pick" ? "Click the map to set the selected stop." : locationVisibilityNote || "Location is only visible to people authorised to view this errand."}</p>
+      <p className="map-attribution-note">Map data © OpenStreetMap contributors · {mode === "pick" ? "Click the map to set the selected stop." : "Location is only visible to people authorised to view this errand."}</p>
     </section>
   );
 }

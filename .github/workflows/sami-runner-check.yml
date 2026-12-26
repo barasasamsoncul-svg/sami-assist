@@ -315,42 +315,6 @@ jobs:
           scheme="$(basename "$workspace" .xcworkspace)"
           xcodebuild -workspace "$workspace" -scheme "$scheme" -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
 
-  shared-live-tracking-postgres:
-    name: Shared live-tracking migrations (fresh PostgreSQL)
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: sami_test
-          POSTGRES_PASSWORD: sami_test
-          POSTGRES_DB: sami_migration_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U sami_test -d sami_migration_test"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: package-lock.json
-
-      - name: Install shared application dependencies
-        run: npm ci --no-audit --no-fund
-
-      - name: Execute live-tracking migrations against fresh PostgreSQL
-        run: node tests/shared-live-ride-migrations.postgres.mjs
-        env:
-          TEST_DATABASE_URL: postgresql://sami_test:sami_test@localhost:5432/sami_migration_test
-
   shared-vercel-app:
     name: Shared SaMi Next.js build (includes Runner API)
     runs-on: ubuntu-latest

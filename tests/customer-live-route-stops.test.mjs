@@ -219,7 +219,7 @@ test("Runner navigation advances through requested stops before the final drop-o
   assert.match(status, /routeStopCount: routeStops\.length/);
 });
 
-test("active-trip route edits are append-only and always require Runner approval for appended stops", () => {
+test("active-trip route edits preserve completed stops and require Runner approval for remaining-stop changes", () => {
   const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
   const tracking = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
   const routeScreen = read("../apps/mobile/src/components/RouteSelectionScreen.tsx");
@@ -279,4 +279,22 @@ test("Runner route approval shows the proposed net payout before acceptance", ()
   assert.match(runnerUi, /Current: \{formatRunnerPayout\(payoutAmount, runnerCurrency\)\}/);
   assert.match(runnerUi, /disabled=\{routeChangeBusy \|\| proposedPayoutAmount === null\}/);
   assert.match(runnerUi, /Estimated Runner earnings after SaMi commission/);
+});
+
+
+test("existing-stop edits are accepted by the Customer API and Runner approval serializes against stop progress", () => {
+  const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
+  const runnerDecision = read("../app/api/runner/jobs/[id]/route-change/route.ts");
+
+  const validationStart = routeApi.indexOf("editTargetValue !== undefined");
+  const validationEnd = routeApi.indexOf("const editTarget =", validationStart);
+  assert.ok(validationStart >= 0 && validationEnd > validationStart);
+  assert.match(
+    routeApi.slice(validationStart, validationEnd),
+    /"pickup", "delivery", "add_stop", "stops", "all"/,
+    'The route API must accept the "stops" target sent by edit/remove controls',
+  );
+  assert.match(runnerDecision, /databasePool as runnerDatabasePool/);
+  assert.match(runnerDecision, /FROM public\.runner_jobs[\s\S]*FOR UPDATE/);
+  assert.match(runnerDecision, /customerClient = await databasePool\(\)\.connect\(\)/);
 });

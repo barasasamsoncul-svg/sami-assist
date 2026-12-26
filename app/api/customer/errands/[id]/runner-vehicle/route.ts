@@ -153,11 +153,13 @@ export async function GET(
            AND j.source_projection->>'source'
              = 'automatic_dispatch'
 
-           AND j.status IN (
-             'accepted',
-             'in_progress',
-             'completion_submitted'
+           AND (
+           j.status IN ('accepted', 'in_progress', 'completion_submitted')
+           OR (
+             j.status = 'completed'
+             AND $2::text IN ('in_progress', 'completion_submitted')
            )
+         )
            AND j.accepted_runner_id IS NOT NULL
 
            AND a.account_status = 'active'
@@ -173,7 +175,7 @@ export async function GET(
            v.created_at DESC
 
          LIMIT 1`,
-        [errand.id],
+        [errand.id, errand.status]
       );
 
     const row = runnerResult.rows[0];

@@ -3,7 +3,6 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { sortMigrationFiles } from "./migration-order.mjs";
 
 const { Client } = pg;
 
@@ -43,14 +42,17 @@ async function getMigrationFiles() {
       }),
     )
   )
-    .flat();
-
-  const sortedFiles = sortMigrationFiles(files);
+    .flat()
+    .sort(
+      (a, b) =>
+        a.file.localeCompare(b.file) ||
+        a.directory.localeCompare(b.directory),
+    );
 
   // Prevent ambiguous migration versions across directories.
   const versions = new Map();
 
-  for (const migration of sortedFiles) {
+  for (const migration of files) {
     const version = migration.file.replace(/\.sql$/i, "");
 
     if (versions.has(version)) {
@@ -67,7 +69,7 @@ async function getMigrationFiles() {
     `Found ${files.length} shared-database migration file(s) across ${MIGRATIONS_DIRS.length} directories.`,
   );
 
-  return sortedFiles;
+  return files;
 }
 
 async function migrate() {
