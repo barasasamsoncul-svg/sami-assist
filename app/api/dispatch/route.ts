@@ -218,7 +218,7 @@ async function addEvent(client: { query: (...args: any[]) => Promise<any> }, err
 }
 async function getScopedErrand(id: string, user: { id: string; role: UserRole }) {
   const result = await query(
-    "SELECT e.*, c.full_name AS customer_name, c.email AS customer_email, c.phone AS customer_phone, p.full_name AS provider_name, p.email AS provider_email, pp.business_name AS provider_business_name, pp.service_area AS provider_service_area, live.latitude AS provider_latitude, live.longitude AS provider_longitude, live.accuracy_meters AS provider_location_accuracy_meters, live.heading_degrees AS provider_heading_degrees, live.speed_meters_per_second AS provider_speed_meters_per_second, live.updated_at AS provider_location_updated_at FROM errands e JOIN users c ON c.id=e.customer_id LEFT JOIN users p ON p.id=e.provider_id LEFT JOIN provider_profiles pp ON pp.user_id=p.id LEFT JOIN errand_live_locations live ON live.errand_id=e.id AND live.updated_at>now()-interval '90 seconds' AND e.status IN ('accepted','in_progress') WHERE e.id=$1 AND ($2='admin' OR e.customer_id=$3 OR e.provider_id=$3 OR ($2='provider' AND e.provider_id IS NULL AND e.status='requested' AND EXISTS (SELECT 1 FROM provider_profiles viewer WHERE viewer.user_id=$3 AND viewer.approval_status='approved' AND viewer.available=true AND (COALESCE(array_length(viewer.service_categories,1),0)=0 OR e.category=ANY(viewer.service_categories) OR 'other'=ANY(viewer.service_categories)) AND NOT EXISTS (SELECT 1 FROM errands active WHERE active.provider_id=$3 AND active.status IN ('assigned','accepted','in_progress','completion_submitted'))))) LIMIT 1",
+    "SELECT e.*, c.full_name AS customer_name, c.email AS customer_email, c.phone AS customer_phone, p.full_name AS provider_name, p.email AS provider_email, pp.business_name AS provider_business_name, pp.service_area AS provider_service_area, assignment.runner_full_name AS runner_name, live.latitude AS provider_latitude, live.longitude AS provider_longitude, live.accuracy_meters AS provider_location_accuracy_meters, live.heading_degrees AS provider_heading_degrees, live.speed_meters_per_second AS provider_speed_meters_per_second, live.updated_at AS provider_location_updated_at FROM errands e JOIN users c ON c.id=e.customer_id LEFT JOIN users p ON p.id=e.provider_id LEFT JOIN provider_profiles pp ON pp.user_id=p.id LEFT JOIN public.customer_runner_assignment_projection assignment ON assignment.errand_id=e.id LEFT JOIN errand_live_locations live ON live.errand_id=e.id AND live.updated_at>now()-interval '90 seconds' AND e.status IN ('accepted','in_progress') WHERE e.id=$1 AND ($2='admin' OR e.customer_id=$3 OR e.provider_id=$3 OR ($2='provider' AND e.provider_id IS NULL AND e.status='requested' AND EXISTS (SELECT 1 FROM provider_profiles viewer WHERE viewer.user_id=$3 AND viewer.approval_status='approved' AND viewer.available=true AND (COALESCE(array_length(viewer.service_categories,1),0)=0 OR e.category=ANY(viewer.service_categories) OR 'other'=ANY(viewer.service_categories)) AND NOT EXISTS (SELECT 1 FROM errands active WHERE active.provider_id=$3 AND active.status IN ('assigned','accepted','in_progress','completion_submitted'))))) LIMIT 1",
     [id, user.role, user.id]
   );
   return result.rows[0] || null;
@@ -721,14 +721,15 @@ export async function GET(request: Request) {
     try {
       const errand = await getScopedErrand(id, user);
       if (!errand) return error("Errand not found or access is not permitted.", 404);
-      const [events, messages, ratings] = await Promise.all([
-        query("SELECT ev.id,ev.event_type,ev.from_status,ev.to_status,ev.note,ev.created_at,u.full_name AS actor_name FROM errand_events ev LEFT JOIN users u ON u.id=ev.actor_id WHERE ev.errand_id=$1 ORDER BY ev.created_at ASC LIMIT 200", [id]),
+      const [events, messages, ratings, payments] = await Promise.all([
+        query("SELECT ev.id,ev.event_type,ev.from_status,ev.to_status,ev.note,ev.metadata,ev.created_at,u.full_name AS actor_name FROM errand_events ev LEFT JOIN users u ON u.id=ev.actor_id WHERE ev.errand_id=$1 ORDER BY ev.created_at ASC LIMIT 200", [id]),
         ["assigned", "accepted", "in_progress"].includes(String(errand.status))
           ? query("SELECT m.id,m.sender_id,m.message,m.created_at,u.full_name AS sender_name,u.role AS sender_role FROM errand_messages m JOIN users u ON u.id=m.sender_id WHERE m.errand_id=$1 ORDER BY m.created_at ASC LIMIT 100", [id])
           : Promise.resolve({ rows: [] }),
-        query("SELECT r.id,r.score,r.comment,r.created_at,u.full_name AS reviewer_name FROM errand_ratings r JOIN users u ON u.id=r.reviewer_id WHERE r.errand_id=$1 ORDER BY r.created_at DESC", [id])
+        query("SELECT r.id,r.score,r.comment,r.created_at,u.full_name AS reviewer_name FROM errand_ratings r JOIN users u ON u.id=r.reviewer_id WHERE r.errand_id=$1 ORDER BY r.created_at DESC", [id]),
+        query("SELECT id,record_type,amount,currency,method,reference,status,notes,created_at FROM payment_records WHERE errand_id=$1 AND record_type IN ('service_payment','refund') AND status IN ('recorded','reconciled') ORDER BY created_at ASC", [id])
       ]);
-      return NextResponse.json({ errand, events: events.rows, messages: messages.rows, ratings: ratings.rows });
+      return NextResponse.json({ errand, events: events.rows, messages: messages.rows, ratings: ratings.rows, payments: payments.rows });
     } catch { return error("Unable to load errand details.", 503); }
   }
 
