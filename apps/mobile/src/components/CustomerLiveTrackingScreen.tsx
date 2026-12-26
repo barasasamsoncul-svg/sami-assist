@@ -2900,7 +2900,7 @@ onPress={openRunnerContactActions}
           Safaricom has not returned a final result yet. SaMi can check the original payment request again. This does not start a new M-PESA charge.
         </Text>
         {paymentReconciliationError ? (
-          <Text style={{ color: colors.danger, fontSize: 12, lineHeight: 18 }}>
+          <Text style={{ color: colors.warning, fontSize: 12, lineHeight: 18 }}>
             {paymentReconciliationError}
           </Text>
         ) : null}
