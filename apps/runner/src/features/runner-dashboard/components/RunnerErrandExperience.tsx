@@ -1122,6 +1122,11 @@ function handleStageButtonPress() {
               )}
             </Text>
           ) : null}
+          {Number(pendingRouteChange.cashDueAmount ?? 0) > 0 ? (
+            <Text style={{ color: colors.text, fontSize: 12, lineHeight: 18, fontWeight: "700" }}>
+              If approved, collect {formatRunnerPayout(Number(pendingRouteChange.cashDueAmount), runnerCurrency)} from the Customer in cash at completion.
+            </Text>
+          ) : null}
           <View style={{ flexDirection: "row", gap: 10 }}>
             <Pressable
               disabled={routeChangeBusy}

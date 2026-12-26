@@ -140,6 +140,7 @@ export type RunnerJob = {
     paymentRequired?: boolean;
     paymentStatus?: string;
     additionalPaymentAmount?: number;
+    cashDueAmount?: number;
     /** Proposed net Runner earnings after SaMi commission. */
     providerEarningAmount?: number;
     editTarget?: "pickup" | "delivery" | "add_stop" | "stops" | "all";

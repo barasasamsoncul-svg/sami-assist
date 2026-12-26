@@ -86,6 +86,7 @@ type ErrandData = {
     paymentRequired?: boolean;
     paymentStatus?: string;
     additionalPaymentAmount?: number;
+    cashDueAmount?: number;
     addedStops?: Array<{
       label: string;
       latitude: number;
@@ -2664,6 +2665,11 @@ onPress={openRunnerContactActions}
         <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
           Your requested route change is not active yet. Your Runner must approve it before the route changes.
         </Text>
+        {Number(pendingRouteChange.cashDueAmount ?? 0) > 0 ? (
+          <Text style={{ color: colors.text, fontSize: 12, lineHeight: 18, fontWeight: "700" }}>
+            No additional M-PESA payment is required for these stops. If approved, {pendingRouteAmountText(Number(pendingRouteChange.cashDueAmount))} is collected by the Runner in cash at completion.
+          </Text>
+        ) : null}
         {pendingRouteChange.pickupLabel &&
         pendingRouteChange.pickupLabel !== errand.pickup_location ? (
           <Text style={{ color: colors.text, fontSize: 12, fontWeight: "700" }}>
