@@ -49,7 +49,24 @@ export default function CustomerVoipCallBridge() {
 
         for (const action of actions) {
           try {
-            if (action.action === "answer") {
+            if (action.action === "open") {
+              if (!action.callId || !action.errandId) {
+                acknowledgeNativeVoipCallAction(action.actionId);
+                continue;
+              }
+
+              router.push({
+                pathname: "/(app)/errand/[id]/runner-call",
+                params: {
+                  id: action.errandId,
+                  callId: action.callId,
+                  acceptIncoming: "0",
+                  runnerName: action.callerName || "Your Runner",
+                },
+              } as never);
+              acknowledgeNativeVoipCallAction(action.actionId);
+              continue;
+            } else if (action.action === "answer") {
               if (!action.callId || !action.errandId) {
                 // Corrupt persisted native actions cannot be retried. Remove
                 // them instead of scheduling an endless retry loop.
