@@ -371,7 +371,9 @@ return;
                     Cash collection already recorded
                   </Text>
                   <Text style={[styles.statusDescription, { color: colors.text }]}>
-                    The cash record is saved. The errand's in-app payment status correctly remains unpaid.
+                    {payment.paymentMethod === "in_app"
+                      ? "The original M-PESA payment remains paid. The approved stop charge is separately recorded as cash."
+                      : "The cash record is saved. Cash does not change the in-app payment status."}
                   </Text>
                 </View>
               </View>

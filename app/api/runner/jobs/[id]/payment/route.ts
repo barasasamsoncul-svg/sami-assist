@@ -136,7 +136,11 @@ export async function GET(
       : Math.max(0, Number(errand.cash_due_amount ?? 0));
     const cashCollectedAmount = Math.max(0, Number(errand.cash_collected_amount ?? 0));
     const cashOutstandingAmount = Math.max(0, Math.round((cashDueAmount - cashCollectedAmount) * 100) / 100);
-    const amount = cashDueAmount > 0 ? cashDueAmount : serviceFeeAmount;
+    const amount = errand.service_payment_method === "cash"
+      ? cashOutstandingAmount
+      : cashDueAmount > 0
+        ? cashOutstandingAmount
+        : serviceFeeAmount;
 
     if (!Number.isFinite(serviceFeeAmount) || serviceFeeAmount < 0 || !Number.isFinite(cashDueAmount)) {
       return errorResponse(
@@ -293,12 +297,9 @@ export async function POST(
       }
 
       const serviceFeeAmount = Number(errand.service_fee_amount);
-      const cashDueAmount = Math.max(0, Number(errand.cash_due_amount ?? 0));
-      const amount = errand.service_payment_method === "cash"
+      const cashDueAmount = errand.service_payment_method === "cash"
         ? serviceFeeAmount
-        : errand.service_payment_method === "in_app" && errand.payment_status === "paid"
-          ? cashDueAmount
-          : 0;
+        : Math.max(0, Number(errand.cash_due_amount ?? 0));
       const currency = errand.currency?.trim() || "KES";
 
       // A verified in-app payment remains paid. Only its separately
@@ -306,7 +307,7 @@ export async function POST(
       if (
         errand.service_payment_method === "in_app" &&
         errand.payment_status === "paid" &&
-        amount <= 0.01
+        cashDueAmount <= 0.01
       ) {
         await customerClient.query("COMMIT");
         transactionStarted = false;
@@ -328,7 +329,7 @@ export async function POST(
       if (
         !(
           errand.service_payment_method === "cash" ||
-          (errand.service_payment_method === "in_app" && errand.payment_status === "paid" && amount > 0)
+          (errand.service_payment_method === "in_app" && errand.payment_status === "paid" && cashDueAmount > 0)
         ) ||
         (errand.service_payment_method === "in_app" && errand.payment_status !== "paid")
       ) {
@@ -343,7 +344,7 @@ export async function POST(
         );
       }
 
-      if (!Number.isFinite(amount) || amount <= 0) {
+      if (!Number.isFinite(cashDueAmount) || cashDueAmount <= 0) {
         await customerClient.query("ROLLBACK");
         transactionStarted = false;
 
@@ -368,7 +369,8 @@ export async function POST(
         [errand.id],
       );
       const alreadyCollected = Number(existingCashResult.rows[0]?.amount ?? 0);
-      if (alreadyCollected + 0.01 >= amount) {
+      const amount = Math.max(0, Math.round((cashDueAmount - alreadyCollected) * 100) / 100);
+      if (amount <= 0.01) {
         await customerClient.query(
           `UPDATE public.errands
            SET payment_status = 'unpaid',
@@ -385,7 +387,9 @@ export async function POST(
         transactionStarted = false;
         return NextResponse.json({
           ok: true,
-          message: "The cash service-fee collection is already recorded.",
+          message: errand.service_payment_method === "cash"
+            ? "The cash service-fee collection is already recorded."
+            : "The approved additional-stop cash has already been collected.",
           paymentStatus: errand.service_payment_method === "in_app" ? "paid" : "unpaid",
           collectionStatus: "recorded",
           amount,
@@ -393,19 +397,10 @@ export async function POST(
           alreadyRecorded: true,
         });
       }
-      if (alreadyCollected > 0) {
-        await customerClient.query("ROLLBACK");
-        transactionStarted = false;
-        return errorResponse(
-          "A partial cash service-fee record already exists. Operations must reconcile it before another collection is recorded.",
-          409,
-        );
-      }
-
       const routeChangeId = errand.pending_route_change?.id || "approved-route-change";
       const idempotencyKey = errand.service_payment_method === "cash"
         ? "runner-cash-service-fee:" + auth.runner.id
-        : "runner-cash-route-change:" + auth.runner.id + ":" + routeChangeId;
+        : "runner-cash-route-change:" + auth.runner.id + ":" + routeChangeId + ":" + cashDueAmount.toFixed(2);
 
       const inserted = await customerClient.query<{
         id: string;

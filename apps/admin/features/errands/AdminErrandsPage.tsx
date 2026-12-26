@@ -128,10 +128,10 @@ function formatMoney(value: number | null, currency: string) {
 function getAssignmentLabel(errand: AdminErrand): StatusPresentation {
   const assignment = errand.assignment;
 
-  // Customer confirmation is the final authority for customer-side completion.
+  // Runner completion directly completes the Customer errand in this workflow.
   if (errand.status === "completed") {
     return {
-      label: "Completed — Customer confirmed",
+      label: "Completed by Runner",
       className: "positive",
     };
   }
@@ -154,7 +154,7 @@ function getAssignmentLabel(errand: AdminErrand): StatusPresentation {
   // The Customer must still confirm or raise a dispute.
   if (errand.status === "completion_submitted") {
     return {
-      label: "Awaiting customer confirmation",
+      label: "Legacy completion reviews",
       className: "attention",
     };
   }
@@ -517,7 +517,7 @@ export default function AdminErrandsPage({
 
               <p>
                 Monitor automatic Runner dispatch, active errands,
-                customer confirmations and operational exceptions.
+                Runner completion and operational exceptions.
                 Admin intervention is reserved for issues requiring review.
               </p>
             </div>
@@ -552,7 +552,7 @@ export default function AdminErrandsPage({
             </section>
 
             <section className="metric-card">
-              <span>Customer-confirmed completions</span>
+              <span>Runner-completed errands</span>
               <strong>{customerConfirmed}</strong>
             </section>
           </div>

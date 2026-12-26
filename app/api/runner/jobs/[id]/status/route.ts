@@ -172,7 +172,7 @@ export async function POST(
 
   /*
    * Completion always requires a valid Customer rating.
-   * Reasons are required for ratings of three stars or below.
+   * A reason is required only for one- and two-star ratings.
    */
   if (action === "submit_completion") {
     if (!isRecord(body.rating)) {
@@ -199,7 +199,7 @@ export async function POST(
         !isUuid(reasonId)
       ) {
         return errorResponse(
-          "Select a valid reason for ratings of 3 stars or below.",
+          "Select a reason for ratings below 3 stars.",
         );
       }
 
@@ -209,7 +209,7 @@ export async function POST(
       reasonId !== undefined
     ) {
       return errorResponse(
-        "A reason is only required for ratings of 3 stars or below.",
+        "A reason is only required for ratings below 3 stars.",
       );
     }
   } else if (body.rating !== undefined) {
@@ -235,6 +235,8 @@ export async function POST(
     service_payment_method: string;
     service_fee_amount: number | string;
     provider_earning_amount: number | string;
+    cash_due_amount: number | string | null;
+    cash_due_provider_earning_amount: number | string | null;
     currency: string | null;
   } | null = null;
 
