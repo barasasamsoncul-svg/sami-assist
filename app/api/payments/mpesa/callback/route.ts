@@ -118,6 +118,27 @@ export async function POST(request: Request) {
     }
 
     if (errand.status === "cancelled") {
+      if (errand.service_payment_method !== "in_app") {
+        await client.query(
+          "UPDATE payment_attempts SET status='verification_pending',provider_receipt=$2,provider_result_code=0,provider_result_description='Unexpected M-PESA callback for a cancelled cash errand. Operations reconciliation required.',callback_payload=$3::jsonb,updated_at=now() WHERE id=$1",
+          [attempt.id, receipt, JSON.stringify(payload)],
+        );
+        await client.query(
+          "INSERT INTO errand_events(errand_id,actor_id,event_type,from_status,to_status,note,metadata) VALUES($1,$2,'cancelled_cash_errand_mpesa_verification_required',$3,$3,'M-PESA reported a payment for a cancelled cash errand. No automatic reversal was initiated.',$4::jsonb)",
+          [errandId, attempt.customer_id, errand.status, JSON.stringify({ checkoutRequestId: checkoutId, receipt, amount: actualAmount })],
+        );
+        await client.query("COMMIT");
+        return ack("Unexpected M-PESA payment for a cancelled cash errand requires operations reconciliation.");
+      }
+
+      await client.query(
+        "UPDATE payment_attempts SET status='succeeded',provider_receipt=$2,provider_result_code=0,provider_result_description=$3,callback_payload=$4::jsonb,updated_at=now() WHERE id=$1",
+        [attempt.id, receipt, resultDescription, JSON.stringify(payload)],
+      );
+      await client.query(
+        "INSERT INTO payment_records(errand_id,recorded_by,record_type,amount,currency,method,reference,status,notes,idempotency_key) VALUES($1,$2,'service_payment',$3,'KES','M-Pesa',$4,'recorded','Confirmed by the M-PESA STK Push callback after cancellation; reversal queued.',$5) ON CONFLICT(errand_id,idempotency_key) DO NOTHING",
+        [errandId, attempt.customer_id, Number(attempt.amount), receipt, "mpesa-stk-" + checkoutId],
+      );
       await client.query(
         `INSERT INTO public.mpesa_reversal_outbox
           (errand_id, payment_attempt_id, customer_id, original_receipt, amount)
@@ -126,7 +147,7 @@ export async function POST(request: Request) {
         [errandId, attempt.id, attempt.customer_id, receipt, Number(attempt.amount)],
       );
       await client.query(
-        "INSERT INTO errand_events(errand_id,actor_id,event_type,from_status,to_status,note,metadata) VALUES($1,$2,'cancelled_errand_payment_reversal_queued',$3,$3,'M-PESA payment arrived after cancellation; a full reversal was queued.',$4::jsonb)",
+        "INSERT INTO errand_events(errand_id,actor_id,event_type,from_status,to_status,note,metadata) VALUES($1,$2,'cancelled_errand_payment_reversal_queued',$3,$3,'M-PESA payment arrived after cancellation; the original payment was recorded and a full reversal was queued.',$4::jsonb)",
         [errandId, attempt.customer_id, errand.status, JSON.stringify({ checkoutRequestId: checkoutId, receipt, amount: actualAmount })],
       );
       await client.query("COMMIT");
@@ -140,7 +161,7 @@ export async function POST(request: Request) {
           cache: "no-store",
         }).catch((cause) => console.error("[SaMi M-PESA] Reversal worker wake failed.", cause instanceof Error ? cause.message : "unknown"));
       });
-      return ack("Late payment was recorded and queued for reversal. No Runner dispatch was created.");
+      return ack("Late M-PESA payment recorded and queued for reversal. No Runner dispatch was created.");
     }
 
     const callbackRouteChangeId = attempt.route_change_id ? String(attempt.route_change_id) : "";
