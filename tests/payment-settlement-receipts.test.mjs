@@ -47,7 +47,8 @@ test("M-PESA cancellation reverses all verified successful STK receipts, and onl
   assert.ok(cancel.includes("queueAllRemainingMpesRefunds"));
   assert.ok(cancel.includes("getErrandRefundSummary"));
   const refundQueue = read("../lib/payments/mpesa/refund-queue.ts");
-  assert.ok(refundQueue.includes("ON CONFLICT (idempotency_key) DO NOTHING"));
+  assert.ok(refundQueue.includes("ON CONFLICT (idempotency_key) DO UPDATE"));
+  assert.ok(refundQueue.includes("WHERE public.mpesa_reversal_outbox.status = 'failed'"));
   assert.ok(refundQueue.includes("reservedAmount"));
   assert.ok(cancel.includes('(!runnerJob || runnerJob.status === "cancelled")'));
   assert.ok(cancel.includes("refundUnallocatedAmount > 0.009"));
