@@ -2764,7 +2764,9 @@ onPress={openRunnerContactActions}
           Waiting for Runner approval
         </Text>
         <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
-          Your requested route change is not active yet. Your Runner must approve it before the route changes.
+          {pendingRouteChange.status === "awaiting_runner"
+            ? "Your requested stops are waiting for your Runner's approval. The current route remains active until the Runner accepts."
+            : "Your requested route change is waiting for its additional M-PESA payment to be confirmed. The current route remains active until payment is verified."}
         </Text>
         {Number(pendingRouteChange.cashDueAmount ?? 0) > 0 ? (
           <Text style={{ color: colors.text, fontSize: 12, lineHeight: 18, fontWeight: "700" }}>
