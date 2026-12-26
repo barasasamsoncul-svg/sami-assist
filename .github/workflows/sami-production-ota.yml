@@ -5,17 +5,36 @@ on:
     branches:
       - main
     paths:
-      - "apps/runner/app.config.ts"
       - ".github/workflows/sami-production-ota.yml"
       - "apps/mobile/app/**"
+      - "apps/mobile/app.json"
+      - "apps/mobile/app.config.ts"
+      - "apps/mobile/eas.json"
+      - "apps/mobile/google-services.json"
+      - "apps/mobile/package.json"
+      - "apps/mobile/package-lock.json"
       - "apps/mobile/components/**"
       - "apps/mobile/src/**"
       - "apps/mobile/assets/**"
+      - "apps/mobile/plugins/**"
+      - "apps/mobile/modules/sami-voip/**"
+      - "apps/mobile/android/**"
+      - "apps/mobile/ios/**"
       - "apps/runner/app/**"
+      - "apps/runner/app.json"
+      - "apps/runner/app.config.ts"
+      - "apps/runner/eas.json"
+      - "apps/runner/google-services.json"
+      - "apps/runner/package.json"
+      - "apps/runner/package-lock.json"
       - "apps/runner/components/**"
       - "apps/runner/src/**"
-      - "apps/runner/modules/sami-mapbox/**"
       - "apps/runner/assets/**"
+      - "apps/runner/plugins/**"
+      - "apps/runner/modules/sami-voip/**"
+      - "apps/runner/modules/sami-mapbox/**"
+      - "apps/runner/android/**"
+      - "apps/runner/ios/**"
       - "!apps/mobile/assets/icon.png"
       - "!apps/mobile/assets/adaptive-icon.png"
       - "!apps/mobile/assets/sami-app-icon-1024.png"
@@ -101,6 +120,8 @@ jobs:
                   apps/mobile/components/*|\
                   apps/mobile/src/*|\
                   apps/mobile/assets/*|\
+                  apps/mobile/modules/sami-voip/*|\
+                  apps/mobile/google-services.json|\
                   apps/mobile/app.json|\
                   apps/mobile/app.config.ts|\
                   apps/mobile/eas.json|\
@@ -118,7 +139,9 @@ jobs:
                   apps/runner/components/*|\
                   apps/runner/src/*|\
                   apps/runner/modules/sami-mapbox/*|\
+                  apps/runner/modules/sami-voip/*|\
                   apps/runner/assets/*|\
+                  apps/runner/google-services.json|\
                   apps/runner/app.json|\
                   apps/runner/app.config.ts|\
                   apps/runner/eas.json|\
@@ -142,6 +165,8 @@ jobs:
                   apps/mobile/assets/sami-app-icon-1024.png|\
                   apps/mobile/assets/sami-splash-logo-1024.png|\
                   apps/mobile/plugins/*|\
+                  apps/mobile/modules/sami-voip/*|\
+                  apps/mobile/google-services.json|\
                   apps/mobile/android/*|\
                   apps/mobile/ios/*)
                     CUSTOMER_NATIVE=true
@@ -159,6 +184,8 @@ jobs:
                   apps/runner/assets/adaptive-icon.png|\
                   apps/runner/plugins/*|\
                   apps/runner/modules/sami-mapbox/*|\
+                  apps/runner/modules/sami-voip/*|\
+                  apps/runner/google-services.json|\
                   apps/runner/android/*|\
                   apps/runner/ios/*)
                     RUNNER_NATIVE=true
