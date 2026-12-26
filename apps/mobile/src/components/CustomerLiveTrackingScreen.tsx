@@ -15,6 +15,7 @@ import {
   Platform,
   Modal,
   Linking,
+  Share,
 } from "react-native";
 import MapView, { AnimatedRegion, Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
 import {
@@ -503,6 +504,8 @@ const [runnerRouteStopIndex, setRunnerRouteStopIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [locationLoading, setLocationLoading] = useState(false);
   const [retrying, setRetrying] = useState(false);
+const [sharingRide, setSharingRide] = useState(false);
+const [shareLinkActive, setShareLinkActive] = useState(false);
 const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState("");
 const [viewportHeight, setViewportHeight] = useState(0);
@@ -2821,22 +2824,126 @@ onPress={openRunnerContactActions}
 </Text>
 
 <View>
-        {/* SHARE DELIVERY DETAILS */}
+        
+useFocusEffect(
+  useCallback(() => {
+    let active = true;
+
+    if (!id || !runnerTrackingActive || isRunnerUiPreview) {
+      setShareLinkActive(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    void apiRequest<{ active: boolean }>(
+      `/api/customer/errands/${encodeURIComponent(id)}/share-link`,
+    )
+      .then((result) => {
+        if (active) setShareLinkActive(result.active === true);
+      })
+      .catch(() => {
+        if (active) setShareLinkActive(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [id, runnerTrackingActive, isRunnerUiPreview]),
+);
+
+async function shareLiveRide() {
+  if (!id || sharingRide || !runnerTrackingActive || isRunnerUiPreview) return;
+
+  setSharingRide(true);
+  try {
+    const result = await apiRequest<{
+      shareUrl: string;
+      expiresAt: string;
+    }>(
+      `/api/customer/errands/${encodeURIComponent(id)}/share-link`,
+      { method: "POST" },
+    );
+
+    if (
+      typeof result.shareUrl !== "string" ||
+      !/^https:\/\//i.test(result.shareUrl)
+    ) {
+      throw new Error("SaMi did not return a valid live tracking link.");
+    }
+
+    setShareLinkActive(true);
+    await Share.share(
+      {
+        title: "Share live SaMi tracking",
+        message: `Track my SaMi ride live: ${result.shareUrl}`,
+        url: result.shareUrl,
+      },
+      {
+        dialogTitle: "Share live SaMi tracking",
+      },
+    );
+  } catch (cause) {
+    showOverlay({
+      type: "error",
+      title: "Could not share live tracking",
+      message:
+        cause instanceof Error
+          ? cause.message
+          : "SaMi could not create the live tracking link. Please try again.",
+      showState: false,
+      primaryAction: {
+        label: "Close",
+        onClick: hideOverlay,
+      },
+    });
+  } finally {
+    setSharingRide(false);
+  }
+}
+
+async function stopSharingLiveRide() {
+  if (!id || !shareLinkActive) return;
+
+  try {
+    await apiRequest(
+      `/api/customer/errands/${encodeURIComponent(id)}/share-link`,
+      { method: "DELETE" },
+    );
+    setShareLinkActive(false);
+    showOverlay({
+      type: "success",
+      title: "Live link disabled",
+      message: "Anyone with the previous link can no longer view this ride.",
+      showState: false,
+      primaryAction: {
+        label: "Done",
+        onClick: hideOverlay,
+      },
+    });
+  } catch (cause) {
+    showOverlay({
+      type: "error",
+      title: "Could not stop sharing",
+      message:
+        cause instanceof Error
+          ? cause.message
+          : "SaMi could not disable the live tracking link.",
+      showState: false,
+      primaryAction: {
+        label: "Close",
+        onClick: hideOverlay,
+      },
+    });
+  }
+}
+
+{/* SHARE LIVE RIDE */}
         <Pressable
           accessibilityRole="button"
-          onPress={() =>
-            showOverlay({
-              type: "warning",
-              title: "Share delivery details",
-              message:
-                "The device sharing action will be connected after the UI and navigation are complete. This preview does not share any errand information.",
-              showState: false,
-              primaryAction: {
-                label: "Got it",
-                onClick: hideOverlay,
-              },
-            })
-          }
+          accessibilityState={{ disabled: sharingRide || !runnerTrackingActive }}
+          disabled={sharingRide || !runnerTrackingActive}
+          onPress={shareLiveRide}
           style={{
             minHeight: spacing.xxxl * 1.5,
             flexDirection: "row",
@@ -2844,10 +2951,11 @@ onPress={openRunnerContactActions}
             gap: spacing.md,
             borderBottomWidth: 1,
             borderBottomColor: colors.border,
+            opacity: sharingRide || !runnerTrackingActive ? 0.55 : 1,
           }}
         >
           <Ionicons
-            name="share-outline"
+            name={sharingRide ? "hourglass-outline" : "share-outline"}
             size={20}
             color={colors.text}
           />
@@ -2860,7 +2968,7 @@ onPress={openRunnerContactActions}
               fontWeight: "600",
             }}
           >
-            Share delivery details
+            {sharingRide ? "Preparing link…" : "Share live ride"}
           </Text>
 
           <Ionicons
@@ -2869,6 +2977,29 @@ onPress={openRunnerContactActions}
             color={colors.textMuted}
           />
         </Pressable>
+
+        {shareLinkActive ? (
+          <Pressable
+            accessibilityRole="button"
+            disabled={sharingRide}
+            onPress={stopSharingLiveRide}
+            style={{
+              minHeight: spacing.xxxl * 1.35,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: spacing.md,
+              borderBottomWidth: 1,
+              borderBottomColor: colors.border,
+              opacity: sharingRide ? 0.55 : 1,
+            }}
+          >
+            <Ionicons name="eye-off-outline" size={20} color={colors.warning} />
+            <Text style={{ flex: 1, color: colors.text, fontSize: 13, fontWeight: "600" }}>
+              Stop sharing live link
+            </Text>
+            <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
+          </Pressable>
+        ) : null}
 
         {/* CONTACT RUNNER */}
         <Pressable

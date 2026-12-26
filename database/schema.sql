@@ -281,6 +281,63 @@ CREATE TABLE IF NOT EXISTS pricing_audit_events (
 );
 CREATE INDEX IF NOT EXISTS pricing_audit_category_idx ON pricing_audit_events(category,created_at DESC);
 
+CREATE TABLE IF NOT EXISTS public.errand_live_share_links (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  errand_id uuid NOT NULL REFERENCES public.errands(id) ON DELETE CASCADE,
+  created_by uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  token_hash text NOT NULL UNIQUE CHECK (token_hash ~ '^[a-f0-9]{64}
+INSERT INTO schema_migrations(version) VALUES
+ ('2026-10-25-sami-errands-initial'),
+ ('2026-10-25-sami-errands-operations-upgrade'),
+ ('2026-10-25-sami-errands-no-quotes-service-fees'),
+ ('2026-10-25-sami-errands-broad-categories'),
+ ('2026-10-25-sami-errands-service-payment-model'),
+ ('2026-10-25-sami-errands-pricing-audit'),
+ ('2026-10-25-sami-errands-mpesa-payment-attempts'),
+ ('2026-10-25-sami-errands-route-item-pricing'),
+ ('2026-10-26-sami-errands-location-tracking'),
+ ('2026-11-01-sami-passwordless-otp-auth'),
+ ('2026-11-04-sami-mobile-persistent-sessions')
+ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS public.voip_push_devices (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  account_type text NOT NULL
+    CHECK (account_type IN ('customer', 'runner')),
+  account_id uuid NOT NULL,
+  voip_token varchar(512) NOT NULL UNIQUE
+    CHECK (voip_token ~ '^[A-Fa-f0-9]{64,512}$'),
+  app_bundle_id text NOT NULL
+    CHECK (app_bundle_id IN ('com.sami.errands', 'com.sami.runner')),
+  apns_environment text NOT NULL
+    CHECK (apns_environment IN ('sandbox', 'production')),
+  is_active boolean NOT NULL DEFAULT true,
+  last_seen_at timestamptz NOT NULL DEFAULT now(),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS voip_push_devices_account_idx
+  ON public.voip_push_devices (account_type, account_id, last_seen_at DESC)
+  WHERE is_active = true;
+
+CREATE INDEX IF NOT EXISTS voip_push_devices_active_environment_idx
+  ON public.voip_push_devices (apns_environment, app_bundle_id)
+  WHERE is_active = true;
+
+),
+  expires_at timestamptz NOT NULL,
+  revoked_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (expires_at > created_at),
+  CHECK (revoked_at IS NULL OR revoked_at >= created_at)
+);
+CREATE INDEX IF NOT EXISTS errand_live_share_links_errand_created_idx
+  ON public.errand_live_share_links(errand_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS errand_live_share_links_expiry_idx
+  ON public.errand_live_share_links(expires_at)
+  WHERE revoked_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS schema_migrations(version text PRIMARY KEY,applied_at timestamptz NOT NULL DEFAULT now());
 INSERT INTO schema_migrations(version) VALUES
  ('2026-10-25-sami-errands-initial'),
