@@ -833,6 +833,25 @@ export async function POST(
     [auth.runner.id],
   );
 
+  // Keep the last fresh trip fix separate from mutable idle Runner presence.
+  // It remains available only while the Customer is confirming or disputing completion.
+  await client.query(
+    `INSERT INTO public.runner_job_completion_location_snapshots (
+       job_id, runner_id, latitude, longitude, accuracy_meters,
+       heading_degrees, speed_meters_per_second, captured_at
+     )
+     SELECT
+       job_id, runner_id, latitude, longitude, accuracy_meters,
+       heading_degrees, speed_meters_per_second, captured_at
+     FROM public.runner_live_locations
+     WHERE runner_id = $1
+       AND job_id = $2
+       AND captured_at <= now()
+       AND captured_at >= now() - interval '90 seconds'
+     ON CONFLICT (job_id) DO NOTHING`,
+    [auth.runner.id, id],
+  );
+
   // 3. Remove the completed trip's live GPS record.
   await client.query(
     `DELETE FROM public.runner_live_locations
