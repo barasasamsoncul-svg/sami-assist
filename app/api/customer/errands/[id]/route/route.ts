@@ -469,8 +469,7 @@ export async function PATCH(request: Request, context: RouteContext) {
              AND record_type = 'refund'
              AND method = 'M-Pesa'
              AND status IN ('recorded', 'reconciled')), 0)
-         - COALESCE((SELECT SUM(amount) FROM public.mpesa_reversal_outbox
-           WHERE errand_id = $1::uuid AND status = 'succeeded'), 0)::numeric AS amount`,
+          AS amount`,
       [id],
     );
     const amountAlreadyPaid = roundMoney(Number(succeededPayments.rows[0]?.amount ?? 0));
