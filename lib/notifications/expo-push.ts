@@ -205,6 +205,22 @@ export async function sendExpoPushToAccount(
 
       const acceptedTickets = tickets.filter((ticket) => ticket.status === "ok").length;
 
+      // Keep the Expo ticket ID for incoming-call investigations. An OK ticket
+      // confirms Expo accepted the request, not that FCM or the device received it.
+      if (input.data.type === "incoming_voice_call") {
+        tickets.forEach((ticket, index) => {
+          if (ticket.status === "ok" && ticket.id) {
+            console.info("[SaMi Push] Incoming-call Expo ticket issued; provider receipt pending.", {
+              accountType: input.accountType,
+              platform: batch[index]?.device_platform ?? input.platform ?? "unknown",
+              callId: input.data.callId ?? null,
+              deviceId: batch[index]?.id ?? null,
+              ticketId: ticket.id,
+            });
+          }
+        });
+      }
+
       const invalidDeviceIds = tickets.reduce<string[]>((ids, ticket, index) => {
         if (
           ticket.status === "error" &&
