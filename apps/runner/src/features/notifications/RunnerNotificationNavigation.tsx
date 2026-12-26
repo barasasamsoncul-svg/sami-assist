@@ -5,7 +5,6 @@ import { router } from "expo-router";
 import { apiRequest } from "@/api";
 import {
   acknowledgePendingCallDecline,
-  enqueuePendingCallDecline,
   getPendingCallDeclines,
 } from "@/features/notifications/pending-call-declines";
 import {
