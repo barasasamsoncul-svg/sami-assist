@@ -22,7 +22,7 @@ const MIGRATIONS_DIRS = [
 // The lifetime upgrade depends on the share-link table-creation migration.
 const MIGRATION_PRIORITY = new Map([
   ["2026-12-26-customer-shared-live-tracking.sql", 0],
-  ["2026-12-26-customer-shared-live-tracking-z-lifetime.sql", 1],
+  ["2026-12-26-customer-shared-live-trackingz-lifetime.sql", 1],
 ]);
 
 // Prevent simultaneous shared-database migration executions.
