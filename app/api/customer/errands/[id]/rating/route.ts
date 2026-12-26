@@ -180,8 +180,8 @@ export async function POST(request: Request, context: RouteContext) {
       if (!validId(reasonId.trim())) return respond("Choose a valid rating reason.", 400);
       normalizedReasonId = reasonId.trim();
     }
-    if (!normalizedReasonId && !comment) {
-      return respond("For ratings below 3 stars, choose a reason or leave a comment.", 400);
+    if (!normalizedReasonId) {
+      return respond("Choose a reason for ratings below 3 stars.", 400);
     }
   } else if (reasonId !== undefined && reasonId !== null && reasonId !== "") {
     return respond("Rating reasons are only used for ratings below 3 stars.", 400);

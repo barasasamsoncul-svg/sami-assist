@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import type { PoolClient } from "pg";
 
 import {
@@ -380,6 +380,8 @@ async function applyCustomerProjection(
   }
 
   const client = await customerDatabasePool().connect();
+  let paymentDueNotificationQueued = false;
+  let receiptEmailQueued = false;
 
   try {
     await client.query("BEGIN");
@@ -602,6 +604,51 @@ async function applyCustomerProjection(
      * There is no intermediate Customer confirmation state
      * in this current workflow.
      */
+    if (snapshot.job_status === "in_progress" && snapshot.errand_stage === "delivery_arrived") {
+      const paymentDetails = await client.query(
+        `SELECT customer_id::text AS customer_id, service_fee_amount, currency,
+                service_payment_method, payment_status, public_code
+         FROM public.errands WHERE id = $1::uuid LIMIT 1`,
+        [event.customer_errand_ref],
+      );
+      const due = paymentDetails.rows[0];
+      if (due?.service_payment_method === "cash" && due.payment_status !== "paid" && Number(due.service_fee_amount) > 0) {
+        const amount = Number(due.service_fee_amount);
+        const notice = await client.query(
+          `INSERT INTO public.notifications
+            (user_id, kind, title, body, href, entity_type, entity_id)
+           VALUES ($1::uuid, 'payment_due', 'Cash payment due', $2, $3, 'errand', $4::uuid)
+           ON CONFLICT DO NOTHING
+           RETURNING id::text AS id`,
+          [
+            due.customer_id,
+            `${due.public_code} · KES ${amount.toLocaleString("en-KE", { maximumFractionDigits: 2 })} is due to your Runner. Pay directly in cash and wait for the Runner to confirm in SaMi.`,
+            `/(app)/errand/${event.customer_errand_ref}/completion-payment`,
+            event.customer_errand_ref,
+          ],
+        );
+        if (notice.rows[0]) {
+          await client.query(
+            `INSERT INTO public.customer_notification_delivery_outbox
+              (notification_id, account_id, notification_type, payload)
+             VALUES ($1::uuid,$2::uuid,'errand_payment_due',$3::jsonb)
+             ON CONFLICT (notification_id) DO NOTHING`,
+            [
+              notice.rows[0].id,
+              due.customer_id,
+              JSON.stringify({
+                type: "errand_payment_due",
+                errandId: event.customer_errand_ref,
+                amount: String(amount),
+                currency: due.currency?.trim() || "KES",
+              }),
+            ],
+          );
+          paymentDueNotificationQueued = true;
+        }
+      }
+    }
+
     const nextCustomerStatus =
       getNextCustomerErrandStatus(
         errand.status,
@@ -685,7 +732,41 @@ async function applyCustomerProjection(
       }
     }
 
+    if (snapshot.job_status === "completed") {
+      const receiptQueue = await client.query(
+        `INSERT INTO public.receipt_email_outbox
+          (errand_id, customer_id, kind, idempotency_key)
+         SELECT id, customer_id, 'completion', 'completion'
+         FROM public.errands
+         WHERE id = $1::uuid AND status = 'completed'
+         ON CONFLICT (errand_id, idempotency_key) DO NOTHING
+         RETURNING id`,
+        [event.customer_errand_ref],
+      );
+      receiptEmailQueued = Boolean(receiptQueue.rowCount);
+    }
+
     await client.query("COMMIT");
+    if (paymentDueNotificationQueued || receiptEmailQueued) {
+      after(async () => {
+        const secret = process.env.CRON_SECRET?.trim();
+        if (!secret) return;
+        const base = process.env.APP_URL?.trim() ||
+          (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "");
+        if (!base) return;
+        const tasks = [
+          paymentDueNotificationQueued ? "/api/internal/payment-due-notification-recovery" : null,
+          receiptEmailQueued ? "/api/internal/receipt-email-recovery" : null,
+        ].filter((path): path is string => Boolean(path));
+        await Promise.all(tasks.map((path) =>
+          fetch(new URL(path, base), {
+            method: "POST",
+            headers: { Authorization: `Bearer ${secret}` },
+            cache: "no-store",
+          }).catch((cause) => console.error("[SaMi Runner integration] Outbox worker wake failed.", { path, error: cause instanceof Error ? cause.message : "unknown" })),
+        ));
+      });
+    }
 
     return "applied";
   } catch (cause) {

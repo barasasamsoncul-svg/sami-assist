@@ -81,6 +81,14 @@ export default function NotificationsScreen(){
         }
       }
 
+      if (item.kind === "payment_due" && item.entity_id) {
+        router.push({
+          pathname: "/(app)/errand/[id]/completion-payment",
+          params: { id: item.entity_id },
+        } as never);
+        return;
+      }
+
       // Message notifications must open the actual conversation.
       if (isMessageNotice && item.entity_id) {
         router.push({

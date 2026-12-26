@@ -53,7 +53,7 @@ const showAlreadyPaidNotice = ratingSource === "already_paid";
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
-  const requiresReason = rating <= 3;
+  const requiresReason = rating < 3;
 
   // Prevent Android hardware Back while this screen is active.
   useFocusEffect(

@@ -148,6 +148,19 @@ export default function CustomerNotificationNavigation() {
       const data = notification.request.content.data;
       const action = response.actionIdentifier;
 
+      if (data?.type === "errand_payment_due") {
+        const errandId = typeof data.errandId === "string" ? data.errandId : "";
+        if (!UUID_PATTERN.test(errandId) || action !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
+        handledRef.current.add(responseId);
+        router.push({
+          pathname: "/(app)/errand/[id]/completion-payment",
+          params: { id: errandId },
+        } as never);
+        void Notifications.dismissNotificationAsync(responseId).catch(() => undefined);
+        void Notifications.clearLastNotificationResponseAsync().catch(() => undefined);
+        return;
+      }
+
       if (data?.type === "incoming_voice_call") {
         const errandId = typeof data.errandId === "string" ? data.errandId : "";
         const callId = typeof data.callId === "string" ? data.callId : "";

@@ -87,9 +87,12 @@ export default function RunnerPaymentCollectionScreen() {
     if (
       !jobId ||
       !payment ||
-      payment.paymentStatus !== "unpaid" ||
-      payment.paymentMethod !== "cash" ||
-      confirming
+      confirming ||
+      payment.cashOutstandingAmount <= 0.01 ||
+      !(
+        (payment.paymentMethod === "cash" && payment.paymentStatus === "unpaid") ||
+        (payment.paymentMethod === "in_app" && payment.paymentStatus === "paid")
+      )
     ) {
       return;
     }
@@ -125,15 +128,22 @@ return;
     }
   }, [jobId, payment, confirming, loadPayment]);
 
-  const isPaid = payment?.paymentStatus === "paid";
+  const isPaid =
+    payment?.paymentMethod === "in_app" &&
+    payment?.paymentStatus === "paid" &&
+    payment?.cashOutstandingAmount <= 0.01;
   const isCashCollected =
-    payment?.paymentMethod === "cash" &&
-    payment?.cashCollectionStatus === "recorded";
+    Boolean(payment) &&
+    payment!.cashDueAmount > 0 &&
+    payment!.cashOutstandingAmount <= 0.01;
 
   const canCollectCash =
-    payment?.paymentStatus === "unpaid" &&
-    payment?.paymentMethod === "cash" &&
-    !isCashCollected;
+    Boolean(payment) &&
+    payment!.cashOutstandingAmount > 0.01 &&
+    (
+      (payment!.paymentMethod === "cash" && payment!.paymentStatus === "unpaid") ||
+      (payment!.paymentMethod === "in_app" && payment!.paymentStatus === "paid")
+    );
 
   const isPending =
     payment?.paymentStatus === "pending" ||
@@ -361,7 +371,9 @@ return;
                     Cash collection already recorded
                   </Text>
                   <Text style={[styles.statusDescription, { color: colors.text }]}>
-                    The cash record is saved. The errand's in-app payment status correctly remains unpaid.
+                    {payment.paymentMethod === "in_app"
+                      ? "The original M-PESA payment remains paid. The approved stop charge is separately recorded as cash."
+                      : "The cash record is saved. Cash does not change the in-app payment status."}
                   </Text>
                 </View>
               </View>
@@ -399,7 +411,7 @@ return;
       { color: "#E5D1A0" },
     ]}
   >
-    {isCashCollected ? "CASH ALREADY COLLECTED" : "AMOUNT TO COLLECT"}
+    {isCashCollected ? "CASH ALREADY COLLECTED" : payment.paymentMethod === "in_app" ? "APPROVED STOP CHARGE · CASH DUE" : "AMOUNT TO COLLECT"}
   </Text>
 
   <Text
@@ -559,7 +571,9 @@ return;
 
             {canCollectCash ? (
               <Text style={[styles.footerHint, { color: colors.textMuted }]}>
-                Only confirm after you have received the cash.
+                {payment?.paymentMethod === "in_app"
+                  ? "The original M-PESA payment is already paid. Collect only the approved additional-stop charge in cash."
+                  : "Only confirm after you have received the cash."}
               </Text>
             ) : isPaid || isCashCollected ? (
               <Text style={[styles.footerHint, { color: colors.textMuted }]}>

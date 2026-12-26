@@ -15,6 +15,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Location from "expo-location";
 import MapPicker, { type MapPoint } from "@/components/MapPicker";
+import CustomerHistoricalErrandDetails from "@/components/CustomerHistoricalErrandDetails";
 import { apiRequest, dispatchGet, dispatchPost, locationGet } from "@/api";
 import { colors, common } from "@/theme";
 import { useCustomerErrandLifecycle } from "@/features/errands/useCustomerErrandLifecycle";
@@ -62,6 +63,14 @@ type Errand = {
   seller_payment_reference?: string | null;
   completion_notes?: string | null;
   cancellation_reason?: string | null;
+  runner_name?: string | null;
+  created_at?: string | null;
+  route_stops?: unknown;
+  route_distance_meters?: number | string | null;
+  route_duration_seconds?: number | string | null;
+  transport_type?: string | null;
+  transport_fare_amount?: number | string | null;
+  discount_amount?: number | string | null;
 };
 
 type Event = {
@@ -70,6 +79,7 @@ type Event = {
   note?: string;
   created_at: string;
   actor_name?: string | null;
+  metadata?: Record<string, unknown> | string | null;
 };
 
 type ErrandMessage = {
@@ -89,11 +99,24 @@ type Rating = {
   reviewer_name: string;
 };
 
+type PaymentRecord = {
+  id: string;
+  record_type: string;
+  amount: number | string;
+  currency?: string | null;
+  method: string;
+  reference?: string | null;
+  status: string;
+  notes?: string | null;
+  created_at: string;
+};
+
 type Detail = {
   errand: Errand;
   events: Event[];
   messages?: ErrandMessage[];
   ratings?: Rating[];
+  payments?: PaymentRecord[];
 };
 
 type RoadRoute = {
@@ -141,6 +164,15 @@ const statusColor = (status: string) =>
     : status === "disputed" || status === "cancelled"
       ? colors.red
       : colors.blue;
+
+const ACTIVE_CUSTOMER_ERRAND_STATUSES = new Set([
+  "requested",
+  "quoted",
+  "assigned",
+  "accepted",
+  "in_progress",
+  "completion_submitted",
+]);
 
 function ActionButton({
   title,
@@ -255,7 +287,7 @@ const customerRunner = customerLifecycle.runner;
   useEffect(() => {
     const e = detail?.errand;
 
-    if (!e) {
+    if (!e || ["completed", "cancelled"].includes(e.status)) {
       setMapRoute([]);
       return;
     }
@@ -417,12 +449,14 @@ const customerRunner = customerLifecycle.runner;
     if (
       params.details === "1" ||
       !isCustomer ||
-      errand?.category !== "pickup_delivery" ||
-      !["accepted", "in_progress", "completion_submitted"].includes(customerLifecycle.status || "") ||
-      !customerLifecycle.runner
+      !errand ||
+      !ACTIVE_CUSTOMER_ERRAND_STATUSES.has(errand.status)
     ) return;
-    router.replace({ pathname: "/(app)/errand/[id]/tracking", params: { id } } as never);
-  }, [params.details, isCustomer, errand?.category, customerLifecycle.status, customerLifecycle.runner, id]);
+    router.replace({
+      pathname: "/(app)/errand/[id]/tracking",
+      params: { id },
+    } as never);
+  }, [params.details, isCustomer, errand?.status, id]);
 
   const isAssignedProvider =
     user?.role === "provider" &&
@@ -555,13 +589,23 @@ const activeRunnerStageIndex = customerRunner
     setNotice("");
 
     try {
-      await dispatchPost("errandAction", {
-        id: errand.id,
-        errandAction: action,
-        ...fields,
-      });
+      const actionResult = action === "cancel" && isCustomer
+        ? await apiRequest<{
+            ok: boolean;
+            message?: string;
+            refundStatus?: string;
+            refundMessage?: string;
+          }>(`/api/customer/errands/${encodeURIComponent(errand.id)}/cancel`, {
+            method: "POST",
+            body: fields,
+          })
+        : await dispatchPost<{ message?: string; refundMessage?: string }>("errandAction", {
+            id: errand.id,
+            errandAction: action,
+            ...fields,
+          });
 
-      setNotice(successMessage || "Errand updated.");
+      setNotice(actionResult?.refundMessage || actionResult?.message || successMessage || "Errand updated.");
       await load(false);
     } catch (e) {
       setError(
@@ -842,14 +886,39 @@ const activeRunnerStageIndex = customerRunner
 
       await load(false);
     } catch (e) {
-      setError(
-        e instanceof Error
-          ? e.message
-          : "M-PESA checkout could not be started.",
-      );
+      await load(false);
+      setNotice("The STK request did not return a final confirmation. Check M-PESA status before trying again; do not send another payment while the first attempt is pending.");
+      setError("");
     } finally {
       setWorking("");
     }
+  }
+
+  if (
+    isCustomer &&
+    errand &&
+    ["completed", "cancelled"].includes(errand.status)
+  ) {
+    return (
+      <CustomerHistoricalErrandDetails
+        errand={errand}
+        events={detail?.events || []}
+        payments={detail?.payments || []}
+      />
+    );
+  }
+
+  if (
+    isCustomer &&
+    errand &&
+    ACTIVE_CUSTOMER_ERRAND_STATUSES.has(errand.status) &&
+    params.details !== "1"
+  ) {
+    return (
+      <SafeAreaView style={[common.screen, { alignItems: "center", justifyContent: "center" }]}>
+        <ActivityIndicator size="large" color={colors.blue} />
+      </SafeAreaView>
+    );
   }
 
   return (
@@ -894,7 +963,9 @@ const activeRunnerStageIndex = customerRunner
           <View style={{ flex: 1, gap: 4 }}>
             <Text style={common.eyebrow}>Errand details</Text>
             <Text style={common.title}>
-              {errand?.public_code || "Loading…"}
+              {isCustomer
+                ? errand?.pickup_location || "Errand details"
+                : errand?.public_code || "Loading…"}
             </Text>
           </View>
         </View>
@@ -1560,9 +1631,8 @@ const activeRunnerStageIndex = customerRunner
                         lineHeight: 18,
                       }}
                     >
-                      Contact SaMi Support about {errand.public_code}.
-                      This errand will be attached to your support request
-                      automatically.
+                      Contact SaMi Support about this errand.
+                      It will be attached to your support request automatically.
                     </Text>
                   </View>
                 </View>
@@ -1854,7 +1924,8 @@ const activeRunnerStageIndex = customerRunner
             {isCustomer &&
             errand.service_payment_method === "in_app" &&
             errand.payment_status !== "paid" &&
-            !["cancelled", "disputed"].includes(errand.status) ? (
+            errand.status === "requested" &&
+            !errand.provider_id ? (
               <View style={common.card}>
                 <Text
                   style={{

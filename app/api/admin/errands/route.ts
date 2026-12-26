@@ -290,6 +290,38 @@ async function listErrands(request: Request) {
       }
     }
 
+    const paymentReviewResult = await customerQuery<{
+      attempt_id: string;
+      errand_id: string;
+      public_code: string;
+      customer_name: string;
+      customer_phone: string | null;
+      amount: string | number;
+      currency: string | null;
+      status: string;
+      description: string | null;
+      created_at: string;
+      checkout_request_id: string | null;
+      status_check_count: number;
+    }>(
+      `SELECT p.id::text AS attempt_id, e.id::text AS errand_id,
+              e.public_code, c.full_name AS customer_name, c.phone AS customer_phone,
+              p.amount, e.currency, p.status, p.provider_result_description AS description,
+              p.created_at::text AS created_at, p.checkout_request_id,
+              p.status_check_count
+       FROM public.payment_attempts p
+       JOIN public.errands e ON e.id=p.errand_id
+       JOIN public.users c ON c.id=e.customer_id
+       WHERE p.status='verification_pending'
+          OR (p.status IN ('initiating','pending')
+              AND p.created_at <= now() - interval '3 minutes'
+              AND COALESCE(p.status_check_count,0) >= 2)
+       ORDER BY
+         CASE WHEN p.status='verification_pending' THEN 0 ELSE 1 END,
+         p.created_at ASC
+       LIMIT 50`,
+    );
+
     return NextResponse.json(
       {
         ok: true,
@@ -301,6 +333,20 @@ async function listErrands(request: Request) {
             assignmentsByErrand.get(row.id),
           ),
         ),
+        paymentReviews: paymentReviewResult.rows.map((row) => ({
+          attemptId: row.attempt_id,
+          errandId: row.errand_id,
+          publicCode: row.public_code,
+          customerName: row.customer_name,
+          customerPhone: row.customer_phone,
+          amount: Number(row.amount),
+          currency: (row.currency || "KES").trim(),
+          status: row.status,
+          description: row.description,
+          createdAt: row.created_at,
+          checkoutRequestId: row.checkout_request_id,
+          statusCheckCount: Number(row.status_check_count || 0),
+        })),
 
         runnerError,
       },
@@ -333,8 +379,8 @@ export async function GET(request: Request) {
  * Admin assignment and Admin completion are intentionally disabled.
  *
  * Automatic dispatch assigns Runner jobs.
- * The Runner completes the Runner-side workflow.
- * The Customer confirms completion or raises a dispute.
+ * Runner completion is projected directly to the Customer errand.
+ * Customer rating and support actions remain separate.
  */
 export async function POST(request: Request) {
   const auth = await authenticateAdmin(request);
@@ -347,7 +393,7 @@ export async function POST(request: Request) {
     {
       ok: false,
       error:
-        "Admin assignment and Admin completion are disabled. Automatic dispatch handles Runner assignment, and the Runner and Customer control the completion workflow.",
+        "Admin assignment and Admin completion are disabled. Automatic dispatch handles Runner assignment, and the Runner controls errand completion.",
     },
     {
       status: 405,

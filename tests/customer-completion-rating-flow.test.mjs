@@ -23,7 +23,8 @@ test("Customer completion payment waits for recorded cash or provider-confirmed 
   assert.ok(endpoint.includes('runnerJob.status === "completed"'));
   assert.ok(endpoint.includes("readyForRating"));
   assert.ok(screen.includes("/api/customer/errands/"));
-  assert.ok(screen.includes("/api/payments/mpesa/checkout"));
+  assert.ok(!screen.includes("/api/payments/mpesa/checkout"));
+  assert.ok(screen.includes("Upfront M-PESA payment was not confirmed"));
   assert.ok(screen.includes("setInterval"));
   assert.ok(screen.includes("readyForRating"));
   assert.ok(callback.includes("payment_status = 'paid'"));
@@ -31,18 +32,19 @@ test("Customer completion payment waits for recorded cash or provider-confirmed 
   assert.ok(callback.includes("M-PESA payment was confirmed by the payment provider."));
 });
 
-test("Customer Runner rating allows a reason or comment below three stars and optional comment at three or above", () => {
+test("Customer Runner rating requires a selected reason below three stars and permits an optional comment", () => {
   const endpoint = read("../app/api/customer/errands/[id]/rating/route.ts");
   const screen = read("../apps/mobile/app/(app)/errand/[id]/rating.tsx");
+  const history = read("../apps/mobile/src/components/CustomerHistoricalErrandDetails.tsx");
   const migration = read("../apps/runner/database/migrations/2026-12-26-runner-service-rating-reasons.sql");
   assert.ok(endpoint.includes("score < 3"));
-  assert.ok(endpoint.includes("!normalizedReasonId && !comment"));
+  assert.ok(endpoint.includes("if (!normalizedReasonId)"));
   assert.ok(endpoint.includes("runner_service_ratings"));
   assert.ok(endpoint.includes("customer_runner_assignment_projection"));
-  assert.ok(screen.includes("useState(0)"));
-  assert.ok(screen.includes("star-outline"));
-  assert.ok(screen.includes("What went wrong? Choose a reason or leave a comment."));
-  assert.ok(screen.includes("Comment (or choose a reason above)"));
+  assert.ok(screen.includes("(!requiresReason || Boolean(reasonId))"));
+  assert.ok(screen.includes("Choose a reason for the low rating. You can add a comment below."));
+  assert.ok(history.includes("ratingScore < 3 && !reasonId"));
+  assert.ok(history.includes("Choose a reason for the low rating. You can add a comment below."));
   assert.ok(migration.includes("runner_service_rating_reasons"));
 });
 

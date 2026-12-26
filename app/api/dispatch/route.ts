@@ -1,4 +1,6 @@
 import { after, NextResponse } from "next/server";
+import { queueAllRemainingMpesRefunds } from "@/lib/payments/mpesa/refund-queue";
+import { describeRefundSummary, getErrandRefundSummary } from "@/lib/payments/mpesa/refund-summary";
 import bcrypt from "bcryptjs";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { databasePool, query } from "@/lib/db";
@@ -218,7 +220,7 @@ async function addEvent(client: { query: (...args: any[]) => Promise<any> }, err
 }
 async function getScopedErrand(id: string, user: { id: string; role: UserRole }) {
   const result = await query(
-    "SELECT e.*, c.full_name AS customer_name, c.email AS customer_email, c.phone AS customer_phone, p.full_name AS provider_name, p.email AS provider_email, pp.business_name AS provider_business_name, pp.service_area AS provider_service_area, live.latitude AS provider_latitude, live.longitude AS provider_longitude, live.accuracy_meters AS provider_location_accuracy_meters, live.heading_degrees AS provider_heading_degrees, live.speed_meters_per_second AS provider_speed_meters_per_second, live.updated_at AS provider_location_updated_at FROM errands e JOIN users c ON c.id=e.customer_id LEFT JOIN users p ON p.id=e.provider_id LEFT JOIN provider_profiles pp ON pp.user_id=p.id LEFT JOIN errand_live_locations live ON live.errand_id=e.id AND live.updated_at>now()-interval '90 seconds' AND e.status IN ('accepted','in_progress') WHERE e.id=$1 AND ($2='admin' OR e.customer_id=$3 OR e.provider_id=$3 OR ($2='provider' AND e.provider_id IS NULL AND e.status='requested' AND EXISTS (SELECT 1 FROM provider_profiles viewer WHERE viewer.user_id=$3 AND viewer.approval_status='approved' AND viewer.available=true AND (COALESCE(array_length(viewer.service_categories,1),0)=0 OR e.category=ANY(viewer.service_categories) OR 'other'=ANY(viewer.service_categories)) AND NOT EXISTS (SELECT 1 FROM errands active WHERE active.provider_id=$3 AND active.status IN ('assigned','accepted','in_progress','completion_submitted'))))) LIMIT 1",
+    "SELECT e.*, c.full_name AS customer_name, c.email AS customer_email, c.phone AS customer_phone, p.full_name AS provider_name, p.email AS provider_email, pp.business_name AS provider_business_name, pp.service_area AS provider_service_area, assignment.runner_full_name AS runner_name, live.latitude AS provider_latitude, live.longitude AS provider_longitude, live.accuracy_meters AS provider_location_accuracy_meters, live.heading_degrees AS provider_heading_degrees, live.speed_meters_per_second AS provider_speed_meters_per_second, live.updated_at AS provider_location_updated_at FROM errands e JOIN users c ON c.id=e.customer_id LEFT JOIN users p ON p.id=e.provider_id LEFT JOIN provider_profiles pp ON pp.user_id=p.id LEFT JOIN public.customer_runner_assignment_projection assignment ON assignment.errand_id=e.id LEFT JOIN errand_live_locations live ON live.errand_id=e.id AND live.updated_at>now()-interval '90 seconds' AND e.status IN ('accepted','in_progress') WHERE e.id=$1 AND ($2='admin' OR e.customer_id=$3 OR e.provider_id=$3 OR ($2='provider' AND e.provider_id IS NULL AND e.status='requested' AND (e.service_payment_method <> 'in_app' OR e.payment_status='paid') AND EXISTS (SELECT 1 FROM provider_profiles viewer WHERE viewer.user_id=$3 AND viewer.approval_status='approved' AND viewer.available=true AND (COALESCE(array_length(viewer.service_categories,1),0)=0 OR e.category=ANY(viewer.service_categories) OR 'other'=ANY(viewer.service_categories)) AND NOT EXISTS (SELECT 1 FROM errands active WHERE active.provider_id=$3 AND active.status IN ('assigned','accepted','in_progress','completion_submitted'))))) LIMIT 1",
     [id, user.role, user.id]
   );
   return result.rows[0] || null;
@@ -463,12 +465,12 @@ export async function GET(request: Request) {
         );
       } else if (user.role === "provider") {
         result = await query(
-          "SELECT e.*, c.full_name AS customer_name, p.full_name AS provider_name, pp.business_name AS provider_business_name FROM errands e JOIN users c ON c.id=e.customer_id LEFT JOIN users p ON p.id=e.provider_id LEFT JOIN provider_profiles pp ON pp.user_id=p.id WHERE (e.provider_id=$1 OR (e.provider_id IS NULL AND e.status='requested' AND EXISTS (SELECT 1 FROM provider_profiles viewer WHERE viewer.user_id=$1 AND viewer.approval_status='approved' AND viewer.available=true AND (COALESCE(array_length(viewer.service_categories,1),0)=0 OR e.category=ANY(viewer.service_categories) OR 'other'=ANY(viewer.service_categories)) AND NOT EXISTS (SELECT 1 FROM errands active WHERE active.provider_id=$1 AND active.status IN ('assigned','accepted','in_progress','completion_submitted'))))) AND ($2='' OR e.status=$2) AND ($3='' OR e.title ILIKE '%'||$3||'%' OR e.public_code ILIKE '%'||$3||'%') ORDER BY CASE WHEN e.provider_id IS NULL AND e.status='requested' THEN 0 ELSE 1 END, e.created_at DESC LIMIT 150",
+          "SELECT e.*, c.full_name AS customer_name, p.full_name AS provider_name, pp.business_name AS provider_business_name FROM errands e JOIN users c ON c.id=e.customer_id LEFT JOIN users p ON p.id=e.provider_id LEFT JOIN provider_profiles pp ON pp.user_id=p.id WHERE (e.provider_id=$1 OR (e.provider_id IS NULL AND e.status='requested' AND (e.service_payment_method <> 'in_app' OR e.payment_status='paid') AND EXISTS (SELECT 1 FROM provider_profiles viewer WHERE viewer.user_id=$1 AND viewer.approval_status='approved' AND viewer.available=true AND (COALESCE(array_length(viewer.service_categories,1),0)=0 OR e.category=ANY(viewer.service_categories) OR 'other'=ANY(viewer.service_categories)) AND NOT EXISTS (SELECT 1 FROM errands active WHERE active.provider_id=$1 AND active.status IN ('assigned','accepted','in_progress','completion_submitted'))))) AND ($2='' OR e.status=$2) AND ($3='' OR e.title ILIKE '%'||$3||'%' OR e.public_code ILIKE '%'||$3||'%') ORDER BY CASE WHEN e.provider_id IS NULL AND e.status='requested' THEN 0 ELSE 1 END, e.created_at DESC LIMIT 150",
           [user.id, status, search]
         );
       } else {
         result = await query(
-          "SELECT e.*, c.full_name AS customer_name, p.full_name AS provider_name, pp.business_name AS provider_business_name, assignment.runner_ref::text AS runner_ref, assignment.runner_full_name AS runner_name, assignment.runner_job_status FROM errands e JOIN users c ON c.id=e.customer_id LEFT JOIN users p ON p.id=e.provider_id LEFT JOIN provider_profiles pp ON pp.user_id=p.id LEFT JOIN public.customer_runner_assignment_projection assignment ON assignment.errand_id=e.id WHERE e.customer_id=$1 AND ($2='' OR e.status=$2) AND ($3='' OR e.title ILIKE '%'||$3||'%' OR e.public_code ILIKE '%'||$3||'%') ORDER BY e.created_at DESC LIMIT 150",
+          "SELECT e.*, c.full_name AS customer_name, p.full_name AS provider_name, pp.business_name AS provider_business_name, assignment.runner_ref::text AS runner_ref, assignment.runner_full_name AS runner_name, assignment.runner_job_status, customer_payment.customer_charge_amount, customer_payment.customer_payment_count, COALESCE((SELECT MAX(ev.created_at) FROM public.errand_events ev WHERE ev.errand_id=e.id AND ((e.status='completed' AND ev.to_status='completed') OR (e.status='cancelled' AND ev.to_status='cancelled'))),e.created_at) AS activity_at FROM errands e JOIN users c ON c.id=e.customer_id LEFT JOIN users p ON p.id=e.provider_id LEFT JOIN provider_profiles pp ON pp.user_id=p.id LEFT JOIN public.customer_runner_assignment_projection assignment ON assignment.errand_id=e.id LEFT JOIN LATERAL (SELECT GREATEST(0,COALESCE(SUM(pr.amount) FILTER (WHERE pr.record_type='service_payment' AND pr.status IN ('recorded','reconciled')),0)-COALESCE(SUM(pr.amount) FILTER (WHERE pr.record_type='refund' AND pr.status IN ('recorded','reconciled')),0))::numeric(14,2)::text AS customer_charge_amount, COUNT(*) FILTER (WHERE pr.record_type='service_payment' AND pr.status IN ('recorded','reconciled'))::int AS customer_payment_count FROM public.payment_records pr WHERE pr.errand_id=e.id) customer_payment ON TRUE WHERE e.customer_id=$1 AND ($2='' OR e.status=$2) AND ($3='' OR e.title ILIKE '%'||$3||'%' OR e.public_code ILIKE '%'||$3||'%') ORDER BY e.created_at DESC LIMIT 150",
           [user.id, status, search]
         );
       }
@@ -721,14 +723,15 @@ export async function GET(request: Request) {
     try {
       const errand = await getScopedErrand(id, user);
       if (!errand) return error("Errand not found or access is not permitted.", 404);
-      const [events, messages, ratings] = await Promise.all([
-        query("SELECT ev.id,ev.event_type,ev.from_status,ev.to_status,ev.note,ev.created_at,u.full_name AS actor_name FROM errand_events ev LEFT JOIN users u ON u.id=ev.actor_id WHERE ev.errand_id=$1 ORDER BY ev.created_at ASC LIMIT 200", [id]),
+      const [events, messages, ratings, payments] = await Promise.all([
+        query("SELECT ev.id,ev.event_type,ev.from_status,ev.to_status,ev.note,ev.metadata,ev.created_at,u.full_name AS actor_name FROM errand_events ev LEFT JOIN users u ON u.id=ev.actor_id WHERE ev.errand_id=$1 ORDER BY ev.created_at ASC LIMIT 200", [id]),
         ["assigned", "accepted", "in_progress"].includes(String(errand.status))
           ? query("SELECT m.id,m.sender_id,m.message,m.created_at,u.full_name AS sender_name,u.role AS sender_role FROM errand_messages m JOIN users u ON u.id=m.sender_id WHERE m.errand_id=$1 ORDER BY m.created_at ASC LIMIT 100", [id])
           : Promise.resolve({ rows: [] }),
-        query("SELECT r.id,r.score,r.comment,r.created_at,u.full_name AS reviewer_name FROM errand_ratings r JOIN users u ON u.id=r.reviewer_id WHERE r.errand_id=$1 ORDER BY r.created_at DESC", [id])
+        query("SELECT r.id,r.score,r.comment,r.created_at,u.full_name AS reviewer_name FROM errand_ratings r JOIN users u ON u.id=r.reviewer_id WHERE r.errand_id=$1 ORDER BY r.created_at DESC", [id]),
+        query("SELECT id,record_type,amount,currency,method,reference,status,notes,created_at FROM payment_records WHERE errand_id=$1 AND record_type IN ('service_payment','refund') AND status IN ('recorded','reconciled') ORDER BY created_at ASC", [id])
       ]);
-      return NextResponse.json({ errand, events: events.rows, messages: messages.rows, ratings: ratings.rows });
+      return NextResponse.json({ errand, events: events.rows, messages: messages.rows, ratings: ratings.rows, payments: payments.rows });
     } catch { return error("Unable to load errand details.", 503); }
   }
 
@@ -2088,6 +2091,7 @@ const {
           servicePaymentMethod,
           merchantCostIsSeparate: true,
         });
+        if (servicePaymentMethod === "cash") {
         await client.query(
   `INSERT INTO public.customer_runner_dispatch_outbox (
      errand_id,
@@ -2109,6 +2113,7 @@ const {
     }),
   ],
 );
+        }
         const admins = await client.query("SELECT id FROM users WHERE role='admin' AND is_active=true");
         for (const admin of admins.rows) await client.query(
           "INSERT INTO notifications(user_id,kind,title,body,href,entity_type,entity_id) VALUES($1,'new_errand','New errand request',$2,'/','errand',$3)",
@@ -2122,6 +2127,7 @@ const {
       } finally { client.release(); }
             // Start dispatch immediately after the customer transaction commits.
       // The outbox remains the durable recovery mechanism if this call fails.
+      if (servicePaymentMethod === "cash") {
       after(async () => {
         const cronSecret = process.env.CRON_SECRET?.trim();
 
@@ -2176,6 +2182,7 @@ const {
           );
         }
       });
+      }
       return NextResponse.json({
         errand:row,
         price:{
@@ -2186,7 +2193,7 @@ const {
           distanceKm,
           servicePaymentMethod,
         },
-        paymentNotice:servicePaymentMethod==="in_app" ? "In-app payment is selected. The request remains unpaid until the configured payment provider confirms a successful transaction." : "Cash is selected for the errand-service fee. Any goods/seller amount is separate and paid to the seller."
+        paymentNotice:servicePaymentMethod==="in_app" ? "M-PESA must be confirmed before this errand is confirmed or dispatched to a Runner. No Runner will receive it until the Safaricom callback verifies payment." : "Cash is selected for the errand-service fee. Any goods/seller amount is separate and paid to the seller."
       },{status:201});
     } catch (e) {
       console.error("[SaMi request] Pricing/request creation failed:", e instanceof Error ? e.message : "unknown error");
@@ -2372,6 +2379,11 @@ const {
     if (!id) return error("Errand identifier is required.");
     const client = await databasePool().connect();
     let resultMessage = "";
+    let refundQueued = false;
+    let refundStatus = "not_required";
+    let refundReviewRequired = false;
+    let refundMessage = "No confirmed M-PESA payment needed reversal.";
+    let refundOutstandingAmount = 0;
     let notifyTarget: {id:string;kind:string;title:string;body:string;errandId:string}|null = null;
     try {
       await client.query("BEGIN");
@@ -2384,6 +2396,9 @@ const {
       let eventType = act;
       if (act === "assign") {
         if (user.role !== "admin" || !["requested","declined"].includes(previous)) throw new Error("Only operations can assign a new or declined errand.");
+        if (e.service_payment_method === "in_app" && e.payment_status !== "paid") {
+          throw new Error("The Customer must complete upfront M-PESA before operations can assign this errand.");
+        }
         const providerId = text(body.providerId,80);
         const provider = await client.query("SELECT u.id,pp.service_area,pp.service_categories FROM users u JOIN provider_profiles pp ON pp.user_id=u.id WHERE u.id=$1 AND u.role='provider' AND u.is_active=true AND pp.approval_status='approved' AND pp.available=true",[providerId]);
         if (!provider.rowCount) throw new Error("Choose an active, approved provider marked available.");
@@ -2409,6 +2424,9 @@ const {
           const assignedToMe = e.provider_id === user.id && previous === "assigned";
           const openRequest = !e.provider_id && previous === "requested";
           if (!assignedToMe && !openRequest) throw new Error("This request has already been accepted or is no longer available.");
+          if (e.service_payment_method === "in_app" && e.payment_status !== "paid") {
+            throw new Error("The Customer must complete upfront M-PESA before a Runner can accept this errand.");
+          }
 
           // Lock the provider profile while checking availability and active work. This prevents
           // accepting two open requests concurrently from different browser tabs.
@@ -2471,6 +2489,33 @@ const {
         const reason=text(body.reason,1000);
         next="cancelled";eventNote=reason||"Errand cancelled by "+user.role+".";
         await client.query("UPDATE errands SET status=$2,cancellation_reason=$3,version=version+1,updated_at=now() WHERE id=$1",[id,next,reason||null]);
+        if (canCustomer && e.service_payment_method === "in_app") {
+          const queued = await queueAllRemainingMpesRefunds(client, {
+            errandId: id,
+            customerId: e.customer_id,
+            idempotencyPrefix: `generic-cancellation:${id}`,
+            reason: "Customer cancelled the errand through the generic errand-action endpoint.",
+          });
+          refundQueued = queued.queuedCount > 0;
+          const summary = await getErrandRefundSummary(client, id);
+          refundStatus = queued.unallocatedAmount > 0.009
+            ? "partial"
+            : summary.status;
+          refundReviewRequired = summary.reviewRequired || queued.unallocatedAmount > 0.009;
+          refundOutstandingAmount = summary.outstandingAmount + queued.unallocatedAmount;
+          refundMessage = queued.unallocatedAmount > 0.009
+            ? describeRefundSummary(summary) + ` ${queued.unallocatedAmount.toLocaleString("en-KE")} KES has no matching STK receipt and needs SaMi support review.`
+            : describeRefundSummary(summary);
+          if (queued.unallocatedAmount > 0.009) {
+            await client.query(
+              `INSERT INTO public.errand_events
+                (errand_id,actor_id,event_type,from_status,to_status,note,metadata)
+               VALUES ($1::uuid,$2::uuid,'mpesa_refund_reconciliation_required',$3,$3,
+                 'Some paid M-PESA amount has no reversible STK receipt; operations review is required.',$4::jsonb)`,
+              [id, e.customer_id, previous, JSON.stringify({ unallocatedAmount: queued.unallocatedAmount })],
+            );
+          }
+        }
         const other = user.id===e.customer_id ? e.provider_id : e.customer_id;
         notifyTarget = other ? {id:other,kind:"cancellation",title:"Errand cancelled",body:e.public_code+" · "+eventNote,errandId:id} : null;
       } else if (act === "mark_paid" || act === "recordPayout" || act === "recordRefund" || act === "recordSellerPayment") {
@@ -2541,8 +2586,28 @@ const {
       const status=message.startsWith("Only ")||message.startsWith("This errand")?403:400;
       return error(message,status);
     } finally { client.release(); }
+    if (refundQueued) {
+      after(async () => {
+        const secret = process.env.CRON_SECRET?.trim();
+        if (!secret) return;
+        const base = process.env.APP_URL?.trim() || new URL(request.url).origin;
+        await fetch(new URL("/api/internal/mpesa-reversal-recovery", base), {
+          method: "POST",
+          headers: { Authorization: `Bearer ${secret}` },
+          cache: "no-store",
+        }).catch((cause) => console.error("[SaMi cancellation] M-PESA reversal wake failed.", cause instanceof Error ? cause.message : "unknown"));
+      });
+    }
     if(notifyTarget) await notify(notifyTarget.id,notifyTarget.kind,notifyTarget.title,notifyTarget.body,"/","errand",notifyTarget.errandId);
-    return NextResponse.json({ok:true,message:resultMessage,status:undefined});
+    return NextResponse.json({
+      ok: true,
+      message: resultMessage,
+      status: undefined,
+      refundStatus,
+      refundReviewRequired,
+      refundOutstandingAmount,
+      refundMessage,
+    });
   }
 
   if (action === "recordPayout" || action === "recordRefund") {

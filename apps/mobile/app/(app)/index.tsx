@@ -45,10 +45,10 @@ type ProfileResponse = {
 
 type DashboardErrand = {
   id: string;
-  public_code: string;
   title: string;
   category: string;
   status: string;
+  pickup_location?: string | null;
 };
 
 const NAVY = "#000535";
@@ -61,6 +61,7 @@ const SPACE = {
 
 const ACTIVE_ERRAND_STATUSES = new Set([
   "requested",
+  "quoted",
   "assigned",
   "accepted",
   "in_progress",
@@ -68,8 +69,8 @@ const ACTIVE_ERRAND_STATUSES = new Set([
 ]);
 
 const SERVICE_ROUTES: Record<HomeServiceId, string> = {
-  shop_deliver: "/(app)/services/shopping",
-  pickup_deliver: "/(app)/services/pickup",
+  shop_deliver: "/(app)/services/route",
+  pickup_deliver: "/(app)/services/route",
 };
 
 function SkeletonBlock({
@@ -257,6 +258,14 @@ const {
 
 const openService = useCallback(
   (service: HomeServiceId) => {
+    if (service === "shop_deliver") {
+      router.push({
+        pathname: "/(app)/services/route",
+        params: { mode: "receive", category: "shopping" },
+      } as never);
+      return;
+    }
+
     if (service === "pickup_deliver") {
       showOverlay({
         type: "info",
@@ -694,12 +703,12 @@ const openService = useCallback(
                   <Pressable
                     key={item.id}
                     accessibilityRole="button"
-                    accessibilityLabel={`Open errand ${item.public_code}`}
+                    accessibilityLabel="Open active errand"
                     onPress={() =>
                       router.push({
-                        pathname: "/(app)/errand/[id]",
+                        pathname: "/(app)/errand/[id]/tracking",
                         params: { id: item.id },
-                      })
+                      } as never)
                     }
                     style={({ pressed }) => ({
                       minHeight: 94,
@@ -727,7 +736,7 @@ const openService = useCallback(
                           fontWeight: "800",
                         }}
                       >
-                        {item.public_code}
+                        {item.pickup_location || "Your active errand"}
                       </Text>
 
                       <Text

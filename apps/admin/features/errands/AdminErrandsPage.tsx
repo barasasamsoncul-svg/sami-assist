@@ -51,10 +51,26 @@ type AdminErrand = {
   assignment: ErrandAssignment;
 };
 
+type PaymentReview = {
+  attemptId: string;
+  errandId: string;
+  publicCode: string;
+  customerName: string;
+  customerPhone: string | null;
+  amount: number;
+  currency: string;
+  status: string;
+  description: string | null;
+  createdAt: string;
+  checkoutRequestId: string | null;
+  statusCheckCount: number;
+};
+
 type ErrandsResponse = {
   ok?: boolean;
   error?: string;
   errands?: AdminErrand[];
+  paymentReviews?: PaymentReview[];
 };
 
 type Props = {
@@ -112,10 +128,10 @@ function formatMoney(value: number | null, currency: string) {
 function getAssignmentLabel(errand: AdminErrand): StatusPresentation {
   const assignment = errand.assignment;
 
-  // Customer confirmation is the final authority for customer-side completion.
+  // Runner completion directly completes the Customer errand in this workflow.
   if (errand.status === "completed") {
     return {
-      label: "Completed — Customer confirmed",
+      label: "Completed by Runner",
       className: "positive",
     };
   }
@@ -138,7 +154,7 @@ function getAssignmentLabel(errand: AdminErrand): StatusPresentation {
   // The Customer must still confirm or raise a dispute.
   if (errand.status === "completion_submitted") {
     return {
-      label: "Awaiting customer confirmation",
+      label: "Legacy completion reviews",
       className: "attention",
     };
   }
@@ -227,6 +243,10 @@ export default function AdminErrandsPage({
   adminName = "SaMi Administrator",
 }: Props) {
   const [errands, setErrands] = useState<AdminErrand[]>([]);
+  const [paymentReviews, setPaymentReviews] = useState<PaymentReview[]>([]);
+  const [reviewInputs, setReviewInputs] = useState<Record<string, { receipt: string; amount: string; note: string }>>({});
+  const [reviewBusy, setReviewBusy] = useState("");
+  const [reviewMessage, setReviewMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [logoutBusy, setLogoutBusy] = useState(false);
@@ -264,6 +284,19 @@ export default function AdminErrandsPage({
       setErrands(
         Array.isArray(data.errands) ? data.errands : [],
       );
+      const reviews = Array.isArray(data.paymentReviews) ? data.paymentReviews : [];
+      setPaymentReviews(reviews);
+      setReviewInputs((current) => {
+        const next = { ...current };
+        for (const item of reviews) {
+          next[item.attemptId] ??= {
+            receipt: "",
+            amount: String(item.amount),
+            note: "",
+          };
+        }
+        return next;
+      });
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -279,6 +312,61 @@ export default function AdminErrandsPage({
   useEffect(() => {
     void loadErrands();
   }, [loadErrands]);
+
+  function updateReviewInput(attemptId: string, field: "receipt" | "amount" | "note", value: string) {
+    setReviewInputs((current) => ({
+      ...current,
+      [attemptId]: {
+        receipt: current[attemptId]?.receipt ?? "",
+        amount: current[attemptId]?.amount ?? "",
+        note: current[attemptId]?.note ?? "",
+        [field]: value,
+      },
+    }));
+  }
+
+  async function reconcilePayment(item: PaymentReview, decision: "verified_success" | "verified_failed") {
+    if (reviewBusy) return;
+    const values = reviewInputs[item.attemptId] ?? { receipt: "", amount: String(item.amount), note: "" };
+    if (values.note.trim().length < 10) {
+      setReviewMessage("Add a clear reconciliation note (at least 10 characters).");
+      return;
+    }
+    if (decision === "verified_success" && (!values.receipt.trim() || Number(values.amount) !== item.amount)) {
+      setReviewMessage("Enter the exact M-PESA receipt and amount shown on the Safaricom statement.");
+      return;
+    }
+
+    setReviewBusy(item.attemptId);
+    setReviewMessage("");
+    try {
+      const response = await fetch("/api/admin/payments/mpesa/reconcile", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          paymentAttemptId: item.attemptId,
+          decision,
+          receipt: values.receipt.trim(),
+          amount: Number(values.amount),
+          note: values.note.trim(),
+        }),
+        cache: "no-store",
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.status === 401) {
+        window.location.assign("/admin/login");
+        return;
+      }
+      if (!response.ok || !data.ok) throw new Error(data.error || "Payment reconciliation could not be saved.");
+      setReviewMessage(data.message || "Payment reconciliation recorded.");
+      await loadErrands(true);
+    } catch (cause) {
+      setReviewMessage(cause instanceof Error ? cause.message : "Payment reconciliation failed.");
+    } finally {
+      setReviewBusy("");
+    }
+  }
 
   async function logout() {
     if (logoutBusy) return;
@@ -429,7 +517,7 @@ export default function AdminErrandsPage({
 
               <p>
                 Monitor automatic Runner dispatch, active errands,
-                customer confirmations and operational exceptions.
+                Runner completion and operational exceptions.
                 Admin intervention is reserved for issues requiring review.
               </p>
             </div>
@@ -464,7 +552,7 @@ export default function AdminErrandsPage({
             </section>
 
             <section className="metric-card">
-              <span>Customer-confirmed completions</span>
+              <span>Runner-completed errands</span>
               <strong>{customerConfirmed}</strong>
             </section>
           </div>
@@ -480,6 +568,63 @@ export default function AdminErrandsPage({
           ) : null}
 
           <div className="view-stack">
+            <section className="surface-card" aria-labelledby="payment-review-heading">
+              <div className="surface-heading">
+                <div>
+                  <h2 id="payment-review-heading">M-PESA payments requiring reconciliation</h2>
+                  <p>Do not approve a payment from a Customer screenshot alone. Compare the receipt and exact amount with Safaricom or the business statement before recording a result.</p>
+                </div>
+                <span className="soft-count" aria-label={`${paymentReviews.length} payments requiring review`}>{paymentReviews.length}</span>
+              </div>
+              {reviewMessage ? <div className="alert" role="status" aria-live="polite">{reviewMessage}</div> : null}
+              {paymentReviews.length === 0 ? (
+                <div className="empty-state"><h3>No unresolved STK attempts</h3><p>Attempts with an unknown Safaricom result will appear here once automatic reconciliation needs manual verification.</p></div>
+              ) : (
+                <div style={{ display: "grid", gap: 18 }}>
+                  {paymentReviews.map((item) => {
+                    const values = reviewInputs[item.attemptId] ?? { receipt: "", amount: String(item.amount), note: "" };
+                    return (
+                      <article key={item.attemptId} style={{ border: "1px solid var(--border, #d9deea)", borderRadius: 14, padding: 16, display: "grid", gap: 10 }}>
+                        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 12 }}>
+                          <div>
+                            <strong>{item.publicCode} · {item.customerName}</strong>
+                            <div style={{ color: "var(--muted, #667085)", fontSize: 13 }}>{item.customerPhone || "No phone"} · {formatDate(item.createdAt)}</div>
+                          </div>
+                          <span className="status-badge attention">{readable(item.status)} · {formatMoney(item.amount, item.currency)}</span>
+                        </div>
+                        <div style={{ fontSize: 13, color: "var(--muted, #667085)" }}>
+                          {item.description || "Safaricom result has not reached SaMi."}
+                          {item.checkoutRequestId ? <div>Checkout: {item.checkoutRequestId}</div> : null}
+                          <div>Automatic status checks: {item.statusCheckCount}</div>
+                        </div>
+                        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
+                          <label style={{ display: "grid", gap: 5, fontSize: 13 }}>
+                            Safaricom receipt
+                            <input value={values.receipt} onChange={(event) => updateReviewInput(item.attemptId, "receipt", event.target.value.toUpperCase())} placeholder="e.g. QWE123ABC" style={{ padding: "10px 12px", borderRadius: 8, border: "1px solid var(--border, #d9deea)", minWidth: 0 }} />
+                          </label>
+                          <label style={{ display: "grid", gap: 5, fontSize: 13 }}>
+                            Verified amount (KES)
+                            <input type="number" min="1" step="1" value={values.amount} onChange={(event) => updateReviewInput(item.attemptId, "amount", event.target.value)} style={{ padding: "10px 12px", borderRadius: 8, border: "1px solid var(--border, #d9deea)", minWidth: 0 }} />
+                          </label>
+                          <label style={{ display: "grid", gap: 5, fontSize: 13, gridColumn: "1 / -1" }}>
+                            Operations reconciliation note
+                            <textarea rows={2} value={values.note} onChange={(event) => updateReviewInput(item.attemptId, "note", event.target.value)} placeholder="Record the statement or Safaricom verification source." style={{ padding: "10px 12px", borderRadius: 8, border: "1px solid var(--border, #d9deea)", resize: "vertical" }} />
+                          </label>
+                        </div>
+                        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                          <button type="button" className="button primary" disabled={Boolean(reviewBusy)} onClick={() => void reconcilePayment(item, "verified_success")}>
+                            {reviewBusy === item.attemptId ? "Saving…" : "Verified paid"}
+                          </button>
+                          <button type="button" className="button ghost" disabled={Boolean(reviewBusy)} onClick={() => void reconcilePayment(item, "verified_failed")}>
+                            Verified failed
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
             <section
               className="surface-card"
               aria-labelledby="errands-heading"

@@ -1,10 +1,12 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { randomUUID } from "node:crypto";
 
 import { getCurrentUser } from "@/lib/auth";
 import { databasePool } from "@/lib/db";
 import { query as runnerQuery } from "@/apps/runner/server/db";
 import { getRoadRoute } from "@/lib/location";
+import { enqueueRunnerPayoutSync } from "@/lib/payments/runner-payout-sync";
+import { queueMpesRefund } from "@/lib/payments/mpesa/refund-queue";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -155,6 +157,7 @@ export async function PATCH(request: Request, context: RouteContext) {
 
   const client = await databasePool().connect();
   let updatedErrand: Record<string, unknown> | null = null;
+  let settlementWorkerRequired = false;
   try {
     await client.query("BEGIN");
 
@@ -406,10 +409,12 @@ export async function PATCH(request: Request, context: RouteContext) {
       return responseError("This edit only permits changing the selected route location. Keep the other route locations unchanged.", 409);
     }
 
-    const tripStarted =
+    const runnerAssigned =
       Boolean(latestRunnerJob) &&
-      ["pickup_en_route", "pickup_arrived", "delivery_in_progress"].includes(currentRunnerStage) &&
       ["accepted", "in_progress"].includes(latestRunnerJob?.status ?? "");
+    const tripStarted =
+      runnerAssigned &&
+      ["pickup_en_route", "pickup_arrived", "delivery_in_progress"].includes(currentRunnerStage);
 
     if (tripStarted && editTarget === "all") {
       await client.query("ROLLBACK");
@@ -446,7 +451,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     );
     const routeStopsChanged = !routeStopsUnchanged;
     const requiresRunnerApproval =
-      tripStarted &&
+      (tripStarted || (runnerAssigned && addedStops.length > 0)) &&
       (routeStopsChanged || addedStops.length > 0 || !pickupUnchanged || !deliveryUnchanged);
 
     const succeededPayments = await client.query(
@@ -463,13 +468,26 @@ export async function PATCH(request: Request, context: RouteContext) {
            WHERE errand_id = $1::uuid
              AND record_type = 'refund'
              AND method = 'M-Pesa'
-             AND status IN ('recorded', 'reconciled')), 0)::numeric AS amount`,
+             AND status IN ('recorded', 'reconciled')), 0)
+          AS amount`,
       [id],
     );
     const amountAlreadyPaid = roundMoney(Number(succeededPayments.rows[0]?.amount ?? 0));
+    const previousCashDueAmount = Math.max(0, roundMoney(Number(errand.cash_due_amount ?? 0)));
+    const cashDueAmount = errand.service_payment_method === "in_app"
+      ? runnerAssigned && addedStops.length > 0
+        ? Math.max(0, roundMoney(serviceFee - amountAlreadyPaid))
+        : Math.min(previousCashDueAmount, Math.max(0, roundMoney(serviceFee - amountAlreadyPaid)))
+      : 0;
+    const cashDueProviderEarningAmount = errand.service_payment_method === "in_app" && serviceFee > 0
+      ? Math.min(
+          providerEarningAmount,
+          Math.max(0, roundMoney(providerEarningAmount * cashDueAmount / serviceFee)),
+        )
+      : 0;
     const additionalPaymentAmount =
       errand.service_payment_method === "in_app"
-        ? Math.max(0, roundMoney(serviceFee - amountAlreadyPaid))
+        ? Math.max(0, roundMoney(serviceFee - amountAlreadyPaid - cashDueAmount))
         : 0;
     const requiresPayment = additionalPaymentAmount > 0;
     const routeChangeId = randomUUID();
@@ -501,7 +519,13 @@ export async function PATCH(request: Request, context: RouteContext) {
       transportQuoteSnapshot,
       previousServiceFeeAmount: Number(errand.service_fee_amount ?? 0),
       amountAlreadyPaid,
+      surplusRefundAmount: errand.service_payment_method === "in_app"
+        ? Math.max(0, roundMoney(amountAlreadyPaid - serviceFee))
+        : 0,
       additionalPaymentAmount,
+      cashDueAmount,
+      cashDueProviderEarningAmount,
+      cashCollectionAtCompletion: cashDueAmount > 0,
       paymentRequired: requiresPayment,
       paymentStatus: requiresPayment ? "not_started" : "not_required",
       runnerApprovalRequired: requiresRunnerApproval,
@@ -525,7 +549,7 @@ export async function PATCH(request: Request, context: RouteContext) {
           user.id,
           errand.status,
           requiresRunnerApproval
-            ? "Customer requested a route change during an active journey. Runner approval is required."
+            ? "Customer requested a route change while a Runner is assigned. Runner approval is required."
             : "Customer requested a route update that requires an additional in-app service-fee payment.",
           JSON.stringify({
             routeChangeId,
@@ -534,6 +558,8 @@ export async function PATCH(request: Request, context: RouteContext) {
             dropoffChanged: !deliveryUnchanged,
             addedStopCount: addedStops.length,
             additionalPaymentAmount,
+            cashDueAmount,
+            cashCollectionAtCompletion: cashDueAmount > 0,
             requiresRunnerApproval,
             servicePaymentMethod: errand.service_payment_method,
           }),
@@ -551,6 +577,8 @@ export async function PATCH(request: Request, context: RouteContext) {
             requiresRunnerApproval,
             requiresPayment,
             additionalPaymentAmount,
+            cashDueAmount,
+            cashCollectionAtCompletion: cashDueAmount > 0,
             addedStops,
           },
           errand: updatedErrand,
@@ -592,6 +620,32 @@ export async function PATCH(request: Request, context: RouteContext) {
     );
     updatedErrand = saved.rows[0] ?? null;
 
+    if (errand.service_payment_method === "in_app" && amountAlreadyPaid > serviceFee + 0.009) {
+      const refund = await queueMpesRefund(client, {
+        errandId: id,
+        customerId: user.id,
+        amount: roundMoney(amountAlreadyPaid - serviceFee),
+        idempotencyPrefix: `route-reduction:${routeChangeId}`,
+        reason: "Approved route reduction returned the excess M-PESA service fee.",
+      });
+      settlementWorkerRequired = settlementWorkerRequired || refund.queuedCount > 0;
+      if (refund.unallocatedAmount > 0.009) {
+        await client.query(
+          `INSERT INTO public.errand_events
+            (errand_id,actor_id,event_type,from_status,to_status,note,metadata)
+           VALUES ($1::uuid,$2::uuid,'mpesa_refund_reconciliation_required',$3,$3,
+             'The route reduction created a surplus that could not be matched to a reversible STK receipt.',$4::jsonb)`,
+          [id, user.id, errand.status, JSON.stringify({ routeChangeId, unallocatedAmount: refund.unallocatedAmount })],
+        );
+      }
+    }
+    await enqueueRunnerPayoutSync(client, {
+      errandId: id,
+      payoutAmount: providerEarningAmount,
+      currency: String(errand.currency || "KES"),
+    });
+    settlementWorkerRequired = true;
+
     await client.query(
       "INSERT INTO public.errand_events (errand_id, actor_id, event_type, from_status, to_status, note, metadata) VALUES ($1::uuid, $2::uuid, 'route_updated', $3, $3, 'Customer updated the route and the new route was applied.', $4::jsonb)",
       [
@@ -610,6 +664,18 @@ export async function PATCH(request: Request, context: RouteContext) {
     );
 
     await client.query("COMMIT");
+    if (settlementWorkerRequired) {
+      after(async () => {
+        const secret = process.env.CRON_SECRET?.trim();
+        if (!secret) return;
+        const base = process.env.APP_URL?.trim() || new URL(request.url).origin;
+        await fetch(new URL("/api/internal/platform-recovery", base), {
+          method: "POST",
+          headers: { Authorization: `Bearer ${secret}` },
+          cache: "no-store",
+        }).catch((cause) => console.error("[SaMi Customer route] Settlement recovery wake failed.", cause instanceof Error ? cause.message : "unknown"));
+      });
+    }
   } catch (cause) {
     await client.query("ROLLBACK").catch(() => undefined);
     console.error(

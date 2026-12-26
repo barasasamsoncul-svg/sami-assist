@@ -834,7 +834,7 @@ function continueCompletionFlow(
   const paymentMethod = currentJob.servicePaymentMethod;
 
   // Already paid: proceed to Customer rating.
-  if (paymentStatus === "paid") {
+  if (paymentStatus === "paid" && Number(currentJob.cashDueAmount ?? 0) <= 0.01) {
     router.push({
       pathname: "/(app)/customer-rating/[id]",
       params: {
@@ -1120,6 +1120,11 @@ function handleStageButtonPress() {
                 Number(pendingRouteChange.additionalPaymentAmount ?? 0),
                 runnerCurrency,
               )}
+            </Text>
+          ) : null}
+          {Number(pendingRouteChange.cashDueAmount ?? 0) > 0 ? (
+            <Text style={{ color: colors.text, fontSize: 12, lineHeight: 18, fontWeight: "700" }}>
+              If approved, collect {formatRunnerPayout(Number(pendingRouteChange.cashDueAmount), runnerCurrency)} from the Customer in cash at completion.
             </Text>
           ) : null}
           <View style={{ flexDirection: "row", gap: 10 }}>

@@ -43,7 +43,7 @@ import {
   type PickupDeliveryRouteUpdate,
 } from "@/features/errands/pickup-delivery-route-draft";
 
-type PickupMode = "send" | "receive";
+type PickupMode = "send" | "receive" | "shop";
 type TransportType = "bicycle" | "motorbike" | "vehicle";
 type AccountMode = "personal" | "business";
 type PaymentMethod = "cash" | "in_app";
@@ -238,6 +238,7 @@ export default function PickupDeliveryIntakeScreen({
 }: {
   mode: PickupMode;
 }) {
+  const routeDraftMode = mode === "shop" ? "receive" : mode;
   const {
     colors,
     common,
@@ -273,9 +274,9 @@ export default function PickupDeliveryIntakeScreen({
 
   useFocusEffect(
     useCallback(() => {
-      const updatedRoute = takePickupDeliveryRouteUpdate(mode);
+      const updatedRoute = takePickupDeliveryRouteUpdate(routeDraftMode);
       if (updatedRoute) setRouteOverride(updatedRoute);
-    }, [mode]),
+    }, [routeDraftMode]),
   );
 
   const pickupLabel = routeOverride?.pickupLabel ?? routeParams.pickupLabel ?? "";
@@ -319,12 +320,14 @@ export default function PickupDeliveryIntakeScreen({
       : null;
 
   const contactRole =
-    mode === "send" ? "Receiver" : "Sender";
+    mode === "send" ? "Receiver" : mode === "shop" ? "Runner" : "Sender";
 
   const optionalMessageLabel =
-    mode === "send"
-      ? "Message to receiver (optional)"
-      : "Message to sender (optional)";
+    mode === "shop"
+      ? "Instructions for your Runner (optional)"
+      : mode === "send"
+        ? "Message to receiver (optional)"
+        : "Message to sender (optional)";
 
   // ---------------------------------------------------------
   // Customer-entered information
@@ -332,6 +335,8 @@ export default function PickupDeliveryIntakeScreen({
 
   const [contactName, setContactName] = useState("");
   const [contactPhone, setContactPhone] = useState("");
+  const [shoppingList, setShoppingList] = useState("");
+  const [preferredStore, setPreferredStore] = useState("");
   const [optionalMessage, setOptionalMessage] = useState("");
 
   const [accountMode, setAccountMode] =
@@ -695,21 +700,31 @@ export default function PickupDeliveryIntakeScreen({
       return;
     }
 
-    if (contactName.trim().length < 2) {
-      showReviewError(
-        `Enter the ${contactRole.toLowerCase()}'s name before confirming delivery.`,
-      );
-      return;
-    }
-
     const normalizedContactPhone =
-      normalizeKenyanPhone(contactPhone);
+      mode === "shop" ? null : normalizeKenyanPhone(contactPhone);
 
-    if (!normalizedContactPhone) {
-      showReviewError(
-        `Enter a valid Kenyan mobile number for the ${contactRole.toLowerCase()}.`,
-      );
-      return;
+    if (mode === "shop") {
+      if (shoppingList.trim().length < 3) {
+        showReviewError("Add the items you want your Runner to buy.");
+        return;
+      }
+      if (preferredStore.trim().length < 2) {
+        showReviewError("Enter the preferred shop or supermarket.");
+        return;
+      }
+    } else {
+      if (contactName.trim().length < 2) {
+        showReviewError(
+          `Enter the ${contactRole.toLowerCase()}'s name before confirming delivery.`,
+        );
+        return;
+      }
+      if (!normalizedContactPhone) {
+        showReviewError(
+          `Enter a valid Kenyan mobile number for the ${contactRole.toLowerCase()}.`,
+        );
+        return;
+      }
     }
 
     let normalizedMpesaPhone: string | null = null;
@@ -742,14 +757,21 @@ export default function PickupDeliveryIntakeScreen({
     const message = optionalMessage.trim();
 
     const requestTitle =
-      mode === "send" ? "Send delivery" : "Receive delivery";
+      mode === "shop" ? "Shop & Deliver" : mode === "send" ? "Send delivery" : "Receive delivery";
 
-    const descriptionParts = [
-      `Request type: ${mode === "send" ? "Send" : "Receive"}`,
-      `Account type: ${accountMode === "business" ? "Business" : "Personal"}`,
-      `${contactRole} name: ${contactName.trim()}`,
-      `${contactRole} phone: ${normalizedContactPhone}`,
-    ];
+    const descriptionParts = mode === "shop"
+      ? [
+          "Request type: Shop & Deliver",
+          `Account type: ${accountMode === "business" ? "Business" : "Personal"}`,
+          `Preferred shop: ${preferredStore.trim()}`,
+          `Shopping list: ${shoppingList.trim()}`,
+        ]
+      : [
+          `Request type: ${mode === "send" ? "Send" : "Receive"}`,
+          `Account type: ${accountMode === "business" ? "Business" : "Personal"}`,
+          `${contactRole} name: ${contactName.trim()}`,
+          `${contactRole} phone: ${normalizedContactPhone}`,
+        ];
 
     if (message) {
       descriptionParts.push(
@@ -779,7 +801,7 @@ export default function PickupDeliveryIntakeScreen({
         "createErrand",
         {
           title: requestTitle,
-          category: "pickup_delivery",
+          category: mode === "shop" ? "shopping" : "pickup_delivery",
           description: requestDescription,
           serviceArea,
 
@@ -904,7 +926,8 @@ export default function PickupDeliveryIntakeScreen({
     router.push({
       pathname: "/(app)/services/route",
       params: {
-        mode,
+        mode: routeDraftMode,
+        category: mode === "shop" ? "shopping" : "pickup_delivery",
         reviewEdit: "1",
         pickupLat: String(pickupLatitude),
         pickupLng: String(pickupLongitude),
@@ -1160,7 +1183,7 @@ function goBackToRoute() {
 
               <View style={{ flex: 1, gap: 3 }}>
                 <Text style={common.eyebrow}>
-                  PICK UP & DELIVER
+                  {mode === "shop" ? "SHOP & DELIVER" : "PICK UP & DELIVER"}
                 </Text>
 
                 <Text
@@ -1169,7 +1192,7 @@ function goBackToRoute() {
                     { fontSize: 25, lineHeight: 31 },
                   ]}
                 >
-                  Review delivery
+                  {mode === "shop" ? "Review shopping errand" : "Review delivery"}
                 </Text>
               </View>
             </View>
@@ -1206,7 +1229,7 @@ function goBackToRoute() {
 
               <View style={{ flex: 1, gap: 4 }}>
                 <Text style={common.subtitle}>
-                  Pickup location
+                  {mode === "shop" ? "Preferred shop location" : "Pickup location"}
                 </Text>
 
                 <Text
@@ -1240,6 +1263,39 @@ function goBackToRoute() {
               />
             </Pressable>
 
+            {mode === "shop" ? (
+              <View style={common.card}>
+                <Text style={{ color: colors.text, fontSize: 18, fontWeight: "900" }}>
+                  What should we buy?
+                </Text>
+                <Text style={common.subtitle}>
+                  List items and quantities. The Runner buys them from the selected shop; goods are paid for separately from the SaMi service fee.
+                </Text>
+                <TextInput
+                  value={shoppingList}
+                  onChangeText={setShoppingList}
+                  placeholder="Example: 2 loaves of bread, 1 litre of milk, 1 kg of rice"
+                  placeholderTextColor={colors.muted}
+                  multiline
+                  maxLength={1800}
+                  textAlignVertical="top"
+                  style={[common.input, { minHeight: 105, paddingTop: spacing.md }]}
+                />
+                <Text style={{ color: colors.text, fontSize: 16, fontWeight: "800" }}>
+                  Preferred shop
+                </Text>
+                <TextInput
+                  value={preferredStore}
+                  onChangeText={setPreferredStore}
+                  placeholder="Enter supermarket or shop name"
+                  placeholderTextColor={colors.muted}
+                  autoCapitalize="words"
+                  maxLength={120}
+                  style={common.input}
+                />
+              </View>
+            ) : (
+            <>
             {/* RECEIVER / SENDER */}
             <View style={common.card}>
               <View
@@ -1378,6 +1434,8 @@ function goBackToRoute() {
                   : "The person handing over this parcel will be contacted using these details."}
               </Text>
             </View>
+            </>
+            )}
 
             {/* DELIVERY */}
             <Pressable
@@ -1908,12 +1966,12 @@ function goBackToRoute() {
                   />
 
                   <Text style={common.primaryButtonText}>
-                    Submitting delivery...
+                    {mode === "shop" ? "Submitting shopping errand..." : "Submitting delivery..."}
                   </Text>
                 </View>
               ) : (
                 <Text style={common.primaryButtonText}>
-                  Confirm delivery
+                  {mode === "shop" ? "Place shopping errand" : "Confirm delivery"}
                 </Text>
               )}
             </Pressable>

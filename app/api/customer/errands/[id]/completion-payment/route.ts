@@ -39,9 +39,10 @@ export async function GET(request: Request, context: RouteContext) {
       currency: string | null;
       service_payment_method: string;
       payment_status: string;
+      cash_due_amount: number | string | null;
     }>(
       `SELECT id::text AS id, public_code, status, service_fee_amount,
-              currency, service_payment_method, payment_status
+              currency, service_payment_method, payment_status, cash_due_amount
        FROM public.errands
        WHERE id = $1::uuid AND customer_id = $2::uuid
        LIMIT 1`,
@@ -69,8 +70,11 @@ export async function GET(request: Request, context: RouteContext) {
       return respond("The saved service fee is invalid.", 409);
     }
 
+    const cashDueAmount = errand.service_payment_method === "in_app"
+      ? Math.max(0, Number(errand.cash_due_amount ?? 0))
+      : amount;
     let cashCollectedAmount = 0;
-    if (errand.service_payment_method === "cash") {
+    if (cashDueAmount > 0) {
       const cashResult = await customerQuery<{ amount: number | string }>(
         `SELECT COALESCE(SUM(amount), 0)::numeric AS amount
          FROM public.payment_records
@@ -83,12 +87,13 @@ export async function GET(request: Request, context: RouteContext) {
       cashCollectedAmount = Number(cashResult.rows[0]?.amount ?? 0);
     }
 
+    const cashOutstandingAmount = Math.max(0, Math.round((cashDueAmount - cashCollectedAmount) * 100) / 100);
     const paymentConfirmed =
       amount <= 0 ||
       (errand.service_payment_method === "in_app"
-        ? errand.payment_status === "paid"
+        ? errand.payment_status === "paid" && cashOutstandingAmount <= 0.01
         : errand.service_payment_method === "cash" &&
-          cashCollectedAmount + 0.01 >= amount);
+          cashOutstandingAmount <= 0.01);
 
     const customerCompletionReady = ["completion_submitted", "completed"].includes(errand.status);
     const runnerCompleted =
@@ -117,7 +122,9 @@ export async function GET(request: Request, context: RouteContext) {
         currency: errand.currency?.trim() || "KES",
         paymentMethod: errand.service_payment_method,
         paymentStatus: errand.payment_status,
+        cashDueAmount,
         cashCollectedAmount,
+        cashOutstandingAmount,
         paymentConfirmed,
       },
       runner: {

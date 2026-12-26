@@ -1,4 +1,6 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
+import { queueAllRemainingMpesRefunds } from "@/lib/payments/mpesa/refund-queue";
+import { describeRefundSummary, getErrandRefundSummary } from "@/lib/payments/mpesa/refund-summary";
 import type { PoolClient } from "pg";
 
 import { getCurrentUser } from "@/lib/auth";
@@ -108,7 +110,19 @@ export async function POST(request: Request, context: RouteContext) {
       return respond("Errand not found.", 404);
     }
 
-    if (errand.status === "cancelled" && runnerJob?.status === "cancelled") {
+    if (errand.status === "cancelled" && (!runnerJob || runnerJob.status === "cancelled")) {
+      const refundSummary = await getErrandRefundSummary(customerClient, errand.id);
+      const unallocated = await customerClient.query<{ amount: string | number }>(
+        `SELECT COALESCE(SUM((metadata->>'unallocatedAmount')::numeric),0)::numeric(12,2)::text AS amount
+         FROM public.errand_events
+         WHERE errand_id=$1::uuid
+           AND event_type='mpesa_refund_reconciliation_required'`,
+        [errand.id],
+      );
+      const unallocatedAmount = Number(unallocated.rows[0]?.amount ?? 0);
+      const refundStatus = unallocatedAmount > 0.009
+        ? "partial"
+        : refundSummary.status;
       await customerClient.query("COMMIT");
       customerTransactionOpen = false;
       await runnerClient.query("COMMIT");
@@ -118,8 +132,13 @@ export async function POST(request: Request, context: RouteContext) {
         ok: true,
         status: "cancelled",
         message: "This delivery is already cancelled.",
-        refundReviewRequired:
-          errand.service_payment_method === "in_app" && errand.payment_status === "paid",
+        refundReviewRequired: refundSummary.reviewRequired || unallocatedAmount > 0.009,
+        refundStatus,
+        refundAmount: refundSummary.confirmedAmount,
+        refundOutstandingAmount: refundSummary.outstandingAmount + unallocatedAmount,
+        refundMessage: unallocatedAmount > 0.009
+          ? describeRefundSummary(refundSummary) + ` ${unallocatedAmount.toLocaleString("en-KE")} KES has no matching STK receipt and needs SaMi support review.`
+          : describeRefundSummary(refundSummary),
       }, { headers: { "Cache-Control": "no-store, private" } });
     }
 
@@ -327,6 +346,33 @@ export async function POST(request: Request, context: RouteContext) {
       return respond("The delivery could not be cancelled because its status changed.", 409);
     }
 
+    let refundQueued = false;
+    let refundUnallocatedAmount = 0;
+    if (errand.service_payment_method === "in_app") {
+      const queued = await queueAllRemainingMpesRefunds(customerClient, {
+        errandId: errand.id,
+        customerId: user.id,
+        idempotencyPrefix: `cancellation:${errand.id}`,
+        reason: "Customer cancelled the errand; return all remaining M-PESA service-fee payments.",
+      });
+      refundQueued = queued.queuedCount > 0;
+      refundUnallocatedAmount = queued.unallocatedAmount;
+      if (refundUnallocatedAmount > 0.009) {
+        await customerClient.query(
+          `INSERT INTO public.errand_events
+            (errand_id,actor_id,event_type,from_status,to_status,note,metadata)
+           VALUES ($1::uuid,$2::uuid,'mpesa_refund_reconciliation_required',$3,$3,
+             'Some paid M-PESA amount has no reversible STK receipt and needs operations review.',$4::jsonb)`,
+          [
+            errand.id,
+            user.id,
+            errand.status,
+            JSON.stringify({ unallocatedAmount: refundUnallocatedAmount }),
+          ],
+        );
+      }
+    }
+
     await customerClient.query(
       `INSERT INTO public.errand_events
          (errand_id, actor_id, event_type, from_status, to_status, note, metadata)
@@ -364,6 +410,19 @@ export async function POST(request: Request, context: RouteContext) {
     await customerClient.query("COMMIT");
     customerTransactionOpen = false;
 
+    if (refundQueued) {
+      after(async () => {
+        const secret = process.env.CRON_SECRET?.trim();
+        if (!secret) return;
+        const base = process.env.APP_URL?.trim() || new URL(request.url).origin;
+        await fetch(new URL("/api/internal/mpesa-reversal-recovery", base), {
+          method: "POST",
+          headers: { Authorization: `Bearer ${secret}` },
+          cache: "no-store",
+        }).catch((cause) => console.error("[SaMi cancellation] M-PESA reversal wake failed.", cause instanceof Error ? cause.message : "unknown"));
+      });
+    }
+
     const dispatchSecret = process.env.CRON_SECRET?.trim();
     if (dispatchSecret) {
       const dispatchBaseUrl = process.env.APP_URL?.trim() || new URL(request.url).origin;
@@ -378,12 +437,21 @@ export async function POST(request: Request, context: RouteContext) {
       ));
     }
 
+    const refundSummary = await getErrandRefundSummary(customerClient, errand.id);
+    const refundStatus = refundUnallocatedAmount > 0.009
+      ? "partial"
+      : refundSummary.status;
     return NextResponse.json({
       ok: true,
       status: "cancelled",
       message: "Your delivery has been cancelled.",
-      refundReviewRequired:
-        errand.service_payment_method === "in_app" && errand.payment_status === "paid",
+      refundReviewRequired: refundSummary.reviewRequired || refundUnallocatedAmount > 0.009,
+      refundStatus,
+      refundAmount: refundSummary.confirmedAmount,
+      refundOutstandingAmount: refundSummary.outstandingAmount + refundUnallocatedAmount,
+      refundMessage: refundUnallocatedAmount > 0.009
+        ? describeRefundSummary(refundSummary) + ` ${refundUnallocatedAmount.toLocaleString("en-KE")} KES has no matching STK receipt and needs SaMi support review.`
+        : describeRefundSummary(refundSummary),
     }, { headers: { "Cache-Control": "no-store, private" } });
   } catch (cause) {
     if (customerTransactionOpen) await rollback(customerClient);

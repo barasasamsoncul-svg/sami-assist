@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Pressable,
   ScrollView,
@@ -26,27 +26,13 @@ import {
   clearRunnerSession,
 } from "@/api";
 
-type Section =
-  | "offers"
-  | "rating"
-  | "acceptance"
-  | "menu"
-  | "help"
-  | "performance"
-  | "earnings"
-  | "settings"
-  | "privacy";
+type Section = "menu" | "earnings" | "settings" | "privacy";
 
 const TITLES: Record<Section, string> = {
-  offers: "Offers & Rewards",
-  rating: "Your rating",
-  acceptance: "Acceptance rate",
-  performance: "Performance",
   earnings: "Earnings",
   settings: "Settings",
   privacy: "Privacy",
   menu: "Runner menu",
-  help: "Help & support",
 };
 
 export default function RunnerDashboardSectionScreen() {
@@ -60,23 +46,13 @@ export default function RunnerDashboardSectionScreen() {
     showOverlay,
   } = useRunnerTheme();
 
-  const rawSection = String(params.section ?? "offers");
+  const rawSection = String(params.section ?? "menu");
 
   const section: Section = (
-    [
-      "offers",
-      "rating",
-      "acceptance",
-      "menu",
-      "help",
-      "performance",
-      "earnings",
-      "settings",
-      "privacy",
-    ] as string[]
+    ["menu", "earnings", "settings", "privacy"] as string[]
   ).includes(rawSection)
     ? (rawSection as Section)
-    : "offers";
+    : "menu";
 
   const [signingOut, setSigningOut] = useState(false);
 
@@ -139,22 +115,6 @@ void (async () => {
     });
   }, [showOverlay, signingOut]);
 
-  const emptyCopy = useMemo(() => {
-    if (section === "rating") {
-      return "Customer rating data is not currently exposed by the Runner API. This page is ready for the rating history when that service is connected.";
-    }
-
-    if (section === "acceptance") {
-      return "Offer acceptance statistics are not currently exposed by the Runner API. This page is ready for the live acceptance rate and its history when that service is connected.";
-    }
-
-    if (section === "help") {
-      return "Support details have not yet been connected to the Runner app. This space is reserved for SaMi support channels and help topics.";
-    }
-
-    return "Choose an option below.";
-  }, [section]);
-
   return (
     <View style={[styles.root, { backgroundColor: colors.paper }]}>
       <View
@@ -196,94 +156,7 @@ void (async () => {
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {section === "offers" ? (
-          <>
-            <View
-              style={[
-                styles.introCard,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.introIcon,
-                  { backgroundColor: colors.blueSoft },
-                ]}
-              >
-                <Ionicons
-                  name="gift-outline"
-                  size={25}
-                  color={colors.blue}
-                />
-              </View>
-
-              <View style={styles.flexOne}>
-                <Text
-                  style={[
-                    styles.introTitle,
-                    { color: colors.text },
-                  ]}
-                >
-                  Offers & Rewards
-                </Text>
-
-                <Text
-                  style={[
-                    styles.introCopy,
-                    { color: colors.textMuted },
-                  ]}
-                >
-                  Discover SaMi promotions, incentives and
-                  rewards designed for Runner partners.
-                </Text>
-              </View>
-            </View>
-
-            <View
-              style={[
-                styles.emptyCard,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              <Ionicons
-                name="gift-outline"
-                size={34}
-                color={colors.iconMuted}
-              />
-
-              <Text
-                style={[
-                  styles.cardTitle,
-                  { color: colors.text },
-                ]}
-              >
-                Nothing available yet
-              </Text>
-
-              <Text
-                style={[
-                  styles.bodyText,
-                  {
-                    color: colors.textMuted,
-                    textAlign: "center",
-                  },
-                ]}
-              >
-                Promotions and rewards will appear here when
-                they become available. Customer errands arrive
-                separately through Incoming Errand.
-              </Text>
-            </View>
-          </>
-        ) : section === "performance" ? (
-          <PerformanceOverview colors={colors} />
-        ) : section === "earnings" ? (
+        {section === "earnings" ? (
           <EarningsOverview colors={colors} />
         ) : section === "settings" ? (
           <SettingsOverview
@@ -342,18 +215,6 @@ void (async () => {
 
             <MenuRow
               colors={colors}
-              icon="headset-outline"
-              label="Help & support"
-              onPress={() =>
-                router.push({
-                  pathname: "/(app)/runner-section" as never,
-                  params: { section: "help" },
-                } as never)
-              }
-            />
-
-            <MenuRow
-              colors={colors}
               icon="settings-outline"
               label="Settings"
               onPress={() =>
@@ -386,38 +247,9 @@ void (async () => {
             />
           </>
         ) : (
-          <View
-            style={[
-              styles.emptyCard,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.border,
-              },
-            ]}
-          >
-            <Ionicons
-              name={
-                section === "rating"
-                  ? "star-outline"
-                  : section === "acceptance"
-                    ? "trending-up-outline"
-                    : "headset-outline"
-              }
-              size={32}
-              color={colors.blue}
-            />
-
-            <Text style={[styles.cardTitle, { color: colors.text }]}>
-              {pageTitle}
-            </Text>
-
-            <Text
-              style={[
-                styles.bodyText,
-                { color: colors.textMuted, textAlign: "center" },
-              ]}
-            >
-              {emptyCopy}
+          <View style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.bodyText, { color: colors.textMuted }]}>
+              Select an available Runner account option.
             </Text>
           </View>
         )}
@@ -472,250 +304,86 @@ function MenuRow({
   );
 }
 
-function PerformanceOverview({
-  colors,
-}: {
-  colors: RunnerThemeColors;
-}) {
-  const metrics = [
-    {
-      icon: "star-outline" as const,
-      label: "Customer rating",
-      value: "— / 5",
-      color: colors.amber,
-    },
-    {
-      icon: "trending-up-outline" as const,
-      label: "Acceptance rate",
-      value: "—%",
-      color: colors.blue,
-    },
-    {
-      icon: "close-circle-outline" as const,
-      label: "Cancellation rate",
-      value: "—%",
-      color: colors.red,
-    },
-  ];
-
-  return (
-    <View style={styles.overviewStack}>
-      <View
-        style={[
-          styles.overviewCard,
-          {
-            backgroundColor: colors.surface,
-            borderColor: colors.border,
-          },
-        ]}
-      >
-        <View style={styles.overviewHeadingRow}>
-          <View
-            style={[
-              styles.overviewIcon,
-              { backgroundColor: colors.warningSoft },
-            ]}
-          >
-            <Ionicons
-              name="trophy-outline"
-              size={24}
-              color={colors.warning}
-            />
-          </View>
-
-          <View style={styles.flexOne}>
-            <Text
-              style={[
-                styles.eyebrow,
-                { color: colors.textMuted },
-              ]}
-            >
-              SAMI PERFORMANCE TIERS
-            </Text>
-
-            <Text style={[styles.overviewTitle, { color: colors.text }]}>
-              Silver tier
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.pointsRow}>
-          <Text style={[styles.secondaryText, { color: colors.textMuted }]}>
-            Points progress
-          </Text>
-
-          <Text style={[styles.pointsValue, { color: colors.text }]}>
-            200 / 1,000 PTS
-          </Text>
-        </View>
-
-        <View
-          style={[
-            styles.progressTrack,
-            { backgroundColor: colors.surfaceSunken },
-          ]}
-        >
-          <View
-            style={[
-              styles.progressFill,
-              { backgroundColor: colors.amber },
-            ]}
-          />
-        </View>
-
-        <View style={styles.pointsRow}>
-          <Text style={[styles.secondaryText, { color: colors.textMuted }]}>
-            800 points to Gold
-          </Text>
-
-          <Text style={[styles.secondaryText, { color: colors.textMuted }]}>
-            20% complete
-          </Text>
-        </View>
-
-        <View
-          style={[
-            styles.tierLabels,
-            { borderTopColor: colors.divider },
-          ]}
-        >
-          {(["Silver", "Gold", "Platinum", "Diamond"] as const).map(
-            (tier) => (
-              <Text
-                key={tier}
-                style={[
-                  styles.tierLabel,
-                  { color: colors.textMuted },
-                ]}
-              >
-                {tier}
-              </Text>
-            ),
-          )}
-        </View>
-
-        <Text style={[styles.secondaryText, { color: colors.textMuted }]}>
-          This tier layout is ready for live points and progression from the
-          SaMi performance service.
-        </Text>
-      </View>
-
-      <View style={styles.subsection}>
-        <Text style={[styles.subsectionTitle, { color: colors.text }]}>
-          Performance overview
-        </Text>
-
-        <View
-          style={[
-            styles.metricList,
-            {
-              backgroundColor: colors.surface,
-              borderColor: colors.border,
-            },
-          ]}
-        >
-          {metrics.map((metric, index) => (
-            <View key={metric.label}>
-              {index > 0 ? (
-                <View
-                  style={[
-                    styles.separator,
-                    { backgroundColor: colors.divider },
-                  ]}
-                />
-              ) : null}
-
-              <View style={styles.metricRow}>
-                <Ionicons
-                  name={metric.icon}
-                  size={22}
-                  color={metric.color}
-                />
-
-                <Text
-                  style={[
-                    styles.metricLabel,
-                    { color: colors.textMuted },
-                  ]}
-                >
-                  {metric.label}
-                </Text>
-
-                <Text
-                  style={[
-                    styles.metricValue,
-                    { color: colors.text },
-                  ]}
-                >
-                  {metric.value}
-                </Text>
-              </View>
-            </View>
-          ))}
-        </View>
-      </View>
-
-      <InformationRow
-        colors={colors}
-        icon="information-circle-outline"
-        message="Live customer ratings, acceptance rate, cancellations and tier points are not currently returned by the Runner API. These values are intentionally shown as unavailable rather than estimated."
-      />
-    </View>
-  );
-}
-
 function EarningsOverview({
   colors,
 }: {
   colors: RunnerThemeColors;
 }) {
+  type WalletTransaction = {
+    id: string;
+    amount: string;
+    currency: string;
+    description: string;
+    created_at: string;
+    public_code: string;
+    title: string;
+  };
+  const [wallet, setWallet] = useState<{
+    balance: string;
+    totalEarned: string;
+    transactionCount: number;
+    currency: string;
+    transactions: WalletTransaction[];
+  } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ wallet: NonNullable<typeof wallet> }>("/api/runner/wallet")
+      .then((result) => {
+        if (active) setWallet(result.wallet);
+      })
+      .catch((cause) => {
+        if (active) setError(cause instanceof Error ? cause.message : "Wallet details could not be loaded.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  const money = (value: string | number) => {
+    const amount = Number(value || 0);
+    return `KSh ${(Number.isFinite(amount) ? amount : 0).toLocaleString("en-KE", { maximumFractionDigits: 2 })}`;
+  };
+
   return (
     <View style={styles.overviewStack}>
-      <View
-        style={[
-          styles.overviewCard,
-          {
-            backgroundColor: colors.surface,
-            borderColor: colors.border,
-          },
-        ]}
-      >
-        <View
-          style={[
-            styles.overviewIcon,
-            { backgroundColor: colors.blueSoft },
-          ]}
-        >
-          <Ionicons
-            name="wallet-outline"
-            size={24}
-            color={colors.blue}
-          />
+      <View style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <View style={[styles.overviewIcon, { backgroundColor: colors.blueSoft }]}>
+          <Ionicons name="wallet-outline" size={24} color={colors.blue} />
         </View>
-
-        <Text
-          style={[
-            styles.eyebrow,
-            { color: colors.textMuted },
-          ]}
-        >
-          EARNINGS OVERVIEW
-        </Text>
-
+        <Text style={[styles.eyebrow, { color: colors.textMuted }]}>RUNNER WALLET</Text>
         <Text style={[styles.earningsValue, { color: colors.text }]}>
-          —
+          {loading ? "Loading…" : money(wallet?.balance ?? 0)}
         </Text>
-
         <Text style={[styles.bodyText, { color: colors.textMuted }]}>
-          Your earnings total and payout history will appear here when the
-          Runner earnings service is connected.
+          {wallet ? `${money(wallet.totalEarned)} earned from ${wallet.transactionCount} completed in-app errand(s).` : "Verified net earnings appear here after completed M-PESA errands."}
         </Text>
+        {error ? <Text style={[styles.bodyText, { color: colors.textMuted }]}>{error}</Text> : null}
+      </View>
+
+      <View style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <Text style={[styles.cardTitle, { color: colors.text }]}>Wallet history</Text>
+        {loading && !wallet ? <Text style={[styles.bodyText, { color: colors.textMuted }]}>Loading transactions…</Text> : null}
+        {!loading && !wallet?.transactions.length ? <Text style={[styles.bodyText, { color: colors.textMuted }]}>No completed in-app errand earnings yet.</Text> : null}
+        {wallet?.transactions.map((transaction) => (
+          <View key={transaction.id} style={{ paddingVertical: runnerSpacing.md, borderTopWidth: 1, borderTopColor: colors.border, gap: 4 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: runnerSpacing.sm }}>
+              <Text style={[styles.bodyText, { color: colors.text, flex: 1, fontWeight: "800" }]}>{transaction.title || transaction.public_code}</Text>
+              <Text style={[styles.bodyText, { color: colors.text, fontWeight: "900" }]}>{money(transaction.amount)}</Text>
+            </View>
+            <Text style={[styles.bodyText, { color: colors.textMuted }]}>{transaction.public_code} · {new Date(transaction.created_at).toLocaleString()}</Text>
+            <Text style={[styles.bodyText, { color: colors.textMuted }]}>{transaction.description}</Text>
+          </View>
+        ))}
       </View>
 
       <InformationRow
         colors={colors}
         icon="information-circle-outline"
-        message="No earnings amount or payout history is currently provided by the Runner API. No estimated totals are displayed."
+        message="Wallet credits are the stored net Runner earnings after SaMi commission. They post once, after an errand is completed and its upfront M-PESA payment is verified. Cash is collected directly from the Customer."
       />
     </View>
   );

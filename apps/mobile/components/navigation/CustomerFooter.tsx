@@ -34,7 +34,7 @@ const tabs: TabItem[] = [
   {
     path: "/errands",
     href: "/(app)/errands",
-    label: "My Orders",
+    label: "Activity",
     icon: "receipt-outline",
     activeIcon: "receipt",
   },

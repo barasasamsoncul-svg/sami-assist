@@ -140,6 +140,7 @@ export type RunnerJob = {
     paymentRequired?: boolean;
     paymentStatus?: string;
     additionalPaymentAmount?: number;
+    cashDueAmount?: number;
     /** Proposed net Runner earnings after SaMi commission. */
     providerEarningAmount?: number;
     editTarget?: "pickup" | "delivery" | "add_stop" | "stops" | "all";
@@ -181,6 +182,8 @@ export type RunnerJob = {
   valueSurchargeAmount?: number | null;
   servicePaymentStatus?: string | null;
   servicePaymentMethod?: string | null;
+  /** Outstanding approved route-change cash collected directly from the Customer. */
+  cashDueAmount?: number | null;
 };
 
 export type RunnerAuthenticatedAccount = {
@@ -1523,6 +1526,10 @@ export type RunnerServicePayment = {
   paymentStatus: string;
   paymentMethod: string;
   cashCollectionStatus: "recorded" | "not_recorded";
+  serviceFeeAmount: number;
+  cashDueAmount: number;
+  cashCollectedAmount: number;
+  cashOutstandingAmount: number;
   extraCharges: {
     key: string;
     label: string;

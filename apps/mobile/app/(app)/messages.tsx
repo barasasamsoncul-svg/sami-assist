@@ -72,7 +72,7 @@ export default function MessagesScreen() {
             </View>
             <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "900" }}>Your conversations will appear here</Text>
             <Text style={{ color: colors.muted, textAlign: "center", lineHeight: 20 }}>Once an errand has an assigned worker, you can message and call them from its details.</Text>
-            <Pressable accessibilityRole="button" onPress={() => router.push(user?.role === "customer" ? "/(app)/request" : "/(app)/errands")} style={common.primaryButton}>
+            <Pressable accessibilityRole="button" onPress={() => router.push(user?.role === "customer" ? "/(app)" : "/(app)/errands")} style={common.primaryButton}>
               <Text style={common.primaryButtonText}>{user?.role === "customer" ? "Create an errand" : "View errands"}</Text>
             </Pressable>
           </View>
