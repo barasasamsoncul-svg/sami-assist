@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { sortMigrationFiles } from "../scripts/migration-order.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -97,14 +98,18 @@ test("shared tracking tokens have an explicit expiry and a stored digest only", 
   assert.doesNotMatch(endpoint, /INSERT INTO public\.errand_live_share_links[\s\S]{0,240}token[,\s]/);
 });
 
-test("shared tracking migration dependency is explicitly ordered", () => {
+test("shared tracking migration dependency is explicitly ordered by the production sorter", () => {
   const baseName = "2026-12-26-customer-shared-live-tracking.sql";
   const lifetimeName = "2026-12-26-customer-shared-live-tracking-lifetime.sql";
+  const ordered = sortMigrationFiles([
+    { file: lifetimeName, directory: "database/migrations" },
+    { file: baseName, directory: "database/migrations" },
+  ]);
+  assert.deepEqual(ordered.map((entry) => entry.file), [baseName, lifetimeName]);
+
   const runner = read("../scripts/migrate-database.mjs");
-  assert.match(runner, /MIGRATION_PRIORITY/);
-  assert.match(runner, /\["2026-12-26-customer-shared-live-tracking\.sql", 0\]/);
-  assert.match(runner, /\["2026-12-26-customer-shared-live-tracking-lifetime\.sql", 1\]/);
-  assert.match(runner, /return priorityA - priorityB/);
+  assert.match(runner, /sortMigrationFiles\(files\)/);
+
   const schema = read("../database/schema.sql");
   assert.equal((schema.match(/CREATE TABLE IF NOT EXISTS public\.errand_live_share_links/g) || []).length, 1);
   assert.match(schema, /token_hash text NOT NULL UNIQUE CHECK \(token_hash ~ '\^\[a-f0-9\]\{64\}\$'\),/);
