@@ -2377,6 +2377,7 @@ const {
     if (!id) return error("Errand identifier is required.");
     const client = await databasePool().connect();
     let resultMessage = "";
+    let refundQueued = false;
     let notifyTarget: {id:string;kind:string;title:string;body:string;errandId:string}|null = null;
     try {
       await client.query("BEGIN");
@@ -2476,6 +2477,27 @@ const {
         const reason=text(body.reason,1000);
         next="cancelled";eventNote=reason||"Errand cancelled by "+user.role+".";
         await client.query("UPDATE errands SET status=$2,cancellation_reason=$3,version=version+1,updated_at=now() WHERE id=$1",[id,next,reason||null]);
+        if (canCustomer && e.service_payment_method === "in_app") {
+          const attempts = await client.query(
+            `SELECT id::text AS id, provider_receipt, amount
+             FROM public.payment_attempts
+             WHERE errand_id = $1::uuid
+               AND status = 'succeeded'
+               AND NULLIF(BTRIM(provider_receipt), '') IS NOT NULL
+             FOR UPDATE`,
+            [id],
+          );
+          refundQueued = attempts.rows.length > 0;
+          for (const payment of attempts.rows) {
+            await client.query(
+              `INSERT INTO public.mpesa_reversal_outbox
+                (errand_id, payment_attempt_id, customer_id, original_receipt, amount)
+               VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5)
+               ON CONFLICT (payment_attempt_id) DO NOTHING`,
+              [id, payment.id, e.customer_id, payment.provider_receipt, Number(payment.amount)],
+            );
+          }
+        }
         const other = user.id===e.customer_id ? e.provider_id : e.customer_id;
         notifyTarget = other ? {id:other,kind:"cancellation",title:"Errand cancelled",body:e.public_code+" · "+eventNote,errandId:id} : null;
       } else if (act === "mark_paid" || act === "recordPayout" || act === "recordRefund" || act === "recordSellerPayment") {
@@ -2546,8 +2568,28 @@ const {
       const status=message.startsWith("Only ")||message.startsWith("This errand")?403:400;
       return error(message,status);
     } finally { client.release(); }
+    if (refundQueued) {
+      after(async () => {
+        const secret = process.env.CRON_SECRET?.trim();
+        if (!secret) return;
+        const base = process.env.APP_URL?.trim() || new URL(request.url).origin;
+        await fetch(new URL("/api/internal/mpesa-reversal-recovery", base), {
+          method: "POST",
+          headers: { Authorization: `Bearer ${secret}` },
+          cache: "no-store",
+        }).catch((cause) => console.error("[SaMi cancellation] M-PESA reversal wake failed.", cause instanceof Error ? cause.message : "unknown"));
+      });
+    }
     if(notifyTarget) await notify(notifyTarget.id,notifyTarget.kind,notifyTarget.title,notifyTarget.body,"/","errand",notifyTarget.errandId);
-    return NextResponse.json({ok:true,message:resultMessage,status:undefined});
+    return NextResponse.json({
+      ok: true,
+      message: resultMessage,
+      status: undefined,
+      refundStatus: refundQueued ? "pending" : "not_required",
+      refundMessage: refundQueued
+        ? "Your M-PESA reversal is queued. The refund is confirmed only after Safaricom reports success."
+        : "No confirmed M-PESA payment needed reversal.",
+    });
   }
 
   if (action === "recordPayout" || action === "recordRefund") {

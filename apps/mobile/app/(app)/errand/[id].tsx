@@ -589,13 +589,23 @@ const activeRunnerStageIndex = customerRunner
     setNotice("");
 
     try {
-      await dispatchPost("errandAction", {
-        id: errand.id,
-        errandAction: action,
-        ...fields,
-      });
+      const actionResult = action === "cancel" && isCustomer
+        ? await apiRequest<{
+            ok: boolean;
+            message?: string;
+            refundStatus?: string;
+            refundMessage?: string;
+          }>(`/api/customer/errands/${encodeURIComponent(errand.id)}/cancel`, {
+            method: "POST",
+            body: fields,
+          })
+        : await dispatchPost<{ message?: string }>("errandAction", {
+            id: errand.id,
+            errandAction: action,
+            ...fields,
+          });
 
-      setNotice(successMessage || "Errand updated.");
+      setNotice(actionResult?.refundMessage || actionResult?.message || successMessage || "Errand updated.");
       await load(false);
     } catch (e) {
       setError(
