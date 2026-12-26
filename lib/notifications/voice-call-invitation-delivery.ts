@@ -225,6 +225,8 @@ export async function deliverVoiceCallInvitation(
           categoryId: "incoming_voice_call",
           androidDataOnly: true,
           throwOnError: true,
+          verifyProviderReceipt: true,
+          collapseId: `sami-incoming-call-${call.id}`,
           data: {
             type: "incoming_voice_call",
             callerName: normalizedCallerName,

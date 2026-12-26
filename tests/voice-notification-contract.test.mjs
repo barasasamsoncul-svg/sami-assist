@@ -824,3 +824,37 @@ test("pending incoming call screens poll server state until accepted or ended", 
     assert.match(source, /This incoming call is no longer available/);
   }
 });
+
+
+test("Android incoming-call delivery verifies Expo/FCM receipts and records native receipt/post outcomes in both apps", () => {
+  const push = read("../lib/notifications/expo-push.ts");
+  const delivery = read("../lib/notifications/voice-call-invitation-delivery.ts");
+  assert.match(push, /https:\/\/exp\.host\/--\/api\/v2\/push\/getReceipts/);
+  assert.match(push, /verifyProviderReceipts/);
+  assert.match(push, /Expo provider receipt verification completed/);
+  assert.match(push, /did not confirm delivery to any provider/);
+  assert.match(delivery, /verifyProviderReceipt: true/);
+  assert.match(delivery, /sami-incoming-call-/);
+
+  let customerService = "";
+  let customerManager = "";
+  for (const app of ["mobile", "runner"]) {
+    const service = read(`../apps/${app}/modules/sami-voip/android/src/main/java/expo/modules/samivoip/SaMiFirebaseMessagingService.kt`);
+    const manager = read(`../apps/${app}/modules/sami-voip/android/src/main/java/expo/modules/samivoip/SaMiCallNotificationManager.kt`);
+    const module = read(`../apps/${app}/modules/sami-voip/android/src/main/java/expo/modules/samivoip/SaMiVoipModule.kt`);
+    assert.match(service, /Received incoming-call FCM message/);
+    assert.match(service, /Incoming-call notification posted by native handler/);
+    assert.match(service, /FCM message was received but native notification was not posted/);
+    assert.match(manager, /NotificationManagerCompat\.from\(appContext\)\.areNotificationsEnabled\(\)/);
+    assert.match(manager, /IMPORTANCE_NONE/);
+    assert.match(manager, /Posted incoming CallStyle notification/);
+    assert.match(module, /SaMiCallNotificationManager\.showIncomingCall\(context, payload\)/);
+    if (app === "mobile") {
+      customerService = service;
+      customerManager = manager;
+    } else {
+      assert.equal(service, customerService, "Customer and Runner FCM services must remain identical.");
+      assert.equal(manager, customerManager, "Customer and Runner notification managers must remain identical.");
+    }
+  }
+});
