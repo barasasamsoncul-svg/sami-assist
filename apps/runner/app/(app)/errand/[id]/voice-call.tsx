@@ -2,8 +2,10 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import {
   ActivityIndicator,
+  Animated,
   BackHandler,
   Image,
+  PanResponder,
   PermissionsAndroid,
   Platform,
   Pressable,
@@ -143,7 +145,7 @@ export default function RunnerErrandVoiceCallScreen() {
   const nativeAcceptedIncoming = parameterValue(params.acceptIncoming) === "1";
   const customerName =
     parameterValue(params.customerName).trim() || "Customer";
-  const customerAvatarUrl =
+  const fallbackCustomerAvatarUrl =
     parameterValue(params.customerAvatarUrl).trim();
 
   const ratingValue = Number(
@@ -177,6 +179,10 @@ export default function RunnerErrandVoiceCallScreen() {
   const [finishing, setFinishing] = useState(false);
   const [userAcceptedIncoming, setUserAcceptedIncoming] = useState(nativeAcceptedIncoming);
   const [incomingActionBusy, setIncomingActionBusy] = useState(false);
+  const [customerAvatarUrl, setCustomerAvatarUrl] = useState<string | null>(
+    fallbackCustomerAvatarUrl || null,
+  );
+  const incomingSwipeX = useRef(new Animated.Value(0)).current;
 
   const peerRef = useRef<RTCPeerConnection | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -200,6 +206,38 @@ const ringbackActiveRef = useRef(false);
 const speakerEnabledRef = useRef(false);
 const connectedAtRef = useRef<number | null>(null);
   const callStatusRef = useRef<CallStatus | null>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadCustomerPhoto() {
+      if (!jobId) {
+        setCustomerAvatarUrl(fallbackCustomerAvatarUrl || null);
+        return;
+      }
+
+      try {
+        const result = await apiRequest<{ photoUrl: string | null }>(
+          `/api/runner/jobs/${encodeURIComponent(jobId)}/customer-photo`,
+        );
+        if (!active) return;
+        setCustomerAvatarUrl(result.photoUrl || fallbackCustomerAvatarUrl || null);
+        setAvatarFailed(false);
+      } catch {
+        if (!active) return;
+        setCustomerAvatarUrl(fallbackCustomerAvatarUrl || null);
+      }
+    }
+
+    void loadCustomerPhoto();
+    return () => {
+      active = false;
+    };
+  }, [jobId, fallbackCustomerAvatarUrl]);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [customerAvatarUrl]);
 
   const initials = useMemo(
     () =>
@@ -1172,8 +1210,92 @@ if (cancelled) return;
 
   useEffect(()=>{
     if(!jobId)return;
-    setRunnerCallMiniPlayer({jobId,callId:incomingCallId,customerName,status:incomingCallId && !userAcceptedIncoming ? "Incoming call" : "Connecting…",duration:"",minimized:false});
-  },[jobId,incomingCallId,userAcceptedIncoming]);
+    setRunnerCallMiniPlayer({
+      jobId,
+      callId: incomingCallId || call?.id || "",
+      customerName,
+      status:
+        (incomingCallId || call?.callerType === "customer") && !userAcceptedIncoming
+          ? "Incoming call"
+          : "Connecting…",
+      duration: "",
+      minimized: false,
+    });
+  }, [jobId, incomingCallId, customerName, userAcceptedIncoming, call?.id, call?.callerType]);
+
+  const isIncomingPending =
+    Boolean(
+      !userAcceptedIncoming &&
+      call?.status === "ringing" &&
+      call.callerType === "customer"
+    );
+
+  const declineIncoming = useCallback(async () => {
+    if (incomingActionBusy) return;
+    setIncomingActionBusy(true);
+    try {
+      const declined = await rejectIncomingCall();
+      if (declined) clearRunnerCallMiniPlayer(jobId);
+    } finally {
+      setIncomingActionBusy(false);
+    }
+  }, [incomingActionBusy, rejectIncomingCall, jobId]);
+
+  const acceptIncoming = useCallback(() => {
+    if (incomingActionBusy || userAcceptedIncoming) return;
+    incomingSwipeX.stopAnimation();
+    incomingSwipeX.setValue(0);
+    setUserAcceptedIncoming(true);
+    setRunnerCallMiniPlayer({
+      jobId,
+      callId: incomingCallId || call?.id || "",
+      customerName,
+      status: "Connecting…",
+      duration: "",
+      minimized: false,
+    });
+  }, [incomingActionBusy, userAcceptedIncoming, incomingSwipeX, jobId, incomingCallId, call?.id, customerName]);
+
+  const incomingSwipeResponder = useMemo(
+    () => PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_, gesture) =>
+        isIncomingPending &&
+        !incomingActionBusy &&
+        Math.abs(gesture.dx) > 8 &&
+        Math.abs(gesture.dx) > Math.abs(gesture.dy),
+      onPanResponderMove: (_, gesture) => {
+        incomingSwipeX.setValue(Math.max(-104, Math.min(104, gesture.dx)));
+      },
+      onPanResponderRelease: (_, gesture) => {
+        if (gesture.dx >= 64 || gesture.vx >= 0.55) {
+          acceptIncoming();
+          return;
+        }
+        if (gesture.dx <= -64 || gesture.vx <= -0.55) {
+          incomingSwipeX.stopAnimation();
+          incomingSwipeX.setValue(0);
+          void declineIncoming();
+          return;
+        }
+        Animated.spring(incomingSwipeX, {
+          toValue: 0,
+          useNativeDriver: true,
+          damping: 18,
+          stiffness: 220,
+        }).start();
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(incomingSwipeX, {
+          toValue: 0,
+          useNativeDriver: true,
+          damping: 18,
+          stiffness: 220,
+        }).start();
+      },
+    }),
+    [isIncomingPending, incomingActionBusy, incomingSwipeX, acceptIncoming, declineIncoming],
+  );
 
 const statusLabel = connected
   ? duration
@@ -1193,10 +1315,14 @@ const statusLabel = connected
               : call?.status === "ringing"
                 ? call.callerType === "runner"
                   ? "Calling…"
-                  : "Connecting…"
-                : incomingCallId
-                  ? "Connecting…"
-                  : "Calling…";
+                  : userAcceptedIncoming
+                    ? "Connecting…"
+                    : "Incoming call"
+                : incomingCallId && !userAcceptedIncoming
+                  ? "Incoming call"
+                  : incomingCallId
+                    ? "Connecting…"
+                    : "Calling…";
 
   useEffect(() => {
     const current = getRunnerCallMiniPlayer();
@@ -1578,15 +1704,111 @@ const statusLabel = connected
           ) : null}
         </View>
 
-        {/* CALL CONTROLS */}
-        <View
-          style={{
-            borderTopWidth: 1,
-            borderTopColor: colors.border,
-            paddingTop: 22,
-            gap: 18,
-          }}
-        >
+        {isIncomingPending ? (
+          <View
+            style={{
+              borderTopWidth: 1,
+              borderTopColor: colors.border,
+              paddingTop: 22,
+              gap: 18,
+            }}
+          >
+            <Text style={{ color: colors.text, fontSize: 15, fontWeight: "800", textAlign: "center" }}>
+              Swipe right to accept or left to decline
+            </Text>
+            <View
+              style={{
+                height: 66,
+                borderRadius: 33,
+                backgroundColor: colors.surfaceRaised,
+                borderWidth: 1,
+                borderColor: colors.border,
+                justifyContent: "center",
+                overflow: "hidden",
+              }}
+            >
+              <View
+                pointerEvents="none"
+                style={{
+                  position: "absolute",
+                  left: 14,
+                  right: 14,
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
+                <Text style={{ color: colors.red, fontSize: 11, fontWeight: "900" }}>
+                  ← DECLINE
+                </Text>
+                <Text style={{ color: colors.success, fontSize: 11, fontWeight: "900" }}>
+                  ACCEPT →
+                </Text>
+              </View>
+              <Animated.View
+                {...incomingSwipeResponder.panHandlers}
+                accessibilityRole="adjustable"
+                accessibilityLabel="Swipe right to accept the incoming call or left to decline"
+                style={{
+                  position: "absolute",
+                  left: "50%",
+                  marginLeft: -27,
+                  width: 54,
+                  height: 54,
+                  borderRadius: 27,
+                  backgroundColor: colors.blueAction,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  transform: [{ translateX: incomingSwipeX }],
+                  opacity: incomingActionBusy ? 0.55 : 1,
+                }}
+              >
+                {incomingActionBusy ? (
+                  <ActivityIndicator color={colors.onBlue} />
+                ) : (
+                  <Ionicons name="swap-horizontal" size={25} color={colors.onBlue} />
+                )}
+              </Animated.View>
+            </View>
+            <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Decline incoming call"
+                disabled={incomingActionBusy}
+                onPress={() => void declineIncoming()}
+                style={{ paddingVertical: 10, paddingHorizontal: 14 }}
+              >
+                <Text style={{ color: colors.red, fontSize: 13, fontWeight: "800" }}>
+                  Decline
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Accept incoming call"
+                disabled={incomingActionBusy || working}
+                onPress={acceptIncoming}
+                style={{ paddingVertical: 10, paddingHorizontal: 14 }}
+              >
+                <Text style={{ color: colors.success, fontSize: 13, fontWeight: "800" }}>
+                  Accept
+                </Text>
+              </Pressable>
+            </View>
+            {error ? (
+              <Text style={{ color: colors.red, fontSize: 12, textAlign: "center" }}>
+                {error}
+              </Text>
+            ) : null}
+          </View>
+        ) : (
+          <View
+            style={{
+              borderTopWidth: 1,
+              borderTopColor: colors.border,
+              paddingTop: 22,
+              gap: 18,
+            }}
+          >
           <View
             style={{
               flexDirection: "row",
@@ -1755,7 +1977,8 @@ const statusLabel = connected
               </Text>
             </View>
           </View>
-        </View>
+          </View>
+        )}
       </View>
     </SafeAreaView>
   );
