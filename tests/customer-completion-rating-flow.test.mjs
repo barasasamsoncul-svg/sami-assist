@@ -62,6 +62,8 @@ test("Runner waits on the M-PESA provider result and goes to rating when paid", 
   assert.ok(payment.includes("setInterval"));
   assert.ok(payment.includes("completionNavigationRef"));
   assert.ok(payment.includes("customer-rating"));
+  assert.ok(payment.includes("completionNavigationRef.current = true"));
+  assert.ok(payment.includes('source: isPaid ? "already_paid" : "cash"'));
 });
 
 test("Customer call screen shows Runner rating below the name", () => {

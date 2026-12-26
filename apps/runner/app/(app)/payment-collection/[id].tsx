@@ -98,6 +98,7 @@ export default function RunnerPaymentCollectionScreen() {
 
     try {
       await confirmRunnerCashServicePayment(jobId);
+      completionNavigationRef.current = true;
 
 router.replace({
   pathname: "/(app)/customer-rating/[id]",
@@ -522,13 +523,14 @@ return;
             ) : isPaid || isCashCollected ? (
               <Pressable
                 onPress={() => {
-  if (!jobId) return;
+  if (!jobId || completionNavigationRef.current) return;
+  completionNavigationRef.current = true;
 
   router.replace({
     pathname: "/(app)/customer-rating/[id]",
     params: {
       id: jobId,
-      source: "cash",
+      source: isPaid ? "already_paid" : "cash",
     },
   } as never);
 }}
