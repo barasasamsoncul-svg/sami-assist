@@ -298,3 +298,24 @@ test("existing-stop edits are accepted by the Customer API and Runner approval s
   assert.match(runnerDecision, /FROM public\.runner_jobs[\s\S]*FOR UPDATE/);
   assert.match(runnerDecision, /customerClient = await databasePool\(\)\.connect\(\)/);
 });
+
+test("Runner stage transitions hold the Customer errand lock through the Runner commit", () => {
+  const status = read("../app/api/runner/jobs/[id]/status/route.ts");
+
+  assert.match(status, /databasePool as customerDatabasePool/);
+  assert.match(status, /customerGuardClient = await customerDatabasePool\(\)\.connect\(\)/);
+  assert.match(
+    status,
+    /SELECT pending_route_change FROM public\.errands WHERE id = \$1::uuid FOR UPDATE/,
+  );
+  assert.match(
+    status,
+    /await client\.query\("COMMIT"\);\s*await releaseCustomerGuard\(\);/,
+    "Release the Customer row lock only after the Runner stage update commits",
+  );
+  assert.match(
+    status,
+    /await releaseCustomerGuard\(\);\s*await client\.query\("ROLLBACK"\);/,
+    "A pending route proposal must abort the Runner transition while both locks are held",
+  );
+});

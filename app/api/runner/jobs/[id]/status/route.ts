@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
-import { query as customerQuery } from "@/lib/db";
+import type { PoolClient } from "pg";
+import { databasePool as customerDatabasePool, query as customerQuery } from "@/lib/db";
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import { databasePool } from "@/apps/runner/server/db";
 import { scheduleRunnerIntegrationWake } from "@/apps/runner/server/integration-wake";
@@ -220,6 +221,15 @@ export async function POST(
   const client = await databasePool().connect();
 
   let customerErrandRef = "";
+  let customerGuardClient: PoolClient | null = null;
+  let customerGuardTransactionOpen = false;
+
+  const releaseCustomerGuard = async () => {
+    if (!customerGuardClient || !customerGuardTransactionOpen) return;
+    await customerGuardClient.query("ROLLBACK");
+    customerGuardTransactionOpen = false;
+  };
+
   const endedVoiceCalls: Array<{
     id: string;
     job_id: string;
@@ -279,12 +289,24 @@ export async function POST(
         job.status === "in_progress" &&
         job.errand_stage === "delivery_in_progress")
     ) {
-      const routeChangeResult = await customerQuery<{
+      // The Runner job is already locked above. Lock the matching Customer
+      // errand in the same Runner -> Customer order used by route-change
+      // approval. Keep this lock until the Runner transition commits so a
+      // Customer PATCH cannot save a proposal between our check and update.
+      customerGuardClient = await customerDatabasePool().connect();
+      await customerGuardClient.query("BEGIN");
+      customerGuardTransactionOpen = true;
+      const routeChangeResult = await customerGuardClient.query<{
         pending_route_change: Record<string, unknown> | null;
       }>(
-        "SELECT pending_route_change FROM public.errands WHERE id = $1::uuid LIMIT 1",
+        "SELECT pending_route_change FROM public.errands WHERE id = $1::uuid FOR UPDATE",
         [job.customer_errand_ref],
       );
+      if (!routeChangeResult.rows[0]) {
+        await releaseCustomerGuard();
+        await client.query("ROLLBACK");
+        return errorResponse("The Customer errand could not be verified.", 409);
+      }
       const pendingRouteChange = routeChangeResult.rows[0]?.pending_route_change;
       const pendingRouteChangeStatus =
         pendingRouteChange && typeof pendingRouteChange === "object"
@@ -292,6 +314,7 @@ export async function POST(
           : "";
 
       if (["awaiting_runner", "awaiting_payment"].includes(pendingRouteChangeStatus)) {
+        await releaseCustomerGuard();
         await client.query("ROLLBACK");
         return errorResponse(
           pendingRouteChangeStatus === "awaiting_runner"
@@ -546,6 +569,7 @@ export async function POST(
         }
 
         await client.query("COMMIT");
+        await releaseCustomerGuard();
         return NextResponse.json(
           {
             ok: true,
@@ -876,6 +900,7 @@ export async function POST(
     }
 
     await client.query("COMMIT");
+    await releaseCustomerGuard();
 
     /*
      * Wake the Customer projection worker only after the Runner
@@ -907,6 +932,7 @@ export async function POST(
       },
     );
   } catch (cause) {
+    await releaseCustomerGuard().catch(() => undefined);
     await client.query("ROLLBACK").catch(() => undefined);
 
     console.error(
@@ -921,6 +947,8 @@ export async function POST(
       503,
     );
   } finally {
+    await releaseCustomerGuard().catch(() => undefined);
+    customerGuardClient?.release();
     client.release();
   }
 }
