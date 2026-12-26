@@ -109,12 +109,6 @@ jobs:
               while IFS= read -r file; do
                 [[ -n "$file" ]] || continue
 
-                # A change to this release workflow requests a Runner
-                # compatibility re-check and release of the current JS bundle.
-                if [[ "$file" == ".github/workflows/sami-production-ota.yml" ]]; then
-                  RUNNER_CHANGED=true
-                fi
-
                 case "$file" in
                   apps/mobile/app/*|\
                   apps/mobile/components/*|\
