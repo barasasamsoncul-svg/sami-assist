@@ -40,7 +40,8 @@ test("M-PESA cancellation reverses all verified successful STK receipts, and onl
   assert.ok(callback.includes("SET status='succeeded'"));
   assert.ok(callback.includes("record_type, amount"));
   assert.ok(callback.includes("recorded_by, runner_ref, record_type"));
-  assert.ok(callback.includes("reversal.customer_id"));
+  assert.ok(callback.includes("VALUES ($1::uuid, NULL, 'safaricom-reversal'"));
+  assert.ok(!callback.includes("reversal.customer_id"));
   assert.ok(migration.includes("UNIQUE (payment_attempt_id)"));
 });
 

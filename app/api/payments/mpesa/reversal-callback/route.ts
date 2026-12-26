@@ -78,10 +78,10 @@ export async function POST(request: Request) {
         `INSERT INTO public.payment_records
           (errand_id, recorded_by, runner_ref, record_type, amount, currency, method,
            reference, status, notes, idempotency_key)
-         VALUES ($1::uuid, $2::uuid, 'safaricom-reversal', 'refund', $3, 'KES', 'M-Pesa',
-                 $4, 'recorded', $5, $6)
+         VALUES ($1::uuid, NULL, 'safaricom-reversal', 'refund', $2, 'KES', 'M-Pesa',
+                 $3, 'recorded', $4, $5)
          ON CONFLICT (errand_id, idempotency_key) DO NOTHING`,
-        [reversal.errand_id, reversal.customer_id, Number(reversal.amount), reversal.original_receipt,
+        [reversal.errand_id, Number(reversal.amount), reversal.original_receipt,
           `Safaricom confirmed reversal of original M-PESA receipt ${reversal.original_receipt}.`,
           `mpesa-reversal-${reversal.id}`],
       );
