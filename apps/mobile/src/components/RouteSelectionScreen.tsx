@@ -477,8 +477,10 @@ function getSuggestionTextParts(
 
 export default function RouteSelectionScreen({
   mode,
+  serviceCategory = "pickup_delivery",
 }: {
   mode: RouteMode;
+  serviceCategory?: "pickup_delivery" | "shopping";
 }) {
   const routeEditParams = useLocalSearchParams<{
     reviewEdit?: string;
@@ -1666,7 +1668,7 @@ function clearLocation(slot: LocationSlot) {
     };
 
     dispatchGet<TransportQuotesResponse>("transportQuotes", {
-      category: "pickup_delivery",
+      category: isLiveTrackingEdit ? "pickup_delivery" : serviceCategory,
       ...coordinates,
       priority: isLiveTrackingEdit ? routeEditParams.priority || "standard" : "standard",
     })
@@ -1723,6 +1725,7 @@ function clearLocation(slot: LocationSlot) {
     routeStopsJson,
     isLiveTrackingEdit,
     routeEditParams.transportType,
+    serviceCategory,
   ]);
 
   // Automatically frame confirmed stops and the road route.
@@ -2223,8 +2226,9 @@ async function continueWithRoute() {
 
   try {
     router.push({
-      pathname:
-        mode === "send"
+      pathname: serviceCategory === "shopping"
+        ? "/(app)/services/shop-intake"
+        : mode === "send"
           ? "/(app)/services/pickup-send"
           : "/(app)/services/pickup-receive",
 

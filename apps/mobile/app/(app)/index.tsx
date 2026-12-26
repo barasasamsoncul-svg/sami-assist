@@ -69,8 +69,8 @@ const ACTIVE_ERRAND_STATUSES = new Set([
 ]);
 
 const SERVICE_ROUTES: Record<HomeServiceId, string> = {
-  shop_deliver: "/(app)/services/shopping",
-  pickup_deliver: "/(app)/services/pickup",
+  shop_deliver: "/(app)/services/route",
+  pickup_deliver: "/(app)/services/route",
 };
 
 function SkeletonBlock({
@@ -258,6 +258,14 @@ const {
 
 const openService = useCallback(
   (service: HomeServiceId) => {
+    if (service === "shop_deliver") {
+      router.push({
+        pathname: "/(app)/services/route",
+        params: { mode: "receive", category: "shopping" },
+      } as never);
+      return;
+    }
+
     if (service === "pickup_deliver") {
       showOverlay({
         type: "info",

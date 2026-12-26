@@ -183,7 +183,7 @@ export default function ErrandsScreen() {
                 <Text style={{ color: colors.textMuted, textAlign: "center", lineHeight: 20 }}>
                   Completed and cancelled errands will appear here.
                 </Text>
-                <Pressable onPress={() => router.push("/(app)/request")} style={common.primaryButton}>
+                <Pressable onPress={() => router.push("/(app)")} style={common.primaryButton}>
                   <Text style={common.primaryButtonText}>Request an errand</Text>
                 </Pressable>
               </View>
