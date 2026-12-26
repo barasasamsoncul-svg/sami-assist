@@ -8,6 +8,7 @@ class SaMiCallActionReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val payload = SaMiCallNotificationManager.payloadFromIntent(intent)
     val action = when (intent.action) {
+      SaMiCallNotificationManager.ACTION_OPEN -> "open"
       SaMiCallNotificationManager.ACTION_ANSWER -> "answer"
       SaMiCallNotificationManager.ACTION_DECLINE -> "reject"
       else -> return
