@@ -29,7 +29,12 @@ export async function POST(request: Request) {
   for (const attempt of candidates.rows) {
     try {
       const result = await reconcileStkPaymentAttempt(attempt.id);
-      results.push({ attemptId: attempt.id, ...result });
+      results.push({
+        attemptId: attempt.id,
+        status: result.attemptStatus,
+        manualReviewRequired: result.manualReviewRequired,
+        description: result.description,
+      });
     } catch (cause) {
       results.push({
         attemptId: attempt.id,
