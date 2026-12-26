@@ -21,6 +21,8 @@ test("route reductions synchronize final net payout and queue any M-PESA surplus
   assert.ok(completion.includes("SET runner_payout_amount=$2, currency=$3"));
   assert.ok(syncWorker.includes("runner_wallet_transactions"));
   assert.ok(syncWorker.includes("revision"));
+  assert.ok(syncWorker.includes("Runner job has not been projected yet"));
+  assert.ok(syncWorker.includes("Completed in-app Runner job is not backed by a verified Customer payment"));
 });
 
 test("unresolved STK attempts are queried with Daraja and stay blocked until a final or manual result", () => {

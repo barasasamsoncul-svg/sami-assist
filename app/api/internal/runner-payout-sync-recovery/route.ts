@@ -82,6 +82,12 @@ export async function POST(request: Request) {
           [item.errand_id],
         );
         const job = jobResult.rows[0];
+        if (!job) {
+          throw new Error("Runner job has not been projected yet; payout synchronization remains queued.");
+        }
+        if (job.status === "completed" && !job.accepted_runner_id) {
+          throw new Error("Completed Runner job has no accepted runner; payout requires operations review.");
+        }
         if (job && job.status !== "cancelled") {
           await client.query(
             `UPDATE public.runner_jobs
@@ -96,7 +102,11 @@ export async function POST(request: Request) {
               [item.errand_id],
             );
             const errand = customerState.rows[0];
-            if (errand?.service_payment_method === "in_app" && errand.payment_status === "paid" && Number(item.payout_amount) > 0) {
+            if (!errand) throw new Error("Completed Runner job is missing its Customer errand projection.");
+            if (errand.service_payment_method === "in_app" && errand.payment_status !== "paid") {
+              throw new Error("Completed in-app Runner job is not backed by a verified Customer payment.");
+            }
+            if (errand.service_payment_method === "in_app" && errand.payment_status === "paid" && Number(item.payout_amount) > 0) {
               await client.query(
                 `INSERT INTO public.runner_wallet_transactions
                   (runner_id,job_id,customer_errand_ref,transaction_type,amount,currency,description)
