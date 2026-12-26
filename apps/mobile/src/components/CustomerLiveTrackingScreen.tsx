@@ -119,6 +119,7 @@ type LiveLocationResponse = {
   };
   navigationProgress?: RunnerNavigationProgress | null;
   errandStage?: "accepted" | "pickup_en_route" | "pickup_arrived" | "delivery_in_progress" | "delivery_arrived" | null;
+  routeStopIndex?: number;
 };
 type RunnerPhotoResponse = {
   photoUrl: string | null;
@@ -489,6 +490,7 @@ const [runnerContactActionsVisible, setRunnerContactActionsVisible] =
   useState(false);
 const [runnerNavigationProgress, setRunnerNavigationProgress] =
   useState<RunnerNavigationProgress | null>(null);
+const [runnerRouteStopIndex, setRunnerRouteStopIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [locationLoading, setLocationLoading] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -1092,6 +1094,11 @@ const sheetPanResponder = useMemo(
       if (!isCurrentRunnerLocationRequest(requestEpoch, runnerLocationEpochRef.current)) return;
 
       setLiveRunnerStage(response.errandStage ?? null);
+      setRunnerRouteStopIndex(
+        Number.isFinite(Number(response.routeStopIndex))
+          ? Math.max(0, Math.floor(Number(response.routeStopIndex)))
+          : 0,
+      );
 
       if (response.location) {
         const latitude = Number(response.location.latitude);
