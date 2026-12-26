@@ -3,6 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { sortMigrationFiles } from "./migration-order.mjs";
 
 const { Client } = pg;
 
@@ -18,12 +19,6 @@ const MIGRATIONS_DIRS = [
   path.join(ROOT_DIR, "apps", "mobile", "database", "migrations"),
   path.join(ROOT_DIR, "apps", "admin", "database", "migrations"),
 ];
-
-// The lifetime upgrade depends on the share-link table-creation migration.
-const MIGRATION_PRIORITY = new Map([
-  ["2026-12-26-customer-shared-live-tracking.sql", 0],
-  ["2026-12-26-customer-shared-live-tracking-lifetime.sql", 1],
-]);
 
 // Prevent simultaneous shared-database migration executions.
 const MIGRATION_LOCK_ID = "73420520261104";
@@ -48,18 +43,14 @@ async function getMigrationFiles() {
       }),
     )
   )
-    .flat()
-    .sort((a, b) => {
-      const priorityA = MIGRATION_PRIORITY.get(a.file);
-      const priorityB = MIGRATION_PRIORITY.get(b.file);
-      if (priorityA !== undefined && priorityB !== undefined) return priorityA - priorityB;
-      return a.file.localeCompare(b.file) || a.directory.localeCompare(b.directory);
-    });
+    .flat();
+
+  const sortedFiles = sortMigrationFiles(files);
 
   // Prevent ambiguous migration versions across directories.
   const versions = new Map();
 
-  for (const migration of files) {
+  for (const migration of sortedFiles) {
     const version = migration.file.replace(/\.sql$/i, "");
 
     if (versions.has(version)) {
@@ -76,7 +67,7 @@ async function getMigrationFiles() {
     `Found ${files.length} shared-database migration file(s) across ${MIGRATIONS_DIRS.length} directories.`,
   );
 
-  return files;
+  return sortedFiles;
 }
 
 async function migrate() {
