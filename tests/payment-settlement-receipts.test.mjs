@@ -55,7 +55,7 @@ test("M-PESA cancellation reverses all verified successful STK receipts, and onl
   assert.ok(mobileErrand.includes("/api/customer/errands/"));
   assert.ok(mobileErrand.includes("/cancel"));
   assert.ok(mobileErrand.includes("actionResult?.refundMessage"));
-  assert.ok(dispatch.includes("mpesa_reversal_outbox"));
+  assert.ok(dispatch.includes("queueAllRemainingMpesRefunds"));
   assert.ok(dispatch.includes("/api/internal/mpesa-reversal-recovery"));
   assert.ok(cancel.includes("mpesa-reversal-recovery"));
   assert.ok(reversal.includes("/mpesa/reversal/v1/request"));
