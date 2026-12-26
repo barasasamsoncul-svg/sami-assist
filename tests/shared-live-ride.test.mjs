@@ -27,6 +27,8 @@ test("public live-ride endpoint exposes Runner GPS and destination points, never
   assert.match(endpoint, /s\.revoked_at IS NULL/);
   assert.match(endpoint, /s\.expires_at IS NULL OR s\.expires_at > now\(\)/);
   assert.match(endpoint, /runner_live_locations/);
+  assert.match(endpoint, /runner_job_completion_location_snapshots/);
+  assert.match(endpoint, /runnerJob.status === "completed"/);
   assert.match(endpoint, /runner_vehicles/);
   assert.match(endpoint, /runnerTransportType/);
   assert.match(endpoint, /normalizeRunnerTransportType/);
@@ -36,7 +38,10 @@ test("public live-ride endpoint exposes Runner GPS and destination points, never
   assert.match(endpoint, /route_stops/);
   assert.match(endpoint, /destinations,/);
   assert.match(endpoint, /runnerLocation,/);
-  assert.match(endpoint, /j\.status IN \('accepted', 'in_progress', 'completion_submitted'\)/);
+  assert.match(endpoint, /j\.status IN \('accepted', 'in_progress'\)/);
+  assert.match(endpoint, /share\.status/);
+  assert.match(endpoint, /runnerJob.status === "completed"/);
+  assert.match(endpoint, /status: 503/);
   assert.doesNotMatch(endpoint, /pickup_latitude|pickup_longitude|pickup_location|customer_id|runner_name|public_code/);
 });
 
@@ -84,10 +89,37 @@ test("shared tracking tokens have an explicit expiry and a stored digest only", 
   assert.match(migration, /token_hash text NOT NULL UNIQUE/);
   assert.match(migration, /expires_at timestamptz,/);
   assert.match(migration, /revoked_at timestamptz/);
-  const lifetimeMigration = read("../database/migrations/2026-12-26-customer-shared-live-tracking-lifetime.sql");
+  const lifetimeMigration = read("../database/migrations/2026-12-26-customer-shared-live-tracking-z-lifetime.sql");
   assert.match(lifetimeMigration, /ALTER COLUMN expires_at DROP NOT NULL/);
   assert.match(lifetimeMigration, /SET expires_at = NULL,[\s\S]*revoked_at = NULL/);
   assert.match(lifetimeMigration, /'completion_submitted'/);
   assert.match(endpoint, /tokenHash/);
   assert.doesNotMatch(endpoint, /INSERT INTO public\.errand_live_share_links[\s\S]{0,240}token[,\s]/);
+});
+
+test("shared tracking migration dependency is explicitly ordered", () => {
+  const baseName = "2026-12-26-customer-shared-live-tracking.sql";
+  const lifetimeName = "2026-12-26-customer-shared-live-tracking-z-lifetime.sql";
+  assert.deepEqual([baseName, lifetimeName].sort(), [baseName, lifetimeName]);
+  const runner = read("../scripts/migrate-database.mjs");
+  assert.match(runner, /MIGRATION_PRIORITY/);
+  assert.match(runner, /2026-12-26-customer-shared-live-tracking\.sql/);
+  assert.match(runner, /2026-12-26-customer-shared-live-tracking-z-lifetime\.sql/);
+  const schema = read("../database/schema.sql");
+  assert.equal((schema.match(/CREATE TABLE IF NOT EXISTS public\.errand_live_share_links/g) || []).length, 1);
+  assert.match(schema, /token_hash text NOT NULL UNIQUE CHECK \(token_hash ~ '\^\[a-f0-9\]\{64\}\$'\),/);
+  assert.doesNotMatch(schema, /token_hash text NOT NULL UNIQUE CHECK \(token_hash ~ '\^\[a-f0-9\]\{64\}\nINSERT/);
+});
+
+test("Runner completion snapshot is stored before live GPS is deleted", () => {
+  const statusRoute = read("../app/api/runner/jobs/[id]/status/route.ts");
+  const customerRoute = read("../app/api/customer/errands/[id]/runner-location/route.ts");
+  const migration = read("../apps/runner/database/migrations/2026-12-26-runner-completion-location-snapshots.sql");
+  assert.match(statusRoute, /INSERT INTO public\.runner_job_completion_location_snapshots/);
+  assert.match(statusRoute, /ON CONFLICT \(job_id\) DO NOTHING/);
+  assert.ok(statusRoute.indexOf("INSERT INTO public.runner_job_completion_location_snapshots") < statusRoute.indexOf("DELETE FROM public.runner_live_locations"));
+  assert.match(customerRoute, /j\.status = 'completed'/);
+  assert.match(customerRoute, /public\.runner_job_completion_location_snapshots/);
+  assert.match(migration, /job_id uuid PRIMARY KEY/);
+  assert.match(migration, /captured_at timestamptz NOT NULL/);
 });
