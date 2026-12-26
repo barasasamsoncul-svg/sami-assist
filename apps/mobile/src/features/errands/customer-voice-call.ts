@@ -102,6 +102,7 @@ function isTerminal(status: CallStatus | null | undefined) {
 export function useCustomerVoiceCall(
   errandId: string,
   incomingCallId = "",
+  acceptIncoming = false,
 ) {
   const endpoint = errandId
     ? `/api/customer/errands/${encodeURIComponent(errandId)}/voice-call`
@@ -326,6 +327,39 @@ const toggleSpeaker = useCallback(() => {
     // the end request was durably queued. False means keep the call visible.
     return canCloseLocally;
   }, [endpoint, errandId, stopAudioSession]);
+
+  const rejectIncomingCall = useCallback(async (): Promise<boolean> => {
+    const targetCallId =
+      incomingCallId ||
+      (call?.callerType === "runner" ? call.id : "");
+    if (!endpoint || !targetCallId || call?.status !== "ringing" || finishingRef.current) {
+      return false;
+    }
+
+    setFinishing(true);
+    try {
+      await apiRequest(endpoint, {
+        method: "POST",
+        body: { action: "reject", callId: targetCallId },
+      });
+      callStatusRef.current = "rejected";
+      setCall((current) =>
+        current ? { ...current, status: "rejected" } : current,
+      );
+      setPeerState("rejected");
+      endNativeCall(targetCallId, "remoteEnded");
+      return true;
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "The incoming call could not be declined. Please try again.",
+      );
+      return false;
+    } finally {
+      setFinishing(false);
+    }
+  }, [endpoint, incomingCallId, call?.id, call?.callerType, call?.status]);
 
   useEffect(() => {
     let cancelled = false;
@@ -661,8 +695,6 @@ const toggleSpeaker = useCallback(() => {
 
           isIncomingCall = true;
           activeIncomingCallId = incomingCallId;
-          callIdRef.current = incomingCallId;
-
           updateCall(existingCall);
         } else if (
           existingCall &&
@@ -673,8 +705,6 @@ const toggleSpeaker = useCallback(() => {
           // The Runner has already initiated a call.
           isIncomingCall = true;
           activeIncomingCallId = existingCall.id;
-          callIdRef.current = existingCall.id;
-
           updateCall(existingCall);
         } else if (
           existingCall &&
@@ -683,6 +713,19 @@ const toggleSpeaker = useCallback(() => {
           throw new Error(
             "A voice call is already ringing or active for this errand.",
           );
+        }
+
+        // Opening a notification only displays the incoming-call screen.
+        // Do not claim the call, request microphone permission or create WebRTC
+        // resources until the Customer explicitly accepts in that screen.
+        if (isIncomingCall && !acceptIncoming) {
+          callIdRef.current = "";
+          setPeerState("ringing");
+          return;
+        }
+
+        if (isIncomingCall) {
+          callIdRef.current = activeIncomingCallId;
         }
 
         const iceServers = initialSync.iceServers ?? [];
@@ -1024,6 +1067,7 @@ const toggleSpeaker = useCallback(() => {
   endpoint,
   errandId,
   incomingCallId,
+  acceptIncoming,
   updateCall,
   startAudioSession,
   stopAudioSession,
@@ -1044,5 +1088,6 @@ return {
     finishing,
     connected: peerState === "connected",
     finishCall,
+    rejectIncomingCall,
   };
 }
