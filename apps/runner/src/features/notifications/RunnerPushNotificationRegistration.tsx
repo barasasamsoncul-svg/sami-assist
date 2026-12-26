@@ -171,17 +171,8 @@ async function registerRunnerPushToken(
       "incoming_voice_call",
       [
         {
-          identifier: "decline",
-          buttonTitle: "Decline",
-          options: {
-            isAuthenticationRequired: false,
-            isDestructive: true,
-            opensAppToForeground: true,
-          },
-        },
-        {
-          identifier: "answer",
-          buttonTitle: "Answer",
+          identifier: "open_call",
+          buttonTitle: "Open call",
           options: {
             isAuthenticationRequired: false,
             isDestructive: false,

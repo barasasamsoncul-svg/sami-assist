@@ -73,7 +73,8 @@ test("Customer live tracking locks route edits from the authoritative Runner sta
   assert.doesNotMatch(screen, /etaText/);
   assert.match(screen, /paymentCategoryLabel/);
   assert.ok(screen.includes("You will pay ${paymentAmountText} in cash to your Runner"));
-  assert.ok(locationApi.includes("SELECT j.errand_stage"));
+  assert.match(locationApi, /j\.errand_stage/);
+  assert.match(locationApi, /j\.route_stop_index/);
   assert.match(locationApi, /errandStage: runnerErrandStage/);
 });
 
@@ -113,8 +114,13 @@ test("route changes remain proposals until required Runner approval and M-PESA p
   assert.match(routeApi, /pending_route_change = \$2::jsonb/);
   assert.match(routeApi, /runnerApprovalRequired/);
   assert.match(routeApi, /additionalPaymentAmount/);
-  assert.match(routeApi, /addedStops = tripStarted\s*\?\s*routeStops\.slice/);
-  assert.match(routeApi, /addedStops = tripStarted[\s\S]*routeStops\.filter/);
+  assert.match(routeApi, /const sameStop = \(left: RouteStop, right: RouteStop\)/);
+  assert.match(routeApi, /const addedStops = routeStops\.filter/);
+  assert.match(routeApi, /const removedStops = previousStops\.filter/);
+  assert.match(routeApi, /const routeStopsChanged = !routeStopsUnchanged/);
+  assert.match(routeApi, /requiresRunnerApproval\s*=\s*tripStarted\s*&&\s*\(routeStopsChanged/);
+  assert.match(routeApi, /completedStopsCount/);
+  assert.match(routeApi, /completedStopsPreserved/);
   assert.match(routeApi, /record_type = 'refund'/);
   assert.match(routeApi, /Manually recorded by operations/);
   assert.match(routeApi, /routeApplied: false/);
@@ -213,17 +219,20 @@ test("Runner navigation advances through requested stops before the final drop-o
   assert.match(status, /routeStopCount: routeStops\.length/);
 });
 
-test("active-trip route edits are append-only and always require Runner approval for appended stops", () => {
+test("active-trip route edits preserve completed stops and require Runner approval for remaining-stop changes", () => {
   const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
   const tracking = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
   const routeScreen = read("../apps/mobile/src/components/RouteSelectionScreen.tsx");
 
   assert.match(routeApi, /const tripStarted =/);
-  assert.match(routeApi, /existingStopsPreserved/);
+  assert.match(routeApi, /completedStopsPreserved/);
+  assert.match(routeApi, /completedStopsCount/);
+  assert.match(routeApi, /route_stop_index/);
   assert.match(routeApi, /pickupUnchanged/);
   assert.match(routeApi, /deliveryUnchanged/);
-  assert.match(routeApi, /routeStops\.slice\(previousStops\.length\)/);
-  assert.match(routeApi, /requiresRunnerApproval\s*=\s*tripStarted\s*&&\s*\(addedStops\.length > 0 \|\| !pickupUnchanged \|\| !deliveryUnchanged\)/);
+  assert.match(routeApi, /routeStopsChanged/);
+  assert.match(routeApi, /removedStops/);
+  assert.match(routeApi, /requiresRunnerApproval/);
   assert.match(tracking, /activeTripStopAdditionOnly/);
   assert.match(tracking, /activeTripStopAdditionOnly: activeTripStopAdditionOnly \? "1" : "0"/);
   assert.match(routeScreen, /activeTripStopAdditionOnly/);
@@ -232,6 +241,30 @@ test("active-trip route edits are append-only and always require Runner approval
 });
 
 
+
+test("Customer can edit or remove remaining route stops without altering completed stops", () => {
+  const routeScreen = read("../apps/mobile/src/components/RouteSelectionScreen.tsx");
+  const tracking = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
+  const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
+  const runnerDecision = read("../app/api/runner/jobs/[id]/route-change/route.ts");
+  const runnerApi = read("../apps/runner/src/api.ts");
+  const runnerUi = read("../apps/runner/src/features/runner-dashboard/components/RunnerErrandExperience.tsx");
+
+  assert.match(routeScreen, /removeStopIndex\?\.trim\(\)[\s\S]*Number\.NaN/);
+  assert.match(routeScreen, /focusStopIndex\?\.trim\(\)[\s\S]*Number\.NaN/);
+  assert.match(routeScreen, /shouldRemoveStopOnOpen/);
+  assert.match(tracking, /Remove stop/);
+  assert.match(tracking, /Edit stop/);
+  assert.match(routeApi, /editTargetValue === "stops"/);
+  assert.match(routeApi, /completedStopsPreserved/);
+  assert.match(routeApi, /const removedStops = previousStops\.filter/);
+  assert.match(routeApi, /routeStopsChanged/);
+  assert.match(routeApi, /requiresRunnerApproval/);
+  assert.match(runnerDecision, /sameCompletedStop/);
+  assert.match(runnerDecision, /A stop was completed after this change was requested/);
+  assert.match(runnerApi, /removedStops\?: Array/);
+  assert.match(runnerUi, /Remove: \{stop\.label\}/);
+});
 
 test("Runner route approval shows the proposed net payout before acceptance", () => {
   const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
@@ -246,4 +279,43 @@ test("Runner route approval shows the proposed net payout before acceptance", ()
   assert.match(runnerUi, /Current: \{formatRunnerPayout\(payoutAmount, runnerCurrency\)\}/);
   assert.match(runnerUi, /disabled=\{routeChangeBusy \|\| proposedPayoutAmount === null\}/);
   assert.match(runnerUi, /Estimated Runner earnings after SaMi commission/);
+});
+
+
+test("existing-stop edits are accepted by the Customer API and Runner approval serializes against stop progress", () => {
+  const routeApi = read("../app/api/customer/errands/[id]/route/route.ts");
+  const runnerDecision = read("../app/api/runner/jobs/[id]/route-change/route.ts");
+
+  const validationStart = routeApi.indexOf("editTargetValue !== undefined");
+  const validationEnd = routeApi.indexOf("const editTarget =", validationStart);
+  assert.ok(validationStart >= 0 && validationEnd > validationStart);
+  assert.match(
+    routeApi.slice(validationStart, validationEnd),
+    /"pickup", "delivery", "add_stop", "stops", "all"/,
+    'The route API must accept the "stops" target sent by edit/remove controls',
+  );
+  assert.match(runnerDecision, /databasePool as runnerDatabasePool/);
+  assert.match(runnerDecision, /FROM public\.runner_jobs[\s\S]*FOR UPDATE/);
+  assert.match(runnerDecision, /customerClient = await databasePool\(\)\.connect\(\)/);
+});
+
+test("Runner stage transitions hold the Customer errand lock through the Runner commit", () => {
+  const status = read("../app/api/runner/jobs/[id]/status/route.ts");
+
+  assert.match(status, /databasePool as customerDatabasePool/);
+  assert.match(status, /customerGuardClient = await customerDatabasePool\(\)\.connect\(\)/);
+  assert.match(
+    status,
+    /SELECT pending_route_change FROM public\.errands WHERE id = \$1::uuid FOR UPDATE/,
+  );
+  assert.match(
+    status,
+    /await client\.query\("COMMIT"\);\s*await releaseCustomerGuard\(\);/,
+    "Release the Customer row lock only after the Runner stage update commits",
+  );
+  assert.match(
+    status,
+    /await releaseCustomerGuard\(\);\s*await client\.query\("ROLLBACK"\);/,
+    "A pending route proposal must abort the Runner transition while both locks are held",
+  );
 });

@@ -131,7 +131,7 @@ export async function PATCH(request: Request, context: RouteContext) {
   const editTargetValue = input.editTarget;
   if (
     editTargetValue !== undefined &&
-    !["pickup", "delivery", "add_stop", "all"].includes(String(editTargetValue))
+    !["pickup", "delivery", "add_stop", "stops", "all"].includes(String(editTargetValue))
   ) {
     return responseError("Choose a valid route edit target.", 400);
   }
@@ -139,6 +139,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     editTargetValue === "pickup" ||
     editTargetValue === "delivery" ||
     editTargetValue === "add_stop" ||
+    editTargetValue === "stops" ||
     editTargetValue === "all"
       ? editTargetValue
       : "all";
@@ -202,8 +203,9 @@ export async function PATCH(request: Request, context: RouteContext) {
       status: string;
       errand_stage: string | null;
       transport_type: string | null;
+      route_stop_index: number | string;
     }>(
-      "SELECT status, errand_stage, transport_type FROM public.runner_jobs WHERE customer_errand_ref = $1 LIMIT 1",
+      "SELECT status, errand_stage, transport_type, route_stop_index FROM public.runner_jobs WHERE customer_errand_ref = $1 LIMIT 1",
       [id],
     );
     const runnerJob = runnerJobResult.rows[0] ?? null;
@@ -311,8 +313,9 @@ export async function PATCH(request: Request, context: RouteContext) {
         status: string;
         errand_stage: string | null;
         transport_type: string | null;
+        route_stop_index: number | string;
       }>(
-        "SELECT status, errand_stage, transport_type FROM public.runner_jobs WHERE customer_errand_ref = $1 LIMIT 1",
+        "SELECT status, errand_stage, transport_type, route_stop_index FROM public.runner_jobs WHERE customer_errand_ref = $1 LIMIT 1",
         [id],
       );
       latestRunnerJob = latestRunnerResult.rows[0] ?? null;
@@ -359,6 +362,21 @@ export async function PATCH(request: Request, context: RouteContext) {
       });
     const routeStopsUnchanged =
       routeStops.length === previousStops.length && existingStopsPreserved;
+    const completedStopsCount = Math.max(
+      0,
+      Math.floor(Number(latestRunnerJob?.route_stop_index ?? 0)) || 0,
+    );
+    const completedStopsPreserved = previousStops
+      .slice(0, completedStopsCount)
+      .every((stop: RouteStop, index: number) => {
+        const proposed = routeStops[index];
+        return Boolean(
+          proposed &&
+          proposed.label === stop.label &&
+          sameCoordinate(proposed.latitude, stop.latitude) &&
+          sameCoordinate(proposed.longitude, stop.longitude),
+        );
+      });
 
     const currentRunnerStage = latestRunnerJob?.errand_stage ?? "";
     const pickupHasArrived = [
@@ -381,7 +399,8 @@ export async function PATCH(request: Request, context: RouteContext) {
     if (
       (editTarget === "pickup" && (!deliveryUnchanged || !routeStopsUnchanged)) ||
       (editTarget === "delivery" && (!pickupUnchanged || !routeStopsUnchanged)) ||
-      (editTarget === "add_stop" && (!pickupUnchanged || !deliveryUnchanged || !existingStopsPreserved))
+      (editTarget === "add_stop" && (!pickupUnchanged || !deliveryUnchanged || !existingStopsPreserved)) ||
+      (editTarget === "stops" && (!pickupUnchanged || !deliveryUnchanged))
     ) {
       await client.query("ROLLBACK");
       return responseError("This edit only permits changing the selected route location. Keep the other route locations unchanged.", 409);
@@ -396,25 +415,39 @@ export async function PATCH(request: Request, context: RouteContext) {
       await client.query("ROLLBACK");
       return responseError("During an active trip, edit pickup and drop-off separately. Each location locks only when the Runner arrives there.", 409);
     }
-    if (tripStarted && !existingStopsPreserved) {
+    if (tripStarted && !completedStopsPreserved) {
       await client.query("ROLLBACK");
-      return responseError("Once the Runner starts the journey, existing confirmed stops cannot be moved or removed. You may append new stops.", 409);
+      return responseError(
+        "Stops the Runner has already completed cannot be moved or removed. You can manage the remaining stops, subject to Runner approval.",
+        409,
+      );
+    }
+    if (
+      editTarget === "stops" &&
+      routeStopsUnchanged
+    ) {
+      await client.query("ROLLBACK");
+      return responseError("Make or remove a stop change before submitting.", 400);
     }
     if (editTarget === "add_stop" && routeStops.length <= previousStops.length) {
       await client.query("ROLLBACK");
       return responseError("Add a new stop before submitting this route change.", 400);
     }
 
-    const addedStops = tripStarted
-      ? routeStops.slice(previousStops.length)
-      : routeStops.filter((stop) =>
-          !previousStops.some((previous: RouteStop) =>
-            Math.abs(Number(previous.latitude) - stop.latitude) <= 0.000001 &&
-            Math.abs(Number(previous.longitude) - stop.longitude) <= 0.000001,
-          ),
-        );
+    const sameStop = (left: RouteStop, right: RouteStop) =>
+      left.label === right.label &&
+      sameCoordinate(left.latitude, right.latitude) &&
+      sameCoordinate(left.longitude, right.longitude);
+    const addedStops = routeStops.filter((stop) =>
+      !previousStops.some((previous: RouteStop) => sameStop(previous, stop)),
+    );
+    const removedStops = previousStops.filter((previous: RouteStop) =>
+      !routeStops.some((stop) => sameStop(previous, stop)),
+    );
+    const routeStopsChanged = !routeStopsUnchanged;
     const requiresRunnerApproval =
-      tripStarted && (addedStops.length > 0 || !pickupUnchanged || !deliveryUnchanged);
+      tripStarted &&
+      (routeStopsChanged || addedStops.length > 0 || !pickupUnchanged || !deliveryUnchanged);
 
     const succeededPayments = await client.query(
       `SELECT
@@ -473,7 +506,9 @@ export async function PATCH(request: Request, context: RouteContext) {
       paymentStatus: requiresPayment ? "not_started" : "not_required",
       runnerApprovalRequired: requiresRunnerApproval,
       runnerApprovalStatus: requiresRunnerApproval ? "pending" : "not_required",
+      completedStopsCount,
       addedStops,
+      removedStops,
     };
 
     if (requiresRunnerApproval || requiresPayment) {

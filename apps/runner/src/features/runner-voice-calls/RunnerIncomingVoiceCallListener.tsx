@@ -178,6 +178,7 @@ export default function RunnerIncomingVoiceCallListener() {
         if (
           !callId ||
           (action !== Notifications.DEFAULT_ACTION_IDENTIFIER &&
+            action !== "open_call" &&
             action !== "answer" &&
             action !== "decline")
         ) {

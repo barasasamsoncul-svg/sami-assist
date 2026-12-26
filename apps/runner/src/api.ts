@@ -142,7 +142,19 @@ export type RunnerJob = {
     additionalPaymentAmount?: number;
     /** Proposed net Runner earnings after SaMi commission. */
     providerEarningAmount?: number;
+    editTarget?: "pickup" | "delivery" | "add_stop" | "stops" | "all";
+    completedStopsCount?: number;
+    routeStops?: Array<{
+      label: string;
+      latitude: number;
+      longitude: number;
+    }>;
     addedStops?: Array<{
+      label: string;
+      latitude: number;
+      longitude: number;
+    }>;
+    removedStops?: Array<{
       label: string;
       latitude: number;
       longitude: number;

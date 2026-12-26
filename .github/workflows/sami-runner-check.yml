@@ -23,6 +23,7 @@ on:
       - "lib/voice-call-turn.ts"
       - "vercel.json"
       - "tests/**"
+      - "scripts/**"
       - "tsconfig.json"
       - ".github/workflows/sami-runner-check.yml"
   pull_request:
@@ -42,6 +43,7 @@ on:
       - "lib/voice-call-turn.ts"
       - "vercel.json"
       - "tests/**"
+      - "scripts/**"
       - "tsconfig.json"
       - ".github/workflows/sami-runner-check.yml"
   workflow_dispatch:

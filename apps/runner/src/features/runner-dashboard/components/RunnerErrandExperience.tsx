@@ -861,16 +861,21 @@ function continueCompletionFlow(
     return;
   }
 
-  // Never treat pending in-app payment as cash.
-  if (
-    paymentStatus === "pending" ||
-    paymentMethod === "in_app"
-  ) {
+  // M-PESA must clear through the provider callback. Keep the Runner on
+  // the payment screen, which polls the authoritative Customer payment state.
+  if (paymentMethod === "in_app") {
+    router.push({
+      pathname: "/(app)/payment-collection/[id]",
+      params: { id: currentJob.id },
+    } as never);
+    return;
+  }
+
+  if (paymentStatus === "pending") {
     Alert.alert(
       "Payment not confirmed",
-      "The customer's M-Pesa payment has not been confirmed. Wait for payment confirmation before continuing.",
+      "The customer's M-PESA payment is still awaiting provider confirmation.",
     );
-
     return;
   }
 
@@ -1043,6 +1048,19 @@ function handleStageButtonPress() {
               </Text>
             </View>
           ))}
+          {(pendingRouteChange.removedStops ?? []).map((stop, index) => (
+            <View key={`removed-route-stop-${index}`} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+              <Ionicons name="remove-circle-outline" size={16} color={colors.red} />
+              <Text style={{ flex: 1, color: colors.red, fontSize: 13, fontWeight: "700" }}>
+                Remove: {stop.label}
+              </Text>
+            </View>
+          ))}
+          {pendingRouteChange.editTarget === "stops" ? (
+            <Text style={{ color: colors.textMuted, fontSize: 11, lineHeight: 16 }}>
+              The Customer requested changes to the remaining stops. Completed stops are unchanged. Review the stop additions and removals before accepting.
+            </Text>
+          ) : null}
           <View
             style={{
               padding: 12,

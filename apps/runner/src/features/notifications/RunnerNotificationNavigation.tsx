@@ -5,7 +5,6 @@ import { router } from "expo-router";
 import { apiRequest } from "@/api";
 import {
   acknowledgePendingCallDecline,
-  enqueuePendingCallDecline,
   getPendingCallDeclines,
 } from "@/features/notifications/pending-call-declines";
 import {
@@ -154,32 +153,18 @@ export default function RunnerNotificationNavigation() {
         const callId = typeof data.callId === "string" ? data.callId : "";
         if (!UUID_PATTERN.test(jobId) || !UUID_PATTERN.test(callId)) return;
         if (
+          action !== "open_call" &&
           action !== "decline" &&
           action !== "answer" &&
           action !== Notifications.DEFAULT_ACTION_IDENTIFIER
         ) return;
 
-        if (action === "decline") {
-          try {
-            await enqueuePendingCallDecline({ callId, resourceId: jobId });
-            if (!active) return;
-            handledRef.current.add(responseId);
-            void processPendingDeclines();
-            await Notifications.dismissNotificationAsync(responseId).catch(() => undefined);
-            await Notifications.clearLastNotificationResponseAsync().catch(() => undefined);
-          } catch (cause) {
-            console.warn(
-              "[SaMi Runner Notifications] Decline could not be saved for retry.",
-              cause instanceof Error ? cause.message : "Unknown error",
-            );
-          }
-          return;
-        }
-
+        // Notification interaction only opens the incoming-call screen.
+        // Explicit accept/decline happens on that screen, not in the OS banner.
         handledRef.current.add(responseId);
         router.push({
           pathname: "/(app)/errand/[id]/voice-call",
-          params: { id: jobId, callId },
+          params: { id: jobId, callId, acceptIncoming: "0" },
         } as never);
         void Notifications.dismissNotificationAsync(responseId).catch(() => undefined);
         void Notifications.clearLastNotificationResponseAsync().catch(() => undefined);

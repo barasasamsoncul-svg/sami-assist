@@ -48,7 +48,24 @@ export default function RunnerVoipCallBridge() {
 
         for (const action of actions) {
           try {
-            if (action.action === "answer") {
+            if (action.action === "open") {
+              if (!action.callId || !action.jobId) {
+                acknowledgeNativeVoipCallAction(action.actionId);
+                continue;
+              }
+
+              router.push({
+                pathname: "/(app)/errand/[id]/voice-call",
+                params: {
+                  id: action.jobId,
+                  callId: action.callId,
+                  acceptIncoming: "0",
+                  customerName: action.callerName || "Customer",
+                },
+              } as never);
+              acknowledgeNativeVoipCallAction(action.actionId);
+              continue;
+            } else if (action.action === "answer") {
               if (!action.callId || !action.jobId) {
                 // Corrupt persisted native actions cannot be retried. Remove
                 // them instead of scheduling an endless retry loop.
@@ -61,6 +78,7 @@ export default function RunnerVoipCallBridge() {
                 params: {
                   id: action.jobId,
                   callId: action.callId,
+                  acceptIncoming: "1",
                   customerName: action.callerName || "Customer",
                 },
               } as never);

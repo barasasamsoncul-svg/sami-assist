@@ -186,6 +186,15 @@ TaskManager.defineTask<Notifications.NotificationTaskPayload>(
     const task = notificationTaskData(taskPayload);
     if (!task.data) return;
 
+    if (
+      task.actionIdentifier &&
+      task.data.type === "incoming_voice_call"
+    ) {
+      // Leave call notification taps to the foreground navigation bridge.
+      // Opening the notification is never an answer or a decline.
+      return;
+    }
+
     if (task.actionIdentifier) {
       if (
         task.actionIdentifier === "decline" &&

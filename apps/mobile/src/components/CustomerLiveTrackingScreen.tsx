@@ -25,6 +25,7 @@ import {
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import {
   getRunnerMarkerRotation,
+  getRunnerTransportMarkerType,
   isCurrentRunnerLocationRequest,
   isRunnerFixTimestampOrdered,
   shouldAnimateRunnerFix,
@@ -119,6 +120,7 @@ type LiveLocationResponse = {
   };
   navigationProgress?: RunnerNavigationProgress | null;
   errandStage?: "accepted" | "pickup_en_route" | "pickup_arrived" | "delivery_in_progress" | "delivery_arrived" | null;
+  routeStopIndex?: number;
 };
 type RunnerPhotoResponse = {
   photoUrl: string | null;
@@ -238,6 +240,11 @@ const paymentNeedsAttention =
   hideOverlay,
 } = useSaMiTheme();
   const lifecycle = useCustomerErrandLifecycle({ errandId: id, pollingInterval: 5000 });
+  const completionNavigationRef = useRef(false);
+
+  useEffect(() => {
+    completionNavigationRef.current = false;
+  }, [id]);
   const runnerForDisplay =
   lifecycle.runner ??
   (isRunnerUiPreview
@@ -246,6 +253,12 @@ const paymentNeedsAttention =
 
     const assignedRunnerRef =
   lifecycle.runner?.runnerRef ?? null;
+
+  const runnerTrackingActive =
+    lifecycle.lifecycle?.dispatch.status === "accepted" ||
+    ["accepted", "in_progress", "completion_submitted"].includes(
+      lifecycle.status || "",
+    );
 
 useFocusEffect(
   useCallback(() => {
@@ -323,7 +336,7 @@ useFocusEffect(
   useCallback(() => {
     let active = true;
 
-    if (!id || !assignedRunnerRef || isRunnerUiPreview) {
+    if (!id || !runnerTrackingActive || isRunnerUiPreview) {
       setCustomerRunnerVehicle(null);
       setCustomerRunnerVehicleLoading(false);
 
@@ -363,7 +376,7 @@ useFocusEffect(
     };
   }, [
     id,
-    assignedRunnerRef,
+    runnerTrackingActive,
     isRunnerUiPreview,
   ]),
 );
@@ -403,45 +416,44 @@ useFocusEffect(
 }
 
 function cancelSearch() {
-  if (cancelling || !id) return;
+  if (cancelling || !id || !lifecycle.canCancel) return;
 
   showOverlay({
     type: "warning",
     title: "Cancel this delivery?",
     message:
-      "SaMi will stop the active Runner search and withdraw any outstanding offer. This delivery request will be cancelled.",
+      "You can cancel before the Runner verifies pickup. Once pickup is verified and the item is with the Runner, cancellation must be arranged through SaMi support.",
     showState: false,
-
     primaryAction: {
       label: "Cancel delivery",
       onClick: async () => {
         hideOverlay();
         setCancelling(true);
-
         const cancelledSuccessfully = await lifecycle.cancel({
-          reason:
-            "Customer cancelled while waiting for Runner acceptance.",
+          reason: "Customer cancelled before pickup handoff.",
         });
-
         setCancelling(false);
-
         if (!cancelledSuccessfully) {
           showOverlay({
             type: "error",
             title: "Cancellation failed",
-            message:
-              lifecycle.error ||
+            message: lifecycle.error ||
               "SaMi could not cancel this delivery. Refresh and try again.",
             showState: false,
+          });
+        } else if (errand?.service_payment_method === "in_app" &&
+          errand.payment_status === "paid") {
+          showOverlay({
+            type: "info",
+            title: "Delivery cancelled",
+            message: "Your delivery is cancelled. Your confirmed M-PESA payment has been flagged for SaMi support to review for a refund.",
+            showState: false,
+            primaryAction: { label: "Continue", onClick: hideOverlay },
           });
         }
       },
     },
-
-    secondaryAction: {
-      label: "Keep delivery",
-      onClick: hideOverlay,
-    },
+    secondaryAction: { label: "Keep delivery", onClick: hideOverlay },
   });
 }
 
@@ -471,6 +483,8 @@ function cancelSearch() {
   useState<string | null>(null);
   const [customerRunnerVehicle, setCustomerRunnerVehicle] =
   useState<RunnerVehicleResponse["vehicle"]>(null);
+  const runnerMarkerTransportType =
+    getRunnerTransportMarkerType(customerRunnerVehicle?.vehicleType);
   const [customerVerification, setCustomerVerification] =
   useState<CustomerErrandVerification | null>(null);
   const [copiedVerificationKey, setCopiedVerificationKey] =
@@ -489,6 +503,7 @@ const [runnerContactActionsVisible, setRunnerContactActionsVisible] =
   useState(false);
 const [runnerNavigationProgress, setRunnerNavigationProgress] =
   useState<RunnerNavigationProgress | null>(null);
+const [runnerRouteStopIndex, setRunnerRouteStopIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [locationLoading, setLocationLoading] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -1073,7 +1088,7 @@ const sheetPanResponder = useMemo(
   const refreshRunnerLocation = useCallback(async () => {
     if (
       !id ||
-      !["accepted", "in_progress", "completion_submitted"].includes(lifecycle.status || "") ||
+      !runnerTrackingActive ||
       runnerLocationRequestInFlightRef.current
     ) {
       return;
@@ -1092,6 +1107,11 @@ const sheetPanResponder = useMemo(
       if (!isCurrentRunnerLocationRequest(requestEpoch, runnerLocationEpochRef.current)) return;
 
       setLiveRunnerStage(response.errandStage ?? null);
+      setRunnerRouteStopIndex(
+        Number.isFinite(Number(response.routeStopIndex))
+          ? Math.max(0, Math.floor(Number(response.routeStopIndex)))
+          : 0,
+      );
 
       if (response.location) {
         const latitude = Number(response.location.latitude);
@@ -1168,7 +1188,7 @@ const sheetPanResponder = useMemo(
                 response.location.headingDegrees,
                 response.location.speedMetersPerSecond,
                 response.location.isFresh,
-                errand?.transport_type,
+                runnerMarkerTransportType,
               ),
             );
           } else {
@@ -1203,21 +1223,38 @@ const sheetPanResponder = useMemo(
         setLocationLoading(false);
       }
     }
-  }, [id, lifecycle.status, errand?.transport_type]);
+  }, [id, runnerTrackingActive, runnerMarkerTransportType]);
 
   useEffect(() => {
-    if (!["accepted", "in_progress", "completion_submitted"].includes(lifecycle.status || "")) return;
+    if (!runnerTrackingActive) return;
     void refreshRunnerLocation();
     const timer = setInterval(() => { void refreshRunnerLocation(); }, 4000);
     return () => clearInterval(timer);
-  }, [refreshRunnerLocation, lifecycle.status]);
+  }, [refreshRunnerLocation, runnerTrackingActive]);
 
   useEffect(() => {
-    if (!lifecycle.lifecycle || !lifecycle.status) return;
+    if (!lifecycle.lifecycle || !lifecycle.status || !id || isRunnerUiPreview) return;
+
+    const runnerAtDestination =
+      lifecycle.status === "in_progress" &&
+      lifecycle.runner?.errandStage === "delivery_arrived";
+    const runnerSubmittedCompletion = lifecycle.status === "completion_submitted";
+
+    if (runnerAtDestination || runnerSubmittedCompletion) {
+      if (!completionNavigationRef.current) {
+        completionNavigationRef.current = true;
+        router.replace({
+          pathname: "/(app)/errand/[id]/completion-payment",
+          params: { id },
+        } as never);
+      }
+      return;
+    }
+
     if (["cancelled", "disputed", "completed"].includes(lifecycle.status)) {
       router.replace({ pathname: "/(app)/errand/[id]", params: { id, details: "1" } } as never);
     }
-  }, [id, lifecycle.lifecycle, lifecycle.status]);
+  }, [id, isRunnerUiPreview, lifecycle.lifecycle, lifecycle.status, lifecycle.runner?.errandStage]);
 function frameRoute() {
   const points = [
     ...(route.length ? route : []),
@@ -1537,7 +1574,8 @@ async function payPendingRouteChange() {
 }
 
         function openRouteEditor(
-  editTarget: "pickup" | "delivery" | "add_stop" | "all" = "all",
+  editTarget: "pickup" | "delivery" | "add_stop" | "stops" | "all" = "all",
+  stopOptions?: { removeIndex?: number; focusIndex?: number },
 ) {
   if (
     !canEditTrackedRoute ||
@@ -1596,6 +1634,15 @@ async function payPendingRouteChange() {
       routeEditable: "1",
       routeEditTarget: editTarget,
       activeTripStopAdditionOnly: activeTripStopAdditionOnly ? "1" : "0",
+      completedStopsCount: String(runnerRouteStopIndex),
+      removeStopIndex:
+        stopOptions?.removeIndex !== undefined
+          ? String(stopOptions.removeIndex)
+          : "",
+      focusStopIndex:
+        stopOptions?.focusIndex !== undefined
+          ? String(stopOptions.focusIndex)
+          : "",
       addStopOnOpen: editTarget === "add_stop" ? "1" : "0",
 
       accountMode: "personal",
@@ -1677,9 +1724,7 @@ async function payPendingRouteChange() {
           {destination ? <Marker coordinate={destination} title="Drop-off" description={errand.destination_location || "Drop-off location"} pinColor={colors.amber} /> : null}
 {runner &&
   runnerAnimatedCoordinateRef.current &&
-  (errand.transport_type === "bicycle" ||
-    errand.transport_type === "motorbike" ||
-    errand.transport_type === "vehicle") ? (
+  runnerMarkerTransportType ? (
   <AnimatedRunnerMarker
     coordinate={runnerAnimatedCoordinateRef.current}
     anchor={{ x: 0.5, y: 0.5 }}
@@ -1687,15 +1732,15 @@ async function payPendingRouteChange() {
     rotation={runnerMarkerRotation ?? 0}
     zIndex={20}
     accessibilityLabel={
-      errand.transport_type === "bicycle"
+      runnerMarkerTransportType === "bicycle"
         ? "Runner on bicycle"
-        : errand.transport_type === "motorbike"
+        : runnerMarkerTransportType === "motorbike"
           ? "Runner on motorbike"
           : "Runner in vehicle"
     }
   >
     <View pointerEvents="none" style={{ alignItems: "center", justifyContent: "center" }}>
-      {errand.transport_type === "motorbike" ? (
+      {runnerMarkerTransportType === "motorbike" ? (
         <MaterialCommunityIcons
           name="motorbike"
           size={32}
@@ -1703,7 +1748,7 @@ async function payPendingRouteChange() {
         />
       ) : (
         <Ionicons
-          name={errand.transport_type === "bicycle" ? "bicycle" : "car"}
+          name={runnerMarkerTransportType === "bicycle" ? "bicycle" : "car"}
           size={32}
           color={runnerLocationIsFresh ? colors.blue : colors.textMuted}
         />
@@ -1794,10 +1839,10 @@ async function payPendingRouteChange() {
     elevation: 8,
     overflow: "hidden",
   }}
+  {...sheetPanResponder.panHandlers}
 >
 {/* FULL-WIDTH SHEET DRAG AREA */}
 <View
-  {...sheetPanResponder.panHandlers}
   onLayout={(event) => {
     setSheetHandleHeight(event.nativeEvent.layout.height);
   }}
@@ -2466,31 +2511,48 @@ onPress={openRunnerContactActions}
       ) : null}
     </View>
 
-    {Array.isArray(errand.route_stops) ? errand.route_stops.map((stop, index) => (
-      <View
-        key={`route-stop-${index}`}
-        style={{ flexDirection: "row", alignItems: "flex-start", gap: spacing.md }}
-      >
-        <Ionicons name="flag-outline" size={18} color={colors.amber} />
-        <View style={{ flex: 1, gap: spacing.xs }}>
-          <Text style={common.eyebrow}>STOP {index + 1}</Text>
-          <Text style={{ color: colors.text, fontSize: 13, fontWeight: "700" }}>
-            {stop.label}
-          </Text>
+    {Array.isArray(errand.route_stops) ? errand.route_stops.map((stop, index) => {
+      const stopCanBeChanged =
+        canEditTrackedRoute && index >= runnerRouteStopIndex;
+      return (
+        <View
+          key={`route-stop-${index}`}
+          style={{ flexDirection: "row", alignItems: "flex-start", gap: spacing.md }}
+        >
+          <Ionicons name="flag-outline" size={18} color={colors.amber} />
+          <View style={{ flex: 1, gap: spacing.xs }}>
+            <Text style={common.eyebrow}>
+              STOP {index + 1}{index < runnerRouteStopIndex ? " · COMPLETED" : ""}
+            </Text>
+            <Text style={{ color: colors.text, fontSize: 13, fontWeight: "700" }}>
+              {stop.label}
+            </Text>
+          </View>
+          {stopCanBeChanged ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Edit stop ${index + 1}`}
+              onPress={() => openRouteEditor("stops", { focusIndex: index })}
+              hitSlop={8}
+              style={{ padding: spacing.xs }}
+            >
+              <Ionicons name="pencil-outline" size={17} color={colors.blue} />
+            </Pressable>
+          ) : null}
+          {stopCanBeChanged ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Remove stop ${index + 1}`}
+              onPress={() => openRouteEditor("stops", { removeIndex: index })}
+              hitSlop={8}
+              style={{ padding: spacing.xs }}
+            >
+              <Ionicons name="trash-outline" size={17} color={colors.red} />
+            </Pressable>
+          ) : null}
         </View>
-        {canEditTrackedRoute && !activeTripStopAdditionOnly ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Edit stop ${index + 1}`}
-            onPress={() => openRouteEditor("all")}
-            hitSlop={8}
-            style={{ padding: spacing.xs }}
-          >
-            <Ionicons name="pencil-outline" size={17} color={colors.blue} />
-          </Pressable>
-        ) : null}
-      </View>
-    )) : null}
+      );
+    }) : null}
 
     {canEditTrackedRoute && (errand.route_stops?.length ?? 0) < 5 ? (
       <Pressable
@@ -2780,56 +2842,9 @@ onPress={openRunnerContactActions}
 </Text>
 
 <View>
-        {/* SHARE DELIVERY DETAILS */}
-        <Pressable
-          accessibilityRole="button"
-          onPress={() =>
-            showOverlay({
-              type: "warning",
-              title: "Share delivery details",
-              message:
-                "The device sharing action will be connected after the UI and navigation are complete. This preview does not share any errand information.",
-              showState: false,
-              primaryAction: {
-                label: "Got it",
-                onClick: hideOverlay,
-              },
-            })
-          }
-          style={{
-            minHeight: spacing.xxxl * 1.5,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: spacing.md,
-            borderBottomWidth: 1,
-            borderBottomColor: colors.border,
-          }}
-        >
-          <Ionicons
-            name="share-outline"
-            size={20}
-            color={colors.text}
-          />
+        
 
-          <Text
-            style={{
-              flex: 1,
-              color: colors.text,
-              fontSize: 13,
-              fontWeight: "600",
-            }}
-          >
-            Share delivery details
-          </Text>
-
-          <Ionicons
-            name="chevron-forward"
-            size={17}
-            color={colors.textMuted}
-          />
-        </Pressable>
-
-        {/* CONTACT RUNNER */}
+{/* CONTACT RUNNER */}
         <Pressable
           accessibilityRole="button"
           onPress={openRunnerContactActions}
@@ -2866,52 +2881,32 @@ onPress={openRunnerContactActions}
           />
         </Pressable>
 
-        {/* CANCEL DELIVERY */}
-        <Pressable
-          accessibilityRole="button"
-          onPress={() =>
-            showOverlay({
-              type: "warning",
-              title: "Cancel delivery",
-              message:
-                "The cancellation flow will be connected after UI and navigation work. This preview does not cancel your delivery.",
-              showState: false,
-              primaryAction: {
-                label: "Keep delivery",
-                onClick: hideOverlay,
-              },
-            })
-          }
-          style={{
-            minHeight: spacing.xxxl * 1.5,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: spacing.md,
-          }}
-        >
-          <Ionicons
-            name="close-circle-outline"
-            size={20}
-            color={colors.red}
-          />
-
-          <Text
+        {/* CANCEL DELIVERY — AVAILABLE ONLY BEFORE PICKUP HANDOFF */}
+        {lifecycle.canCancel ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Cancel delivery"
+            disabled={cancelling}
+            onPress={cancelSearch}
             style={{
-              flex: 1,
-              color: colors.red,
-              fontSize: 13,
-              fontWeight: "700",
+              minHeight: spacing.xxxl * 1.5,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: spacing.md,
+              opacity: cancelling ? 0.55 : 1,
             }}
           >
-            Cancel delivery
-          </Text>
-
-          <Ionicons
-            name="chevron-forward"
-            size={17}
-            color={colors.textMuted}
-          />
-        </Pressable>
+            {cancelling ? (
+              <ActivityIndicator size="small" color={colors.red} />
+            ) : (
+              <Ionicons name="close-circle-outline" size={20} color={colors.red} />
+            )}
+            <Text style={{ flex: 1, color: colors.red, fontSize: 13, fontWeight: "700" }}>
+              {cancelling ? "Cancelling delivery…" : "Cancel delivery"}
+            </Text>
+            <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
+          </Pressable>
+        ) : null}
     </View>
   </View>
 ) : null}

@@ -3,7 +3,7 @@ import { Platform } from "react-native";
 
 export type SaMiVoipCallAction = {
   actionId: string;
-  action: "answer" | "reject" | "end" | "unanswered" | "answer_timeout" | "audio_activated" | "audio_deactivated" | "provider_reset";
+  action: "open" | "answer" | "reject" | "end" | "unanswered" | "answer_timeout" | "audio_activated" | "audio_deactivated" | "provider_reset";
   callId: string;
   errandId?: string;
   jobId?: string;

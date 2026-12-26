@@ -204,6 +204,7 @@ export default function CustomerIncomingVoiceCallListener() {
         if (
           !callId ||
           (action !== Notifications.DEFAULT_ACTION_IDENTIFIER &&
+            action !== "open_call" &&
             action !== "answer" &&
             action !== "decline")
         ) {

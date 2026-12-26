@@ -1,5 +1,5 @@
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -45,15 +45,16 @@ export default function RunnerPaymentCollectionScreen() {
   const [loading, setLoading] = useState(true);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
+  const completionNavigationRef = useRef(false);
 
-  const loadPayment = useCallback(async () => {
+  const loadPayment = useCallback(async (showSpinner = true) => {
     if (!jobId?.trim()) {
       setError("This errand does not have a valid payment reference.");
       setLoading(false);
       return;
     }
 
-    setLoading(true);
+    if (showSpinner) setLoading(true);
     setError("");
 
     try {
@@ -66,7 +67,7 @@ export default function RunnerPaymentCollectionScreen() {
           : "Payment details could not be loaded.",
       );
     } finally {
-      setLoading(false);
+      if (showSpinner) setLoading(false);
     }
   }, [jobId]);
 
@@ -98,6 +99,7 @@ export default function RunnerPaymentCollectionScreen() {
 
     try {
       await confirmRunnerCashServicePayment(jobId);
+      completionNavigationRef.current = true;
 
 router.replace({
   pathname: "/(app)/customer-rating/[id]",
@@ -139,6 +141,37 @@ return;
       payment?.paymentMethod === "in_app" &&
       payment?.paymentStatus !== "paid"
     );
+
+  useEffect(() => {
+    if (!jobId || completionNavigationRef.current || !(isPaid || isCashCollected)) return;
+    completionNavigationRef.current = true;
+    router.replace({
+      pathname: "/(app)/customer-rating/[id]",
+      params: { id: jobId, source: isPaid ? "already_paid" : "cash" },
+    } as never);
+  }, [jobId, isPaid, isCashCollected]);
+
+  useEffect(() => {
+    if (
+      !jobId ||
+      payment?.paymentMethod !== "in_app" ||
+      payment.paymentStatus === "paid" ||
+      completionNavigationRef.current
+    ) return;
+
+    let disposed = false;
+    let inFlight = false;
+    const timer = setInterval(() => {
+      if (disposed || inFlight) return;
+      inFlight = true;
+      void loadPayment(false).finally(() => { inFlight = false; });
+    }, 3000);
+
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+    };
+  }, [jobId, payment?.paymentMethod, payment?.paymentStatus, loadPayment]);
 
   const isBlocked =
     Boolean(payment) && !isPaid && !isCashCollected && !canCollectCash && !isPending;
@@ -489,13 +522,14 @@ return;
             ) : isPaid || isCashCollected ? (
               <Pressable
                 onPress={() => {
-  if (!jobId) return;
+  if (!jobId || completionNavigationRef.current) return;
+  completionNavigationRef.current = true;
 
   router.replace({
     pathname: "/(app)/customer-rating/[id]",
     params: {
       id: jobId,
-      source: "cash",
+      source: isPaid ? "already_paid" : "cash",
     },
   } as never);
 }}
@@ -505,7 +539,7 @@ return;
                 ]}
               >
                 <Text style={styles.primaryButtonText}>
-                  RETURN TO ERRAND
+                  CONTINUE TO RATING
                 </Text>
               </Pressable>
             ) : (

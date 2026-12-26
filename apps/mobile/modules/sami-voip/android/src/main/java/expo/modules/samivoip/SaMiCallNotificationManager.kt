@@ -20,6 +20,7 @@ internal object SaMiCallNotificationManager {
   const val CHANNEL_ID = "incoming-calls-v4"
   const val ACTION_ANSWER = "expo.modules.samivoip.action.ANSWER"
   const val ACTION_DECLINE = "expo.modules.samivoip.action.DECLINE"
+  const val ACTION_OPEN = "expo.modules.samivoip.action.OPEN"
   const val EXTRA_CALL_ID = "sami_call_id"
   const val EXTRA_CALLER_NAME = "sami_caller_name"
   const val EXTRA_ERRAND_ID = "sami_errand_id"
@@ -65,15 +66,12 @@ internal object SaMiCallNotificationManager {
     val answerIntent = actionPendingIntent(appContext, ACTION_ANSWER, extras, notificationId + 1)
     val declineIntent = actionPendingIntent(appContext, ACTION_DECLINE, extras, notificationId + 2)
 
-    val fullScreenIntent = Intent(appContext, SaMiIncomingCallActivity::class.java).apply {
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-      extras.forEach { (key, value) -> putExtra(key, value) }
-    }
-    val fullScreenPendingIntent = PendingIntent.getActivity(
+    // A notification body tap opens the real SaMi call screen without answering.
+    val openCallIntent = actionPendingIntent(
       appContext,
-      notificationId,
-      fullScreenIntent,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+      ACTION_OPEN,
+      extras,
+      notificationId + 3
     )
 
     val caller = Person.Builder().setName(callerName).setImportant(true).build()
@@ -93,8 +91,7 @@ internal object SaMiCallNotificationManager {
       .setOnlyAlertOnce(false)
       .setShowWhen(false)
       .setTimeoutAfter(RING_TIMEOUT_MS)
-      .setContentIntent(fullScreenPendingIntent)
-      .setFullScreenIntent(fullScreenPendingIntent, true)
+      .setContentIntent(openCallIntent)
       .setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, declineIntent, answerIntent))
       .build()
       .apply {
@@ -118,7 +115,7 @@ internal object SaMiCallNotificationManager {
 
   fun handleAction(context: Context, action: String, extras: Map<String, String>) {
     val callId = extras[EXTRA_CALL_ID]?.trim().orEmpty()
-    if (!isUuid(callId) || (action != "answer" && action != "reject")) return
+    if (!isUuid(callId) || (action != "open" && action != "answer" && action != "reject")) return
     persistAction(context, action, extras)
     dismissIncomingCall(context, callId)
     launchSaMi(context)

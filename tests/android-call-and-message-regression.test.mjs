@@ -31,7 +31,9 @@ for (const app of ["mobile", "runner"]) {
     assert.match(manager, /NotificationCompat\.CATEGORY_CALL/);
     assert.match(manager, /Notification\.FLAG_INSISTENT/);
     assert.match(manager, /Notification\.FLAG_ONGOING_EVENT/);
-    assert.match(manager, /setFullScreenIntent\(fullScreenPendingIntent, true\)/);
+    assert.match(manager, /setContentIntent\(openCallIntent\)/);
+    assert.match(manager, /ACTION_OPEN/);
+    assert.doesNotMatch(manager, /setFullScreenIntent|SaMiIncomingCallActivity/);
     assert.match(manager, /NotificationManager\.IMPORTANCE_HIGH/);
     assert.match(manager, /RingtoneManager\.TYPE_RINGTONE/);
     assert.match(manager, /setTimeoutAfter\(RING_TIMEOUT_MS\)/);
@@ -43,7 +45,7 @@ for (const app of ["mobile", "runner"]) {
     assert.match(service, /super\.onMessageReceived\(remoteMessage\)/);
     assert.match(manifest, /SaMiFirebaseMessagingService/);
     assert.match(manifest, /SaMiCallActionReceiver/);
-    assert.match(manifest, /SaMiIncomingCallActivity/);
+    assert.doesNotMatch(manifest, /SaMiIncomingCallActivity/);
   });
 
   test(app + " Android manifest grants call presentation permissions and replaces Expo FCM service", () => {

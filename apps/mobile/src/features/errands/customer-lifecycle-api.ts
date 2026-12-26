@@ -359,12 +359,8 @@ function parseLifecycle(
     );
 
   const canCancel =
-    status === "requested" || status === "quoted"
-      ? optionalPermission(
-          accessData.canCancel,
-          "cancellation permission",
-        )
-      : false;
+    ["requested", "quoted", "assigned", "accepted", "in_progress"].includes(status) &&
+    optionalPermission(accessData.canCancel, "cancellation permission");
 
   return {
     dispatch: {
