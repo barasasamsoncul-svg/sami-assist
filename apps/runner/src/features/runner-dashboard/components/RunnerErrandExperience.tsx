@@ -834,7 +834,7 @@ function continueCompletionFlow(
   const paymentMethod = currentJob.servicePaymentMethod;
 
   // Already paid: proceed to Customer rating.
-  if (paymentStatus === "paid") {
+  if (paymentStatus === "paid" && Number(currentJob.cashDueAmount ?? 0) <= 0.01) {
     router.push({
       pathname: "/(app)/customer-rating/[id]",
       params: {
