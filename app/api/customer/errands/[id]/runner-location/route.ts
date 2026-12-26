@@ -212,8 +212,11 @@ export async function GET(
     // The Customer assignment projection is refreshed asynchronously, so
     // route-edit visibility must not wait for that projection to catch up.
     const runnerStageResult =
-      await runnerDatabasePool().query<{ errand_stage: string }>(
-        `SELECT j.errand_stage
+      await runnerDatabasePool().query<{
+        errand_stage: string;
+        route_stop_index: number | string;
+      }>(
+        `SELECT j.errand_stage, j.route_stop_index
          FROM public.runner_jobs AS j
          WHERE j.customer_errand_ref = $1
            AND j.accepted_runner_id = $2::uuid
@@ -224,6 +227,10 @@ export async function GET(
       );
 
     const rawRunnerStage = runnerStageResult.rows[0]?.errand_stage ?? null;
+    const runnerRouteStopIndex = Math.max(
+      0,
+      Math.floor(Number(runnerStageResult.rows[0]?.route_stop_index ?? 0)) || 0,
+    );
     const runnerErrandStage = rawRunnerStage &&
       [
         "accepted",
@@ -348,6 +355,7 @@ export async function GET(
           location: null,
           navigationProgress,
           errandStage: runnerErrandStage,
+          routeStopIndex: runnerRouteStopIndex,
           source: "runner",
           serverTime: new Date().toISOString(),
         },
@@ -424,6 +432,7 @@ export async function GET(
         },
         navigationProgress,
         errandStage: runnerErrandStage,
+        routeStopIndex: runnerRouteStopIndex,
         source: "runner",
 
         serverTime: new Date().toISOString(),
