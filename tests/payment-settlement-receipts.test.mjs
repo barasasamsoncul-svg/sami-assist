@@ -1,0 +1,99 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+
+test("new in-app requests are held until the verified full M-PESA callback releases dispatch", () => {
+  const create = read("../app/api/dispatch/route.ts");
+  const callback = read("../app/api/payments/mpesa/callback/route.ts");
+  const status = read("../app/api/customer/errands/[id]/payment-status/route.ts");
+  assert.match(create, /if \(servicePaymentMethod === "cash"\)\s*\{[\s\S]*customer_runner_dispatch_outbox/);
+  assert.match(create, /if \(servicePaymentMethod === "cash"\)\s*\{[\s\S]*after\(async \(\) =>/);
+  assert.ok(callback.includes("fullyPaid && errand.status === \"requested\" && !attempt.route_change_id"));
+  assert.ok(callback.includes("paymentConfirmed: true"));
+  assert.ok(callback.includes("status === \"cancelled\""));
+  assert.ok(status.includes('errand.payment_status === "paid"'));
+  assert.ok(!create.includes("In-app payment is selected"));
+});
+
+test("M-PESA cancellation reverses all verified successful STK receipts, and only Safaricom success records a refund", () => {
+  const cancel = read("../app/api/customer/errands/[id]/cancel/route.ts");
+  const reversal = read("../app/api/internal/mpesa-reversal-recovery/route.ts");
+  const callback = read("../app/api/payments/mpesa/reversal-callback/route.ts");
+  const migration = read("../database/migrations/2026-12-26-sami-settlement-receipts.sql");
+  assert.ok(cancel.includes("status = 'succeeded'"));
+  assert.ok(cancel.includes("ON CONFLICT (payment_attempt_id) DO NOTHING"));
+  assert.ok(cancel.includes("mpesa-reversal-recovery"));
+  assert.ok(reversal.includes("/mpesa/reversal/v1/request"));
+  assert.ok(reversal.includes("SecurityCredential"));
+  assert.ok(reversal.includes("status='unknown'"));
+  assert.ok(callback.includes("if (resultCode === 0)"));
+  assert.ok(callback.includes("SET status='succeeded'"));
+  assert.ok(callback.includes("record_type, amount"));
+  assert.ok(migration.includes("UNIQUE (payment_attempt_id)"));
+});
+
+test("Runner wallet posts the net payout once only after an upfront in-app payment is verified", () => {
+  const status = read("../app/api/runner/jobs/[id]/status/route.ts");
+  const migration = read("../apps/runner/database/migrations/2026-12-26-runner-wallet-ledger.sql");
+  const api = read("../app/api/runner/wallet/route.ts");
+  const screen = read("../apps/runner/app/(app)/runner-section.tsx");
+  assert.ok(status.includes('completionPayment?.service_payment_method === "in_app"'));
+  assert.ok(status.includes('completionPayment.payment_status === "paid"'));
+  assert.ok(status.includes("job.runner_payout_amount"));
+  assert.ok(status.includes("ON CONFLICT (job_id, transaction_type) DO NOTHING"));
+  assert.ok(migration.includes("UNIQUE (job_id, transaction_type)"));
+  assert.ok(api.includes("runner_wallet_transactions"));
+  assert.ok(screen.includes('apiRequest<{ wallet: NonNullable<typeof wallet> }>("/api/runner/wallet")'));
+  assert.ok(!screen.includes("Your earnings total and payout history will appear here when the Runner earnings service is connected."));
+});
+
+test("cash payment due notification is queued at destination arrival and routes to Customer payment screen", () => {
+  const integration = read("../app/api/internal/runner-integration/route.ts");
+  const delivery = read("../app/api/internal/payment-due-notification-recovery/route.ts");
+  const push = read("../apps/mobile/src/features/notifications/CustomerNotificationNavigation.tsx");
+  const inbox = read("../apps/mobile/app/(app)/notifications.tsx");
+  assert.ok(integration.includes('snapshot.errand_stage === "delivery_arrived"'));
+  assert.ok(integration.includes("'payment_due'"));
+  assert.ok(integration.includes("customer_notification_delivery_outbox"));
+  assert.ok(integration.includes("errand_payment_due"));
+  assert.ok(delivery.includes("sendExpoPushToAccount"));
+  assert.ok(push.includes('data?.type === "errand_payment_due"'));
+  assert.ok(push.includes('pathname: "/(app)/errand/[id]/completion-payment"'));
+  assert.ok(inbox.includes('item.kind === "payment_due"'));
+});
+
+test("completion creates one automatic PDF receipt email and supports manual resend/download", () => {
+  const integration = read("../app/api/internal/runner-integration/route.ts");
+  const route = read("../app/api/customer/errands/[id]/receipt/route.ts");
+  const service = read("../lib/receipts/service.ts");
+  const pdf = read("../lib/receipts/pdf.ts");
+  const sender = read("../lib/email/send-receipt.ts");
+  const ui = read("../apps/mobile/src/components/CustomerHistoricalErrandDetails.tsx");
+  assert.ok(integration.includes("receipt_email_outbox"));
+  assert.ok(integration.includes("idempotency_key"));
+  assert.ok(route.includes('"Content-Type": "application/pdf"'));
+  assert.ok(route.includes("kind='manual_resend'"));
+  assert.ok(service.includes("Goods purchased from a seller are separate."));
+  assert.ok(pdf.includes("%PDF-1.4"));
+  assert.ok(sender.includes('contentType: "application/pdf"'));
+  assert.ok(ui.includes("Resend receipt"));
+  assert.ok(ui.includes("Download receipt"));
+  assert.ok(ui.includes("expo-file-system/legacy"));
+});
+
+test("platform recovery includes receipt, reversal and payment push retry workers", () => {
+  const route = read("../app/api/internal/platform-recovery/route.ts");
+  assert.ok(route.includes("recoverReceiptEmails"));
+  assert.ok(route.includes("recoverMpesReversals"));
+  assert.ok(route.includes("recoverPaymentDueNotifications"));
+});
+
+test("M-PESA is never initiated at the end of a trip", () => {
+  const screen = read("../apps/mobile/app/(app)/errand/[id]/completion-payment.tsx");
+  assert.ok(!screen.includes("/api/payments/mpesa/checkout"));
+  assert.ok(!screen.includes("startMpesPayment"));
+  assert.ok(screen.includes("Upfront M-PESA payment was not confirmed"));
+  assert.ok(screen.includes("Pay your Runner in cash"));
+});

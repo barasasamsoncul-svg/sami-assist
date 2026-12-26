@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import type { PoolClient } from "pg";
 
 import { getCurrentUser } from "@/lib/auth";
@@ -120,6 +120,10 @@ export async function POST(request: Request, context: RouteContext) {
         message: "This delivery is already cancelled.",
         refundReviewRequired:
           errand.service_payment_method === "in_app" && errand.payment_status === "paid",
+        refundStatus: errand.service_payment_method === "in_app" && errand.payment_status === "paid" ? "processing" : "not_required",
+        refundMessage: errand.service_payment_method === "in_app" && errand.payment_status === "paid"
+          ? "Your M-PESA reversal is queued or awaiting Safaricom confirmation."
+          : "No confirmed M-PESA payment needs reversal.",
       }, { headers: { "Cache-Control": "no-store, private" } });
     }
 
@@ -327,6 +331,31 @@ export async function POST(request: Request, context: RouteContext) {
       return respond("The delivery could not be cancelled because its status changed.", 409);
     }
 
+    let refundQueued = false;
+    if (errand.service_payment_method === "in_app") {
+      const successfulAttempts = await customerClient.query(
+        `SELECT id::text AS id, provider_receipt, amount
+         FROM public.payment_attempts
+         WHERE errand_id = $1::uuid
+           AND status = 'succeeded'
+           AND NULLIF(BTRIM(provider_receipt), '') IS NOT NULL
+         FOR UPDATE`,
+        [errand.id],
+      );
+      refundQueued = successfulAttempts.rows.length > 0;
+      for (const payment of successfulAttempts.rows) {
+        const reversal = await customerClient.query(
+          `INSERT INTO public.mpesa_reversal_outbox
+            (errand_id, payment_attempt_id, customer_id, original_receipt, amount)
+           VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5)
+           ON CONFLICT (payment_attempt_id) DO NOTHING
+           RETURNING id`,
+          [errand.id, payment.id, user.id, payment.provider_receipt, Number(payment.amount)],
+        );
+        refundQueued = refundQueued || Boolean(reversal.rowCount);
+      }
+    }
+
     await customerClient.query(
       `INSERT INTO public.errand_events
          (errand_id, actor_id, event_type, from_status, to_status, note, metadata)
@@ -364,6 +393,19 @@ export async function POST(request: Request, context: RouteContext) {
     await customerClient.query("COMMIT");
     customerTransactionOpen = false;
 
+    if (refundQueued) {
+      after(async () => {
+        const secret = process.env.CRON_SECRET?.trim();
+        if (!secret) return;
+        const base = process.env.APP_URL?.trim() || new URL(request.url).origin;
+        await fetch(new URL("/api/internal/mpesa-reversal-recovery", base), {
+          method: "POST",
+          headers: { Authorization: `Bearer ${secret}` },
+          cache: "no-store",
+        }).catch((cause) => console.error("[SaMi cancellation] M-PESA reversal wake failed.", cause instanceof Error ? cause.message : "unknown"));
+      });
+    }
+
     const dispatchSecret = process.env.CRON_SECRET?.trim();
     if (dispatchSecret) {
       const dispatchBaseUrl = process.env.APP_URL?.trim() || new URL(request.url).origin;
@@ -382,8 +424,9 @@ export async function POST(request: Request, context: RouteContext) {
       ok: true,
       status: "cancelled",
       message: "Your delivery has been cancelled.",
-      refundReviewRequired:
-        errand.service_payment_method === "in_app" && errand.payment_status === "paid",
+      refundReviewRequired: refundQueued,
+      refundStatus: refundQueued ? "pending" : "not_required",
+      refundMessage: refundQueued ? "Your M-PESA reversal is queued. The refund is confirmed only after Safaricom reports success." : "No confirmed M-PESA payment needed reversal.",
     }, { headers: { "Cache-Control": "no-store, private" } });
   } catch (cause) {
     if (customerTransactionOpen) await rollback(customerClient);

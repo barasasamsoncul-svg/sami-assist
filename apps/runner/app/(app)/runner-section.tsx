@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Pressable,
   ScrollView,
@@ -669,53 +669,81 @@ function EarningsOverview({
 }: {
   colors: RunnerThemeColors;
 }) {
+  type WalletTransaction = {
+    id: string;
+    amount: string;
+    currency: string;
+    description: string;
+    created_at: string;
+    public_code: string;
+    title: string;
+  };
+  const [wallet, setWallet] = useState<{
+    balance: string;
+    totalEarned: string;
+    transactionCount: number;
+    currency: string;
+    transactions: WalletTransaction[];
+  } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ wallet: NonNullable<typeof wallet> }>("/api/runner/wallet")
+      .then((result) => {
+        if (active) setWallet(result.wallet);
+      })
+      .catch((cause) => {
+        if (active) setError(cause instanceof Error ? cause.message : "Wallet details could not be loaded.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  const money = (value: string | number) => {
+    const amount = Number(value || 0);
+    return `KSh ${(Number.isFinite(amount) ? amount : 0).toLocaleString("en-KE", { maximumFractionDigits: 2 })}`;
+  };
+
   return (
     <View style={styles.overviewStack}>
-      <View
-        style={[
-          styles.overviewCard,
-          {
-            backgroundColor: colors.surface,
-            borderColor: colors.border,
-          },
-        ]}
-      >
-        <View
-          style={[
-            styles.overviewIcon,
-            { backgroundColor: colors.blueSoft },
-          ]}
-        >
-          <Ionicons
-            name="wallet-outline"
-            size={24}
-            color={colors.blue}
-          />
+      <View style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <View style={[styles.overviewIcon, { backgroundColor: colors.blueSoft }]}>
+          <Ionicons name="wallet-outline" size={24} color={colors.blue} />
         </View>
-
-        <Text
-          style={[
-            styles.eyebrow,
-            { color: colors.textMuted },
-          ]}
-        >
-          EARNINGS OVERVIEW
-        </Text>
-
+        <Text style={[styles.eyebrow, { color: colors.textMuted }]}>RUNNER WALLET</Text>
         <Text style={[styles.earningsValue, { color: colors.text }]}>
-          —
+          {loading ? "Loading…" : money(wallet?.balance ?? 0)}
         </Text>
-
         <Text style={[styles.bodyText, { color: colors.textMuted }]}>
-          Your earnings total and payout history will appear here when the
-          Runner earnings service is connected.
+          {wallet ? `${money(wallet.totalEarned)} earned from ${wallet.transactionCount} completed in-app errand(s).` : "Verified net earnings appear here after completed M-PESA errands."}
         </Text>
+        {error ? <Text style={[styles.bodyText, { color: colors.textMuted }]}>{error}</Text> : null}
+      </View>
+
+      <View style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <Text style={[styles.cardTitle, { color: colors.text }]}>Wallet history</Text>
+        {loading && !wallet ? <Text style={[styles.bodyText, { color: colors.textMuted }]}>Loading transactions…</Text> : null}
+        {!loading && !wallet?.transactions.length ? <Text style={[styles.bodyText, { color: colors.textMuted }]}>No completed in-app errand earnings yet.</Text> : null}
+        {wallet?.transactions.map((transaction) => (
+          <View key={transaction.id} style={{ paddingVertical: runnerSpacing.md, borderTopWidth: 1, borderTopColor: colors.border, gap: 4 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: runnerSpacing.sm }}>
+              <Text style={[styles.bodyText, { color: colors.text, flex: 1, fontWeight: "800" }]}>{transaction.title || transaction.public_code}</Text>
+              <Text style={[styles.bodyText, { color: colors.text, fontWeight: "900" }]}>{money(transaction.amount)}</Text>
+            </View>
+            <Text style={[styles.bodyText, { color: colors.textMuted }]}>{transaction.public_code} · {new Date(transaction.created_at).toLocaleString()}</Text>
+            <Text style={[styles.bodyText, { color: colors.textMuted }]}>{transaction.description}</Text>
+          </View>
+        ))}
       </View>
 
       <InformationRow
         colors={colors}
         icon="information-circle-outline"
-        message="No earnings amount or payout history is currently provided by the Runner API. No estimated totals are displayed."
+        message="Wallet credits are the stored net Runner earnings after SaMi commission. They post once, after an errand is completed and its upfront M-PESA payment is verified. Cash is collected directly from the Customer."
       />
     </View>
   );

@@ -5,7 +5,6 @@ import {
   Pressable,
   ScrollView,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
@@ -44,13 +43,6 @@ function formatAmount(amount: number, currency: string) {
   })}`;
 }
 
-function normalizePhone(value: string) {
-  let phone = value.replace(/[\s()-]/g, "");
-  if (phone.startsWith("+")) phone = phone.slice(1);
-  if (phone.startsWith("0")) phone = "254" + phone.slice(1);
-  if (/^[71]\d{8}$/.test(phone)) phone = "254" + phone;
-  return /^254(?:7|1)\d{8}$/.test(phone) ? phone : null;
-}
 
 export default function CustomerCompletionPaymentScreen() {
   const params = useLocalSearchParams<{ id?: string | string[] }>();
@@ -61,9 +53,6 @@ export default function CustomerCompletionPaymentScreen() {
   const [data, setData] = useState<CompletionPayment | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [phone, setPhone] = useState("");
-  const [checkoutBusy, setCheckoutBusy] = useState(false);
-  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const requestInFlightRef = useRef(false);
   const navigationRef = useRef(false);
@@ -126,38 +115,8 @@ export default function CustomerCompletionPaymentScreen() {
     }, []),
   );
 
-  const startMpesPayment = useCallback(async () => {
-    if (!errandId || checkoutBusy) return;
-    const normalizedPhone = normalizePhone(phone);
-    if (!normalizedPhone) {
-      setError("Enter a valid Kenyan M-PESA number, such as 07XXXXXXXX.");
-      return;
-    }
-
-    setCheckoutBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const result = await apiRequest<{
-        status: string;
-        customerMessage?: string;
-        message?: string;
-      }>("/api/payments/mpesa/checkout", {
-        method: "POST",
-        body: { errandId, phone: normalizedPhone },
-      });
-      setNotice(result.customerMessage || result.message || "M-PESA prompt sent. Confirm it on your phone.");
-      await loadPayment(false);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "M-PESA checkout could not be started.");
-    } finally {
-      setCheckoutBusy(false);
-    }
-  }, [errandId, phone, checkoutBusy, loadPayment]);
-
   const payment = data?.payment;
   const isInApp = payment?.paymentMethod === "in_app";
-  const inAppPending = isInApp && ["pending", "verification_pending"].includes(payment?.paymentStatus ?? "");
 
   return (
     <>
@@ -258,71 +217,23 @@ export default function CustomerCompletionPaymentScreen() {
                 <View style={{
                   padding: spacing.lg,
                   borderRadius: 16,
-                  backgroundColor: colors.surface,
+                  backgroundColor: colors.warningSoft,
                   borderColor: colors.border,
                   borderWidth: 1,
                   gap: spacing.md,
                 }}>
                   <Text style={{ color: colors.text, fontSize: 15, fontWeight: "900" }}>
-                    Pay with M-PESA
+                    Upfront M-PESA payment was not confirmed
                   </Text>
-                  <Text style={{ color: colors.textMuted, fontSize: 13, lineHeight: 19 }}>
-                    Enter the number that should receive the M-PESA prompt. Your payment is complete only after Safaricom confirms it.
+                  <Text style={{ color: colors.text, fontSize: 13, lineHeight: 19 }}>
+                    SaMi only releases M-PESA errands to a Runner after Safaricom confirms payment. This screen does not start a new M-PESA charge after delivery. Contact SaMi support to resolve this payment state.
                   </Text>
-                  <TextInput
-                    value={phone}
-                    onChangeText={setPhone}
-                    placeholder="07XXXXXXXX"
-                    placeholderTextColor={colors.textMuted}
-                    keyboardType="phone-pad"
-                    editable={!checkoutBusy && !inAppPending}
-                    style={{
-                      minHeight: 52,
-                      borderRadius: 13,
-                      borderWidth: 1,
-                      borderColor: colors.border,
-                      backgroundColor: colors.paper,
-                      color: colors.text,
-                      paddingHorizontal: spacing.md,
-                      fontSize: 16,
-                    }}
-                  />
-                  {inAppPending ? (
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
-                      <ActivityIndicator color={colors.warning} />
-                      <Text style={{ color: colors.textMuted, fontSize: 12 }}>
-                        M-PESA prompt sent. Waiting for payment confirmation…
-                      </Text>
-                    </View>
-                  ) : (
-                    <Pressable
-                      disabled={checkoutBusy || !phone.trim()}
-                      onPress={() => void startMpesPayment()}
-                      style={{
-                        minHeight: 50,
-                        borderRadius: 13,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        backgroundColor: colors.navy,
-                        opacity: checkoutBusy || !phone.trim() ? 0.5 : 1,
-                      }}
-                    >
-                      {checkoutBusy ? (
-                        <ActivityIndicator color="#FFFFFF" />
-                      ) : (
-                        <Text style={{ color: "#FFFFFF", fontSize: 14, fontWeight: "900" }}>
-                          PAY {formatAmount(payment.amount, payment.currency)}
-                        </Text>
-                      )}
-                    </Pressable>
-                  )}
                 </View>
               )}
 
-              {notice ? <Text style={{ color: colors.success, fontSize: 13 }}>{notice}</Text> : null}
               {error ? <Text style={{ color: colors.red, fontSize: 13 }}>{error}</Text> : null}
               <Text style={{ color: colors.textMuted, fontSize: 11, textAlign: "center", lineHeight: 17 }}>
-                This screen checks payment and completion automatically. You will be taken to rate your Runner when payment is confirmed and the Runner has submitted completion.
+                This screen checks payment and completion automatically. Cash is collected from your Runner at the destination. M-PESA must be confirmed before Runner dispatch.
               </Text>
             </ScrollView>
 

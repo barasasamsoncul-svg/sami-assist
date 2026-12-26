@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { databasePool } from "@/lib/db";
 
@@ -117,6 +117,32 @@ export async function POST(request: Request) {
       return ack("Payment sent for verification.");
     }
 
+    if (errand.status === "cancelled") {
+      await client.query(
+        `INSERT INTO public.mpesa_reversal_outbox
+          (errand_id, payment_attempt_id, customer_id, original_receipt, amount)
+         VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5)
+         ON CONFLICT (payment_attempt_id) DO NOTHING`,
+        [errandId, attempt.id, attempt.customer_id, receipt, Number(attempt.amount)],
+      );
+      await client.query(
+        "INSERT INTO errand_events(errand_id,actor_id,event_type,from_status,to_status,note,metadata) VALUES($1,$2,'cancelled_errand_payment_reversal_queued',$3,$3,'M-PESA payment arrived after cancellation; a full reversal was queued.',$4::jsonb)",
+        [errandId, attempt.customer_id, errand.status, JSON.stringify({ checkoutRequestId: checkoutId, receipt, amount: actualAmount })],
+      );
+      await client.query("COMMIT");
+      after(async () => {
+        const secret = process.env.CRON_SECRET?.trim();
+        if (!secret) return;
+        const base = process.env.APP_URL?.trim() || new URL(request.url).origin;
+        await fetch(new URL("/api/internal/mpesa-reversal-recovery", base), {
+          method: "POST",
+          headers: { Authorization: `Bearer ${secret}` },
+          cache: "no-store",
+        }).catch((cause) => console.error("[SaMi M-PESA] Reversal worker wake failed.", cause instanceof Error ? cause.message : "unknown"));
+      });
+      return ack("Late payment was recorded and queued for reversal. No Runner dispatch was created.");
+    }
+
     const callbackRouteChangeId = attempt.route_change_id ? String(attempt.route_change_id) : "";
     const callbackPending = errand.pending_route_change && typeof errand.pending_route_change === "object"
       ? errand.pending_route_change as Record<string, any>
@@ -163,6 +189,7 @@ export async function POST(request: Request) {
     );
     const totalPaid = Number(paidResult.rows[0]?.amount ?? 0);
 
+    let shouldDispatchErrand = false;
     let routeChangeApplied = false;
     const routeChangeId = callbackRouteChangeId;
     const pending = callbackPending;
@@ -254,6 +281,16 @@ export async function POST(request: Request) {
         "UPDATE errands SET payment_status = $2, payment_method = 'M-Pesa', payment_reference = $3, app_payment_reference = $4, app_payment_checkout_status = $5, paid_at = CASE WHEN $2 = 'paid' THEN COALESCE(paid_at, now()) ELSE NULL END, version = version + 1, updated_at = now() WHERE id = $1",
         [errandId,fullyPaid ? "paid" : "unpaid",receipt,checkoutId,fullyPaid ? "succeeded" : "initiated"],
       );
+      if (fullyPaid && errand.status === "requested" && !attempt.route_change_id) {
+        const dispatchOutbox = await client.query(
+          `INSERT INTO public.customer_runner_dispatch_outbox(errand_id,event_type,payload)
+           VALUES($1::uuid,'dispatch_requested',$2::jsonb)
+           ON CONFLICT (errand_id) DO NOTHING
+           RETURNING id`,
+          [errandId, JSON.stringify({ customerErrandRef: errandId, publicCode: errand.public_code, eventType: "dispatch_requested", paymentConfirmed: true })],
+        );
+        shouldDispatchErrand = Boolean(dispatchOutbox.rowCount);
+      }
     }
 
     await client.query("INSERT INTO errand_events(errand_id,actor_id,event_type,from_status,to_status,note,metadata) VALUES($1,$2,'service_payment_succeeded',$3,$3,$4,$5::jsonb)", [
@@ -267,9 +304,22 @@ export async function POST(request: Request) {
     ]);
     await client.query("INSERT INTO notifications(user_id,kind,title,body,href,entity_type,entity_id) VALUES($1,'payment','Errand service fee payment confirmed',$2,'/','errand',$3)", [attempt.customer_id,errand.public_code+" · M-PESA payment confirmed.",errandId]);
     await client.query("COMMIT");
+    if (shouldDispatchErrand) {
+      after(async () => {
+        const secret = process.env.CRON_SECRET?.trim();
+        if (!secret) return;
+        const base = process.env.APP_URL?.trim() || new URL(request.url).origin;
+        await fetch(new URL("/api/internal/runner-dispatch", base), {
+          method: "POST",
+          headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ errandId }),
+          cache: "no-store",
+        }).catch((cause) => console.error("[SaMi M-PESA] Initial dispatch wake failed.", cause instanceof Error ? cause.message : "unknown"));
+      });
+    }
     return ack(routeChangeApplied
       ? "Additional payment confirmed and route change applied."
-      : "Payment confirmed and recorded.");
+      : shouldDispatchErrand ? "Payment confirmed. The errand has been released to Runner dispatch." : "Payment confirmed and recorded.");
   } catch {
     await client.query("ROLLBACK").catch(()=>undefined);
     return NextResponse.json({error:"Could not persist the payment callback; retry delivery."},{status:500});

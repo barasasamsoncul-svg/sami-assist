@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   ScrollView,
-  Share,
   Text,
   TextInput,
   View,
@@ -13,6 +13,9 @@ import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import { apiRequest } from "@/api";
+import * as FileSystem from "expo-file-system/legacy";
+import * as Sharing from "expo-sharing";
+import * as SecureStore from "expo-secure-store";
 import { useSaMiTheme } from "@/theme";
 import CustomerErrandRouteOverview, {
   type HistoricalMapPoint,
@@ -254,7 +257,7 @@ export default function CustomerHistoricalErrandDetails({ errand, events, paymen
     .filter((item) => item.method.toLowerCase() === "cash")
     .reduce((total, item) => total + Number(item.amount || 0), 0);
   const recordedServicePayments = servicePayments.reduce((total, item) => total + Number(item.amount || 0), 0);
-  const receiptAvailable = servicePayments.length > 0;
+  const receiptAvailable = servicePayments.length > 0 && errand.status === "completed";
 
   const terminalEvent = [...events].reverse().find((event) =>
     event.to_status === errand.status ||
@@ -302,34 +305,53 @@ export default function CustomerHistoricalErrandDetails({ errand, events, paymen
     } as never);
   };
 
-  const shareReceipt = async () => {
+  const resendReceipt = async () => {
     if (!receiptAvailable || receiptBusy) return;
     setReceiptBusy(true);
     try {
-      const lines = [
-        "SaMi Errand Payment Receipt",
-        "Pickup: " + (errand.pickup_location || "Not available"),
-        "Destination: " + (errand.destination_location || "Not available"),
-        "Date: " + (errand.created_at ? new Date(errand.created_at).toLocaleString("en-KE") : "Not available"),
-        "Fare: " + formatAmount(fare ?? serviceFee),
-        ...(discount !== null && discount > 0 ? ["Discount: -" + formatAmount(discount)] : []),
-        "Total: " + formatAmount(serviceFee),
-        "Payment method: " + method,
-        "Payment records: " + servicePayments.map((item) =>
-          formatAmount(item.amount) + " " + item.method + " (" + item.status + ")" +
-          (item.reference ? " · " + item.reference : ""),
-        ).join("; "),
-        ...(refunds.length ? ["Refunds: " + refunds.map((item) => formatAmount(item.amount)).join(", ")] : []),
-        "Payment status: " + (errand.service_payment_method === "cash"
-          ? (serviceFee <= 0 ? "No cash due" : cashRecorded + 0.01 >= serviceFee ? "Cash recorded" : "Cash collection not fully recorded")
-          : (errand.payment_status || "unpaid")),
-      ];
-      await Share.share({ title: "SaMi Errand Payment Receipt", message: lines.join("\n") });
-    } catch {
-      // Keep the errand details available when the native share sheet is dismissed.
+      const result = await apiRequest<{ message?: string }>(
+        `/api/customer/errands/${encodeURIComponent(errand.id)}/receipt`,
+        { method: "POST" },
+      );
+      Alert.alert("Receipt email", result.message || "Your PDF receipt has been queued for email.");
+    } catch (cause) {
+      Alert.alert("Receipt email", cause instanceof Error ? cause.message : "The receipt email could not be queued.");
     } finally {
       setReceiptBusy(false);
     }
+  };
+
+  const downloadReceipt = async () => {
+    if (!receiptAvailable || receiptBusy) return;
+    setReceiptBusy(true);
+    try {
+      const base = process.env.EXPO_PUBLIC_SAMI_API_URL?.trim().replace(/\\/+$/, "");
+      const token = await SecureStore.getItemAsync("sami_errands_access_token");
+      if (!base || !token || !FileSystem.documentDirectory) {
+        throw new Error("Your SaMi session or download storage is unavailable.");
+      }
+      const filename = `SaMi-${errand.id}-receipt.pdf`;
+      const target = FileSystem.documentDirectory + filename;
+      const downloaded = await FileSystem.downloadAsync(
+        `${base}/api/customer/errands/${encodeURIComponent(errand.id)}/receipt`,
+        target,
+        { headers: { Authorization: `Bearer ${token}`, "x-sami-client": "native", Accept: "application/pdf" } },
+      );
+      if (downloaded.status !== 200) throw new Error("The receipt PDF could not be downloaded.");
+      await Sharing.shareAsync(downloaded.uri, { mimeType: "application/pdf", dialogTitle: "Save SaMi receipt" });
+    } catch (cause) {
+      Alert.alert("Download receipt", cause instanceof Error ? cause.message : "The receipt PDF could not be downloaded.");
+    } finally {
+      setReceiptBusy(false);
+    }
+  };
+
+  const openReceiptActions = () => {
+    Alert.alert("SaMi receipt", "Choose what to do with your complete PDF receipt.", [
+      { text: "Resend receipt", onPress: () => void resendReceipt() },
+      { text: "Download receipt", onPress: () => void downloadReceipt() },
+      { text: "Cancel", style: "cancel" },
+    ]);
   };
 
   const timeline = [
@@ -521,7 +543,7 @@ export default function CustomerHistoricalErrandDetails({ errand, events, paymen
             <Pressable
               accessibilityRole="button"
               disabled={receiptBusy}
-              onPress={() => void shareReceipt()}
+              onPress={openReceiptActions}
               style={{ minHeight: 50, borderRadius: 26, alignItems: "center", justifyContent: "center", backgroundColor: colors.blueSoft, opacity: receiptBusy ? 0.6 : 1 }}
             >
               {receiptBusy ? <ActivityIndicator color={colors.blue} /> : <Text style={{ color: colors.text, fontSize: 14, fontWeight: "900" }}>Get receipt</Text>}

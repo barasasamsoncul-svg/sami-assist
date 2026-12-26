@@ -230,6 +230,8 @@ export async function POST(
     customerGuardTransactionOpen = false;
   };
 
+  let completionPayment: { payment_status: string; service_payment_method: string; service_fee_amount: number | string } | null = null;
+
   const endedVoiceCalls: Array<{
     id: string;
     job_id: string;
@@ -249,13 +251,17 @@ export async function POST(
       status: string;
       errand_stage: string;
       route_stop_index: number;
+      runner_payout_amount: number | string | null;
+      currency: string;
     }>(
       `SELECT
          customer_errand_ref,
          public_code,
          status,
          errand_stage,
-         route_stop_index
+         route_stop_index,
+         runner_payout_amount,
+         currency
        FROM public.runner_jobs
        WHERE id = $1
          AND accepted_runner_id = $2
@@ -496,6 +502,7 @@ export async function POST(
         [job.customer_errand_ref],
       );
       const payment = paymentResult.rows[0];
+      completionPayment = payment ?? null;
 
       if (!payment) {
         await client.query("ROLLBACK");
@@ -698,6 +705,34 @@ export async function POST(
 
     if (!updatedJob) {
       throw new Error("The Runner job could not be updated.");
+    }
+
+    if (
+      action === "submit_completion" &&
+      completionPayment?.service_payment_method === "in_app" &&
+      completionPayment.payment_status === "paid"
+    ) {
+      const netPayout = Number(job.runner_payout_amount ?? 0);
+      const serviceFee = Number(completionPayment.service_fee_amount ?? 0);
+      if (serviceFee > 0 && (!Number.isFinite(netPayout) || netPayout <= 0 || netPayout > serviceFee)) {
+        throw new Error("The stored Runner net payout is missing or invalid; completion was not committed.");
+      }
+      if (netPayout > 0) {
+        await client.query(
+          `INSERT INTO public.runner_wallet_transactions
+            (runner_id, job_id, customer_errand_ref, transaction_type, amount, currency, description)
+           VALUES ($1::uuid,$2::uuid,$3,'service_earning',$4,$5,$6)
+           ON CONFLICT (job_id, transaction_type) DO NOTHING`,
+          [
+            auth.runner.id,
+            id,
+            job.customer_errand_ref,
+            netPayout,
+            job.currency?.trim() || "KES",
+            "Completed in-app errand · net amount after SaMi commission",
+          ],
+        );
+      }
     }
 
     if (transition.toStatus === "completed") {

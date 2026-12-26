@@ -2089,6 +2089,7 @@ const {
           servicePaymentMethod,
           merchantCostIsSeparate: true,
         });
+        if (servicePaymentMethod === "cash") {
         await client.query(
   `INSERT INTO public.customer_runner_dispatch_outbox (
      errand_id,
@@ -2110,6 +2111,7 @@ const {
     }),
   ],
 );
+        }
         const admins = await client.query("SELECT id FROM users WHERE role='admin' AND is_active=true");
         for (const admin of admins.rows) await client.query(
           "INSERT INTO notifications(user_id,kind,title,body,href,entity_type,entity_id) VALUES($1,'new_errand','New errand request',$2,'/','errand',$3)",
@@ -2123,6 +2125,7 @@ const {
       } finally { client.release(); }
             // Start dispatch immediately after the customer transaction commits.
       // The outbox remains the durable recovery mechanism if this call fails.
+      if (servicePaymentMethod === "cash") {
       after(async () => {
         const cronSecret = process.env.CRON_SECRET?.trim();
 
@@ -2177,6 +2180,7 @@ const {
           );
         }
       });
+      }
       return NextResponse.json({
         errand:row,
         price:{
@@ -2187,7 +2191,7 @@ const {
           distanceKm,
           servicePaymentMethod,
         },
-        paymentNotice:servicePaymentMethod==="in_app" ? "In-app payment is selected. The request remains unpaid until the configured payment provider confirms a successful transaction." : "Cash is selected for the errand-service fee. Any goods/seller amount is separate and paid to the seller."
+        paymentNotice:servicePaymentMethod==="in_app" ? "M-PESA must be confirmed before this errand is confirmed or dispatched to a Runner. No Runner will receive it until the Safaricom callback verifies payment." : "Cash is selected for the errand-service fee. Any goods/seller amount is separate and paid to the seller."
       },{status:201});
     } catch (e) {
       console.error("[SaMi request] Pricing/request creation failed:", e instanceof Error ? e.message : "unknown error");

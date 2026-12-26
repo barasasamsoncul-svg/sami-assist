@@ -23,7 +23,8 @@ test("Customer completion payment waits for recorded cash or provider-confirmed 
   assert.ok(endpoint.includes('runnerJob.status === "completed"'));
   assert.ok(endpoint.includes("readyForRating"));
   assert.ok(screen.includes("/api/customer/errands/"));
-  assert.ok(screen.includes("/api/payments/mpesa/checkout"));
+  assert.ok(!screen.includes("/api/payments/mpesa/checkout"));
+  assert.ok(screen.includes("Upfront M-PESA payment was not confirmed"));
   assert.ok(screen.includes("setInterval"));
   assert.ok(screen.includes("readyForRating"));
   assert.ok(callback.includes("payment_status = 'paid'"));
