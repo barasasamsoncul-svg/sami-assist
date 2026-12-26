@@ -62,3 +62,52 @@ test("partial refunds and unmatched reversal callbacks remain durable and requir
   assert.ok(migration.includes("mpesa_reversal_callback_inbox"));
   assert.ok(migration.includes("payment_attempts_provider_receipt_unique"));
 });
+
+
+test("confirmed M-PESA reversals are counted once from the refund ledger", () => {
+  const balanceSources = [
+    "../app/api/customer/errands/[id]/route/route.ts",
+    "../app/api/payments/mpesa/callback/route.ts",
+    "../app/api/payments/mpesa/checkout/route.ts",
+    "../app/api/admin/payments/mpesa/reconcile/route.ts",
+    "../app/api/runner/jobs/[id]/route-change/route.ts",
+    "../lib/payments/mpesa/reconcile-stk-attempt.ts",
+  ];
+  const duplicateOutboxDeduction =
+    /-\s*COALESCE\(\(SELECT SUM\(amount\) FROM public\.mpesa_reversal_outbox[\s\S]*?status\s*(?:=|<>)\s*'[^']+'\),\s*0\)::numeric/;
+
+  for (const path of balanceSources) {
+    assert.doesNotMatch(read(path), duplicateOutboxDeduction, path);
+  }
+
+  const reversalInbox = read("../lib/payments/mpesa/reversal-callback-inbox.ts");
+  assert.match(reversalInbox, /SET status='succeeded'/);
+  assert.match(reversalInbox, /record_type, amount/);
+  assert.match(reversalInbox, /'refund'/);
+});
+
+test("definitively failed reversals are released and safely requeued on idempotent retry", () => {
+  const queue = read("../lib/payments/mpesa/refund-queue.ts");
+  assert.equal((queue.match(/r\.status <> 'failed'/g) || []).length, 2);
+  assert.match(queue, /ON CONFLICT \(idempotency_key\) DO UPDATE/);
+  assert.match(queue, /WHERE public\.mpesa_reversal_outbox\.status = 'failed'/);
+  assert.match(queue, /originator_conversation_id = NULL/);
+  assert.match(queue, /conversation_id = NULL/);
+});
+
+test("Runner active jobs expose cash due and collect it before rating an in-app errand", () => {
+  const jobs = read("../app/api/runner/jobs/route.ts");
+  const api = read("../apps/runner/src/api.ts");
+  const experience = read("../apps/runner/src/features/runner-dashboard/components/RunnerErrandExperience.tsx");
+  assert.match(jobs, /e\.cash_due_amount/);
+  assert.match(jobs, /cashDueAmount: nullableNumber\(customer\?\.cash_due_amount/);
+  assert.match(api, /cashDueAmount\?: number \| null/);
+  assert.match(experience, /paymentStatus === "paid" && Number\(currentJob\.cashDueAmount \?\? 0\) <= 0\.01/);
+  assert.match(experience, /if \(paymentMethod === "in_app"\)/);
+});
+
+test("STK reconciliation maps the reconciler status into the worker response shape", () => {
+  const worker = read("../app/api/internal/mpesa-stk-reconciliation/route.ts");
+  assert.match(worker, /status: result\.attemptStatus/);
+  assert.doesNotMatch(worker, /results\.push\(\{\s*attemptId: attempt\.id, \.\.\.result \}\)/);
+});
