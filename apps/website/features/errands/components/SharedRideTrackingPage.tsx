@@ -18,8 +18,9 @@ type SharedRideResponse = {
     speedMetersPerSecond: number | null;
     capturedAt: string;
     ageSeconds: number;
+    isFinal: boolean;
   } | null;
-  expiresAt: string;
+  expiresAt: string | null;
   serverTime: string;
 };
 
@@ -179,7 +180,7 @@ export default function SharedRideTrackingPage({ token }: { token: string }) {
           <section style={cardStyle}>
             <h2 style={{ marginTop: 0 }}>This live link has ended</h2>
             <p style={{ color: "#5e6678", lineHeight: 1.6 }}>
-              The link may have expired, been turned off by the sender, or the ride may have finished.
+              The link may have expired or the ride may have finished.
             </p>
           </section>
         ) : null}
@@ -203,9 +204,11 @@ export default function SharedRideTrackingPage({ token }: { token: string }) {
                 showTrackingCoordinates={false}
               />
               <p style={{ color: "#596276", fontSize: 13, margin: "12px 0 0" }}>
-                {data.runnerLocation
-                  ? "Runner location is updating automatically."
-                  : "Waiting for the Runner’s next fresh GPS update."}
+                {data.runnerLocation?.isFinal
+                  ? "The Runner’s final submitted location is shown here until the Customer confirms or disputes completion."
+                  : data.runnerLocation
+                    ? "Runner location is updating automatically."
+                    : "Waiting for the Runner’s next fresh GPS update."}
                 {refreshError ? " The latest refresh could not connect; the map will retry." : ""}
               </p>
             </section>
