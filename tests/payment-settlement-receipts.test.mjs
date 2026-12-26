@@ -21,7 +21,7 @@ test("new in-app requests are held until the verified full M-PESA callback relea
   assert.ok(lateCancelledPayment.includes('errand.service_payment_method !== "in_app"'));
   assert.ok(lateCancelledPayment.includes("SET status='succeeded'"));
   assert.ok(lateCancelledPayment.includes("INSERT INTO payment_records"));
-  assert.ok(lateCancelledPayment.includes("mpesa_reversal_outbox"));
+  assert.ok(lateCancelledPayment.includes("queueMpesRefund"));
   assert.ok(status.includes('errand.payment_status === "paid"'));
   assert.ok(!create.includes("In-app payment is selected"));
   assert.ok(create.includes("Customer must complete upfront M-PESA before operations can assign"));
@@ -43,11 +43,15 @@ test("M-PESA cancellation reverses all verified successful STK receipts, and onl
   const reversal = read("../app/api/internal/mpesa-reversal-recovery/route.ts");
   const callback = read("../app/api/payments/mpesa/reversal-callback/route.ts");
   const migration = read("../database/migrations/2026-12-26-sami-settlement-receipts.sql");
-  assert.ok(cancel.includes("status = 'succeeded'"));
-  assert.ok(cancel.includes("ON CONFLICT (payment_attempt_id) DO NOTHING"));
+  assert.ok(cancel.includes("queueAllRemainingMpesRefunds"));
+  assert.ok(cancel.includes("getErrandRefundSummary"));
+  const refundQueue = read("../lib/payments/mpesa/refund-queue.ts");
+  assert.ok(refundQueue.includes("ON CONFLICT (idempotency_key) DO NOTHING"));
+  assert.ok(refundQueue.includes("reservedAmount"));
   assert.ok(cancel.includes('(!runnerJob || runnerJob.status === "cancelled")'));
-  assert.ok(cancel.includes("has_confirmed"));
-  assert.ok(cancel.includes('refundStatus === "confirmed"'));
+  assert.ok(cancel.includes("refundUnallocatedAmount > 0.009"));
+  const refundSummary = read("../lib/payments/mpesa/refund-summary.ts");
+  assert.ok(refundSummary.includes("summarizeReversalRows"));
   assert.ok(mobileErrand.includes("/api/customer/errands/"));
   assert.ok(mobileErrand.includes("/cancel"));
   assert.ok(mobileErrand.includes("actionResult?.refundMessage"));
@@ -63,7 +67,10 @@ test("M-PESA cancellation reverses all verified successful STK receipts, and onl
   assert.ok(callback.includes("recorded_by, runner_ref, record_type"));
   assert.ok(callback.includes("VALUES ($1::uuid, NULL, 'safaricom-reversal'"));
   assert.ok(!callback.includes("reversal.customer_id"));
+  const hardeningMigration = read("../database/migrations/2026-12-27-sami-settlement-hardening.sql");
   assert.ok(migration.includes("UNIQUE (payment_attempt_id)"));
+  assert.ok(hardeningMigration.includes("DROP CONSTRAINT IF EXISTS mpesa_reversal_outbox_payment_attempt_id_key"));
+  assert.ok(hardeningMigration.includes("mpesa_reversal_outbox_idempotency_unique"));
 });
 
 test("Runner wallet posts the net payout once only after an upfront in-app payment is verified", () => {
@@ -73,8 +80,9 @@ test("Runner wallet posts the net payout once only after an upfront in-app payme
   const screen = read("../apps/runner/app/(app)/runner-section.tsx");
   assert.ok(status.includes('completionPayment?.service_payment_method === "in_app"'));
   assert.ok(status.includes('completionPayment.payment_status === "paid"'));
-  assert.ok(status.includes("job.runner_payout_amount"));
-  assert.ok(status.includes("ON CONFLICT (job_id, transaction_type) DO NOTHING"));
+  assert.ok(status.includes("completionPayment.provider_earning_amount"));
+  assert.ok(status.includes("SET runner_payout_amount=$2, currency=$3"));
+  assert.ok(status.includes("ON CONFLICT (job_id, transaction_type) DO UPDATE"));
   assert.ok(migration.includes("UNIQUE (job_id, transaction_type)"));
   assert.ok(api.includes("runner_wallet_transactions"));
   assert.ok(screen.includes('apiRequest<{ wallet: NonNullable<typeof wallet> }>("/api/runner/wallet")'));

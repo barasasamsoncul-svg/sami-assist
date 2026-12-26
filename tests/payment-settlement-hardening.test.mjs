@@ -34,7 +34,7 @@ test("unresolved STK attempts are queried with Daraja and stay blocked until a f
   assert.ok(checkout.includes('"verification_pending"'));
   assert.ok(checkout.includes("stkRequestStarted"));
   assert.ok(paymentStatus.includes("reconcileStkPaymentAttempt"));
-  assert.ok(paymentStatus.includes('method: "POST"'));
+  assert.ok(paymentStatus.includes("export async function POST"));
   assert.ok(query.includes("/mpesa/stkpushquery/v1/query"));
   assert.ok(reconciler.includes("success_requires_receipt"));
   assert.ok(reconciler.includes("manualReviewRequired: true"));
