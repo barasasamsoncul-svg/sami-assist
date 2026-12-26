@@ -69,8 +69,7 @@ export async function POST(request: Request) {
              AND record_type = 'refund'
              AND method = 'M-Pesa'
              AND status IN ('recorded', 'reconciled')), 0)
-         - COALESCE((SELECT SUM(amount) FROM public.mpesa_reversal_outbox
-           WHERE errand_id = $1 AND status = 'succeeded'), 0)::numeric AS amount`,
+          AS amount`,
       [errandId],
     );
           const alreadyPaid = Number(paidResult.rows[0]?.amount ?? 0);
@@ -215,8 +214,7 @@ export async function POST(request: Request) {
          - COALESCE((SELECT SUM(amount) FROM public.payment_records
            WHERE errand_id=$1 AND record_type='refund' AND method='M-Pesa'
              AND status IN ('recorded','reconciled')),0)
-         - COALESCE((SELECT SUM(amount) FROM public.mpesa_reversal_outbox
-           WHERE errand_id=$1 AND status = 'succeeded'),0)::numeric AS amount`,
+          AS amount`,
       [errandId],
     );
     const totalPaid = Number(paidResult.rows[0]?.amount ?? 0);
