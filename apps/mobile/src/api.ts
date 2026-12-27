@@ -1,8 +1,23 @@
-
+import {
+  clearCustomerActivityCache,
+} from "@/features/errands/customer-activity-cache";
 import * as SecureStore from "expo-secure-store";
 import { fetch as expoFetch } from "expo/fetch";
 
 const SESSION_KEY = "sami_errands_access_token";
+
+let observedSessionToken: string | null | undefined;
+
+function observeSessionToken(token: string | null) {
+  if (
+    observedSessionToken !== undefined &&
+    observedSessionToken !== token
+  ) {
+    clearCustomerActivityCache();
+  }
+
+  observedSessionToken = token;
+}
 
 const PUBLIC_AUTH_ACTIONS = [
   "requestOtp",
@@ -37,6 +52,8 @@ async function clearSession() {
   await SecureStore.deleteItemAsync(SESSION_KEY).catch(
     () => undefined,
   );
+
+  observeSessionToken(null);
 }
 
 function describeError(cause: unknown): string {
@@ -60,6 +77,7 @@ export async function apiRequest<T = any>(
   const token = await SecureStore.getItemAsync(
     SESSION_KEY,
   ).catch(() => null);
+  observeSessionToken(token);
 
   const method = options.method || "GET";
   const requestUrl = apiBase() + path;
@@ -160,6 +178,7 @@ export async function apiRequest<T = any>(
       SESSION_KEY,
       payload.token,
     );
+    observeSessionToken(payload.token);
   }
 
   if (isLogout) {
