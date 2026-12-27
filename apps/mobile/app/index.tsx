@@ -15,11 +15,12 @@ import {
   Image,
   ImageBackground,
   Pressable,
-  StatusBar,
   Text,
   View,
   useColorScheme,
 } from "react-native";
+
+import { StatusBar } from "expo-status-bar";
 
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
@@ -256,7 +257,7 @@ if (!splashFinished) {
         justifyContent: "center",
       }}
     >
-      <StatusBar barStyle="light-content" />
+      <StatusBar style="light" animated={false} />
       <ExpoImage
         ref={splashImageRef}
         source={require("../assets/sami-splash-animation.gif")}
@@ -288,7 +289,7 @@ if (startupDestination !== "welcome" || !welcomeReady) {
         justifyContent: "center",
       }}
     >
-      <StatusBar barStyle="light-content" />
+      <StatusBar style="light" animated={false} />
       <ExpoImage
         source={require("../assets/sami-splash-logo-1024.png")}
         style={{
@@ -321,9 +322,7 @@ if (startupDestination !== "welcome" || !welcomeReady) {
       onLayout={hideNativeSplash}
       style={{ flex: 1, backgroundColor: NAVY }}
     >
-      <StatusBar
-        barStyle="light-content"
-      />
+    <StatusBar style="light" animated={false} />
 
       {/* Top scrim — keeps the wordmark readable over any photo */}
       <LinearGradient
