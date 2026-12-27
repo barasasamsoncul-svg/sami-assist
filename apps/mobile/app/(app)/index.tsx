@@ -6,6 +6,11 @@ import {
 } from "react";
 
 import {
+  loadCustomerActivity,
+  type CustomerActivityErrand,
+} from "@/features/errands/customer-activity-cache";
+
+import {
   ActivityIndicator,
   DimensionValue,
   Pressable,
@@ -43,13 +48,7 @@ type ProfileResponse = {
   profile: User;
 };
 
-type DashboardErrand = {
-  id: string;
-  title: string;
-  category: string;
-  status: string;
-  pickup_location?: string | null;
-};
+type DashboardErrand = CustomerActivityErrand;
 
 const NAVY = "#000535";
 const BLUE = "#2463B8";
@@ -187,11 +186,11 @@ const {
     setErrandsError("");
 
     try {
-      const result = await dispatchGet<{
-        errands: DashboardErrand[];
-      }>("errands");
+const nextErrands = await loadCustomerActivity(() =>
+  dispatchGet<{ errands: DashboardErrand[] }>("errands"),
+);
 
-      setErrands(result.errands || []);
+setErrands(nextErrands);
     } catch (e) {
       setErrandsError(
         e instanceof Error

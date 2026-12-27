@@ -1,4 +1,5 @@
-import { Stack } from "expo-router";
+import { Stack, router } from "expo-router";
+import { useEffect } from "react";
 import { View } from "react-native";
 
 import CustomerFooter from "../../components/navigation/CustomerFooter";
@@ -13,6 +14,9 @@ import CustomerVoipCallBridge from "@/features/notifications/CustomerVoipCallBri
 
 export default function CustomerAppLayout() {
   const { colors } = useSaMiTheme();
+  useEffect(() => {
+  router.prefetch("/(app)/errands");
+}, []);
 
   return (
     <View
