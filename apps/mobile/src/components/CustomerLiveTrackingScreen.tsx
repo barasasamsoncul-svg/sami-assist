@@ -445,28 +445,36 @@ function cancelSearch() {
       onClick: async () => {
         hideOverlay();
         setCancelling(true);
-        const cancelledSuccessfully = await lifecycle.cancel({
-          reason: "Customer cancelled before pickup handoff.",
-        });
+ const actionResult = await lifecycle.cancel({
+  reason: "Customer cancelled before pickup handoff.",
+});
         setCancelling(false);
-        if (!cancelledSuccessfully) {
-          showOverlay({
-            type: "error",
-            title: "Cancellation failed",
-            message: lifecycle.error ||
-              "SaMi could not cancel this delivery. Refresh and try again.",
-            showState: false,
-          });
-        } else if (errand?.service_payment_method === "in_app" &&
-          errand.payment_status === "paid") {
-          showOverlay({
-            type: "info",
-            title: "Delivery cancelled",
-            message: "Your delivery is cancelled. Your confirmed M-PESA payment has been flagged for SaMi support to review for a refund.",
-            showState: false,
-            primaryAction: { label: "Continue", onClick: hideOverlay },
-          });
-        }
+if (!actionResult) {
+  showOverlay({
+    type: "error",
+    title: "Cancellation failed",
+    message: lifecycle.error ||
+      "SaMi could not cancel this delivery. Please try again.",
+    showState: false,
+  });
+} else if (
+  errand?.service_payment_method === "in_app" &&
+  errand.payment_status === "paid"
+) {
+  showOverlay({
+    type: actionResult.refundReviewRequired ? "warning" : "info",
+    title: "Delivery cancelled",
+    message:
+      actionResult?.refundMessage ||
+      actionResult.message ||
+      "Your delivery has been cancelled. Check your M-PESA refund status.",
+    showState: false,
+    primaryAction: {
+      label: "Continue",
+      onClick: hideOverlay,
+    },
+  });
+}
       },
     },
     secondaryAction: { label: "Keep delivery", onClick: hideOverlay },

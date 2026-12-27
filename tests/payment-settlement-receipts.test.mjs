@@ -8,7 +8,16 @@ test("new in-app requests are held until the verified full M-PESA callback relea
   const create = read("../app/api/dispatch/route.ts");
   const callback = read("../app/api/payments/mpesa/callback/route.ts");
   const status = read("../app/api/customer/errands/[id]/payment-status/route.ts");
-  const mobileErrand = read("../apps/mobile/app/(app)/errand/[id].tsx");
+  const errandDetails = read("../apps/mobile/app/(app)/errand/[id].tsx");
+const cancellationApi = read(
+  "../apps/mobile/src/features/errands/customer-lifecycle-api.ts",
+);
+const lifecycle = read(
+  "../apps/mobile/src/features/errands/useCustomerErrandLifecycle.ts",
+);
+const trackingScreen = read(
+  "../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx",
+);
   assert.match(create, /if \(servicePaymentMethod === "cash"\)\s*\{[\s\S]*customer_runner_dispatch_outbox/);
   assert.match(create, /if \(servicePaymentMethod === "cash"\)\s*\{[\s\S]*after\(async \(\) =>/);
   assert.ok(callback.includes("fullyPaid && errand.status === \"requested\" && !attempt.route_change_id"));
@@ -33,13 +42,29 @@ test("new in-app requests are held until the verified full M-PESA callback relea
   assert.ok(checkout.includes("!routeChangeId"));
   assert.ok(runnerDispatch.includes("errand.payment_status !== \"paid\""));
   assert.ok(runnerDispatch.includes("Blocked from Runner dispatch until the full upfront M-PESA"));
-  assert.ok(mobileErrand.includes('errand.status === "requested"'));
+ const activeStatuses =
+  errandDetails.match(
+    /const ACTIVE_STATUSES = new Set\(\[([\s\S]*?)\]\);/,
+  )?.[1] ?? "";
+
+assert.match(activeStatuses, /"requested"/);
+assert.ok(
+ errandDetails.includes("ACTIVE_STATUSES.has(errand.status)"),
+);
 });
 
 test("M-PESA cancellation reverses all verified successful STK receipts, and only Safaricom success records a refund", () => {
   const cancel = read("../app/api/customer/errands/[id]/cancel/route.ts");
   const dispatch = read("../app/api/dispatch/route.ts");
-  const mobileErrand = read("../apps/mobile/app/(app)/errand/[id].tsx");
+  const cancellationApi = read(
+  "../apps/mobile/src/features/errands/customer-lifecycle-api.ts",
+);
+const lifecycle = read(
+  "../apps/mobile/src/features/errands/useCustomerErrandLifecycle.ts",
+);
+const trackingScreen = read(
+  "../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx",
+);
   const reversal = read("../app/api/internal/mpesa-reversal-recovery/route.ts");
   const callback = read("../app/api/payments/mpesa/reversal-callback/route.ts");
   const reversalInbox = read("../lib/payments/mpesa/reversal-callback-inbox.ts");
@@ -54,9 +79,17 @@ test("M-PESA cancellation reverses all verified successful STK receipts, and onl
   assert.ok(cancel.includes("refundUnallocatedAmount > 0.009"));
   const refundSummary = read("../lib/payments/mpesa/refund-summary.ts");
   assert.ok(refundSummary.includes("summarizeReversalRows"));
-  assert.ok(mobileErrand.includes("/api/customer/errands/"));
-  assert.ok(mobileErrand.includes("/cancel"));
-  assert.ok(mobileErrand.includes("actionResult?.refundMessage"));
+assert.ok(
+  cancellationApi.includes(
+    'const CUSTOMER_ERRAND_API = "/api/customer/errands"',
+  ),
+);
+assert.ok(
+  cancellationApi.includes("`${errandEndpoint(errandId)}/cancel`"),
+);
+assert.ok(cancellationApi.includes("refundMessage: string"));
+assert.ok(lifecycle.includes("return result;"));
+assert.ok(trackingScreen.includes("actionResult?.refundMessage"));
   assert.ok(dispatch.includes("queueAllRemainingMpesRefunds"));
   assert.ok(dispatch.includes("/api/internal/mpesa-reversal-recovery"));
   assert.ok(cancel.includes("mpesa-reversal-recovery"));
@@ -112,7 +145,7 @@ test("completion creates one automatic PDF receipt email and supports manual res
   const service = read("../lib/receipts/service.ts");
   const pdf = read("../lib/receipts/pdf.ts");
   const sender = read("../lib/email/send-receipt.ts");
-  const ui = read("../apps/mobile/src/components/CustomerHistoricalErrandDetails.tsx");
+ const ui = read("../apps/mobile/app/(app)/errand/[id].tsx");
   assert.ok(integration.includes("receipt_email_outbox"));
   assert.ok(integration.includes("idempotency_key"));
   assert.ok(route.includes('"Content-Type": "application/pdf"'));
@@ -121,10 +154,12 @@ test("completion creates one automatic PDF receipt email and supports manual res
   assert.ok(!service.includes("e.discount_amount"));
   assert.ok(pdf.includes("%PDF-1.4"));
   assert.ok(sender.includes('contentType: "application/pdf"'));
-  assert.ok(ui.includes("Resend receipt"));
-  assert.ok(ui.includes("Download receipt"));
-  assert.ok(ui.includes("expo-file-system/legacy"));
-  assert.ok(ui.includes('while (base.endsWith("/"))'));
+  assert.ok(ui.includes('label: "Resend by email"'));
+assert.ok(ui.includes('label: "Download receipt"'));
+assert.ok(ui.includes('import * as FileSystem from "expo-file-system/legacy"'));
+assert.ok(ui.includes("FileSystem.downloadAsync("));
+assert.ok(ui.includes("async function resendReceipt()"));
+assert.ok(ui.includes('method: "POST"'));
 });
 
 test("platform recovery includes receipt, reversal and payment push retry workers", () => {

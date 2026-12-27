@@ -709,13 +709,31 @@ export default function ErrandDetailScreen() {
           : "")
       : null;
 
-  return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.paper }}>
-      <StatusBar style={isDark ? "light" : "dark"} />
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: spacing.xl, gap: spacing.md }}
-      >
+return (
+  <SafeAreaView
+    style={{
+      flex: 1,
+      backgroundColor: colors.surface,
+    }}
+  >
+    <StatusBar
+      animated
+      style={isDark ? "light" : "dark"}
+    />
+
+    <ScrollView
+      style={{
+        flex: 1,
+        backgroundColor: colors.surface,
+      }}
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={{
+        flexGrow: 1,
+        backgroundColor: colors.surface,
+        paddingBottom: spacing.xl,
+        gap: spacing.md,
+      }}
+    >
         <View
           style={{
             minHeight: 82,

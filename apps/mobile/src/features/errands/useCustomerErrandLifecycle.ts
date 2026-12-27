@@ -10,6 +10,7 @@ import {
 import {
   cancelCustomerErrand,
   getCustomerErrandLifecycle,
+  type CancelCustomerErrandResponse,
 } from "./customer-lifecycle-api";
 
 import {
@@ -256,7 +257,7 @@ export function useCustomerErrandLifecycle({
   }, [lifecycle]);
 
   const cancel = useCallback(
-    async (options: CancelOptions = {}): Promise<boolean> => {
+async (options: CancelOptions = {}): Promise<CancelCustomerErrandResponse | null> => {
       const currentLifecycle =
         state.lifecycle?.errand.id === normalizedErrandId
           ? state.lifecycle
@@ -268,7 +269,7 @@ export function useCustomerErrandLifecycle({
           error: "Errand details are not available.",
         }));
 
-        return false;
+        return null;
       }
 
       const currentPermissions =
@@ -280,11 +281,11 @@ export function useCustomerErrandLifecycle({
           error: "This errand can no longer be cancelled.",
         }));
 
-        return false;
+        return null;
       }
 
       if (cancelInFlightRef.current || state.cancelling) {
-        return false;
+        return null;
       }
 
       const id = currentLifecycle.errand.id;
@@ -332,7 +333,7 @@ export function useCustomerErrandLifecycle({
           });
         }
 
-        return true;
+        return result;
       } catch (error) {
         if (
           mountedRef.current &&
@@ -347,7 +348,7 @@ export function useCustomerErrandLifecycle({
           }));
         }
 
-        return false;
+        	return null;
       } finally {
         cancelInFlightRef.current = false;
 

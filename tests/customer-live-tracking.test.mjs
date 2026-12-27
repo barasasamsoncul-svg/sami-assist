@@ -14,10 +14,11 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 test("Customer live tracking renders only the transport-mode icon for the Runner map marker", () => {
   const screen = read("../apps/mobile/src/components/CustomerLiveTrackingScreen.tsx");
-  const markerStart = screen.indexOf("<AnimatedRunnerMarker\n");
-  const markerEnd = screen.indexOf("</AnimatedRunnerMarker>", markerStart);
-  assert.ok(markerStart >= 0 && markerEnd > markerStart, "Animated Runner marker must exist");
-  const marker = screen.slice(markerStart, markerEnd);
+const markerMatch = screen.match(
+  /<AnimatedRunnerMarker\b[\s\S]*?<\/AnimatedRunnerMarker>/,
+);
+assert.ok(markerMatch, "Animated Runner marker must exist");
+const marker = markerMatch[0];
 
   assert.match(screen, /import MapView, \{ AnimatedRegion, Marker, Polyline, PROVIDER_GOOGLE \}/);
   assert.match(marker, /coordinate=\{runnerAnimatedCoordinateRef\.current\}/);
@@ -133,10 +134,11 @@ test("Customer tracking wires request serialization, errand epochs, route refitt
   );
   assert.match(screen, /lifecycle\.lifecycle\?\.dispatch\.status === "accepted"/);
   assert.match(screen, /if \(!runnerTrackingActive\) return;/);
-  assert.ok(
-    screen.includes('{runner &&\n  runnerAnimatedCoordinateRef.current &&\n  runnerMarkerTransportType ? ('),
-    "The transport marker must wait for the assigned Runner vehicle type",
-  );
+assert.match(
+  screen,
+  /\{\s*runner\s*&&\s*runnerAnimatedCoordinateRef\.current\s*&&\s*runnerMarkerTransportType\s*\?\s*\(/,
+  "The transport marker must wait for the assigned Runner vehicle type",
+);
 });
 
 test("Customer live location API remains scoped to the assigned Runner and active errand", () => {

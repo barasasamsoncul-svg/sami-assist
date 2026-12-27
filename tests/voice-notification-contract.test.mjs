@@ -241,10 +241,18 @@ test("incoming call notification taps open the call screen without accepting or 
         ? "../apps/mobile/src/features/notifications/CustomerPushNotificationRegistration.tsx"
         : "../apps/runner/src/features/notifications/RunnerPushNotificationRegistration.tsx",
     );
-    const incomingStart = navigation.indexOf('if (data?.type === "incoming_voice_call")');
-    const incomingEnd = navigation.indexOf('if (\n        action === Notifications.DEFAULT_ACTION_IDENTIFIER', incomingStart);
-    assert.ok(incomingStart >= 0 && incomingEnd > incomingStart);
-    const incomingNavigation = navigation.slice(incomingStart, incomingEnd);
+const incomingStart = navigation.indexOf(
+  'if (data?.type === "incoming_voice_call")',
+);
+
+const remainingNavigation = navigation.slice(incomingStart);
+const nextHandler = remainingNavigation.search(
+  /\n\s*if\s*\(\s*action\s*===\s*Notifications\.DEFAULT_ACTION_IDENTIFIER/,
+);
+
+assert.ok(incomingStart >= 0 && nextHandler > 0);
+
+const incomingNavigation = remainingNavigation.slice(0, nextHandler);
     assert.match(incomingNavigation, /acceptIncoming: "0"/);
     assert.doesNotMatch(incomingNavigation, /action: "answer"|action: "reject"/);
     assert.match(registration, /identifier: "open_call"/);

@@ -35,7 +35,7 @@ test("Customer completion payment waits for recorded cash or provider-confirmed 
 test("Customer Runner rating requires a selected reason below three stars and permits an optional comment", () => {
   const endpoint = read("../app/api/customer/errands/[id]/rating/route.ts");
   const screen = read("../apps/mobile/app/(app)/errand/[id]/rating.tsx");
-  const history = read("../apps/mobile/src/components/CustomerHistoricalErrandDetails.tsx");
+  const errandDetails = read("../apps/mobile/app/(app)/errand/[id].tsx");
   const migration = read("../apps/runner/database/migrations/2026-12-26-runner-service-rating-reasons.sql");
   assert.ok(endpoint.includes("score < 3"));
   assert.ok(endpoint.includes("if (!normalizedReasonId)"));
@@ -43,8 +43,10 @@ test("Customer Runner rating requires a selected reason below three stars and pe
   assert.ok(endpoint.includes("customer_runner_assignment_projection"));
   assert.ok(screen.includes("(!requiresReason || Boolean(reasonId))"));
   assert.ok(screen.includes("Choose a reason for the low rating. You can add a comment below."));
-  assert.ok(history.includes("ratingScore < 3 && !reasonId"));
-  assert.ok(history.includes("Choose a reason for the low rating. You can add a comment below."));
+assert.ok(errandDetails.includes("if (ratingScore < 3 && !ratingReasonId)"));
+assert.ok(errandDetails.includes("Choose a reason for the low rating."));
+assert.ok(errandDetails.includes('placeholder="Leave a comment (optional)"'));
+assert.ok(errandDetails.includes("comment: ratingComment.trim()"));
   assert.ok(migration.includes("runner_service_rating_reasons"));
 });
 

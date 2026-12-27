@@ -49,6 +49,16 @@ export type CancelCustomerErrandResponse = {
   ok: true;
   message: string;
   status: "cancelled";
+  refundReviewRequired: boolean;
+  refundStatus:
+    | "not_required"
+    | "pending"
+    | "partial"
+    | "failed"
+    | "confirmed";
+  refundAmount: number;
+  refundOutstandingAmount: number;
+  refundMessage: string;
 };
 
 function requireNonEmptyString(
