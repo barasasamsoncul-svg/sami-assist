@@ -1,6 +1,7 @@
 import "@/features/notifications/CustomerCallNotificationTask";
 
-import { Stack } from "expo-router";
+import { Stack, router } from "expo-router";
+import { useEffect } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import * as SplashScreen from "expo-splash-screen";
 
@@ -15,6 +16,9 @@ void SplashScreen.preventAutoHideAsync().catch(
 
 function ThemedRootStack() {
   const { colors } = useSaMiTheme();
+  useEffect(() => {
+  router.prefetch("/(app)/errands");
+}, []);
 
   return (
     <Stack

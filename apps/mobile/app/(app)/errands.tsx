@@ -3,7 +3,7 @@ import { Ionicons } from "@expo/vector-icons";
 import {
   Image,
   Pressable,
-  ScrollView,
+  SectionList,
   Text,
   View,
 } from "react-native";
@@ -154,6 +154,15 @@ const historyItems = useMemo(
     return Array.from(groups.entries());
   }, [historyItems]);
 
+  const sections = useMemo(
+  () =>
+    groupedHistory.map(([key, data]) => ({
+      key,
+      title: monthLabel(key),
+      data,
+    })),
+  [groupedHistory],
+);
 
   return (
     <SafeAreaView
@@ -166,98 +175,130 @@ const historyItems = useMemo(
   animated
   style={isDark ? "light" : "dark"}
 />
-<ScrollView
+<SectionList
   style={{
     flex: 1,
     backgroundColor: colors.surface,
   }}
-contentContainerStyle={{
-  flexGrow: 1,
-  backgroundColor: colors.surface,
-  padding: spacing.lg,
-  gap: spacing.lg,
-  paddingBottom: spacing.xxxl,
-}}
->
-   <View style={{ gap: 4 }}>
-  <Text
-    style={{
-      color: colors.textMuted,
-      fontSize: 10,
-      fontWeight: "900",
-      letterSpacing: 1,
-    }}
-  >
-    YOUR SAMI ACTIVITY
-  </Text>
+  contentContainerStyle={{
+    flexGrow: 1,
+    backgroundColor: colors.surface,
+    padding: spacing.lg,
+    paddingBottom: spacing.xxxl,
+  }}
+  sections={sections}
+  keyExtractor={(item) => item.id}
+  stickySectionHeadersEnabled={false}
+  showsVerticalScrollIndicator={false}
+  initialNumToRender={8}
+  maxToRenderPerBatch={8}
+  windowSize={5}
+  ListHeaderComponent={
+    <View style={{ gap: spacing.lg }}>
+      <View style={{ gap: 4 }}>
+        <Text
+          style={{
+            color: colors.textMuted,
+            fontSize: 10,
+            fontWeight: "900",
+            letterSpacing: 1,
+          }}
+        >
+          YOUR SAMI ACTIVITY
+        </Text>
 
-  <Text
-    style={{
-      color: colors.text,
-      fontSize: 24,
-      fontWeight: "900",
-    }}
-  >
-    Activity
-  </Text>
-</View>
+        <Text
+          style={{
+            color: colors.text,
+            fontSize: 24,
+            fontWeight: "900",
+          }}
+        >
+          Activity
+        </Text>
+      </View>
 
-       
-        {error ? (
-  <Text accessibilityRole="alert" style={common.error}>
-    {error}
-  </Text>
-) : null}
+      {error ? (
+        <Text accessibilityRole="alert" style={common.error}>
+          {error}
+        </Text>
+      ) : null}
+    </View>
+  }
+  ListEmptyComponent={
+    hasLoaded && sections.length === 0 && !error ? (
+      <View
+        style={[
+          common.card,
+          { alignItems: "center", paddingVertical: 30 },
+        ]}
+      >
+        <Ionicons
+          name="receipt-outline"
+          size={34}
+          color={colors.blue}
+        />
 
-{hasLoaded && historyItems.length === 0 && !error ? (
-  <View
-    style={[
-      common.card,
-      { alignItems: "center", paddingVertical: 30 },
-    ]}
-  >
-    <Ionicons name="receipt-outline" size={34} color={colors.blue} />
+        <Text
+          style={{
+            color: colors.text,
+            fontSize: 18,
+            fontWeight: "800",
+          }}
+        >
+          No errands yet
+        </Text>
 
-    <Text style={{ color: colors.text, fontSize: 18, fontWeight: "800" }}>
-      No errands yet
-    </Text>
+        <Text
+          style={{
+            color: colors.textMuted,
+            textAlign: "center",
+            lineHeight: 20,
+          }}
+        >
+          Completed and cancelled errands will appear here.
+        </Text>
 
-    <Text style={{ color: colors.textMuted, textAlign: "center", lineHeight: 20 }}>
-      Completed and cancelled errands will appear here.
-    </Text>
-
-    <Pressable
-      onPress={() => router.push("/(app)")}
-      style={common.primaryButton}
-    >
-      <Text style={common.primaryButtonText}>Request an errand</Text>
-    </Pressable>
-  </View>
-) : null}
-
-{groupedHistory.map(([key, group]) => (
-  <View key={key} style={{ gap: spacing.sm }}>
+        <Pressable
+          onPress={() => router.push("/(app)")}
+          style={common.primaryButton}
+        >
+          <Text style={common.primaryButtonText}>
+            Request an errand
+          </Text>
+        </Pressable>
+      </View>
+    ) : undefined
+  }
+  renderSectionHeader={({ section }) => (
     <Text
       style={{
         color: colors.text,
         fontSize: 20,
         fontWeight: "900",
-        marginTop: spacing.sm,
+        marginTop: spacing.lg,
+        marginBottom: spacing.sm,
       }}
     >
-      {monthLabel(key)}
+      {section.title}
     </Text>
+  )}
+  renderItem={({ item, index, section }) => {
+    const isLast = index === section.data.length - 1;
 
-    <View
-      style={{
-        backgroundColor: colors.surface,
-        borderRadius: 18,
-        paddingHorizontal: spacing.md,
-      }}
-    >
-      {group.map((item, index) => (
+    return (
+      <View
+        style={{
+          backgroundColor: colors.surface,
+          paddingHorizontal: spacing.md,
+          borderTopLeftRadius: index === 0 ? 18 : 0,
+          borderTopRightRadius: index === 0 ? 18 : 0,
+          borderBottomLeftRadius: isLast ? 18 : 0,
+          borderBottomRightRadius: isLast ? 18 : 0,
+          overflow: "hidden",
+        }}
+      >
         <Pressable
-          key={item.id}
           accessibilityRole="button"
           accessibilityLabel={
             "Open errand from " +
@@ -275,7 +316,7 @@ contentContainerStyle={{
             alignItems: "center",
             gap: 13,
             paddingVertical: 12,
-            borderBottomWidth: index === group.length - 1 ? 0 : 1,
+            borderBottomWidth: isLast ? 0 : 1,
             borderBottomColor: colors.border,
             opacity: pressed ? 0.68 : 1,
           })}
@@ -297,7 +338,13 @@ contentContainerStyle={{
             />
           </View>
 
-          <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
+          <View
+            style={{
+              flex: 1,
+              minWidth: 0,
+              gap: 5,
+            }}
+          >
             <Text
               numberOfLines={2}
               style={{
@@ -310,7 +357,12 @@ contentContainerStyle={{
               {item.pickup_location || "Pickup location unavailable"}
             </Text>
 
-            <Text style={{ color: colors.textMuted, fontSize: 12 }}>
+            <Text
+              style={{
+                color: colors.textMuted,
+                fontSize: 12,
+              }}
+            >
               {displayDate(item.activity_at || item.created_at)}
               {item.status === "cancelled" ? " · Cancelled" : ""}
             </Text>
@@ -331,11 +383,13 @@ contentContainerStyle={{
             })}
           </Text>
         </Pressable>
-      ))}
-    </View>
-  </View>
-))}
-      </ScrollView>
+      </View>
+    );
+  }}
+  renderSectionFooter={() => (
+    <View style={{ height: spacing.md }} />
+  )}
+/>
     </SafeAreaView>
   );
 }
