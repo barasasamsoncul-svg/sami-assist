@@ -1,6 +1,15 @@
 import { useCallback, useMemo, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
-import { ActivityIndicator, Image, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  Image,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  Text,
+  View,
+} from "react-native";
+import { StatusBar } from "expo-status-bar";
 import { router, useFocusEffect } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { dispatchGet, dispatchPost } from "@/api";
@@ -76,7 +85,7 @@ function historyImage(item: Errand) {
 }
 
 export default function ErrandsScreen() {
-  const { colors, common, spacing } = useSaMiTheme();
+ const { colors, common, spacing, isDark } = useSaMiTheme();
   const [user, setUser] = useState<User | null>(null);
   const [items, setItems] = useState<Errand[]>([]);
   const [busy, setBusy] = useState(true);
@@ -147,11 +156,36 @@ export default function ErrandsScreen() {
   }
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.paper }}>
-      <ScrollView
-        contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxxl }}
-        refreshControl={<RefreshControl refreshing={busy} onRefresh={load} tintColor={colors.blue} />}
-      >
+    <SafeAreaView
+  style={{
+    flex: 1,
+    backgroundColor: colors.surface,
+  }}
+>
+ <StatusBar
+  animated
+  style={isDark ? "light" : "dark"}
+/>
+<ScrollView
+  style={{
+    flex: 1,
+    backgroundColor: colors.surface,
+  }}
+contentContainerStyle={{
+  flexGrow: 1,
+  backgroundColor: colors.surface,
+  padding: spacing.lg,
+  gap: spacing.lg,
+  paddingBottom: spacing.xxxl,
+}}
+  refreshControl={
+    <RefreshControl
+      refreshing={busy}
+      onRefresh={load}
+      tintColor={colors.blue}
+    />
+  }
+>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
           <Pressable
             accessibilityRole="button"
