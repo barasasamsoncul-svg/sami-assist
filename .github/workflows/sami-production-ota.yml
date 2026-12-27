@@ -852,6 +852,10 @@ jobs:
               `Windows fingerprint inputs recreated: ${normalizedCount} text files; ${binarySkipped} binary files skipped.`,
             );
           NODE
+                    git -c core.autocrlf=true checkout-index --force -- apps/runner/.gitignore
+
+          echo "Recreated Runner .gitignore fingerprint:"
+          sha1sum apps/runner/.gitignore
 
                 git ls-files --eol -- \
           apps/runner/.gitignore \
