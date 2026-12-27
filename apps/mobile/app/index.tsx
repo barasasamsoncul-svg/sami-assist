@@ -248,6 +248,7 @@ useEffect(() => {
 if (!splashFinished) {
   return (
     <View
+    
       style={{
         flex: 1,
         backgroundColor: NAVY,
@@ -255,6 +256,7 @@ if (!splashFinished) {
         justifyContent: "center",
       }}
     >
+      <StatusBar barStyle="light-content" />
       <ExpoImage
         ref={splashImageRef}
         source={require("../assets/sami-splash-animation.gif")}
@@ -286,6 +288,7 @@ if (startupDestination !== "welcome" || !welcomeReady) {
         justifyContent: "center",
       }}
     >
+      <StatusBar barStyle="light-content" />
       <ExpoImage
         source={require("../assets/sami-splash-logo-1024.png")}
         style={{

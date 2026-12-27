@@ -196,16 +196,8 @@ const historyItems = useMemo(
   ListHeaderComponent={
     <View style={{ gap: spacing.lg }}>
       <View style={{ gap: 4 }}>
-        <Text
-          style={{
-            color: colors.textMuted,
-            fontSize: 10,
-            fontWeight: "900",
-            letterSpacing: 1,
-          }}
-        >
-          YOUR SAMI ACTIVITY
-        </Text>
+        
+
 
         <Text
           style={{
