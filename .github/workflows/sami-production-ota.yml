@@ -852,7 +852,57 @@ jobs:
               `Windows fingerprint inputs recreated: ${normalizedCount} text files; ${binarySkipped} binary files skipped.`,
             );
           NODE
-                    git -c core.autocrlf=true checkout-index --force -- apps/runner/.gitignore
+                              node <<'NODE'
+          const fs = require("node:fs");
+          const crypto = require("node:crypto");
+
+          const file = "apps/runner/.gitignore";
+          const normalized = fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+          const lines = normalized.replace(/\n$/, "").split("\n");
+
+          const expectedLines = [
+            "# Ignore only Expo-generated app-level native projects.",
+            "# Preserve SaMi-owned native modules under modules/.",
+            "/android/",
+            "/ios/",
+            "",
+            "# Ignore generated Android build output inside the custom Mapbox module.",
+            "/modules/sami-mapbox/android/build/",
+            "",
+            "# Ignore Expo local state and generated JavaScript exports.",
+            "/.expo/",
+            "/dist/",
+            "# Ignore generated Gradle output for SaMi VoIP",
+            "/modules/sami-voip/android/build/",
+          ];
+
+          if (JSON.stringify(lines) !== JSON.stringify(expectedLines)) {
+            throw new Error("Runner .gitignore contents changed; refusing to recreate an unverified fingerprint.");
+          }
+
+          const mixedText = lines.map((line, index) =>
+            line + (index === 10 || index === 11 ? "\n" : "\r\n")
+          ).join("");
+
+          fs.writeFileSync(file, mixedText, "utf8");
+
+          const bytes = fs.readFileSync(file);
+          const sha1 = crypto.createHash("sha1").update(bytes).digest("hex");
+          const crlf = (mixedText.match(/\r\n/g) || []).length;
+          const lf = (mixedText.match(/(?<!\r)\n/g) || []).length;
+
+          if (
+            bytes.length !== 403 ||
+            sha1 !== "439325e3ec71641cc35b29008d55d2395bac30b0" ||
+            crlf !== 11 ||
+            lf !== 2
+          ) {
+            throw new Error(`Runner .gitignore fingerprint restoration failed: ${sha1}`);
+          }
+
+          console.log("Runner .gitignore restored to the verified local APK bytes.");
+          console.log(`Size: ${bytes.length}; CRLF: ${crlf}; LF: ${lf}; SHA-1: ${sha1}`);
+          NODE
 
           echo "Recreated Runner .gitignore fingerprint:"
           sha1sum apps/runner/.gitignore
