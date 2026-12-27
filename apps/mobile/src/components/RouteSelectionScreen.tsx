@@ -503,11 +503,13 @@ export default function RouteSelectionScreen({
     itemSize?: string;
     itemBudgetAmount?: string;
     priority?: string;
+    rebookPrefill?: string;
   }>();
 
   const isReviewEdit = routeEditParams.reviewEdit === "1";
   const isLiveTrackingEdit =
     routeEditParams.liveTrackingEdit === "1";
+    const isRebookPrefill = routeEditParams.rebookPrefill === "1";
   const activeTripStopAdditionOnly =
     isLiveTrackingEdit &&
     routeEditParams.activeTripStopAdditionOnly === "1";
@@ -1135,7 +1137,7 @@ function cancelMapPicker() {
   // When editing from Review, restore both selected places before GPS seeding.
   useEffect(() => {
     if (
-  (!isReviewEdit && !isLiveTrackingEdit) ||
+  (!isReviewEdit && !isLiveTrackingEdit && !isRebookPrefill)||
   reviewEditApplied.current
 ) {
   return;

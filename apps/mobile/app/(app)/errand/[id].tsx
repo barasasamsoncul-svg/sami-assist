@@ -1,102 +1,81 @@
-
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
-  Alert,
+  Platform,
   Pressable,
-  RefreshControl,
-  SafeAreaView,
   ScrollView,
   Text,
   TextInput,
   View,
 } from "react-native";
-import { router, useLocalSearchParams } from "expo-router";
+import MapView, {
+  Marker,
+  Polyline,
+  PROVIDER_GOOGLE,
+  type Region,
+} from "react-native-maps";
+import { Redirect, router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import * as Location from "expo-location";
-import MapPicker, { type MapPoint } from "@/components/MapPicker";
-import CustomerHistoricalErrandDetails from "@/components/CustomerHistoricalErrandDetails";
-import { apiRequest, dispatchGet, dispatchPost, locationGet } from "@/api";
-import { colors, common } from "@/theme";
-import { useCustomerErrandLifecycle } from "@/features/errands/useCustomerErrandLifecycle";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { StatusBar } from "expo-status-bar";
+import * as FileSystem from "expo-file-system/legacy";
+import * as Sharing from "expo-sharing";
+import * as SecureStore from "expo-secure-store";
 
-type User = {
-  id: string;
-  full_name: string;
-  role: "customer" | "provider" | "admin";
-  phone?: string | null;
+import { apiRequest, dispatchGet, locationGet } from "@/api";
+import { useSaMiTheme } from "@/theme";
+import { getCachedCustomerActivity, type CustomerActivityErrand } from "@/features/errands/customer-activity-cache";
+
+const SESSION_KEY = "sami_errands_access_token";
+const ACTIVE_STATUSES = new Set([
+  "requested",
+  "quoted",
+  "assigned",
+  "accepted",
+  "in_progress",
+  "completion_submitted",
+]);
+const NAIROBI_REGION: Region = {
+  latitude: -1.286389,
+  longitude: 36.817223,
+  latitudeDelta: 0.035,
+  longitudeDelta: 0.035,
 };
 
-type Errand = {
-  id: string;
-  public_code: string;
+type GeoPoint = { lat: number; lng: number };
+type RouteStop = GeoPoint & { label: string };
+
+type Errand = CustomerActivityErrand & {
   customer_id: string;
-  provider_id: string | null;
-  title: string;
-  category: string;
-  description: string;
-  status: string;
-  pickup_location?: string | null;
-  destination_location?: string | null;
-  service_area?: string;
+  customer_name?: string | null;
+  runner_name?: string | null;
+  provider_name?: string | null;
   pickup_latitude?: number | string | null;
   pickup_longitude?: number | string | null;
   destination_latitude?: number | string | null;
   destination_longitude?: number | string | null;
-  provider_latitude?: number | string | null;
-  provider_longitude?: number | string | null;
-  provider_location_updated_at?: string | null;
-  provider_name?: string | null;
-  customer_name?: string;
-  service_fee_amount?: number | string | null;
-  item_budget_amount?: number | string | null;
-  provider_earning_amount?: number | string | null;
-  commission_amount?: number | string | null;
-  service_payment_method?: string | null;
-  payment_status?: string | null;
-  payment_method?: string | null;
-  payment_reference?: string | null;
-  app_payment_checkout_status?: string | null;
-  seller_payment_status?: string | null;
-  seller_actual_amount?: number | string | null;
-  seller_payment_method?: string | null;
-  seller_payment_reference?: string | null;
-  completion_notes?: string | null;
-  cancellation_reason?: string | null;
-  runner_name?: string | null;
-  created_at?: string | null;
   route_stops?: unknown;
   route_distance_meters?: number | string | null;
   route_duration_seconds?: number | string | null;
-  transport_type?: string | null;
   transport_fare_amount?: number | string | null;
   discount_amount?: number | string | null;
+  item_budget_amount?: number | string | null;
+  service_area?: string | null;
+  completion_notes?: string | null;
+  cancellation_reason?: string | null;
+  updated_at?: string | null;
+  completed_at?: string | null;
+  cancelled_at?: string | null;
 };
 
-type Event = {
+type ErrandEvent = {
   id: string;
   event_type: string;
-  note?: string;
+  from_status?: string | null;
+  to_status?: string | null;
+  note?: string | null;
   created_at: string;
   actor_name?: string | null;
   metadata?: Record<string, unknown> | string | null;
-};
-
-type ErrandMessage = {
-  id: string;
-  sender_id: string;
-  message: string;
-  created_at: string;
-  sender_name: string;
-  sender_role: string;
-};
-
-type Rating = {
-  id: string;
-  score: number;
-  comment?: string | null;
-  created_at: string;
-  reviewer_name: string;
 };
 
 type PaymentRecord = {
@@ -111,2740 +90,1105 @@ type PaymentRecord = {
   created_at: string;
 };
 
-type Detail = {
+type ErrandDetail = {
   errand: Errand;
-  events: Event[];
-  messages?: ErrandMessage[];
-  ratings?: Rating[];
+  events: ErrandEvent[];
+  messages?: Array<{
+    id: string;
+    sender_id: string;
+    message: string;
+    created_at: string;
+    sender_name: string;
+    sender_role: string;
+  }>;
+  ratings?: Array<{
+    id: string;
+    score: number;
+    comment?: string | null;
+    created_at: string;
+    reviewer_name: string;
+  }>;
   payments?: PaymentRecord[];
 };
 
-type RoadRoute = {
-  coordinates: [number, number][];
+type RatingReason = { id: string; label: string; sort_order: number };
+type RatingResponse = {
+  canRate: boolean;
+  alreadyRated: boolean;
+  rating: { score: number; reason: string | null; comment: string | null } | null;
+  reasons: RatingReason[];
+  paymentConfirmed: boolean;
+  customerStatus: string;
+  runnerStatus: string;
 };
 
-type VoiceCall = {
-  id: string;
-  errand_id: string;
-  caller_id: string;
-  callee_id: string;
-  status:
-    | "ringing"
-    | "active"
-    | "rejected"
-    | "ended"
-    | "missed"
-    | "failed";
-  caller_name: string;
-  callee_name: string;
-  public_code: string;
-  errand_title: string;
+type RoadRouteResponse = {
+  route?: { coordinates?: [number, number][] };
 };
 
-const readable = (value?: string | null) =>
-  (value || "unknown")
-    .replaceAll("_", " ")
-    .replace(/\b\w/g, (letter) => letter.toUpperCase());
-
-const num = (
-  value: string | number | null | undefined,
-): number | null => {
-  if (value === null || value === undefined || value === "") {
-    return null;
-  }
-
+function toNumber(value: number | string | null | undefined): number | null {
+  if (value === null || value === undefined || value === "") return null;
   const parsed = Number(value);
-
   return Number.isFinite(parsed) ? parsed : null;
-};
+}
 
-const statusColor = (status: string) =>
-  status === "completed"
-    ? colors.green
-    : status === "disputed" || status === "cancelled"
-      ? colors.red
-      : colors.blue;
-
-const ACTIVE_CUSTOMER_ERRAND_STATUSES = new Set([
-  "requested",
-  "quoted",
-  "assigned",
-  "accepted",
-  "in_progress",
-  "completion_submitted",
-]);
-
-function ActionButton({
-  title,
-  onPress,
-  disabled = false,
-  secondary = false,
-}: {
-  title: string;
-  onPress: () => void;
-  disabled?: boolean;
-  secondary?: boolean;
-}) {
-  return (
-    <Pressable
-      disabled={disabled}
-      onPress={onPress}
-      style={[
-        secondary ? common.secondaryButton : common.primaryButton,
-        disabled && { opacity: 0.5 },
-      ]}
-    >
-      <Text
-        style={
-          secondary
-            ? common.secondaryButtonText
-            : common.primaryButtonText
-        }
-      >
-        {title}
-      </Text>
-    </Pressable>
+function validPoint(point: GeoPoint | null): point is GeoPoint {
+  return Boolean(
+    point &&
+      Number.isFinite(point.lat) &&
+      Number.isFinite(point.lng) &&
+      point.lat >= -90 && point.lat <= 90 &&
+      point.lng >= -180 && point.lng <= 180,
   );
 }
 
-export default function ErrandDetailScreen() {
-  const params = useLocalSearchParams<{
-    id?: string | string[];
-    details?: string;
-  }>();
+function parseStops(value: unknown): RouteStop[] {
+  let parsed = value;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
 
-  const id = Array.isArray(params.id)
-    ? params.id[0]
-    : params.id || "";
+  return parsed.flatMap((item: unknown) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return [];
+    const row = item as Record<string, unknown>;
+    const label = typeof row.label === "string" ? row.label.trim() : "";
+    const lat = toNumber((row.latitude ?? row.lat) as number | string | null);
+    const lng = toNumber((row.longitude ?? row.lng) as number | string | null);
+    if (!label || lat === null || lng === null) return [];
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return [];
+    return [{ label, lat, lng }];
+  });
+}
 
-  const [user, setUser] = useState<User | null>(null);
-  const [detail, setDetail] = useState<Detail | null>(null);
-  const [mapRoute, setMapRoute] = useState<[number, number][]>([]);
-  const [busy, setBusy] = useState(true);
-  const [working, setWorking] = useState("");
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [completionNotes, setCompletionNotes] = useState("");
-  const [disputeNote, setDisputeNote] = useState("");
-  const [mpesaPhone, setMpesaPhone] = useState("");
-  const [paymentReference, setPaymentReference] = useState("");
-  const [sellerAmount, setSellerAmount] = useState("");
-  const [sellerMethod, setSellerMethod] = useState("M-Pesa");
-  const [sellerReference, setSellerReference] = useState("");
-  const [payoutAmount, setPayoutAmount] = useState("");
-  const [payoutMethod, setPayoutMethod] = useState("M-Pesa");
-  const [payoutReference, setPayoutReference] = useState("");
-  const [refundAmount, setRefundAmount] = useState("");
-  const [refundReference, setRefundReference] = useState("");
-  const [messageText, setMessageText] = useState("");
-  const [voiceCall, setVoiceCall] = useState<VoiceCall | null>(null);
-  const [decliningCall, setDecliningCall] = useState(false);
-  const [ratingScore, setRatingScore] = useState(5);
-  const [ratingComment, setRatingComment] = useState("");
-  const customerLifecycle = useCustomerErrandLifecycle({
-  errandId: user?.role === "customer" ? id : "",
-  pollingInterval: 5000,
-});
+function readable(value?: string | null): string {
+  return (value || "").replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
 
-const customerRunner = customerLifecycle.runner;
+function amount(value: number | string | null | undefined): string {
+  return "KES " + Number(value || 0).toLocaleString("en-KE", {
+    maximumFractionDigits: 2,
+  });
+}
 
-  const load = useCallback(
-    async (showSpinner = false) => {
-      if (!id) {
-        setError("Errand identifier is missing.");
-        setBusy(false);
-        return;
-      }
+function dateLabel(value?: string | null): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "";
+  return date.toLocaleDateString("en-KE", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
+}
 
-      if (showSpinner) setBusy(true);
+function timeLabel(value?: string | null): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime())
+    ? date.toLocaleTimeString("en-KE", { hour: "numeric", minute: "2-digit" })
+    : null;
+}
 
-      try {
-        const [me, data] = await Promise.all([
-          dispatchGet<{ user: User }>("me"),
-          dispatchGet<Detail>("errandDetail", { id }),
-        ]);
-
-        setUser(me.user);
-        setDetail(data);
-        setError("");
-      } catch (e) {
-        setError(
-          e instanceof Error
-            ? e.message
-            : "Could not load errand details.",
-        );
-      } finally {
-        setBusy(false);
-      }
-    },
-    [id],
+function findEventTime(events: ErrandEvent[], pattern: RegExp): string | null {
+  const event = events.find((item) =>
+    pattern.test((item.event_type || "") + " " + (item.note || "")),
   );
+  return event ? timeLabel(event.created_at) : null;
+}
 
-  useEffect(() => {
-    load(true);
-  }, [load]);
+function findStopTime(events: ErrandEvent[], label: string): string | null {
+  const target = label.toLocaleLowerCase();
+  const event = events.find((item) => {
+    const value = ((item.event_type || "") + " " + (item.note || "")).toLocaleLowerCase();
+    return (value.includes("stop") || value.includes("route")) && value.includes(target);
+  });
+  return event ? timeLabel(event.created_at) : null;
+}
 
-  useEffect(() => {
-    const e = detail?.errand;
+function transportLabel(value?: string | null): string {
+  const labels: Record<string, string> = {
+    bicycle: "Bicycle",
+    motorbike: "Motorbike",
+    vehicle: "Vehicle",
+  };
+  return value ? labels[value] || readable(value) : "SaMi Errand";
+}
 
-    if (!e || ["completed", "cancelled"].includes(e.status)) {
-      setMapRoute([]);
+function getTerminalEvent(events: ErrandEvent[], status: string): ErrandEvent | null {
+  return [...events].reverse().find((event) =>
+    event.to_status === status ||
+    (status === "completed" && /(errand_completed|completion_confirmed|completion_accepted|customer_rated_runner)/i.test(event.event_type || "")) ||
+    (status === "cancelled" && /cancel/i.test((event.event_type || "") + " " + (event.note || ""))),
+  ) ?? null;
+}
+
+function getActivityDate(errand: Errand, events: ErrandEvent[]): string | null {
+  const terminal = getTerminalEvent(events, errand.status);
+  return terminal?.created_at ??
+    (errand.status === "completed" ? errand.completed_at : errand.cancelled_at) ??
+    errand.updated_at ??
+    errand.activity_at ??
+    errand.created_at ??
+    null;
+}
+
+function getMapStyle(isDark: boolean, colors: ReturnType<typeof useSaMiTheme>["colors"]) {
+  if (isDark) {
+    return [
+      { elementType: "geometry", stylers: [{ color: colors.paper }] },
+      { elementType: "labels.text.fill", stylers: [{ color: colors.textMuted }] },
+      { elementType: "labels.text.stroke", stylers: [{ color: colors.paper }] },
+      { featureType: "road", elementType: "geometry", stylers: [{ color: colors.surfaceElevated }] },
+      { featureType: "water", elementType: "geometry", stylers: [{ color: colors.mapBackground }] },
+      { featureType: "poi", stylers: [{ visibility: "off" }] },
+      { featureType: "transit", stylers: [{ visibility: "off" }] },
+    ];
+  }
+  return [
+    { elementType: "geometry", stylers: [{ color: colors.paper }] },
+    { elementType: "labels.text.fill", stylers: [{ color: colors.textMuted }] },
+    { elementType: "labels.text.stroke", stylers: [{ color: colors.paper }] },
+    { featureType: "road", elementType: "geometry", stylers: [{ color: colors.surface }] },
+    { featureType: "road", elementType: "geometry.stroke", stylers: [{ color: colors.border }] },
+    { featureType: "water", elementType: "geometry", stylers: [{ color: colors.mapBackground }] },
+    { featureType: "poi.park", elementType: "geometry", stylers: [{ color: colors.successSoft }] },
+  ];
+}
+
+export default function ErrandDetailScreen() {
+  const params = useLocalSearchParams<{ id?: string | string[] }>();
+  const id = Array.isArray(params.id) ? params.id[0] || "" : params.id || "";
+  const { colors, common, spacing, isDark, showOverlay } = useSaMiTheme();
+
+  const cachedErrand = useMemo(() => {
+    const cached = getCachedCustomerActivity()?.find((item) => item.id === id);
+    return cached ? cached as unknown as Errand : null;
+  }, [id]);
+
+  const [detail, setDetail] = useState<ErrandDetail | null>(() =>
+    cachedErrand
+      ? { errand: cachedErrand, events: [], messages: [], ratings: [], payments: [] }
+      : null,
+  );
+  const [detailReady, setDetailReady] = useState(Boolean(cachedErrand));
+  const [detailError, setDetailError] = useState("");
+  const [ratingData, setRatingData] = useState<RatingResponse | null>(null);
+  const [ratingScore, setRatingScore] = useState(0);
+  const [ratingReasonId, setRatingReasonId] = useState<string | null>(null);
+  const [ratingComment, setRatingComment] = useState("");
+  const [ratingSubmitting, setRatingSubmitting] = useState(false);
+  const [ratingError, setRatingError] = useState("");
+  const [receiptBusy, setReceiptBusy] = useState<"download" | "resend" | null>(null);
+  const mapRef = useRef<MapView | null>(null);
+  const [mapReady, setMapReady] = useState(false);
+  const [routeCoordinates, setRouteCoordinates] = useState<[number, number][]>([]);
+
+  const loadDetail = useCallback(async () => {
+    if (!id) {
+      setDetailError("The errand identifier is missing.");
+      setDetailReady(true);
       return;
     }
 
-    const fromLat = num(e.pickup_latitude);
-    const fromLng = num(e.pickup_longitude);
-    const toLat = num(e.destination_latitude);
-    const toLng = num(e.destination_longitude);
-
-    if (
-      fromLat === null ||
-      fromLng === null ||
-      toLat === null ||
-      toLng === null
-    ) {
-      setMapRoute([]);
-      return;
+    try {
+      const result = await dispatchGet<ErrandDetail>("errandDetail", { id });
+      if (!result?.errand) throw new Error("Errand details were not returned.");
+      setDetail({
+        ...result,
+        events: Array.isArray(result.events) ? result.events : [],
+        payments: Array.isArray(result.payments) ? result.payments : [],
+        ratings: Array.isArray(result.ratings) ? result.ratings : [],
+      });
+      setDetailError("");
+    } catch (cause) {
+      if (!cachedErrand) {
+        setDetailError(cause instanceof Error ? cause.message : "Errand details could not be loaded.");
+      }
+    } finally {
+      setDetailReady(true);
     }
+  }, [id, cachedErrand]);
 
+  useEffect(() => {
+    void loadDetail();
+  }, [loadDetail]);
+
+  const errand = detail?.errand ?? cachedErrand;
+  const events = detail?.events ?? [];
+  const payments = detail?.payments ?? [];
+  const isCancelled = errand?.status === "cancelled";
+  const isCompleted = errand?.status === "completed";
+
+  useEffect(() => {
+    if (!isCompleted || !errand || ratingData) return;
     let active = true;
-
-    locationGet<{ route: RoadRoute }>({
-      action: "route",
-      fromLat: String(fromLat),
-      fromLng: String(fromLng),
-      toLat: String(toLat),
-      toLng: String(toLng),
-    })
+    apiRequest<RatingResponse>(`/api/customer/errands/${encodeURIComponent(errand.id)}/rating`)
       .then((result) => {
-        if (active) {
-          setMapRoute(result.route.coordinates || []);
-        }
+        if (active) setRatingData(result);
       })
       .catch(() => {
-        if (active) setMapRoute([]);
+        // Rating information is supplementary; it must not delay errand details.
       });
-
     return () => {
       active = false;
     };
-  }, [
-    detail?.errand?.pickup_latitude,
-    detail?.errand?.pickup_longitude,
-    detail?.errand?.destination_latitude,
-    detail?.errand?.destination_longitude,
-  ]);
+  }, [errand?.id, isCompleted, ratingData]);
 
-  useEffect(() => {
-    const e = detail?.errand;
-
-    if (
-      !e ||
-      ![
-        "assigned",
-        "accepted",
-        "in_progress",
-        "completion_submitted",
-      ].includes(e.status)
-    ) {
-      return;
-    }
-
-    const timer = setInterval(() => {
-      load(false);
-    }, 5000);
-
-    return () => clearInterval(timer);
-  }, [detail?.errand?.status, load]);
-
-  useEffect(() => {
-    const e = detail?.errand;
-
-    if (
-      !e ||
-      user?.role !== "provider" ||
-      e.provider_id !== user.id ||
-      !["accepted", "in_progress"].includes(e.status)
-    ) {
-      return;
-    }
-
-    let cancelled = false;
-    let subscription: Location.LocationSubscription | null = null;
-
-    (async () => {
-      const permission =
-        await Location.requestForegroundPermissionsAsync();
-
-      if (!permission.granted || cancelled) return;
-
-      subscription = await Location.watchPositionAsync(
-        {
-          accuracy: Location.Accuracy.Balanced,
-          timeInterval: 8000,
-          distanceInterval: 10,
-        },
-        (position) => {
-          dispatchPost("updateProviderLocation", {
-            id: e.id,
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-            accuracyMeters: position.coords.accuracy,
-            headingDegrees: position.coords.heading,
-            speedMetersPerSecond: position.coords.speed,
-          }).catch(() => undefined);
-        },
-      );
-    })().catch(() => undefined);
-
-    return () => {
-      cancelled = true;
-      subscription?.remove();
-    };
-  }, [
-    user?.id,
-    user?.role,
-    detail?.errand?.id,
-    detail?.errand?.provider_id,
-    detail?.errand?.status,
-  ]);
-
-  const errand = detail?.errand;
-
-  const pickup = useMemo<MapPoint | null>(() => {
-    const lat = num(errand?.pickup_latitude);
-    const lng = num(errand?.pickup_longitude);
-
-    return lat === null || lng === null
-      ? null
-      : { lat, lng };
+  const pickup = useMemo<GeoPoint | null>(() => {
+    const lat = toNumber(errand?.pickup_latitude);
+    const lng = toNumber(errand?.pickup_longitude);
+    return lat === null || lng === null ? null : { lat, lng };
   }, [errand?.pickup_latitude, errand?.pickup_longitude]);
 
-  const destination = useMemo<MapPoint | null>(() => {
-    const lat = num(errand?.destination_latitude);
-    const lng = num(errand?.destination_longitude);
+  const destination = useMemo<GeoPoint | null>(() => {
+    const lat = toNumber(errand?.destination_latitude);
+    const lng = toNumber(errand?.destination_longitude);
+    return lat === null || lng === null ? null : { lat, lng };
+  }, [errand?.destination_latitude, errand?.destination_longitude]);
 
-    return lat === null || lng === null
-      ? null
-      : { lat, lng };
-  }, [
-    errand?.destination_latitude,
-    errand?.destination_longitude,
-  ]);
+  const stops = useMemo(() => parseStops(errand?.route_stops), [errand?.route_stops]);
+  const routePoints = useMemo(
+    () => [
+      ...(pickup ? [pickup] : []),
+      ...stops.map(({ lat, lng }) => ({ lat, lng })),
+      ...(destination ? [destination] : []),
+    ],
+    [pickup, destination, stops],
+  );
 
-  const provider = useMemo<MapPoint | null>(() => {
-    const lat = num(errand?.provider_latitude);
-    const lng = num(errand?.provider_longitude);
+  const initialRegion = useMemo<Region>(() => {
+    const first = routePoints[0];
+    return first
+      ? { latitude: first.lat, longitude: first.lng, latitudeDelta: 0.035, longitudeDelta: 0.035 }
+      : NAIROBI_REGION;
+  }, [routePoints]);
 
-    return lat === null || lng === null
-      ? null
-      : { lat, lng };
-  }, [errand?.provider_latitude, errand?.provider_longitude]);
+  const customMapStyle = useMemo(() => getMapStyle(isDark, colors), [isDark, colors]);
 
-  const isCustomer =
-    user?.role === "customer" &&
-    user.id === errand?.customer_id;
-
+  // The overview is a non-interactive, lite map. Cancelled errands never request
+  // a road route and never draw a line. Completed errands use the saved endpoints
+  // to draw the road-route overview without showing a route-loading indicator.
   useEffect(() => {
-    if (
-      params.details === "1" ||
-      !isCustomer ||
-      !errand ||
-      !ACTIVE_CUSTOMER_ERRAND_STATUSES.has(errand.status)
-    ) return;
-    router.replace({
-      pathname: "/(app)/errand/[id]/tracking",
-      params: { id },
-    } as never);
-  }, [params.details, isCustomer, errand?.status, id]);
-
-  const isAssignedProvider =
-    user?.role === "provider" &&
-    user.id === errand?.provider_id;
-
-  const isOperations = user?.role === "admin";
-  const runnerStageItems = [
-  {
-    key: "accepted",
-    title: "Errand accepted",
-    description: "Your Runner has accepted the errand.",
-  },
-  {
-    key: "pickup_en_route",
-    title: "On the way to pickup",
-    description: "Your Runner is travelling to the pickup location.",
-  },
-  {
-    key: "pickup_arrived",
-    title: "Arrived at pickup",
-    description: "Your Runner has arrived at the pickup location.",
-  },
-  {
-    key: "delivery_in_progress",
-    title: "Delivery in progress",
-    description: "Your Runner is travelling to the destination.",
-  },
-  {
-    key: "delivery_arrived",
-    title: "Arrived at destination",
-    description: "Your Runner has reached the destination.",
-  },
-] as const;
-
-const activeRunnerStageIndex = customerRunner
-  ? runnerStageItems.findIndex(
-      (item) => item.key === customerRunner.errandStage,
-    )
-  : -1;
-  useEffect(() => {
-    if (
-      !errand ||
-      (!isCustomer && !isAssignedProvider) ||
-      !errand.provider_id ||
-      ![
-        "assigned",
-        "accepted",
-        "in_progress",
-        "completion_submitted",
-      ].includes(errand.status)
-    ) {
-      setVoiceCall(null);
-      return;
+    let active = true;
+    if (!isCompleted || routePoints.length < 2) {
+      setRouteCoordinates([]);
+      return () => {
+        active = false;
+      };
     }
 
-    let active = true;
-
-    const syncCall = () => {
-      dispatchGet<{ call: VoiceCall | null }>("callSync", {
-        errandId: errand.id,
-      })
-        .then((result) => {
-          if (active) setVoiceCall(result.call);
-        })
-        .catch(() => {
-          // Calling may be unavailable until its database migration is applied.
+    const loadRoadOverview = async () => {
+      try {
+        const legs = await Promise.all(
+          routePoints.slice(1).map((point, index) => {
+            const from = routePoints[index];
+            return locationGet<RoadRouteResponse>({
+              action: "route",
+              fromLat: String(from.lat),
+              fromLng: String(from.lng),
+              toLat: String(point.lat),
+              toLng: String(point.lng),
+            });
+          }),
+        );
+        const coordinates = legs.flatMap((leg, index) => {
+          const part = leg.route?.coordinates ?? [];
+          return index === 0 ? part : part.slice(1);
         });
+        if (active) setRouteCoordinates(coordinates.length > 1 ? coordinates : []);
+      } catch {
+        if (active) setRouteCoordinates([]);
+      }
     };
 
-    void syncCall();
-
-    const timer = setInterval(syncCall, 2500);
-
+    void loadRoadOverview();
     return () => {
       active = false;
-      clearInterval(timer);
     };
-  }, [
-    errand?.id,
-    errand?.provider_id,
-    errand?.status,
-    isCustomer,
-    isAssignedProvider,
-  ]);
+  }, [isCompleted, routePoints]);
 
-  const canCallOnErrand = Boolean(
-    errand?.provider_id &&
-      (isCustomer || isAssignedProvider) &&
-      [
-        "assigned",
-        "accepted",
-        "in_progress",
-        "completion_submitted",
-      ].includes(errand?.status || ""),
+  useEffect(() => {
+    if (!mapReady || !mapRef.current || routePoints.length === 0) return;
+    const coordinates = routePoints.map((point) => ({
+      latitude: point.lat,
+      longitude: point.lng,
+    }));
+    if (coordinates.length > 1) {
+      mapRef.current.fitToCoordinates(coordinates, {
+        edgePadding: { top: 38, right: 38, bottom: 38, left: 38 },
+        animated: false,
+      });
+    } else {
+      mapRef.current.setCamera({ center: coordinates[0], zoom: 14 });
+    }
+  }, [mapReady, routePoints]);
+
+  const terminalEvent = useMemo(
+    () => errand ? getTerminalEvent(events, errand.status) : null,
+    [errand?.status, events],
+  );
+  const activityDate = errand ? getActivityDate(errand, events) : null;
+  const pickupTime = findEventTime(
+    events,
+    /(pickup.*(arriv|verif|complete|start)|((arriv|verif|complete).*pickup))/i,
+  );
+  const deliveryTime = findEventTime(
+    events,
+    /(delivery.*(arriv|complete)|drop.?off.*(arriv|complete)|(arriv|complete).*destination)/i,
+  ) ?? (isCompleted ? timeLabel(terminalEvent?.created_at) : null);
+
+  const servicePaymentRecords = useMemo(
+    () => payments.filter((item) =>
+      item.record_type === "service_payment" &&
+      ["recorded", "reconciled"].includes(item.status),
+    ),
+    [payments],
+  );
+  const refundRecords = useMemo(
+    () => payments.filter((item) =>
+      item.record_type === "refund" &&
+      ["recorded", "reconciled"].includes(item.status),
+    ),
+    [payments],
   );
 
-  const incomingVoiceCall = Boolean(
-    voiceCall?.status === "ringing" &&
-      voiceCall.callee_id === user?.id,
+  const fareAmount = isCancelled ? 0 : toNumber(errand?.transport_fare_amount);
+  const discountAmount = isCancelled ? 0 : Math.max(0, toNumber(errand?.discount_amount) ?? 0);
+  const serviceFeeAmount = isCancelled
+    ? 0
+    : Math.max(0, toNumber(errand?.service_fee_amount) ??
+      (fareAmount !== null ? fareAmount - discountAmount : 0));
+  const paymentMethod = isCancelled
+    ? "No payment"
+    : errand?.service_payment_method === "in_app"
+      ? "M-Pesa"
+      : errand?.service_payment_method === "cash"
+        ? "Cash"
+        : servicePaymentRecords[0]?.method || "Not recorded";
+  const recordedPaymentAmount = servicePaymentRecords.reduce(
+    (total, item) => total + Number(item.amount || 0),
+    0,
   );
+  const displayedPaymentAmount = isCancelled
+    ? 0
+    : recordedPaymentAmount > 0
+      ? recordedPaymentAmount
+      : errand?.payment_status === "paid"
+        ? serviceFeeAmount
+        : null;
+  const goodsBudget = isCancelled ? 0 : toNumber(errand?.item_budget_amount);
 
-  const canAccept =
-    user?.role === "provider" &&
-    Boolean(
-      errand &&
-        ((errand.status === "requested" && !errand.provider_id) ||
-          (errand.status === "assigned" && isAssignedProvider)),
-    );
-
-  const serviceFee = num(errand?.service_fee_amount) || 0;
-
-  const locationTimestamp = errand?.provider_location_updated_at
-    ? new Date(errand.provider_location_updated_at)
-    : null;
-
-  const locationIsFresh = Boolean(
-    locationTimestamp &&
-      Date.now() - locationTimestamp.getTime() <= 90000,
+  const ratingVisible = Boolean(
+    isCompleted && ratingData?.canRate && !ratingData.alreadyRated,
   );
+  const savedRating = ratingData?.alreadyRated ? ratingData.rating : null;
 
-  async function act(
-    action: string,
-    fields: Record<string, unknown> = {},
-    successMessage?: string,
-  ) {
-    if (!errand) return;
-
-    setWorking(action);
-    setError("");
-    setNotice("");
-
-    try {
-      const actionResult = action === "cancel" && isCustomer
-        ? await apiRequest<{
-            ok: boolean;
-            message?: string;
-            refundStatus?: string;
-            refundMessage?: string;
-          }>(`/api/customer/errands/${encodeURIComponent(errand.id)}/cancel`, {
-            method: "POST",
-            body: fields,
-          })
-        : await dispatchPost<{ message?: string; refundMessage?: string }>("errandAction", {
-            id: errand.id,
-            errandAction: action,
-            ...fields,
-          });
-
-      setNotice(actionResult?.refundMessage || actionResult?.message || successMessage || "Errand updated.");
-      await load(false);
-    } catch (e) {
-      setError(
-        e instanceof Error
-          ? e.message
-          : "That action could not be completed.",
-      );
-    } finally {
-      setWorking("");
-    }
-  }
-
-  function openErrandSupport() {
-    if (!errand || !isCustomer) return;
-
-    router.push({
-      pathname: "/(app)/account/support",
-      params: {
-        errandId: errand.id,
-      },
-    });
-  }
-
-  function openVoiceCall() {
-    if (!errand || !canCallOnErrand) return;
-
-    router.push({
-      pathname: "/(app)/errand/[id]/call",
-      params: {
-        id: errand.id,
-        ...(incomingVoiceCall && voiceCall
-          ? { callId: voiceCall.id }
-          : {}),
-      },
-    });
-  }
-
-  async function declineVoiceCall() {
-    if (!voiceCall) return;
-
-    setDecliningCall(true);
-    setError("");
-
-    try {
-      await dispatchPost("rejectErrandCall", {
-        callId: voiceCall.id,
-      });
-
-      setVoiceCall(null);
-      setNotice("Call declined.");
-    } catch (e) {
-      setError(
-        e instanceof Error
-          ? e.message
-          : "The call could not be declined.",
-      );
-    } finally {
-      setDecliningCall(false);
-    }
-  }
-
-  async function sendMessage() {
-    if (!errand || !messageText.trim()) return;
-
-    setWorking("message");
-    setError("");
-    setNotice("");
-
-    try {
-      await dispatchPost("sendMessage", {
-        errandId: errand.id,
-        message: messageText.trim(),
-      });
-
-      setMessageText("");
-      setNotice("Message sent.");
-      await load(false);
-    } catch (e) {
-      setError(
-        e instanceof Error
-          ? e.message
-          : "Message could not be sent.",
-      );
-    } finally {
-      setWorking("");
-    }
-  }
-
-  async function submitRating() {
-    if (
-      !errand ||
-      !isCustomer ||
-      errand.status !== "completed" ||
-      !errand.provider_id
-    ) {
-      setError(
-        "Ratings are available to the customer after the errand is completed.",
-      );
+  const submitRating = useCallback(async () => {
+    if (!errand || !ratingVisible || ratingScore < 1 || ratingSubmitting) return;
+    if (ratingScore < 3 && !ratingReasonId) {
+      setRatingError("Choose a reason for ratings below 3 stars.");
       return;
     }
 
-    if (
-      !Number.isInteger(ratingScore) ||
-      ratingScore < 1 ||
-      ratingScore > 5
-    ) {
-      setError("Choose a rating from 1 to 5 stars.");
-      return;
-    }
-
-    if (
-      (detail?.ratings || []).some(
-        (rating) => rating.reviewer_name === user?.full_name,
-      )
-    ) {
-      setNotice("You have already submitted feedback for this errand.");
-      return;
-    }
-
-    setWorking("rating");
-    setError("");
-    setNotice("");
-
-    try {
-      await dispatchPost("addRating", {
-        errandId: errand.id,
-        score: ratingScore,
-        comment: ratingComment.trim(),
-      });
-
-      setRatingComment("");
-      await load(false);
-      setNotice("Thank you — your rating has been submitted.");
-    } catch (e) {
-      setError(
-        e instanceof Error
-          ? e.message
-          : "Rating could not be saved. Please try again.",
-      );
-    } finally {
-      setWorking("");
-    }
-  }
-
-  async function recordCashServiceFee() {
-    if (!errand) return;
-
-    Alert.alert(
-      "Confirm cash received",
-      "Only record this if the full SaMi service fee of KES " +
-        serviceFee.toLocaleString("en-KE") +
-        " has actually been received.",
-      [
-        {
-          text: "Cancel",
-          style: "cancel",
-        },
-        {
-          text: "Record received",
-          onPress: () => {
-            void act(
-              "mark_paid",
-              {
-                amount: serviceFee,
-                method: "Cash",
-                reference: "",
-              },
-              "Cash service fee recorded.",
-            );
-          },
-        },
-      ],
-    );
-  }
-
-  async function recordSellerPayment() {
-    if (!errand) return;
-
-    const amount = Number(sellerAmount);
-
-    if (!Number.isFinite(amount) || amount <= 0) {
-      setError("Enter the actual amount paid to the seller.");
-      return;
-    }
-
-    if (!sellerMethod) {
-      setError("Choose the seller payment method.");
-      return;
-    }
-
-    await act(
-      "recordSellerPayment",
-      {
-        amount,
-        method: sellerMethod,
-        reference: sellerReference.trim(),
-      },
-      "Separate seller/goods payment recorded.",
-    );
-  }
-
-  async function recordProviderPayout() {
-    if (!errand) return;
-
-    const amount = Number(
-      payoutAmount || num(errand.provider_earning_amount) || 0,
-    );
-
-    if (!Number.isFinite(amount) || amount <= 0) {
-      setError("Enter a valid provider payout amount.");
-      return;
-    }
-
-    await act(
-      "recordPayout",
-      {
-        amount,
-        method: payoutMethod,
-        reference: payoutReference.trim(),
-      },
-      "Provider payout recorded.",
-    );
-  }
-
-  async function recordRefund() {
-    if (!errand) return;
-
-    const amount = Number(refundAmount);
-
-    if (!Number.isFinite(amount) || amount <= 0) {
-      setError("Enter a valid refund amount.");
-      return;
-    }
-
-    await act(
-      "recordRefund",
-      {
-        amount,
-        method: errand.payment_method || "M-Pesa",
-        reference: refundReference.trim(),
-      },
-      "Refund recorded for operations reconciliation.",
-    );
-  }
-
-  async function startMpesa() {
-    if (!errand) return;
-
-    if (!mpesaPhone.trim()) {
-      setError(
-        "Enter the Kenyan M-PESA phone number that should receive the payment prompt.",
-      );
-      return;
-    }
-
-    setWorking("mpesa");
-    setError("");
-    setNotice("");
-
+    setRatingSubmitting(true);
+    setRatingError("");
     try {
       const result = await apiRequest<{
-        message?: string;
-        CheckoutRequestID?: string;
-        CustomerMessage?: string;
-      }>("/api/payments/mpesa/checkout", {
+        alreadyRated?: boolean;
+        rating?: { score: number; reason: string | null; comment: string | null };
+      }>(`/api/customer/errands/${encodeURIComponent(errand.id)}/rating`, {
         method: "POST",
         body: {
-          errandId: errand.id,
-          phone: mpesaPhone.trim(),
+          score: ratingScore,
+          reasonId: ratingScore < 3 ? ratingReasonId : null,
+          comment: ratingComment.trim(),
         },
       });
-
-      setNotice(
-        result.CustomerMessage ||
-          result.message ||
-          "M-PESA checkout was requested. Follow the prompt on your phone.",
-      );
-
-      await load(false);
-    } catch (e) {
-      await load(false);
-      setNotice("The STK request did not return a final confirmation. Check M-PESA status before trying again; do not send another payment while the first attempt is pending.");
-      setError("");
+      setRatingData((previous) => previous ? {
+        ...previous,
+        canRate: false,
+        alreadyRated: true,
+        rating: result.rating ?? {
+          score: ratingScore,
+          reason: previous.reasons.find((item) => item.id === ratingReasonId)?.label ?? null,
+          comment: ratingComment.trim() || null,
+        },
+      } : previous);
+      setRatingComment("");
+      setRatingReasonId(null);
+    } catch (cause) {
+      setRatingError(cause instanceof Error ? cause.message : "Your rating could not be saved.");
     } finally {
-      setWorking("");
+      setRatingSubmitting(false);
+    }
+  }, [errand, ratingVisible, ratingScore, ratingSubmitting, ratingReasonId, ratingComment]);
+
+  const rebook = useCallback(() => {
+    if (!errand || !validPoint(pickup) || !validPoint(destination)) {
+      showOverlay({
+        type: "warning",
+        title: "Route information unavailable",
+        message: "This errand does not have both saved pickup and destination coordinates. The route cannot be restored automatically.",
+      });
+      return;
+    }
+
+    const savedDirection = /request type:\s*(send|receive)/i.exec(errand.description || "")?.[1]?.toLowerCase();
+    const routeMode = errand.category === "shopping"
+      ? "receive"
+      : savedDirection === "receive"
+        ? "receive"
+        : "send";
+
+    router.push({
+      pathname: "/(app)/services/route",
+      params: {
+        mode: routeMode,
+        category: errand.category === "shopping" ? "shopping" : "pickup_delivery",
+        rebookPrefill: "1",
+        pickupLat: String(pickup.lat),
+        pickupLng: String(pickup.lng),
+        pickupLabel: errand.pickup_location || "Pickup location",
+        deliveryLat: String(destination.lat),
+        deliveryLng: String(destination.lng),
+        deliveryLabel: errand.destination_location || "Drop-off location",
+        routeStops: JSON.stringify(stops.map((stop) => ({
+          label: stop.label,
+          latitude: stop.lat,
+          longitude: stop.lng,
+        }))),
+        title: errand.title || "",
+        description: errand.description || "",
+      },
+    } as never);
+  }, [errand, pickup, destination, stops, showOverlay]);
+
+  const getHelp = useCallback(() => {
+    if (!errand) return;
+    router.push({
+      pathname: "/(app)/account/support",
+      params: { errandId: errand.id },
+    });
+  }, [errand]);
+
+  const showReceiptOptions = useCallback(() => {
+    if (!errand || !isCompleted || receiptBusy) return;
+    showOverlay({
+      type: "info",
+      title: "SaMi receipt",
+      message: "Choose what you would like to do with your PDF receipt.",
+      primaryAction: {
+        label: "Download receipt",
+        onClick: () => void downloadReceipt(),
+      },
+      secondaryAction: {
+        label: "Resend by email",
+        onClick: () => void resendReceipt(),
+      },
+    });
+  }, [errand, isCompleted, receiptBusy, showOverlay]);
+
+  async function downloadReceipt() {
+    if (!errand || receiptBusy) return;
+    setReceiptBusy("download");
+    try {
+      const base = (process.env.EXPO_PUBLIC_SAMI_API_URL || "").trim().replace(/\/+$/, "");
+      const token = await SecureStore.getItemAsync(SESSION_KEY);
+      if (!base || !token || !FileSystem.documentDirectory) {
+        throw new Error("Your SaMi session or receipt storage is unavailable.");
+      }
+      const uri = FileSystem.documentDirectory + `SaMi-${errand.id}-receipt.pdf`;
+      const response = await FileSystem.downloadAsync(
+        `${base}/api/customer/errands/${encodeURIComponent(errand.id)}/receipt`,
+        uri,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "x-sami-client": "native",
+            Accept: "application/pdf",
+          },
+        },
+      );
+      if (response.status !== 200) {
+        throw new Error("The receipt PDF could not be downloaded.");
+      }
+      await Sharing.shareAsync(response.uri, {
+        mimeType: "application/pdf",
+        dialogTitle: "SaMi receipt",
+      });
+      showOverlay({
+        type: "success",
+        title: "Receipt ready",
+        message: "Your PDF receipt has been downloaded and is ready to save or share.",
+      });
+    } catch (cause) {
+      showOverlay({
+        type: "error",
+        title: "Receipt download failed",
+        message: cause instanceof Error ? cause.message : "The receipt could not be downloaded.",
+      });
+    } finally {
+      setReceiptBusy(null);
     }
   }
 
-  if (
-    isCustomer &&
-    errand &&
-    ["completed", "cancelled"].includes(errand.status)
-  ) {
+  async function resendReceipt() {
+    if (!errand || receiptBusy) return;
+    setReceiptBusy("resend");
+    try {
+      const result = await apiRequest<{ message?: string }>(
+        `/api/customer/errands/${encodeURIComponent(errand.id)}/receipt`,
+        { method: "POST" },
+      );
+      showOverlay({
+        type: "success",
+        title: "Receipt email requested",
+        message: result.message || "Your receipt is being emailed to your registered SaMi email address.",
+      });
+    } catch (cause) {
+      showOverlay({
+        type: "error",
+        title: "Could not resend receipt",
+        message: cause instanceof Error ? cause.message : "The receipt email could not be queued.",
+      });
+    } finally {
+      setReceiptBusy(null);
+    }
+  }
+
+  if (errand && ACTIVE_STATUSES.has(errand.status)) {
     return (
-      <CustomerHistoricalErrandDetails
-        errand={errand}
-        events={detail?.events || []}
-        payments={detail?.payments || []}
+      <Redirect
+        href={{
+          pathname: "/(app)/errand/[id]/tracking",
+          params: { id },
+        } as never}
       />
     );
   }
 
-  if (
-    isCustomer &&
-    errand &&
-    ACTIVE_CUSTOMER_ERRAND_STATUSES.has(errand.status) &&
-    params.details !== "1"
-  ) {
-    return (
-      <SafeAreaView style={[common.screen, { alignItems: "center", justifyContent: "center" }]}>
-        <ActivityIndicator size="large" color={colors.blue} />
-      </SafeAreaView>
-    );
-  }
+  const terminalDateLabel = dateLabel(activityDate);
+  const timeline = [
+    {
+      key: "pickup",
+      title: errand?.pickup_location || "Pickup location",
+      time: pickupTime,
+      icon: "location" as const,
+    },
+    ...stops.map((stop, index) => ({
+      key: `stop-${index}`,
+      title: stop.label,
+      time: findStopTime(events, stop.label),
+      icon: "flag" as const,
+    })),
+    {
+      key: "destination",
+      title: errand?.destination_location || "Destination",
+      time: deliveryTime,
+      icon: "flag" as const,
+    },
+  ];
+  const mapLine = isCompleted
+    ? routeCoordinates.map(([lat, lng]) => ({ latitude: lat, longitude: lng }))
+    : [];
+  const routeDistance = toNumber(errand?.route_distance_meters);
+  const routeDuration = toNumber(errand?.route_duration_seconds);
+  const distanceLabel = isCancelled
+    ? null
+    : routeDistance !== null && routeDistance > 0
+      ? (routeDistance >= 1000
+          ? `${(routeDistance / 1000).toFixed(1)} km`
+          : `${Math.round(routeDistance)} m`) +
+        (routeDuration !== null && routeDuration > 0
+          ? ` · ${Math.max(1, Math.round(routeDuration / 60))} min`
+          : "")
+      : null;
 
   return (
-    <SafeAreaView style={common.screen}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.paper }}>
+      <StatusBar style={isDark ? "light" : "dark"} />
       <ScrollView
-        contentContainerStyle={common.content}
-        refreshControl={
-          <RefreshControl
-            refreshing={busy}
-            onRefresh={() => load(true)}
-            tintColor={colors.blue}
-          />
-        }
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: spacing.xl, gap: spacing.md }}
       >
         <View
           style={{
+            minHeight: 82,
+            backgroundColor: colors.surface,
             flexDirection: "row",
             alignItems: "center",
-            gap: 12,
+            paddingHorizontal: spacing.lg,
+            gap: spacing.md,
           }}
         >
           <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close errand details"
             onPress={() => router.back()}
             style={{
-              width: 42,
-              height: 42,
-              borderRadius: 14,
-              backgroundColor: colors.white,
+              width: 40,
+              height: 40,
+              borderRadius: 20,
               alignItems: "center",
               justifyContent: "center",
-              borderWidth: 1,
-              borderColor: colors.border,
             }}
           >
-            <Ionicons
-              name="chevron-back"
-              size={21}
-              color={colors.navy}
-            />
+            <Ionicons name="close" size={25} color={colors.text} />
           </Pressable>
 
-          <View style={{ flex: 1, gap: 4 }}>
-            <Text style={common.eyebrow}>Errand details</Text>
-            <Text style={common.title}>
-              {isCustomer
-                ? errand?.pickup_location || "Errand details"
-                : errand?.public_code || "Loading…"}
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text numberOfLines={1} style={{ color: colors.text, fontSize: 18, fontWeight: "900" }}>
+              {errand?.runner_name || errand?.provider_name
+                ? `Errand with ${errand.runner_name || errand.provider_name}`
+                : "Errand details"}
             </Text>
+            <Text style={{ color: colors.textMuted, fontSize: 12 }}>
+              {terminalDateLabel || (errand ? transportLabel(errand.transport_type) : "Your SaMi errand")}
+            </Text>
+          </View>
+
+          <View
+            style={{
+              width: 44,
+              height: 44,
+              borderRadius: 22,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: colors.blueSoft,
+            }}
+          >
+            <Ionicons name="person" size={23} color={colors.blue} />
           </View>
         </View>
 
-        {busy && !errand ? (
-          <ActivityIndicator color={colors.blue} />
-        ) : null}
-
-        {notice ? (
-          <Text
+        {savedRating ? (
+          <View
             style={{
-              color: colors.green,
-              backgroundColor: "#E5F6EE",
-              borderRadius: 12,
-              padding: 12,
-              lineHeight: 20,
+              marginHorizontal: spacing.lg,
+              backgroundColor: colors.surface,
+              borderRadius: 16,
+              padding: spacing.md,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: spacing.sm,
             }}
           >
-            {notice}
-          </Text>
-        ) : null}
-
-        {error ? (
-          <View
-            style={[
-              common.card,
-              { gap: 10, borderColor: "#F2B8B5" },
-            ]}
-          >
-            <Text accessibilityRole="alert" style={common.error}>
-              {error}
-            </Text>
-
-            {!errand ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => load(true)}
-                disabled={busy}
-                style={[
-                  common.secondaryButton,
-                  {
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: 8,
-                    opacity: busy ? 0.6 : 1,
-                  },
-                ]}
-              >
-                {busy ? (
-                  <ActivityIndicator color={colors.blue} />
-                ) : (
-                  <Ionicons
-                    name="refresh-outline"
-                    size={17}
-                    color={colors.blue}
-                  />
-                )}
-
-                <Text style={common.secondaryButtonText}>
-                  {busy ? "Retrying…" : "Try again"}
-                </Text>
-              </Pressable>
-            ) : null}
+            <Text style={{ color: colors.text, fontSize: 13, fontWeight: "800" }}>You rated</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+              {[1, 2, 3, 4, 5].map((star) => (
+                <Ionicons
+                  key={star}
+                  name={star <= savedRating.score ? "star" : "star-outline"}
+                  size={17}
+                  color={star <= savedRating.score ? colors.amber : colors.border}
+                />
+              ))}
+            </View>
+            <Text style={{ color: colors.textMuted, fontSize: 12 }}>{savedRating.score}/5</Text>
           </View>
         ) : null}
 
-        {!busy && !errand && !error ? (
-          <View style={[common.card, { gap: 10 }]}>
-            <Text style={common.subtitle}>
-              This errand could not be found. It may have been removed or
-              you may not have access to it.
-            </Text>
-
+        {ratingVisible ? (
+          <View
+            style={{
+              marginHorizontal: spacing.lg,
+              borderRadius: 16,
+              backgroundColor: colors.blueSoft,
+              padding: spacing.lg,
+              alignItems: "center",
+              gap: spacing.sm,
+            }}
+          >
+            <Text style={{ color: colors.text, fontSize: 18, fontWeight: "900" }}>How was your errand?</Text>
+            <View accessibilityRole="radiogroup" style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5 }}>
+              {[1, 2, 3, 4, 5].map((star) => (
+                <Pressable
+                  key={star}
+                  accessibilityRole="radio"
+                  accessibilityLabel={`${star} out of 5 stars`}
+                  accessibilityState={{ selected: ratingScore === star }}
+                  disabled={ratingSubmitting}
+                  onPress={() => {
+                    setRatingScore(star);
+                    setRatingReasonId(null);
+                    setRatingError("");
+                  }}
+                  style={{ padding: 3 }}
+                >
+                  <Ionicons name={star <= ratingScore ? "star" : "star-outline"} size={38} color={star <= ratingScore ? colors.amber : colors.muted} />
+                </Pressable>
+              ))}
+            </View>
+            {ratingScore > 0 && ratingScore < 3 ? (
+              <View style={{ width: "100%", gap: spacing.sm }}>
+                <Text style={{ color: colors.text, fontSize: 12, fontWeight: "800" }}>
+                  Choose a reason for the low rating.
+                </Text>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
+                  {(ratingData?.reasons || []).map((reason) => {
+                    const selected = ratingReasonId === reason.id;
+                    return (
+                      <Pressable
+                        key={reason.id}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: selected }}
+                        onPress={() => setRatingReasonId(selected ? null : reason.id)}
+                        style={{
+                          paddingHorizontal: 11,
+                          paddingVertical: 8,
+                          borderRadius: 20,
+                          borderWidth: 1,
+                          borderColor: selected ? colors.blue : colors.border,
+                          backgroundColor: selected ? colors.surface : "transparent",
+                        }}
+                      >
+                        <Text style={{ color: colors.text, fontSize: 11, fontWeight: "700" }}>{reason.label}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            ) : null}
+            <TextInput
+              value={ratingComment}
+              onChangeText={setRatingComment}
+              editable={!ratingSubmitting}
+              multiline
+              maxLength={1200}
+              placeholder="Leave a comment (optional)"
+              placeholderTextColor={colors.textMuted}
+              textAlignVertical="top"
+              style={{
+                width: "100%",
+                minHeight: 72,
+                borderRadius: 12,
+                padding: spacing.md,
+                color: colors.text,
+                backgroundColor: colors.surface,
+                borderWidth: 1,
+                borderColor: colors.border,
+              }}
+            />
+            {ratingError ? (
+              <Text accessibilityRole="alert" style={{ width: "100%", color: colors.red, fontSize: 12 }}>{ratingError}</Text>
+            ) : null}
             <Pressable
               accessibilityRole="button"
-              onPress={() => load(true)}
-              style={[
-                common.secondaryButton,
-                {
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 8,
-                },
-              ]}
+              disabled={ratingScore < 1 || ratingSubmitting}
+              onPress={() => void submitRating()}
+              style={{
+                width: "100%",
+                minHeight: 48,
+                borderRadius: 25,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: colors.blue,
+                opacity: ratingScore < 1 || ratingSubmitting ? 0.55 : 1,
+              }}
             >
-              <Ionicons
-                name="refresh-outline"
-                size={17}
-                color={colors.blue}
-              />
-              <Text style={common.secondaryButtonText}>
-                Reload errand
+              <Text style={{ color: common.primaryButtonText.color, fontWeight: "900", fontSize: 14 }}>
+                {ratingSubmitting ? "Submitting…" : "Submit rating"}
               </Text>
             </Pressable>
           </View>
         ) : null}
 
+        {!errand && detailReady ? (
+          <View style={[common.card, { margin: spacing.lg }]}>
+            <Text style={{ color: colors.text, fontSize: 16, fontWeight: "800" }}>
+              {detailError || "This errand could not be found."}
+            </Text>
+          </View>
+        ) : null}
+
         {errand ? (
           <>
-            <View style={common.card}>
-              <View style={{ gap: 5 }}>
-                <Text
-                  style={{
-                    color: colors.navy,
-                    fontSize: 22,
-                    fontWeight: "900",
-                    lineHeight: 28,
-                  }}
-                >
-                  {errand.title}
-                </Text>
-
-                <Text style={{ color: colors.muted, fontSize: 13 }}>
-                  {readable(errand.category)} ·{" "}
-                  {errand.service_area || "Service area not set"}
-                </Text>
-
-                <View
-                  style={{
-                    backgroundColor:
-                      errand.status === "completed"
-                        ? "#E5F6EE"
-                        : errand.status === "disputed"
-                          ? "#FDECEC"
-                          : colors.blueSoft,
-                    borderRadius: 30,
-                    paddingHorizontal: 12,
-                    paddingVertical: 7,
-                    alignSelf: "flex-start",
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: statusColor(errand.status),
-                      fontSize: 12,
-                      fontWeight: "900",
-                    }}
-                  >
-                    {readable(errand.status)}
-                  </Text>
-                </View>
-              </View>
-
-              <Text
-                style={{
-                  color: colors.ink,
-                  fontSize: 15,
-                  lineHeight: 23,
-                }}
-              >
-                {errand.description}
-              </Text>
-
-              <View
-                style={{
-                  height: 1,
-                  backgroundColor: colors.border,
-                }}
-              />
-
-              <View
-                style={{
-                  flexDirection: "row",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: 14,
-                }}
-              >
-                <View style={{ flex: 1, gap: 5 }}>
-                  <Text
-                    style={{
-                      color: colors.muted,
-                      fontSize: 12,
-                      fontWeight: "700",
-                    }}
-                  >
-                    SAMI SERVICE FEE
-                  </Text>
-
-                  <Text
-                    style={{
-                      color: colors.navy,
-                      fontSize: 25,
-                      fontWeight: "900",
-                    }}
-                  >
-                    KES {serviceFee.toLocaleString("en-KE")}
-                  </Text>
-                </View>
-
-                <View style={{ flex: 1, gap: 5 }}>
-                  <Text
-                    style={{
-                      color: colors.muted,
-                      fontSize: 12,
-                      fontWeight: "700",
-                    }}
-                  >
-                    SERVICE PAYMENT
-                  </Text>
-
-                  <Text
-                    style={{
-                      color: colors.navy,
-                      fontSize: 14,
-                      fontWeight: "800",
-                    }}
-                  >
-                    {readable(errand.service_payment_method || "cash")}
-                  </Text>
-
-                  <Text style={{ color: colors.muted, fontSize: 12 }}>
-                    {readable(errand.payment_status || "unpaid")}
-                  </Text>
-                </View>
-              </View>
-
-              {num(errand.item_budget_amount) !== null ? (
-                <Text style={{ color: colors.muted, fontSize: 13 }}>
-                  Estimated seller/goods budget: KES{" "}
-                  {(num(errand.item_budget_amount) || 0).toLocaleString(
-                    "en-KE",
-                  )}{" "}
-                  (paid to the seller separately).
-                </Text>
-              ) : null}
-
-              <View
-                style={{
-                  height: 1,
-                  backgroundColor: colors.border,
-                }}
-              />
-
-              <Text
-                style={{
-                  color: colors.muted,
-                  fontSize: 12,
-                  fontWeight: "700",
-                }}
-              >
-                TASK DETAILS
-              </Text>
-
-              <Text
-                style={{
-                  color: colors.ink,
-                  fontSize: 14,
-                  lineHeight: 21,
-                }}
-              >
-                Customer: {errand.customer_name || "Customer"}
-                {"\n"}
-                                  Assigned to: {
-                    errand.provider_name ||
-                    customerRunner?.fullName ||
-                    "Waiting for assignment"
-                  }
-                  {"\n"}
-                Pickup: {errand.pickup_location || "Not specified"}
-                {"\n"}
-                Destination: {errand.destination_location || "Not specified"}
-              </Text>
-
-              {errand.completion_notes ? (
-                <View
-                  style={{
-                    backgroundColor: "#F5F7FB",
-                    padding: 12,
-                    borderRadius: 12,
-                    gap: 5,
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: colors.navy,
-                      fontWeight: "800",
-                    }}
-                  >
-                    Provider completion notes
-                  </Text>
-                  <Text
-                    style={{
-                      color: colors.ink,
-                      lineHeight: 21,
-                    }}
-                  >
-                    {errand.completion_notes}
-                  </Text>
-                </View>
-              ) : null}
-
-              {errand.cancellation_reason ? (
-                <Text style={{ color: colors.muted }}>
-                  Cancellation note: {errand.cancellation_reason}
-                </Text>
-              ) : null}
-            </View>
-                        {isCustomer && customerRunner ? (
-              <View style={[common.card, { gap: 14 }]}>
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 12,
-                  }}
-                >
+            <View
+              style={{
+                marginHorizontal: spacing.lg,
+                backgroundColor: colors.surface,
+                borderRadius: 20,
+                overflow: "hidden",
+              }}
+            >
+              {pickup || destination ? (
+                <>
+                  <View style={{ height: 220, backgroundColor: colors.mapBackground }}>
+                    <MapView
+                      key={errand.id}
+                      ref={mapRef}
+                      provider={Platform.OS === "android" ? PROVIDER_GOOGLE : undefined}
+                      liteMode={Platform.OS === "android"}
+                      style={{ flex: 1, backgroundColor: colors.mapBackground }}
+                      initialRegion={initialRegion}
+                      customMapStyle={customMapStyle}
+                      pointerEvents="none"
+                      scrollEnabled={false}
+                      zoomEnabled={false}
+                      zoomTapEnabled={false}
+                      rotateEnabled={false}
+                      pitchEnabled={false}
+                      toolbarEnabled={false}
+                      showsCompass={false}
+                      showsScale={false}
+                      showsBuildings={false}
+                      showsTraffic={false}
+                      showsUserLocation={false}
+                      showsMyLocationButton={false}
+                      moveOnMarkerPress={false}
+                      loadingEnabled={false}
+                      onMapReady={() => setMapReady(true)}
+                    >
+                      {pickup ? (
+                        <Marker
+                          coordinate={{ latitude: pickup.lat, longitude: pickup.lng }}
+                          tracksViewChanges={false}
+                          pinColor={colors.green}
+                        />
+                      ) : null}
+                      {stops.map((stop, index) => (
+                        <Marker
+                          key={`${stop.label}-${index}`}
+                          coordinate={{ latitude: stop.lat, longitude: stop.lng }}
+                          tracksViewChanges={false}
+                          pinColor={colors.amber}
+                        />
+                      ))}
+                      {destination ? (
+                        <Marker
+                          coordinate={{ latitude: destination.lat, longitude: destination.lng }}
+                          tracksViewChanges={false}
+                          pinColor={colors.navy}
+                        />
+                      ) : null}
+                      {mapLine.length > 1 ? (
+                        <Polyline
+                          coordinates={mapLine}
+                          strokeColor={colors.green}
+                          strokeWidth={5}
+                          lineCap="round"
+                          lineJoin="round"
+                        />
+                      ) : null}
+                    </MapView>
+                    {distanceLabel ? (
+                      <View
+                        pointerEvents="none"
+                        style={{
+                          position: "absolute",
+                          top: 12,
+                          left: 12,
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 7,
+                          borderRadius: 22,
+                          paddingHorizontal: 11,
+                          paddingVertical: 8,
+                          backgroundColor: colors.surface,
+                        }}
+                      >
+                        <Ionicons name="car-outline" size={15} color={colors.text} />
+                        <Text style={{ color: colors.text, fontSize: 11, fontWeight: "800" }}>{distanceLabel}</Text>
+                      </View>
+                    ) : null}
+                  </View>
                   <View
                     style={{
-                      width: 52,
-                      height: 52,
-                      borderRadius: 17,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      backgroundColor: colors.blueSoft,
-                    }}
-                  >
-                    <Ionicons
-                      name="person-outline"
-                      size={27}
-                      color={colors.blue}
-                    />
-                  </View>
-
-                  <View style={{ flex: 1, gap: 4 }}>
-                    <Text
-                      style={{
-                        color: colors.muted,
-                        fontSize: 11,
-                        fontWeight: "800",
-                        letterSpacing: 0.8,
-                      }}
-                    >
-                      YOUR RUNNER
-                    </Text>
-
-                    <Text
-                      style={{
-                        color: colors.navy,
-                        fontSize: 18,
-                        fontWeight: "900",
-                      }}
-                    >
-                      {customerRunner.fullName}
-                    </Text>
-                  </View>
-
-                  {customerRunner.verified ? (
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 4,
-                        backgroundColor: "#E5F6EE",
-                        paddingHorizontal: 9,
-                        paddingVertical: 6,
-                        borderRadius: 20,
-                      }}
-                    >
-                      <Ionicons
-                        name="checkmark-circle"
-                        size={14}
-                        color={colors.green}
-                      />
-                      <Text
-                        style={{
-                          color: colors.green,
-                          fontSize: 11,
-                          fontWeight: "800",
-                        }}
-                      >
-                        Verified
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-
-                <View
-                  style={{
-                    height: 1,
-                    backgroundColor: colors.border,
-                  }}
-                />
-
-                <View
-                  style={{
-                    flexDirection: "row",
-                    justifyContent: "space-between",
-                    gap: 10,
-                  }}
-                >
-                  <View style={{ flex: 1, gap: 5 }}>
-                    <Text
-                      style={{
-                        color: colors.muted,
-                        fontSize: 11,
-                        fontWeight: "700",
-                      }}
-                    >
-                      RUNNER RATING
-                    </Text>
-
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 5,
-                      }}
-                    >
-                      <Ionicons
-                        name="star"
-                        size={16}
-                        color={colors.amber}
-                      />
-
-                      <Text
-                        style={{
-                          color: colors.navy,
-                          fontSize: 15,
-                          fontWeight: "900",
-                        }}
-                      >
-                        {customerRunner.ratingAverage !== null
-                          ? customerRunner.ratingAverage.toFixed(1)
-                          : "New"}
-                      </Text>
-
-                      <Text
-                        style={{
-                          color: colors.muted,
-                          fontSize: 11,
-                        }}
-                      >
-                        ({customerRunner.ratingCount})
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={{ flex: 1, gap: 5 }}>
-                    <Text
-                      style={{
-                        color: colors.muted,
-                        fontSize: 11,
-                        fontWeight: "700",
-                      }}
-                    >
-                      COMPLETED ERRANDS
-                    </Text>
-
-                    <Text
-                      style={{
-                        color: colors.navy,
-                        fontSize: 15,
-                        fontWeight: "900",
-                      }}
-                    >
-                      {customerRunner.completedJobs ?? 0}
-                    </Text>
-                  </View>
-                </View>
-
-                {customerRunner.serviceArea ? (
-                  <View
-                    style={{
+                      minHeight: 38,
                       flexDirection: "row",
                       alignItems: "center",
-                      gap: 7,
+                      justifyContent: "center",
+                      gap: spacing.lg,
+                      backgroundColor: colors.surface,
+                      paddingHorizontal: spacing.md,
                     }}
                   >
-                    <Ionicons
-                      name="location-outline"
-                      size={16}
-                      color={colors.muted}
-                    />
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: colors.green }} />
+                      <Text style={{ color: colors.textMuted, fontSize: 10 }}>Pickup</Text>
+                    </View>
+                    {stops.length > 0 ? (
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: colors.amber }} />
+                        <Text style={{ color: colors.textMuted, fontSize: 10 }}>Stops</Text>
+                      </View>
+                    ) : null}
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: colors.navy }} />
+                      <Text style={{ color: colors.textMuted, fontSize: 10 }}>Destination</Text>
+                    </View>
+                  </View>
+                </>
+              ) : (
+                <View style={{ height: 180, alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: colors.mapBackground }}>
+                  <Ionicons name="map-outline" size={30} color={colors.muted} />
+                  <Text style={{ color: colors.textMuted, fontSize: 12 }}>Route overview is unavailable.</Text>
+                </View>
+              )}
 
-                    <Text
-                      style={{
-                        color: colors.muted,
-                        fontSize: 12,
-                      }}
-                    >
-                      {customerRunner.serviceArea}
-                    </Text>
+              <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.lg, paddingTop: spacing.md, gap: spacing.md }}>
+                <View style={{ gap: spacing.md }}>
+                  {timeline.map((item, index) => (
+                    <View key={item.key} style={{ flexDirection: "row", gap: 13, minHeight: index === timeline.length - 1 ? 46 : 58 }}>
+                      <View style={{ width: 24, alignItems: "center" }}>
+                        <View
+                          style={{
+                            width: 22,
+                            height: 22,
+                            borderRadius: 11,
+                            backgroundColor: index === 0 ? colors.green : index === timeline.length - 1 ? colors.navy : colors.amber,
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <Ionicons name={item.icon} size={12} color={common.primaryButtonText.color} />
+                        </View>
+                        {index < timeline.length - 1 ? (
+                          <View style={{ width: 2, flex: 1, minHeight: 27, backgroundColor: colors.border }} />
+                        ) : null}
+                      </View>
+                      <View style={{ flex: 1, gap: 4 }}>
+                        <Text style={{ color: colors.text, fontSize: 14, fontWeight: "700" }}>{item.title}</Text>
+                        {item.time ? <Text style={{ color: colors.textMuted, fontSize: 12 }}>{item.time}</Text> : null}
+                      </View>
+                    </View>
+                  ))}
+                </View>
+
+                {isCancelled && errand.cancellation_reason ? (
+                  <View style={{ borderRadius: 12, backgroundColor: colors.dangerSoft, padding: spacing.md, gap: 4 }}>
+                    <Text style={{ color: colors.red, fontSize: 12, fontWeight: "800" }}>Cancellation reason</Text>
+                    <Text style={{ color: colors.text, fontSize: 13, lineHeight: 19 }}>{errand.cancellation_reason}</Text>
                   </View>
                 ) : null}
 
- <View
-  style={{
-    backgroundColor: "#F7F9FC",
-    borderRadius: 15,
-    padding: 15,
-    gap: 15,
-  }}
->
-  <View style={{ gap: 4 }}>
-    <Text
-      style={{
-        color: colors.navy,
-        fontSize: 13,
-        fontWeight: "900",
-      }}
-    >
-      ERRAND PROGRESS
-    </Text>
-
-    <Text
-      style={{
-        color: colors.muted,
-        fontSize: 11,
-      }}
-    >
-      Live updates from your Runner
-    </Text>
-  </View>
-
-  {runnerStageItems.map((item, index) => {
-    const completed =
-      activeRunnerStageIndex >= 0 &&
-      index < activeRunnerStageIndex;
-
-    const current =
-      index === activeRunnerStageIndex;
-
-    const reached = completed || current;
-
-    return (
-      <View
-        key={item.key}
-        style={{
-          flexDirection: "row",
-          gap: 11,
-        }}
-      >
-        <View
-          style={{
-            width: 23,
-            alignItems: "center",
-          }}
-        >
-          <View
-            style={{
-              width: 23,
-              height: 23,
-              borderRadius: 12,
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: completed
-                ? colors.green
-                : current
-                  ? colors.blue
-                  : "#E5E9F0",
-            }}
-          >
-            <Ionicons
-              name={
-                completed
-                  ? "checkmark"
-                  : current
-                    ? "navigate"
-                    : "ellipse-outline"
-              }
-              size={14}
-              color={reached ? "#FFFFFF" : colors.muted}
-            />
-          </View>
-
-          {index < runnerStageItems.length - 1 ? (
-            <View
-              style={{
-                height: 31,
-                width: 2,
-                backgroundColor: completed
-                  ? colors.green
-                  : colors.border,
-              }}
-            />
-          ) : null}
-        </View>
-
-        <View
-          style={{
-            flex: 1,
-            paddingBottom:
-              index < runnerStageItems.length - 1
-                ? 9
-                : 0,
-            gap: 4,
-          }}
-        >
-          <Text
-            style={{
-              color: reached
-                ? colors.navy
-                : colors.muted,
-              fontSize: 13,
-              fontWeight: current ? "900" : "700",
-            }}
-          >
-            {item.title}
-            {current ? "  ·  CURRENT" : ""}
-          </Text>
-
-          <Text
-            style={{
-              color: colors.muted,
-              fontSize: 11,
-              lineHeight: 17,
-            }}
-          >
-            {item.description}
-          </Text>
-        </View>
-      </View>
-    );
-  })}
-</View>
-</View>
-) : null}
-
-            {isCustomer ? (
-              <View style={[common.card, { gap: 12 }]}>
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 11,
-                  }}
-                >
-                  <View
-                    style={{
-                      width: 44,
-                      height: 44,
-                      borderRadius: 14,
-                      backgroundColor: colors.blueSoft,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <Ionicons
-                      name="headset-outline"
-                      size={23}
-                      color={colors.blue}
-                    />
+                {isCompleted && errand.completion_notes ? (
+                  <View style={{ borderRadius: 12, backgroundColor: colors.surfaceElevated, padding: spacing.md, gap: 4 }}>
+                    <Text style={{ color: colors.text, fontSize: 12, fontWeight: "800" }}>Completion notes</Text>
+                    <Text style={{ color: colors.textMuted, fontSize: 13, lineHeight: 19 }}>{errand.completion_notes}</Text>
                   </View>
+                ) : null}
 
-                  <View style={{ flex: 1, gap: 4 }}>
-                    <Text
-                      style={{
-                        color: colors.navy,
-                        fontSize: 16,
-                        fontWeight: "900",
-                      }}
-                    >
-                      Need help with this errand?
-                    </Text>
-
-                    <Text
-                      style={{
-                        color: colors.muted,
-                        fontSize: 12,
-                        lineHeight: 18,
-                      }}
-                    >
-                      Contact SaMi Support about this errand.
-                      It will be attached to your support request automatically.
-                    </Text>
-                  </View>
-                </View>
+                <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
+                  {transportLabel(errand.transport_type)} · {readable(errand.category)}
+                </Text>
 
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Get help with this errand"
-                  onPress={openErrandSupport}
-                  style={[
-                    common.primaryButton,
-                    {
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: 9,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name="chatbox-ellipses-outline"
-                    size={18}
-                    color={colors.white}
-                  />
-                  <Text style={common.primaryButtonText}>
-                    Get help with this errand
-                  </Text>
-                </Pressable>
-              </View>
-            ) : null}
-
-            {isCustomer && !errand.provider_id ? (
-              <View
-                style={[
-                  common.card,
-                  {
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 12,
-                  },
-                ]}
-              >
-                <View
-                  style={{
-                    width: 44,
-                    height: 44,
-                    borderRadius: 14,
-                    backgroundColor: colors.blueSoft,
+                  onPress={rebook}
+                  style={({ pressed }) => ({
+                    minHeight: 52,
+                    borderRadius: 28,
                     alignItems: "center",
                     justifyContent: "center",
-                  }}
+                    backgroundColor: colors.blue,
+                    opacity: pressed ? 0.82 : 1,
+                  })}
                 >
-                  <Ionicons
-                    name="chatbubbles-outline"
-                    size={22}
-                    color={colors.blue}
-                  />
-                </View>
+                  <Text style={{ color: common.primaryButtonText.color, fontSize: 14, fontWeight: "900" }}>Rebook</Text>
+                </Pressable>
 
-                <View style={{ flex: 1, gap: 4 }}>
-                  <Text
-                    style={{
-                      color: colors.navy,
-                      fontSize: 15,
-                      fontWeight: "900",
-                    }}
-                  >
-                    Chat and calls
-                  </Text>
-
-                  <Text
-                    style={{
-                      color: colors.muted,
-                      fontSize: 12,
-                      lineHeight: 18,
-                    }}
-                  >
-                    Messaging and in-app voice calls unlock when a provider
-                    accepts this errand. Your personal number stays private.
-                  </Text>
-                </View>
-              </View>
-            ) : null}
-
-            {canCallOnErrand ? (
-              <View style={[common.card, { gap: 12 }]}>
-                <View
-                  style={{
-                    flexDirection: "row",
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={getHelp}
+                  style={({ pressed }) => ({
+                    minHeight: 52,
+                    borderRadius: 28,
                     alignItems: "center",
-                    gap: 11,
-                  }}
+                    justifyContent: "center",
+                    backgroundColor: colors.blueSoft,
+                    opacity: pressed ? 0.82 : 1,
+                  })}
                 >
-                  <View
-                    style={{
-                      width: 44,
-                      height: 44,
-                      borderRadius: 15,
-                      backgroundColor: colors.blueSoft,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <Ionicons
-                      name="call-outline"
-                      size={22}
-                      color={colors.blue}
-                    />
-                  </View>
+                  <Text style={{ color: colors.text, fontSize: 14, fontWeight: "900" }}>Get help with errand</Text>
+                </Pressable>
+              </View>
+            </View>
 
-                  <View style={{ flex: 1, gap: 4 }}>
-                    <Text
-                      style={{
-                        color: colors.navy,
-                        fontSize: 16,
-                        fontWeight: "900",
-                      }}
-                    >
-                      Stay connected
-                    </Text>
+            <View style={{ marginHorizontal: spacing.lg, backgroundColor: colors.surface, borderRadius: 18, padding: spacing.lg, gap: spacing.lg }}>
+              <Text style={{ color: colors.text, fontSize: 18, fontWeight: "900" }}>Payment</Text>
 
-                    <Text
-                      style={{
-                        color: colors.muted,
-                        fontSize: 12,
-                        lineHeight: 18,
-                      }}
-                    >
-                      {incomingVoiceCall
-                        ? (voiceCall?.caller_name ||
-                            "Your errand contact") +
-                          " is calling about this errand."
-                        : voiceCall?.status === "active"
-                          ? "An in-app call is currently active."
-                          : voiceCall?.status === "ringing" &&
-                              voiceCall.caller_id === user?.id
-                            ? "Calling " +
-                              (isCustomer
-                                ? errand.provider_name || "your provider"
-                                : errand.customer_name || "the customer") +
-                              "…"
-                            : "Call the assigned " +
-                              (isCustomer ? "provider" : "customer") +
-                              " without sharing personal phone numbers."}
-                    </Text>
-                  </View>
+              {fareAmount !== null || isCancelled ? (
+                <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}>
+                  <Text style={{ color: colors.text, fontSize: 14, flex: 1 }}>Fare · {transportLabel(errand.transport_type)}</Text>
+                  <Text style={{ color: colors.text, fontSize: 14 }}>{amount(fareAmount ?? 0)}</Text>
                 </View>
+              ) : null}
 
-                {incomingVoiceCall ? (
-                  <View style={{ flexDirection: "row", gap: 9 }}>
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={decliningCall}
-                      onPress={declineVoiceCall}
-                      style={[
-                        common.secondaryButton,
-                        {
-                          flex: 1,
-                          borderColor: "#F0C9CD",
-                          backgroundColor: "#FFF4F4",
-                        },
-                      ]}
-                    >
-                      {decliningCall ? (
-                        <ActivityIndicator color={colors.red} />
-                      ) : (
-                        <Text
-                          style={{
-                            color: colors.red,
-                            fontWeight: "900",
-                          }}
-                        >
-                          Decline
-                        </Text>
-                      )}
-                    </Pressable>
+              {discountAmount > 0 || isCancelled ? (
+                <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                  <Text style={{ color: colors.textMuted, fontSize: 14 }}>Discount</Text>
+                  <Text style={{ color: colors.textMuted, fontSize: 14 }}>−{amount(discountAmount)}</Text>
+                </View>
+              ) : null}
 
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={openVoiceCall}
-                      style={[
-                        common.primaryButton,
-                        {
-                          flex: 1,
-                          flexDirection: "row",
-                          gap: 7,
-                        },
-                      ]}
-                    >
-                      <Ionicons
-                        name="call"
-                        size={17}
-                        color={colors.white}
-                      />
-                      <Text style={common.primaryButtonText}>
-                        Answer call
-                      </Text>
-                    </Pressable>
+              {fareAmount === null && !isCancelled ? (
+                <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                  <Text style={{ color: colors.text, fontSize: 14 }}>SaMi service fee</Text>
+                  <Text style={{ color: colors.text, fontSize: 14 }}>{amount(serviceFeeAmount)}</Text>
+                </View>
+              ) : null}
+
+              <View style={{ height: 1, backgroundColor: colors.border }} />
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                <Text style={{ color: colors.text, fontSize: 17, fontWeight: "900" }}>Total</Text>
+                <Text style={{ color: colors.text, fontSize: 19, fontWeight: "900" }}>{amount(isCancelled ? 0 : serviceFeeAmount)}</Text>
+              </View>
+
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingTop: spacing.sm }}>
+                <Ionicons name={isCancelled ? "close-circle-outline" : paymentMethod === "Cash" ? "cash-outline" : "card-outline"} size={23} color={isCancelled ? colors.muted : colors.green} />
+                <Text style={{ flex: 1, color: colors.text, fontSize: 14 }}>{paymentMethod}</Text>
+                <Text style={{ color: colors.text, fontSize: 14, fontWeight: "800" }}>
+                  {isCancelled
+                    ? amount(0)
+                    : displayedPaymentAmount === null
+                      ? "—"
+                      : amount(displayedPaymentAmount)}
+                </Text>
+              </View>
+
+              {refundRecords.map((item) => (
+                <View key={item.id} style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                  <Text style={{ color: colors.red, fontSize: 13 }}>Refund</Text>
+                  <Text style={{ color: colors.red, fontSize: 13 }}>−{amount(item.amount)}</Text>
+                </View>
+              ))}
+
+              {goodsBudget !== null && goodsBudget > 0 ? (
+                <View style={{ gap: 3 }}>
+                  <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                    <Text style={{ color: colors.textMuted, fontSize: 12 }}>Seller / goods budget (separate)</Text>
+                    <Text style={{ color: colors.textMuted, fontSize: 12 }}>{amount(goodsBudget)}</Text>
                   </View>
-                ) : voiceCall?.status === "active" ? (
-                  <Text
-                    style={{
-                      color: colors.green,
-                      fontSize: 12,
-                      fontWeight: "800",
-                    }}
-                  >
-                    Call connected. Return to the call screen to continue
-                    talking.
-                  </Text>
-                ) : voiceCall?.status === "ringing" &&
-                  voiceCall.caller_id === user?.id ? (
-                  <Text
-                    style={{
-                      color: colors.blue,
-                      fontSize: 12,
-                      fontWeight: "800",
-                    }}
-                  >
-                    Ringing… keep this errand open while the other person
-                    answers.
-                  </Text>
-                ) : (
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={openVoiceCall}
-                    style={[
-                      common.primaryButton,
-                      {
-                        flexDirection: "row",
-                        gap: 8,
-                      },
-                    ]}
-                  >
-                    <Ionicons
-                      name="call"
-                      size={18}
-                      color={colors.white}
-                    />
-                    <Text style={common.primaryButtonText}>
-                      Call {isCustomer ? "provider" : "customer"}
-                    </Text>
-                  </Pressable>
-                )}
-              </View>
-            ) : null}
-
-            {pickup || destination || provider ? (
-              <View style={common.card}>
-                <Text
-                  style={{
-                    color: colors.navy,
-                    fontSize: 17,
-                    fontWeight: "800",
-                  }}
-                >
-                  Route and live location
-                </Text>
-
-                <MapPicker
-                  selecting="pickup"
-                  pickup={pickup}
-                  destination={destination}
-                  provider={locationIsFresh ? provider : null}
-                  route={mapRoute.map(([lat, lng]) => ({
-                    lat,
-                    lng,
-                  }))}
-                  readOnly
-                />
-
-                <Text
-                  style={{
-                    color: colors.muted,
-                    fontSize: 12,
-                    lineHeight: 18,
-                  }}
-                >
-                  {locationIsFresh && provider
-                    ? "Last provider location: " +
-                      locationTimestamp?.toLocaleTimeString() +
-                      ". The map refreshes during an active errand."
-                    : ["accepted", "in_progress"].includes(errand.status)
-                      ? "Waiting for the provider's next GPS update. Old positions are hidden after 90 seconds."
-                      : "Pickup and destination pins show the planned route."}
-                </Text>
-              </View>
-            ) : null}
-
-            {isCustomer &&
-            errand.service_payment_method === "in_app" &&
-            errand.payment_status !== "paid" &&
-            errand.status === "requested" &&
-            !errand.provider_id ? (
-              <View style={common.card}>
-                <Text
-                  style={{
-                    color: colors.navy,
-                    fontSize: 17,
-                    fontWeight: "800",
-                  }}
-                >
-                  Pay SaMi by M-PESA
-                </Text>
-
-                <Text style={common.subtitle}>
-                  This payment is for SaMi's service fee only. You pay any
-                  shop or seller separately.
-                </Text>
-
-                <TextInput
-                  value={mpesaPhone || user?.phone || ""}
-                  onChangeText={setMpesaPhone}
-                  keyboardType="phone-pad"
-                  placeholder="07XXXXXXXX"
-                  placeholderTextColor="#929BAD"
-                  style={common.input}
-                />
-
-                <ActionButton
-                  title={
-                    working === "mpesa"
-                      ? "Requesting payment…"
-                      : "Send M-PESA prompt"
-                  }
-                  disabled={Boolean(working)}
-                  onPress={startMpesa}
-                />
-              </View>
-            ) : null}
-
-            {(isAssignedProvider || isOperations) &&
-            errand.service_payment_method === "cash" &&
-            errand.payment_status !== "paid" &&
-            [
-              "completion_submitted",
-              "completed",
-              "disputed",
-            ].includes(errand.status) ? (
-              <View style={common.card}>
-                <Text
-                  style={{
-                    color: colors.navy,
-                    fontSize: 17,
-                    fontWeight: "800",
-                  }}
-                >
-                  Cash service fee
-                </Text>
-
-                <Text style={common.subtitle}>
-                  Record the SaMi service fee only after cash has actually
-                  been received. Seller/goods payments are recorded
-                  separately.
-                </Text>
-
-                <ActionButton
-                  title={
-                    working === "mark_paid"
-                      ? "Recording…"
-                      : "Record cash received · KES " +
-                        serviceFee.toLocaleString("en-KE")
-                  }
-                  disabled={Boolean(working)}
-                  onPress={recordCashServiceFee}
-                />
-              </View>
-            ) : null}
-
-            {isOperations &&
-            errand.service_payment_method === "in_app" &&
-            errand.payment_status !== "paid" ? (
-              <View style={common.card}>
-                <Text
-                  style={{
-                    color: colors.navy,
-                    fontSize: 17,
-                    fontWeight: "800",
-                  }}
-                >
-                  Verify service payment
-                </Text>
-
-                <Text style={common.subtitle}>
-                  Use only after checking the actual M-PESA/provider
-                  transaction confirmation. This records the server-side
-                  payment ledger; it does not trigger an M-PESA charge.
-                </Text>
-
-                <TextInput
-                  value={paymentReference}
-                  onChangeText={setPaymentReference}
-                  placeholder="Verified transaction reference"
-                  placeholderTextColor="#929BAD"
-                  style={common.input}
-                  autoCapitalize="characters"
-                />
-
-                <ActionButton
-                  title={
-                    working === "mark_paid"
-                      ? "Recording…"
-                      : "Record verified M-PESA payment"
-                  }
-                  disabled={
-                    Boolean(working) ||
-                    paymentReference.trim().length < 4
-                  }
-                  onPress={() =>
-                    act(
-                      "mark_paid",
-                      {
-                        amount: serviceFee,
-                        method: "M-Pesa",
-                        reference: paymentReference.trim(),
-                      },
-                      "Verified service payment recorded.",
-                    )
-                  }
-                />
-              </View>
-            ) : null}
-
-            {(isAssignedProvider || isOperations) &&
-            errand.item_budget_amount !== null &&
-            errand.item_budget_amount !== undefined &&
-            errand.seller_payment_status !== "paid" &&
-            errand.seller_payment_status !== "not_applicable" &&
-            errand.status !== "cancelled" ? (
-              <View style={common.card}>
-                <Text
-                  style={{
-                    color: colors.navy,
-                    fontSize: 17,
-                    fontWeight: "800",
-                  }}
-                >
-                  Separate seller / goods payment
-                </Text>
-
-                <Text style={common.subtitle}>
-                  Record the actual amount paid to the shop or seller, not
-                  SaMi's service fee.
-                </Text>
-
-                <TextInput
-                  value={sellerAmount}
-                  onChangeText={setSellerAmount}
-                  keyboardType="decimal-pad"
-                  placeholder={
-                    "Estimated budget KES " +
-                    Number(errand.item_budget_amount || 0).toLocaleString(
-                      "en-KE",
-                    )
-                  }
-                  placeholderTextColor="#929BAD"
-                  style={common.input}
-                />
-
-                <Text style={common.label}>Payment method</Text>
-
-                <View
-                  style={{
-                    flexDirection: "row",
-                    flexWrap: "wrap",
-                    gap: 8,
-                  }}
-                >
-                  {(
-                    [
-                      "M-Pesa",
-                      "Cash",
-                      "Bank transfer",
-                      "Other manual method",
-                    ] as const
-                  ).map((method) => (
-                    <Pressable
-                      key={method}
-                      onPress={() => setSellerMethod(method)}
-                      style={{
-                        paddingHorizontal: 11,
-                        paddingVertical: 9,
-                        borderRadius: 12,
-                        borderWidth: 1,
-                        borderColor:
-                          sellerMethod === method
-                            ? colors.blue
-                            : colors.border,
-                        backgroundColor:
-                          sellerMethod === method
-                            ? colors.blueSoft
-                            : colors.white,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: colors.navy,
-                          fontSize: 12,
-                          fontWeight: "800",
-                        }}
-                      >
-                        {method}
-                      </Text>
-                    </Pressable>
-                  ))}
+                  <Text style={{ color: colors.textMuted, fontSize: 11 }}>Paid to the seller separately; not included in the SaMi service total.</Text>
                 </View>
+              ) : null}
 
-                <TextInput
-                  value={sellerReference}
-                  onChangeText={setSellerReference}
-                  placeholder="Seller receipt/reference (optional)"
-                  placeholderTextColor="#929BAD"
-                  style={common.input}
-                />
-
-                <ActionButton
-                  title={
-                    working === "recordSellerPayment"
-                      ? "Recording…"
-                      : "Record seller payment"
-                  }
-                  disabled={Boolean(working)}
-                  onPress={recordSellerPayment}
-                />
-              </View>
-            ) : null}
-
-            {isOperations &&
-            errand.service_payment_method === "in_app" &&
-            errand.payment_status === "paid" &&
-            errand.status === "completed" &&
-            Boolean(errand.provider_id) ? (
-              <View style={common.card}>
-                <Text
-                  style={{
-                    color: colors.navy,
-                    fontSize: 17,
-                    fontWeight: "800",
-                  }}
-                >
-                  Provider payout
-                </Text>
-
-                <Text style={common.subtitle}>
-                  The saved provider share is KES{" "}
-                  {Number(
-                    errand.provider_earning_amount || 0,
-                  ).toLocaleString("en-KE")}
-                  . Record the amount actually paid; the backend prevents
-                  recording more than the remaining share.
-                </Text>
-
-                <TextInput
-                  value={payoutAmount}
-                  onChangeText={setPayoutAmount}
-                  keyboardType="decimal-pad"
-                  placeholder={String(
-                    Number(errand.provider_earning_amount || 0),
-                  )}
-                  placeholderTextColor="#929BAD"
-                  style={common.input}
-                />
-
-                <Text style={common.label}>Payout method</Text>
-
-                <View
-                  style={{
-                    flexDirection: "row",
-                    flexWrap: "wrap",
-                    gap: 8,
-                  }}
-                >
-                  {(
-                    [
-                      "M-Pesa",
-                      "Cash",
-                      "Bank transfer",
-                      "Other manual method",
-                    ] as const
-                  ).map((method) => (
-                    <Pressable
-                      key={method}
-                      onPress={() => setPayoutMethod(method)}
-                      style={{
-                        paddingHorizontal: 11,
-                        paddingVertical: 9,
-                        borderRadius: 12,
-                        borderWidth: 1,
-                        borderColor:
-                          payoutMethod === method
-                            ? colors.blue
-                            : colors.border,
-                        backgroundColor:
-                          payoutMethod === method
-                            ? colors.blueSoft
-                            : colors.white,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: colors.navy,
-                          fontSize: 12,
-                          fontWeight: "800",
-                        }}
-                      >
-                        {method}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-
-                <TextInput
-                  value={payoutReference}
-                  onChangeText={setPayoutReference}
-                  placeholder="Payout receipt/reference (optional)"
-                  placeholderTextColor="#929BAD"
-                  style={common.input}
-                />
-
-                <ActionButton
-                  title={
-                    working === "recordPayout"
-                      ? "Recording…"
-                      : "Record provider payout"
-                  }
-                  disabled={Boolean(working)}
-                  onPress={recordProviderPayout}
-                />
-              </View>
-            ) : null}
-
-            {isOperations &&
-            errand.payment_status === "paid" &&
-            !["cancelled"].includes(errand.status) ? (
-              <View style={common.card}>
-                <Text
-                  style={{
-                    color: colors.navy,
-                    fontSize: 17,
-                    fontWeight: "800",
-                  }}
-                >
-                  Refund
-                </Text>
-
-                <Text style={common.subtitle}>
-                  Record a refund only after it has actually been sent.
-                  The backend rejects refunds that exceed recorded service
-                  collections.
-                </Text>
-
-                <TextInput
-                  value={refundAmount}
-                  onChangeText={setRefundAmount}
-                  keyboardType="decimal-pad"
-                  placeholder="Refund amount in KES"
-                  placeholderTextColor="#929BAD"
-                  style={common.input}
-                />
-
-                <TextInput
-                  value={refundReference}
-                  onChangeText={setRefundReference}
-                  placeholder="Refund transaction reference (optional)"
-                  placeholderTextColor="#929BAD"
-                  style={common.input}
-                />
-
-                <ActionButton
-                  title={
-                    working === "recordRefund"
-                      ? "Recording…"
-                      : "Record refund"
-                  }
-                  secondary
-                  disabled={Boolean(working)}
-                  onPress={recordRefund}
-                />
-              </View>
-            ) : null}
-
-            {isAssignedProvider && errand.status === "accepted" ? (
-              <ActionButton
-                title={
-                  working === "start"
-                    ? "Starting…"
-                    : "Start errand"
-                }
-                disabled={Boolean(working)}
-                onPress={() =>
-                  act(
-                    "start",
-                    {},
-                    "Errand marked as in progress.",
-                  )
-                }
-              />
-            ) : null}
-
-            {isAssignedProvider && errand.status === "in_progress" ? (
-              <View style={common.card}>
-                <Text
-                  style={{
-                    color: colors.navy,
-                    fontSize: 17,
-                    fontWeight: "800",
-                  }}
-                >
-                  Submit completion
-                </Text>
-
-                <Text style={common.subtitle}>
-                  Describe what you completed. The customer can confirm the
-                  result or raise a dispute.
-                </Text>
-
-                <TextInput
-                  value={completionNotes}
-                  onChangeText={setCompletionNotes}
-                  multiline
-                  placeholder="Completion details, hand-off notes or delivery confirmation…"
-                  placeholderTextColor="#929BAD"
-                  textAlignVertical="top"
-                  style={[common.input, { minHeight: 105 }]}
-                />
-
-                <ActionButton
-                  title={
-                    working === "complete"
-                      ? "Submitting…"
-                      : "Submit completion"
-                  }
-                  disabled={
-                    Boolean(working) ||
-                    completionNotes.trim().length < 3
-                  }
-                  onPress={() =>
-                    act(
-                      "complete",
-                      {
-                        completionNotes: completionNotes.trim(),
-                      },
-                      "Completion submitted for customer review.",
-                    )
-                  }
-                />
-              </View>
-            ) : null}
-
-            {canAccept ? (
-              <ActionButton
-                title={
-                  working === "accept"
-                    ? "Accepting…"
-                    : "Accept errand"
-                }
-                disabled={Boolean(working)}
-                onPress={() =>
-                  act("accept", {}, "You accepted this errand.")
-                }
-              />
-            ) : null}
-
-            {isCustomer && errand.status === "completion_submitted" ? (
-              <View style={common.card}>
-                <Text
-                  style={{
-                    color: colors.navy,
-                    fontSize: 17,
-                    fontWeight: "800",
-                  }}
-                >
-                  Confirm the result
-                </Text>
-
-                <Text style={common.subtitle}>
-                  Confirm only when the task is done as agreed. A dispute
-                  sends the request to SaMi operations for review.
-                </Text>
-
-                <ActionButton
-                  title={
-                    working === "confirm"
-                      ? "Confirming…"
-                      : "Confirm completion"
-                  }
-                  disabled={Boolean(working)}
-                  onPress={() =>
-                    act("confirm", {}, "Completion confirmed.")
-                  }
-                />
-
-                <TextInput
-                  value={disputeNote}
-                  onChangeText={setDisputeNote}
-                  multiline
-                  placeholder="Explain the issue if something went wrong…"
-                  placeholderTextColor="#929BAD"
-                  textAlignVertical="top"
-                  style={[common.input, { minHeight: 80 }]}
-                />
-
-                <ActionButton
-                  title={
-                    working === "dispute"
-                      ? "Opening dispute…"
-                      : "Raise a dispute"
-                  }
-                  secondary
-                  disabled={
-                    Boolean(working) ||
-                    disputeNote.trim().length < 3
-                  }
-                  onPress={() =>
-                    act(
-                      "dispute",
-                      { note: disputeNote.trim() },
-                      "Your dispute was sent for review.",
-                    )
-                  }
-                />
-              </View>
-            ) : null}
-
-            {isCustomer &&
-            ["requested", "assigned"].includes(errand.status) ? (
-              <ActionButton
-                title={
-                  working === "cancel"
-                    ? "Cancelling…"
-                    : "Cancel request"
-                }
-                secondary
-                disabled={Boolean(working)}
-                onPress={() =>
-                  act(
-                    "cancel",
-                    {
-                      reason:
-                        "Cancelled by customer in the SaMi mobile app.",
-                    },
-                    "Errand request cancelled.",
-                  )
-                }
-              />
-            ) : null}
-
-            {(isOperations ||
-              isAssignedProvider ||
-              (isCustomer && Boolean(errand.provider_id))) ? (
-              <View style={common.card}>
-                <View
-                  style={{
-                    flexDirection: "row",
+              {isCompleted ? (
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={receiptBusy !== null}
+                  onPress={showReceiptOptions}
+                  style={({ pressed }) => ({
+                    minHeight: 50,
+                    borderRadius: 26,
                     alignItems: "center",
-                    gap: 8,
-                  }}
+                    justifyContent: "center",
+                    backgroundColor: colors.blueSoft,
+                    opacity: receiptBusy ? 0.55 : pressed ? 0.8 : 1,
+                  })}
                 >
-                  <Ionicons
-                    name="chatbubbles-outline"
-                    size={20}
-                    color={colors.blue}
-                  />
-                  <Text
-                    style={{
-                      color: colors.navy,
-                      fontSize: 17,
-                      fontWeight: "900",
-                    }}
-                  >
-                    Errand messages
+                  <Text style={{ color: colors.text, fontSize: 14, fontWeight: "900" }}>
+                    {receiptBusy === "download" ? "Preparing receipt…" : receiptBusy === "resend" ? "Requesting email…" : "Get receipt"}
                   </Text>
-                </View>
-
-                <Text style={common.subtitle}>
-                  Messages are private to this errand and appear here as
-                  the conversation updates.
-                </Text>
-
-                {detail?.messages?.length ? (
-                  detail.messages.map((item) => (
-                    <View
-                      key={item.id}
-                      style={{
-                        backgroundColor:
-                          item.sender_id === user?.id
-                            ? colors.blueSoft
-                            : "#F5F7FB",
-                        borderRadius: 13,
-                        padding: 12,
-                        gap: 4,
-                      }}
-                    >
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          justifyContent: "space-between",
-                          gap: 8,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: colors.navy,
-                            fontWeight: "800",
-                            fontSize: 12,
-                          }}
-                        >
-                          {item.sender_name}
-                          {item.sender_id === user?.id ? " · You" : ""}
-                        </Text>
-
-                        <Text
-                          style={{
-                            color: colors.muted,
-                            fontSize: 10,
-                          }}
-                        >
-                          {new Date(item.created_at).toLocaleString()}
-                        </Text>
-                      </View>
-
-                      <Text
-                        style={{
-                          color: colors.ink,
-                          fontSize: 14,
-                          lineHeight: 20,
-                        }}
-                      >
-                        {item.message}
-                      </Text>
-                    </View>
-                  ))
-                ) : (
-                  <Text
-                    style={{
-                      color: colors.muted,
-                      fontSize: 13,
-                    }}
-                  >
-                    No messages yet.
-                  </Text>
-                )}
-
-                <TextInput
-                  value={messageText}
-                  onChangeText={setMessageText}
-                  multiline
-                  placeholder="Write a task-related message…"
-                  placeholderTextColor="#929BAD"
-                  textAlignVertical="top"
-                  style={[common.input, { minHeight: 75 }]}
-                />
-
-                <ActionButton
-                  title={
-                    working === "message"
-                      ? "Sending…"
-                      : "Send message"
-                  }
-                  disabled={Boolean(working) || !messageText.trim()}
-                  onPress={sendMessage}
-                />
-              </View>
-            ) : null}
-
-            {isCustomer && !errand.provider_id ? (
-              <View style={common.card}>
-                <Text
-                  style={{
-                    color: colors.navy,
-                    fontSize: 15,
-                    fontWeight: "900",
-                  }}
-                >
-                  {customerRunner
-                  ? "Your Runner is assigned"
-                  : "Runner assignment"}
-                </Text>
-
-                {customerRunner
-                ? "Your Runner is handling this errand. Runner messaging and calling are not available yet."
-                : "A Runner's profile and assignment details will appear here once a Runner accepts your errand."}
-              </View>
-            ) : null}
-
-            {isCustomer &&
-            errand.status === "completed" &&
-            errand.provider_id ? (
-              <View style={common.card}>
-                <Text
-                  style={{
-                    color: colors.navy,
-                    fontSize: 17,
-                    fontWeight: "800",
-                  }}
-                >
-                  Rate this errand
-                </Text>
-
-                {(detail?.ratings || []).length === 0 ? (
-                  <Text style={common.subtitle}>
-                    No feedback has been submitted for this errand yet.
-                    Your rating helps improve the SaMi experience.
-                  </Text>
-                ) : (
-                  (detail?.ratings || []).map((rating) => (
-                    <View
-                      key={rating.id}
-                      style={{
-                        borderRadius: 12,
-                        backgroundColor: "#F5F7FB",
-                        padding: 12,
-                        gap: 4,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: colors.navy,
-                          fontWeight: "800",
-                        }}
-                      >
-                        {rating.reviewer_name === user?.full_name
-                          ? "Your rating"
-                          : rating.reviewer_name}
-                      </Text>
-
-                      <Text
-                        accessibilityLabel={
-                          Number(rating.score) + " out of 5 stars"
-                        }
-                        style={{
-                          color: colors.amber,
-                          fontSize: 17,
-                        }}
-                      >
-                        {"★".repeat(
-                          Math.max(
-                            0,
-                            Math.min(5, Number(rating.score) || 0),
-                          ),
-                        ) +
-                          "☆".repeat(
-                            Math.max(
-                              0,
-                              5 -
-                                Math.min(
-                                  5,
-                                  Number(rating.score) || 0,
-                                ),
-                            ),
-                          )}
-                      </Text>
-
-                      {rating.comment ? (
-                        <Text
-                          style={{
-                            color: colors.ink,
-                            fontSize: 13,
-                            lineHeight: 19,
-                          }}
-                        >
-                          {rating.comment}
-                        </Text>
-                      ) : null}
-                    </View>
-                  ))
-                )}
-
-                {!(detail?.ratings || []).some(
-                  (rating) => rating.reviewer_name === user?.full_name,
-                ) ? (
-                  <>
-                    <Text style={common.subtitle}>
-                      How was the provider’s service?
-                    </Text>
-
-                    <View
-                      accessibilityRole="radiogroup"
-                      style={{
-                        flexDirection: "row",
-                        justifyContent: "center",
-                        gap: 10,
-                      }}
-                    >
-                      {[1, 2, 3, 4, 5].map((score) => (
-                        <Pressable
-                          key={score}
-                          accessibilityRole="radio"
-                          accessibilityLabel={
-                            score + " out of 5 stars"
-                          }
-                          accessibilityState={{
-                            selected: ratingScore === score,
-                          }}
-                          onPress={() => setRatingScore(score)}
-                          style={{ padding: 5 }}
-                        >
-                          <Text
-                            style={{
-                              fontSize: 29,
-                              color:
-                                score <= ratingScore
-                                  ? colors.amber
-                                  : "#C7CDD8",
-                            }}
-                          >
-                            ★
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
-
-                    <Text
-                      style={{
-                        color: colors.muted,
-                        fontSize: 12,
-                        textAlign: "center",
-                      }}
-                    >
-                      {ratingScore} out of 5 stars selected
-                    </Text>
-
-                    <TextInput
-                      value={ratingComment}
-                      onChangeText={setRatingComment}
-                      multiline
-                      maxLength={500}
-                      placeholder="Optional feedback (up to 500 characters)"
-                      placeholderTextColor="#929BAD"
-                      textAlignVertical="top"
-                      style={[common.input, { minHeight: 70 }]}
-                    />
-
-                    <ActionButton
-                      title={
-                        working === "rating"
-                          ? "Submitting…"
-                          : "Submit rating"
-                      }
-                      disabled={Boolean(working)}
-                      onPress={submitRating}
-                    />
-                  </>
-                ) : (
-                  <Text
-                    style={{
-                      color: colors.green,
-                      fontWeight: "700",
-                    }}
-                  >
-                    You have submitted feedback for this errand.
-                  </Text>
-                )}
-              </View>
-            ) : null}
-
-            {detail?.events?.length ? (
-              <View style={common.card}>
-                <Text
-                  style={{
-                    color: colors.navy,
-                    fontSize: 17,
-                    fontWeight: "800",
-                  }}
-                >
-                  Activity history
-                </Text>
-
-                {detail.events.map((item) => (
-                  <View
-                    key={item.id}
-                    style={{
-                      paddingVertical: 10,
-                      borderBottomWidth: 1,
-                      borderBottomColor: colors.border,
-                      gap: 4,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: colors.navy,
-                        fontWeight: "800",
-                        fontSize: 13,
-                      }}
-                    >
-                      {readable(item.event_type)}
-                    </Text>
-
-                    <Text
-                      style={{
-                        color: colors.muted,
-                        fontSize: 11,
-                      }}
-                    >
-                      {item.actor_name || "SaMi"} ·{" "}
-                      {new Date(item.created_at).toLocaleString()}
-                    </Text>
-
-                    {item.note ? (
-                      <Text
-                        style={{
-                          color: colors.ink,
-                          fontSize: 13,
-                          lineHeight: 19,
-                        }}
-                      >
-                        {item.note}
-                      </Text>
-                    ) : null}
-                  </View>
-                ))}
-              </View>
-            ) : null}
+                </Pressable>
+              ) : null}
+            </View>
           </>
         ) : null}
       </ScrollView>

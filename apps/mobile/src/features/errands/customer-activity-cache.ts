@@ -19,6 +19,22 @@ export type CustomerActivityErrand = {
   customer_payment_count?: string | number | null;
   transport_type?: string | null;
   runner_name?: string | null;
+  customer_id: string;
+
+pickup_latitude?: number | string | null;
+pickup_longitude?: number | string | null;
+destination_latitude?: number | string | null;
+destination_longitude?: number | string | null;
+
+item_budget_amount?: number | string | null;
+transport_fare_amount?: number | string | null;
+discount_amount?: number | string | null;
+
+route_stops?: unknown;
+route_distance_meters?: number | string | null;
+route_duration_seconds?: number | string | null;
+
+cancellation_reason?: string | null;
 };
 
 let cachedCustomerActivity: CustomerActivityErrand[] | null = null;
