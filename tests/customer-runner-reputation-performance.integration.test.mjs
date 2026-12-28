@@ -47,6 +47,7 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
         created_at timestamptz NOT NULL DEFAULT now(),
         expires_at timestamptz NOT NULL DEFAULT now() + interval '1 minute',
         responded_at timestamptz,
+        runner_cancellation_rate_snapshot numeric(6,4),
         UNIQUE (job_id, runner_id)
       );
       CREATE TABLE public.runner_customer_ratings (
