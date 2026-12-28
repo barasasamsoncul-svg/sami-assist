@@ -364,7 +364,7 @@ export function createDeclinePostHandler(
       let nextDispatch: string | null = null;
 
     if (automatic) {
-      const next = await advanceAutomaticDispatch(id);
+      const next = await advanceAutomaticDispatch(dependencies, id);
 
       nextDispatch = next?.status ?? "recovery_pending";
 
