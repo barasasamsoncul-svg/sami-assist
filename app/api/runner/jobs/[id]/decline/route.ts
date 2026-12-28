@@ -8,8 +8,21 @@ import {
   offerNextRunner,
   type AutomaticDispatchResult,
 } from "@/apps/runner/server/automatic-dispatch";
-
 import { scheduleAutomaticDispatchWake } from "@/apps/runner/server/dispatch-wake";
+
+export type DeclineRouteDependencies = {
+  authenticate: typeof authenticateRunner;
+  connect: typeof databasePool;
+  offerNext: typeof offerNextRunner;
+  scheduleWake: typeof scheduleAutomaticDispatchWake;
+};
+
+const productionDependencies: DeclineRouteDependencies = {
+  authenticate: authenticateRunner,
+  connect: databasePool,
+  offerNext: offerNextRunner,
+  scheduleWake: scheduleAutomaticDispatchWake,
+};
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -54,15 +67,16 @@ function response(
  * Runner account and location.
  */
 async function advanceAutomaticDispatch(
+  dependencies: DeclineRouteDependencies,
   jobId: string,
 ): Promise<AutomaticDispatchResult | null> {
   try {
-    const dispatchClient = await databasePool().connect();
+    const dispatchClient = await dependencies.connect().connect();
 
     try {
       await dispatchClient.query("BEGIN");
 
-      const result = await offerNextRunner(
+      const result = await dependencies.offerNext(
         dispatchClient,
         jobId,
       );
@@ -90,8 +104,12 @@ async function advanceAutomaticDispatch(
     // The dispatch recovery queue can retry this job.
     return null;
   }
+  };
 }
+
+export const POST = createDeclinePostHandler(productionDependencies);
 async function scheduleNextDispatchWake(
+  dependencies: DeclineRouteDependencies,
   jobId: string,
   result: AutomaticDispatchResult | null,
 ): Promise<void> {
@@ -114,16 +132,19 @@ async function scheduleNextDispatchWake(
     return;
   }
 
-  await scheduleAutomaticDispatchWake(
+  await dependencies.scheduleWake(
     jobId,
     wakeAt,
   );
 }
-export async function POST(
-  request: Request,
-  context: RouteContext,
+export function createDeclinePostHandler(
+  dependencies: DeclineRouteDependencies,
 ) {
-  const auth = await authenticateRunner(request);
+  return async function POST(
+    request: Request,
+    context: RouteContext,
+  ) {
+  const auth = await dependencies.authenticate(request);
 
   if (auth.response) {
     return auth.response;
@@ -138,7 +159,7 @@ export async function POST(
     );
   }
 
-  const client = await databasePool().connect();
+  const client = await dependencies.connect().connect();
 
   try {
     await client.query("BEGIN");
@@ -277,24 +298,21 @@ export async function POST(
          WHERE id = $1
            AND job_id = $2
            AND runner_id = $3
-           AND ($4::integer IS NULL OR dispatch_cycle = $4)
            AND offer_status = 'offered'`,
         [
           offer.id,
           id,
           auth.runner.id,
-          offer.offer_source === "automatic_dispatch"
-            ? offer.dispatch_cycle
-            : null,
         ],
       );
 
       await client.query("COMMIT");
 
       if (offer.offer_source === "automatic_dispatch") {
-        const next = await advanceAutomaticDispatch(id);
+        const next = await advanceAutomaticDispatch(dependencies, id);
 
         await scheduleNextDispatchWake(
+          dependencies,
           id,
           next,
         );
@@ -314,15 +332,17 @@ export async function POST(
        WHERE id = $1
          AND job_id = $2
          AND runner_id = $3
-         AND dispatch_cycle = $4
          AND offer_status = 'offered'
          AND expires_at > now()
+         AND ($4::integer IS NULL OR dispatch_cycle = $4)
        RETURNING id`,
       [
         offer.id,
         id,
         auth.runner.id,
-        offer.dispatch_cycle,
+        offer.offer_source === "automatic_dispatch"
+          ? offer.dispatch_cycle
+          : null,
       ],
     );
 
@@ -379,6 +399,7 @@ export async function POST(
       nextDispatch = next?.status ?? "recovery_pending";
 
       await scheduleNextDispatchWake(
+        dependencies,
         id,
         next,
       );
