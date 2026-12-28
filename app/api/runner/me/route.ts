@@ -26,6 +26,10 @@ type RunnerProfileRow = {
   vehicle_registration: string | null;
   is_online: boolean;
   last_heartbeat_at: string | null;
+  rating_average: number | string;
+  rating_count: number | string;
+  accepted_errand_count: number | string;
+  cancellation_count: number | string;
 };
 
 type RunnerVehicleType =
@@ -168,6 +172,9 @@ function isVehicleRegistrationUniqueViolation(
 /* -------------------------------------------------------------------------- */
 
 function shapeRunner(row: RunnerProfileRow) {
+  const acceptedCount = Number(row.accepted_errand_count ?? 0);
+  const cancellationCount = Number(row.cancellation_count ?? 0);
+
   return {
     id: row.id,
     phone: row.phone_e164,
@@ -189,13 +196,22 @@ function shapeRunner(row: RunnerProfileRow) {
       row.vehicle_type,
     ),
 
+    ratingAverage: Number(row.rating_average ?? 5),
+    ratingCount: Number(row.rating_count ?? 0),
+
+    cancellationRate: acceptedCount > 0
+      ? Number(((cancellationCount / acceptedCount) * 100).toFixed(1))
+      : 0,
+
+    cancellationCount,
+    acceptedErrandCount: acceptedCount,
+
     availability: {
       isOnline: row.is_online,
       lastHeartbeatAt: row.last_heartbeat_at,
     },
   };
 }
-
 /* -------------------------------------------------------------------------- */
 /* GET /api/runner/me                                                         */
 /* -------------------------------------------------------------------------- */
@@ -210,6 +226,10 @@ export async function GET(request: Request) {
 
     const result = await query<RunnerProfileRow>(
       `SELECT
+         ratings.rating_average,
+         ratings.rating_count,
+         performance.accepted_errand_count,
+         performance.cancellation_count,
          a.id,
          a.phone_e164,
          a.email,
@@ -226,7 +246,42 @@ export async function GET(request: Request) {
          ON p.runner_id = a.id
        LEFT JOIN public.runner_availability AS v
          ON v.runner_id = a.id
-       WHERE a.id = $1
+              LEFT JOIN LATERAL (
+        SELECT
+          COALESCE(ROUND(AVG(recent.score)::numeric, 2), 5.00)
+            AS rating_average,
+          COUNT(*)::int AS rating_count
+        FROM (
+          SELECT score
+          FROM public.runner_service_ratings
+          WHERE runner_id = a.id
+          ORDER BY created_at DESC, id DESC
+          LIMIT 50
+        ) AS recent
+      ) AS ratings ON true
+
+      LEFT JOIN LATERAL (
+        SELECT
+          COUNT(DISTINCT recent_jobs.id)::int AS accepted_errand_count,
+          COUNT(DISTINCT cancellations.job_id)
+            FILTER (
+              WHERE cancellations.cancelled_by = 'runner'
+                AND cancellations.cancellation_stage
+                  IN ('accepted', 'in_progress')
+            )::int AS cancellation_count
+        FROM (
+          SELECT id
+          FROM public.runner_jobs
+          WHERE accepted_runner_id = a.id
+            AND accepted_at IS NOT NULL
+          ORDER BY accepted_at DESC, id DESC
+          LIMIT 50
+        ) AS recent_jobs
+        LEFT JOIN public.runner_job_cancellations AS cancellations
+          ON cancellations.job_id = recent_jobs.id
+        AND cancellations.runner_id = a.id
+      ) AS performance ON true
+            WHERE a.id = $1
        LIMIT 1`,
       [auth.runner.id],
     );

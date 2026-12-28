@@ -77,8 +77,14 @@ export async function GET(request: Request) {
   available: false,
 };
 
+let cancellation = {
+  rate: 0,
+  cancelledCount: 0,
+  acceptedCount: 0,
+  available: false,
+};
+
 try {
-  // Get only errands owned by this authenticated Customer.
   const customerErrands = await query<{ id: string }>(
     `SELECT id::text AS id
      FROM public.errands
@@ -86,43 +92,87 @@ try {
     [profile.id],
   );
 
-  const errandRefs = customerErrands.rows.map(
-    (item) => item.id,
-  );
+  const errandRefs = customerErrands.rows.map((item) => item.id);
 
   if (errandRefs.length === 0) {
-    rating.available = true;
+    rating = { average: 5, count: 0, available: true };
+    cancellation = {
+      rate: 0,
+      cancelledCount: 0,
+      acceptedCount: 0,
+      available: true,
+    };
   } else {
-    // Runner ratings are stored in the separate Runner database.
-    const aggregate = await runnerQuery<{
-      average: number | string | null;
-      count: number | string;
-    }>(
-      `SELECT
-         ROUND(AVG(score)::numeric, 2) AS average,
-         COUNT(*)::int AS count
-       FROM public.runner_customer_ratings
-       WHERE customer_errand_ref = ANY($1::text[])`,
-      [errandRefs],
-    );
+    const [ratingResult, cancellationResult] = await Promise.all([
+      runnerQuery<{
+        average: number | string;
+        count: number | string;
+      }>(
+        `SELECT
+           COALESCE(ROUND(AVG(recent.score)::numeric, 2), 5.00) AS average,
+           COUNT(*)::int AS count
+         FROM (
+           SELECT score
+           FROM public.runner_customer_ratings
+           WHERE customer_errand_ref = ANY($1::text[])
+           ORDER BY created_at DESC, id DESC
+           LIMIT 50
+         ) AS recent`,
+        [errandRefs],
+      ),
 
-    const averageValue = aggregate.rows[0]?.average ?? null;
-    const count = Number(aggregate.rows[0]?.count ?? 0);
+      runnerQuery<{
+        accepted_count: number | string;
+        cancelled_count: number | string;
+      }>(
+        `WITH recent_accepted_jobs AS (
+           SELECT id
+           FROM public.runner_jobs
+           WHERE customer_errand_ref = ANY($1::text[])
+             AND accepted_runner_id IS NOT NULL
+             AND accepted_at IS NOT NULL
+           ORDER BY accepted_at DESC, id DESC
+           LIMIT 50
+         )
+         SELECT
+           COUNT(DISTINCT jobs.id)::int AS accepted_count,
+           COUNT(DISTINCT cancellations.job_id)
+             FILTER (
+               WHERE cancellations.cancelled_by = 'customer'
+                 AND cancellations.cancellation_stage
+                   IN ('accepted', 'in_progress')
+             )::int AS cancelled_count
+         FROM recent_accepted_jobs AS jobs
+         LEFT JOIN public.runner_job_cancellations AS cancellations
+           ON cancellations.job_id = jobs.id`,
+        [errandRefs],
+      ),
+    ]);
+
+    const ratingRow = ratingResult.rows[0];
+    const cancellationRow = cancellationResult.rows[0];
+
+    const acceptedCount = Number(cancellationRow?.accepted_count ?? 0);
+    const cancelledCount = Number(cancellationRow?.cancelled_count ?? 0);
 
     rating = {
-      average:
-        count > 0 && averageValue !== null
-          ? Number(averageValue)
-          : null,
-      count,
+      average: Number(ratingRow?.average ?? 5),
+      count: Number(ratingRow?.count ?? 0),
+      available: true,
+    };
+
+    cancellation = {
+      rate: acceptedCount > 0
+        ? Number(((cancelledCount / acceptedCount) * 100).toFixed(1))
+        : 0,
+      cancelledCount,
+      acceptedCount,
       available: true,
     };
   }
 } catch (cause) {
-  // A Runner database issue must not prevent the Customer
-  // from opening their own profile.
   console.error(
-    "[SaMi customer profile] Customer rating lookup failed.",
+    "[SaMi customer profile] Performance lookup failed.",
     cause instanceof Error ? cause.message : "unknown error",
   );
 }
@@ -144,6 +194,7 @@ try {
           email_verified_at: profile.email_verified_at,
           phone_verified_at: profile.phone_verified_at,
           rating,
+          cancellation,
         },
       },
       { headers: { "Cache-Control": "no-store" } },
