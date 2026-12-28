@@ -40,6 +40,18 @@ export async function GET(request: Request) {
   const ticketId = params.get("ticketId")?.trim() ?? "";
   const subjectType = params.get("subjectType");
   const subjectRef = params.get("subjectRef")?.trim() ?? "";
+  const requestedLimit = Number(params.get("limit") ?? 100);
+  const requestedOffset = Number(params.get("offset") ?? 0);
+  if (
+    !Number.isInteger(requestedLimit) ||
+    requestedLimit < 1 ||
+    requestedLimit > 100 ||
+    !Number.isSafeInteger(requestedOffset) ||
+    requestedOffset < 0 ||
+    requestedOffset > 1_000_000
+  ) {
+    return respond({ ok: false, error: "Invalid reputation ledger page." }, 400);
+  }
 
   if ((subjectType === "customer" || subjectType === "runner") && UUID.test(subjectRef)) {
     try {
@@ -68,10 +80,17 @@ export async function GET(request: Request) {
          WHERE subject_type = $1
            AND subject_ref = $2
          ORDER BY created_at DESC, id DESC
-         LIMIT 100`,
-        [subjectType, subjectRef],
+         LIMIT $3 OFFSET $4`,
+        [subjectType, subjectRef, requestedLimit + 1, requestedOffset],
       );
-      return respond({ ok: true, events: ledger.rows });
+      const hasMore = ledger.rows.length > requestedLimit;
+      const events = hasMore ? ledger.rows.slice(0, requestedLimit) : ledger.rows;
+      return respond({
+        ok: true,
+        events,
+        hasMore,
+        nextOffset: requestedOffset + events.length,
+      });
     } catch (cause) {
       console.error(
         "[SaMi admin reputation event] Ledger lookup failed.",
