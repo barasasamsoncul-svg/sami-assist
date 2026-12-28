@@ -262,7 +262,8 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       [declineOfferOldId, declineOfferCurrentId, declineHistoryJobId, runnerA],
     );
 
-    const routeRunnerClient = runner;
+    const routeRunnerClient = new Client({ connectionString: testUrl.toString() });
+    await routeRunnerClient.connect();
     const declineHandler = createDeclinePostHandler({
       authenticate: async () => ({
         runner: { id: runnerA },
@@ -285,6 +286,7 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       { params: { id: declineHistoryJobId } },
     );
     assert.equal(declineResponse.status, 200);
+    await routeRunnerClient.end();
     const postDeclineHistory = await runner.query(
       `SELECT id::text, dispatch_cycle, offer_status
        FROM public.runner_job_offers
