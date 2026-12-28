@@ -354,3 +354,17 @@ test("Runner decline resolves only the current dispatch-cycle offer and updates 
   assert.ok(route.includes("AND dispatch_cycle = $4"));
   assert.ok(!route.includes("WHERE job_id = $1\n           AND runner_id = $2\n           AND offer_status = 'offered'"));
 });
+
+
+test("Admin performance API validates ordered tier thresholds and duplicate severity keys", () => {
+  const api = read("../app/api/admin/runner-performance/route.ts");
+  assert.ok(api.includes("ORDER BY sort_order ASC"));
+  assert.ok(api.includes("FOR UPDATE"));
+  assert.ok(api.includes("submittedTiers.has(key)"));
+  assert.ok(api.includes("tier.pointsRequired <= previousConfigured.pointsRequired"));
+  assert.ok(api.includes("submittedRuleKeys.has(key)"));
+  assert.ok(api.includes("Duplicate point rule submitted"));
+  assert.ok(api.includes("ON CONFLICT (event_type, severity) DO UPDATE SET"));
+  assert.ok(api.indexOf("submittedRuleKeys.has(key)") < api.indexOf("const client = await databasePool().connect()"));
+  assert.ok(api.indexOf("tier.pointsRequired <= previousConfigured.pointsRequired") < api.indexOf("for (const item of tiers as Array<Record<string, unknown>>) {\n      const result"));
+});
