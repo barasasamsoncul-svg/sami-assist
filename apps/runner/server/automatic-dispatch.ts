@@ -454,6 +454,7 @@ AND NOT EXISTS (
 
      ORDER BY
        performance_tier_sort_order DESC,
+       performance_points DESC,
        acceptance.acceptance_rate DESC,
        cancellation.cancellation_rate ASC,
        ratings.average_rating DESC,
