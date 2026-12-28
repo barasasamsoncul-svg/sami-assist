@@ -168,7 +168,7 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
            source_type, source_ref, metadata
          )
          VALUES ('runner', $1, 'reversal', 0.25, 'Reversed verified incident.',
-                 'admin_review', $2, jsonb_build_object('reversesEventId', $3))
+                 'admin_review', $2, jsonb_build_object('reversesEventId', $3::text))
          ON CONFLICT DO NOTHING`,
         [runnerA, randomUUID(), originalId],
       );
