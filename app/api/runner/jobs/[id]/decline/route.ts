@@ -72,23 +72,13 @@ async function advanceAutomaticDispatch(
 ): Promise<AutomaticDispatchResult | null> {
   try {
     const dispatchClient = await dependencies.connect().connect();
-
     try {
       await dispatchClient.query("BEGIN");
-
-      const result = await dependencies.offerNext(
-        dispatchClient,
-        jobId,
-      );
-
+      const result = await dependencies.offerNext(dispatchClient, jobId);
       await dispatchClient.query("COMMIT");
-
       return result;
     } catch (cause) {
-      await dispatchClient.query("ROLLBACK").catch(
-        () => undefined,
-      );
-
+      await dispatchClient.query("ROLLBACK").catch(() => undefined);
       throw cause;
     } finally {
       dispatchClient.release();
@@ -96,46 +86,26 @@ async function advanceAutomaticDispatch(
   } catch (cause) {
     console.error(
       "[SaMi automatic dispatch] Could not advance after Runner response.",
-      cause instanceof Error
-        ? cause.message
-        : "Unknown dispatch error.",
+      cause instanceof Error ? cause.message : "Unknown dispatch error.",
     );
-
-    // The dispatch recovery queue can retry this job.
     return null;
   }
-  };
 }
 
-export const POST = createDeclinePostHandler(productionDependencies);
 async function scheduleNextDispatchWake(
   dependencies: DeclineRouteDependencies,
   jobId: string,
   result: AutomaticDispatchResult | null,
 ): Promise<void> {
-  if (!result) {
-    return;
-  }
-
+  if (!result) return;
   let wakeAt: string | null = null;
-
-  if (
-    result.status === "offered" ||
-    result.status === "awaiting_runner_response"
-  ) {
+  if (result.status === "offered" || result.status === "awaiting_runner_response") {
     wakeAt = result.expiresAt;
   } else if (result.status === "waiting_for_runner") {
     wakeAt = result.nextAttemptAt;
   }
-
-  if (!wakeAt) {
-    return;
-  }
-
-  await dependencies.scheduleWake(
-    jobId,
-    wakeAt,
-  );
+  if (!wakeAt) return;
+  await dependencies.scheduleWake(jobId, wakeAt);
 }
 export function createDeclinePostHandler(
   dependencies: DeclineRouteDependencies,
@@ -432,3 +402,5 @@ export function createDeclinePostHandler(
     client.release();
   }
 }
+
+export const POST = createDeclinePostHandler(productionDependencies);
