@@ -867,6 +867,7 @@ export async function POST(
                 'Runner completed the SaMi errand.'
          FROM public.runner_performance_point_rules AS rule
          WHERE rule.event_type = 'errand_completed'
+           AND rule.severity = 'all'
            AND rule.is_active = true
            AND rule.points <> 0
          ON CONFLICT (runner_id, source_type, source_ref) DO NOTHING`,

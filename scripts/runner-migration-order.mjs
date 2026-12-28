@@ -6,6 +6,7 @@ const MIGRATION_PRIORITY = new Map([
   ["2026-11-27-runner-document-expiry-capture.sql", 4],
   ["2026-12-28-runner-reputation-performance.sql", 5],
   ["2026-12-28-runner-reputation-performance-audit-fixes.sql", 6],
+  ["2026-12-28-runner-reputation-performance-policy-enforcement.sql", 7],
 ]);
 
 export function sortRunnerMigrationFiles(files) {

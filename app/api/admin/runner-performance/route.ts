@@ -28,9 +28,9 @@ export async function GET(request: Request) {
          ORDER BY sort_order ASC`,
       ),
       runnerQuery(
-        `SELECT event_type, label, points, qualification_threshold_percent, is_active
+        `SELECT event_type, severity, label, points, qualification_threshold_percent, is_active
          FROM public.runner_performance_point_rules
-         ORDER BY event_type ASC`,
+         ORDER BY event_type ASC, severity ASC`,
       ),
     ]);
     return response({ ok: true, tiers: tiers.rows, pointRules: rules.rows });
@@ -77,7 +77,7 @@ export async function PATCH(request: Request) {
       typeof tier.maximumCancellationRate !== "number" ||
       !Number.isFinite(tier.maximumCancellationRate) ||
       tier.maximumCancellationRate < 0 ||
-      tier.maximumCancellationRate > 100
+      tier.maximumCancellationRate > 4
     ) {
       return response({ ok: false, error: "Each tier needs a valid key and non-negative point threshold." }, 400);
     }
@@ -93,6 +93,12 @@ export async function PATCH(request: Request) {
     "verified_behaviour",
     "good_behaviour",
   ]);
+  const severityEvents = new Set([
+    "verified_complaint",
+    "verified_general_issue",
+    "verified_behaviour",
+  ]);
+  const allowedSeverities = new Set(["all", "minor", "moderate", "serious", "critical"]);
   const qualificationEvents = new Set([
     "acceptance_rate_qualified",
     "low_cancellation_rate",
@@ -114,9 +120,13 @@ export async function PATCH(request: Request) {
       return response({ ok: false, error: "Invalid point rule." }, 400);
     }
     const rule = item as Record<string, unknown>;
+    const severity = rule.severity === undefined ? "all" : rule.severity;
     if (
       typeof rule.eventType !== "string" ||
       !allowedPointEvents.has(rule.eventType) ||
+      typeof severity !== "string" ||
+      !allowedSeverities.has(severity) ||
+      (!severityEvents.has(String(rule.eventType)) && severity !== "all") ||
       typeof rule.label !== "string" ||
       rule.label.trim().length < 2 ||
       rule.label.trim().length > 100 ||
@@ -165,9 +175,9 @@ export async function PATCH(request: Request) {
     for (const item of pointRules as Array<Record<string, unknown>>) {
       await client.query(
         `INSERT INTO public.runner_performance_point_rules
-           (event_type, label, points, qualification_threshold_percent, is_active, updated_at)
-         VALUES ($1, $2, $3, $4, $5, now())
-         ON CONFLICT (event_type) DO UPDATE SET
+           (event_type, severity, label, points, qualification_threshold_percent, is_active, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, now())
+         ON CONFLICT (event_type, severity) DO UPDATE SET
            label = EXCLUDED.label,
            points = EXCLUDED.points,
            qualification_threshold_percent = EXCLUDED.qualification_threshold_percent,
@@ -175,6 +185,7 @@ export async function PATCH(request: Request) {
            updated_at = now()`,
         [
           item.eventType,
+          item.severity ?? "all",
           String(item.label).trim(),
           item.points,
           item.qualificationThresholdPercent ?? null,

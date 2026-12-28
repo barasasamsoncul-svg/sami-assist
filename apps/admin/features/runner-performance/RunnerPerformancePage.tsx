@@ -15,6 +15,7 @@ type Tier = {
 
 type PointRule = {
   event_type: string;
+  severity: "all" | "minor" | "moderate" | "serious" | "critical";
   label: string;
   points: number;
   qualification_threshold_percent: number | string | null;
@@ -48,6 +49,11 @@ const ALLOWED_EVENTS = [
   { value: "verified_behaviour", label: "Verified behaviour issue" },
   { value: "good_behaviour", label: "Verified good behaviour" },
 ];
+const SEVERITY_EVENTS = new Set([
+  "verified_complaint",
+  "verified_general_issue",
+  "verified_behaviour",
+]);
 const QUALIFICATION_EVENTS = new Set([
   "acceptance_rate_qualified",
   "low_cancellation_rate",
@@ -58,6 +64,7 @@ export default function RunnerPerformancePage() {
   const [rules, setRules] = useState<PointRule[]>([]);
   const [newRule, setNewRule] = useState({
     eventType: "errand_completed",
+    severity: "all" as PointRule["severity"],
     label: "Completed errand",
     points: "",
     thresholdPercent: "",
@@ -105,9 +112,11 @@ export default function RunnerPerformancePage() {
     ));
   }
 
-  function updateRule(eventType: string, changes: Partial<PointRule>) {
+  function updateRule(eventType: string, severity: PointRule["severity"], changes: Partial<PointRule>) {
     setRules((current) => current.map((rule) =>
-      rule.event_type === eventType ? { ...rule, ...changes } : rule,
+      rule.event_type === eventType && rule.severity === severity
+        ? { ...rule, ...changes }
+        : rule,
     ));
   }
 
@@ -117,6 +126,7 @@ export default function RunnerPerformancePage() {
       setError("Enter a valid point-rule label and whole-number value.");
       return;
     }
+    const severity = SEVERITY_EVENTS.has(newRule.eventType) ? newRule.severity : "all";
     const threshold = newRule.thresholdPercent.trim() === "" ? null : Number(newRule.thresholdPercent);
     if (
       QUALIFICATION_EVENTS.has(newRule.eventType) &&
@@ -133,17 +143,20 @@ export default function RunnerPerformancePage() {
       setError("Active positive performance rules need positive points; verified issue rules need negative points. Deactivate a rule to stop applying it.");
       return;
     }
-    if (rules.some((rule) => rule.event_type === newRule.eventType)) {
-      setError("This point rule already exists. Edit the existing rule below.");
+    if (rules.some((rule) => rule.event_type === newRule.eventType && rule.severity === severity)) {
+      setError("This event/severity rule already exists. Edit the existing rule below.");
       return;
     }
     setRules((current) => [...current, {
       event_type: newRule.eventType,
+      severity,
       label: newRule.label.trim(),
       points,
       qualification_threshold_percent: threshold,
       is_active: newRule.isActive,
-    }].sort((a, b) => a.event_type.localeCompare(b.event_type)));
+    }].sort((a, b) =>
+      a.event_type.localeCompare(b.event_type) || a.severity.localeCompare(b.severity)
+    ));
     setNotice("Point rule added to the unsaved settings.");
     setError("");
   }
@@ -165,6 +178,7 @@ export default function RunnerPerformancePage() {
           })),
           pointRules: rules.map((rule) => ({
             eventType: rule.event_type,
+            severity: rule.severity,
             label: rule.label,
             points: rule.points,
             qualificationThresholdPercent:
@@ -247,7 +261,7 @@ export default function RunnerPerformancePage() {
             <div>
               <div className="section-kicker">RUNNER QUALITY</div>
               <h1>Performance settings</h1>
-              <p>Configure point awards and the points required for each tier. Tier progression is evaluated after each three-month period and uses the cancellation-rate ceiling configured for that tier.</p>
+              <p>Configure point awards and tier thresholds. The cancellation ceiling is capped at 4%. Verified incidents can use separate point deductions by severity; an All-severity rule is the fallback.</p>
             </div>
             <div className="page-heading-actions">
               <button type="button" className="button ghost" onClick={() => void load()} disabled={loading}>Refresh</button>
@@ -277,7 +291,7 @@ export default function RunnerPerformancePage() {
                         <input
                           type="number"
                           min={0}
-                          max={100}
+                          max={4}
                           step={0.1}
                           value={tier.maximum_cancellation_rate}
                           onChange={(event) => setTiers((current) => current.map((item) =>
@@ -299,10 +313,23 @@ export default function RunnerPerformancePage() {
               {!rules.length ? <p className="muted">No point rules configured yet. Add the first rule below.</p> : (
                 <div style={{ display: "grid", gap: 10 }}>
                   {rules.map((rule) => (
-                    <div key={rule.event_type} style={{ display: "grid", gridTemplateColumns: "minmax(150px,1fr) minmax(130px,180px) minmax(100px,120px) minmax(110px,140px) 90px", gap: 12, alignItems: "center", padding: 12, border: "1px solid #E2E8F0", borderRadius: 10 }}>
+                    <div key={rule.event_type + ":" + rule.severity} style={{ display: "grid", gridTemplateColumns: "minmax(150px,1fr) minmax(110px,140px) minmax(130px,180px) minmax(100px,120px) minmax(110px,140px) 90px", gap: 12, alignItems: "center", padding: 12, border: "1px solid #E2E8F0", borderRadius: 10 }}>
                       <div><strong>{rule.label}</strong><div style={{ color: "#64748B", fontSize: 12 }}>{rule.event_type}</div></div>
-                      <input aria-label={`Label for ${rule.event_type}`} value={rule.label} onChange={(event) => updateRule(rule.event_type, { label: event.target.value })} style={fieldStyle} />
-                      <input aria-label={`Points for ${rule.event_type}`} type="number" step={1} value={rule.points} onChange={(event) => updateRule(rule.event_type, { points: Number(event.target.value) })} style={fieldStyle} />
+                      <select
+                        aria-label={"Severity for " + rule.event_type}
+                        value={rule.severity}
+                        disabled={!SEVERITY_EVENTS.has(rule.event_type)}
+                        onChange={(event) => updateRule(rule.event_type, rule.severity, { severity: event.target.value as PointRule["severity"] })}
+                        style={fieldStyle}
+                      >
+                        <option value="all">All / fallback</option>
+                        <option value="minor">Minor</option>
+                        <option value="moderate">Moderate</option>
+                        <option value="serious">Serious</option>
+                        <option value="critical">Critical</option>
+                      </select>
+                      <input aria-label={"Label for " + rule.event_type + " " + rule.severity} value={rule.label} onChange={(event) => updateRule(rule.event_type, rule.severity, { label: event.target.value })} style={fieldStyle} />
+                      <input aria-label={"Points for " + rule.event_type + " " + rule.severity} type="number" step={1} value={rule.points} onChange={(event) => updateRule(rule.event_type, rule.severity, { points: Number(event.target.value) })} style={fieldStyle} />
                       <input
                         aria-label={`Qualification threshold percentage for ${rule.event_type}`}
                         type="number"
@@ -311,24 +338,43 @@ export default function RunnerPerformancePage() {
                         step={0.1}
                         disabled={!QUALIFICATION_EVENTS.has(rule.event_type)}
                         value={rule.qualification_threshold_percent ?? ""}
-                        onChange={(event) => updateRule(rule.event_type, {
+                        onChange={(event) => updateRule(rule.event_type, rule.severity, {
                           qualification_threshold_percent: event.target.value === "" ? null : Number(event.target.value),
                         })}
                         placeholder="Threshold %"
                         style={fieldStyle}
                       />
-                      <label style={{ display: "flex", gap: 7, alignItems: "center", color: "#142B3A", fontSize: 13 }}><input type="checkbox" checked={rule.is_active} onChange={(event) => updateRule(rule.event_type, { is_active: event.target.checked })} /> Active</label>
+                      <label style={{ display: "flex", gap: 7, alignItems: "center", color: "#142B3A", fontSize: 13 }}><input type="checkbox" checked={rule.is_active} onChange={(event) => updateRule(rule.event_type, rule.severity, { is_active: event.target.checked })} /> Active</label>
                     </div>
                   ))}
                 </div>
               )}
-              <div style={{ display: "grid", gridTemplateColumns: "minmax(150px,1fr) minmax(150px,1fr) 120px 120px 100px auto", gap: 10, marginTop: 20, alignItems: "end" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "minmax(140px,1fr) minmax(110px,140px) minmax(140px,1fr) 110px 110px 90px auto", gap: 10, marginTop: 20, alignItems: "end" }}>
                 <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>Event
                   <select value={newRule.eventType} onChange={(event) => {
                     const item = ALLOWED_EVENTS.find((entry) => entry.value === event.target.value);
-                    setNewRule((current) => ({ ...current, eventType: event.target.value, label: item?.label ?? current.label }));
+                    setNewRule((current) => ({
+                      ...current,
+                      eventType: event.target.value,
+                      severity: SEVERITY_EVENTS.has(event.target.value) ? current.severity : "all",
+                      label: item?.label ?? current.label,
+                    }));
                   }} style={fieldStyle}>
                     {ALLOWED_EVENTS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+                  </select>
+                </label>
+                <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>Severity
+                  <select
+                    value={newRule.severity}
+                    disabled={!SEVERITY_EVENTS.has(newRule.eventType)}
+                    onChange={(event) => setNewRule((current) => ({ ...current, severity: event.target.value as PointRule["severity"] }))}
+                    style={fieldStyle}
+                  >
+                    <option value="all">All / fallback</option>
+                    <option value="minor">Minor</option>
+                    <option value="moderate">Moderate</option>
+                    <option value="serious">Serious</option>
+                    <option value="critical">Critical</option>
                   </select>
                 </label>
                 <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>Rule label

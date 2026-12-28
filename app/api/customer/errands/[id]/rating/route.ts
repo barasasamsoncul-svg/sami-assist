@@ -355,6 +355,7 @@ export async function POST(request: Request, context: RouteContext) {
              'Received a positive Customer rating for a completed errand.'
            FROM public.runner_performance_point_rules AS rule
            WHERE rule.event_type = 'positive_customer_rating'
+             AND rule.severity = 'all'
              AND rule.is_active = true
              AND rule.points <> 0
            ON CONFLICT (runner_id, source_type, source_ref) DO NOTHING`,

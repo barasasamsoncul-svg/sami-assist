@@ -466,6 +466,7 @@ export async function POST(request: Request) {
       await runnerQuery(
         `INSERT INTO public.runner_performance_point_events (
            runner_id,
+           severity,
            event_type,
            points,
            source_type,
@@ -475,6 +476,7 @@ export async function POST(request: Request) {
          )
          SELECT
            $1::uuid,
+           $4::text,
            rule.event_type,
            rule.points,
            'runner_reputation_event',
@@ -483,10 +485,16 @@ export async function POST(request: Request) {
            'Performance adjustment for a verified Admin reputation event.'
          FROM public.runner_performance_point_rules AS rule
          WHERE rule.event_type = $3
+           AND rule.severity IN (COALESCE($4::text, 'all'), 'all')
            AND rule.is_active = true
            AND rule.points <> 0
+         ORDER BY CASE
+           WHEN rule.severity = COALESCE($4::text, 'all') THEN 0
+           ELSE 1
+         END
+         LIMIT 1
          ON CONFLICT (runner_id, source_type, source_ref) DO NOTHING`,
-        [subjectRef, event.id, normalizedEventType],
+        [subjectRef, event.id, normalizedEventType, event.severity],
       );
     }
 
