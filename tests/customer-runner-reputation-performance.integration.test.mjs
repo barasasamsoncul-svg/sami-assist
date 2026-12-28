@@ -226,6 +226,89 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
     );
     assert.equal(duplicateAttempt.rows.length, 0);
 
+    // A Runner decline must select the active cycle-2 offer and must not
+    // mutate the historical cycle-1 decline for the same job and Runner.
+    const declineHistoryJobId = randomUUID();
+    const declineOfferOldId = randomUUID();
+    const declineOfferCurrentId = randomUUID();
+    await runner.query(
+      `ALTER TABLE public.runner_jobs
+         ADD COLUMN source_projection jsonb NOT NULL DEFAULT '{}'::jsonb;
+       INSERT INTO public.runner_jobs (id, status, source_projection)
+       VALUES ($1::uuid, 'offered', '{"source":"automatic_dispatch"}'::jsonb);
+       INSERT INTO public.runner_dispatch_state (
+         job_id, dispatch_status, dispatch_cycle, current_runner_id
+       )
+       VALUES ($1::uuid, 'offering', 2, $2::uuid);`,
+      [declineHistoryJobId, runnerA],
+    );
+    await runner.query(
+      `INSERT INTO public.runner_job_offers (
+         id, job_id, runner_id, dispatch_cycle, offer_status, expires_at, responded_at
+       )
+       VALUES
+         ($1::uuid, $3::uuid, $4::uuid, 1, 'declined', now() - interval '1 minute', now() - interval '1 minute'),
+         ($2::uuid, $3::uuid, $4::uuid, 2, 'offered', now() + interval '1 minute', NULL)`,
+      [declineOfferOldId, declineOfferCurrentId, declineHistoryJobId, runnerA],
+    );
+
+    const currentDispatchState = await runner.query(
+      `SELECT dispatch_cycle, current_runner_id::text
+       FROM public.runner_dispatch_state
+       WHERE job_id = $1::uuid
+       FOR UPDATE`,
+      [declineHistoryJobId],
+    );
+    assert.equal(currentDispatchState.rows[0].dispatch_cycle, 2);
+    assert.equal(currentDispatchState.rows[0].current_runner_id, runnerA);
+
+    const activeDeclineOffer = await runner.query(
+      `SELECT o.id::text, o.dispatch_cycle, o.offer_status
+       FROM public.runner_jobs AS j
+       JOIN public.runner_job_offers AS o ON o.job_id = j.id
+       WHERE j.id = $1::uuid
+         AND o.runner_id = $2::uuid
+         AND o.dispatch_cycle = $3
+         AND o.offer_status = 'offered'
+       FOR UPDATE OF o`,
+      [declineHistoryJobId, runnerA, currentDispatchState.rows[0].dispatch_cycle],
+    );
+    assert.equal(activeDeclineOffer.rows.length, 1);
+    assert.equal(activeDeclineOffer.rows[0].id, declineOfferCurrentId);
+
+    const changedCurrentOffer = await runner.query(
+      `UPDATE public.runner_job_offers
+       SET offer_status = 'declined', responded_at = now()
+       WHERE id = $1::uuid
+         AND job_id = $2::uuid
+         AND runner_id = $3::uuid
+         AND dispatch_cycle = $4
+         AND offer_status = 'offered'
+       RETURNING id::text`,
+      [
+        activeDeclineOffer.rows[0].id,
+        declineHistoryJobId,
+        runnerA,
+        activeDeclineOffer.rows[0].dispatch_cycle,
+      ],
+    );
+    assert.equal(changedCurrentOffer.rows[0].id, declineOfferCurrentId);
+
+    const postDeclineHistory = await runner.query(
+      `SELECT id::text, dispatch_cycle, offer_status
+       FROM public.runner_job_offers
+       WHERE job_id = $1::uuid AND runner_id = $2::uuid
+       ORDER BY dispatch_cycle`,
+      [declineHistoryJobId, runnerA],
+    );
+    assert.deepEqual(
+      postDeclineHistory.rows.map((row) => [row.id, row.dispatch_cycle, row.offer_status]),
+      [
+        [declineOfferOldId, 1, "declined"],
+        [declineOfferCurrentId, 2, "declined"],
+      ],
+    );
+
     // Accepting B must not rewrite A's earlier decline.
     const declineJobId = randomUUID();
     await runner.query("INSERT INTO public.runner_jobs (id) VALUES ($1::uuid)", [declineJobId]);
