@@ -249,7 +249,7 @@ export async function POST(request: Request, context: RouteContext) {
          SET offer_status = 'withdrawn',
              responded_at = COALESCE(responded_at, now())
          WHERE job_id = $1::uuid
-           AND offer_status IN ('offered', 'accepted')`,
+           AND offer_status = 'offered'`,
         [runnerJob.id],
       );
       await runnerClient.query(
@@ -345,6 +345,43 @@ export async function POST(request: Request, context: RouteContext) {
       runnerTransactionOpen = false;
       return respond("The delivery could not be cancelled because its status changed.", 409);
     }
+
+    await runnerClient.query(
+      `INSERT INTO public.runner_reputation_events (
+         subject_type,
+         subject_ref,
+         event_type,
+         delta,
+         description,
+         source_type,
+         source_ref,
+         created_by,
+         metadata
+       )
+       VALUES (
+         'customer',
+         $1,
+         'customer_cancellation',
+         -0.10,
+         $2,
+         'customer_errand_cancellation',
+         $3,
+         $1,
+         $4::jsonb
+       )
+       ON CONFLICT (subject_type, source_type, source_ref) DO NOTHING`,
+      [
+        user.id,
+        `Customer cancelled errand ${errand.public_code}.`,
+        errand.id,
+        JSON.stringify({
+          errandId: errand.id,
+          runnerJobId: runnerJob?.id ?? null,
+          cancellationStage,
+          reason: cancellationReason,
+        }),
+      ],
+    );
 
     let refundQueued = false;
     let refundUnallocatedAmount = 0;

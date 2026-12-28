@@ -10,6 +10,7 @@ import { POST as recoverMpesReversals } from "../mpesa-reversal-recovery/route";
 import { POST as recoverPaymentDueNotifications } from "../payment-due-notification-recovery/route";
 import { POST as recoverRunnerPayoutSync } from "../runner-payout-sync-recovery/route";
 import { POST as recoverMpesaStkReconciliation } from "../mpesa-stk-reconciliation/route";
+import { POST as recoverRunnerPerformanceQuarterlyClose } from "../runner-performance/quarterly-close/route";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -71,6 +72,11 @@ const RECOVERY_TASKS: Array<{
     name: "mpesa-stk-reconciliation",
     path: "/api/internal/mpesa-stk-reconciliation",
     handler: recoverMpesaStkReconciliation,
+  },
+  {
+    name: "runner-performance-quarterly-close",
+    path: "/api/internal/runner-performance/quarterly-close",
+    handler: recoverRunnerPerformanceQuarterlyClose,
   },
 ];
 

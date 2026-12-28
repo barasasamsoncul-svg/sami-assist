@@ -63,6 +63,24 @@ export type RunnerProfile = {
   vehicleType: string | null;
   vehicleRegistration: string | null;
   profileComplete: boolean;
+  ratingAverage: number;
+  ratingCount: number;
+  ratingDeduction: number;
+  acceptanceRate: number;
+  acceptanceSampleSize: number;
+  acceptedOfferCount: number;
+  cancellationRate: number | null;
+  cancellationSampleSize: number;
+  cancellationCount: number;
+  performancePoints: number;
+  performanceTierKey: string;
+  performanceTier: string;
+  nextPerformanceTierKey: string | null;
+  nextPerformanceTier: string | null;
+  nextPerformanceTierPoints: number | null;
+  nextPerformanceTierMaximumCancellationRate: number | null;
+  performancePeriodStart: string;
+  performancePeriodEnd: string;
 };
 
 export type RunnerMe = RunnerProfile & {
@@ -1477,6 +1495,29 @@ export async function declineRunnerJob(
     {
       method: "POST",
       body: {},
+    },
+  );
+}
+
+export async function cancelRunnerJob(
+  jobId: string,
+  reason?: string,
+): Promise<void> {
+  const normalizedId = jobId.trim();
+  if (!normalizedId) {
+    throw new Error("A valid accepted errand is required.");
+  }
+
+  const normalizedReason = reason?.trim();
+  if (normalizedReason && normalizedReason.length > 1000) {
+    throw new Error("The cancellation reason cannot exceed 1,000 characters.");
+  }
+
+  await apiRequest(
+    "/api/runner/jobs/" + encodeURIComponent(normalizedId) + "/cancel",
+    {
+      method: "POST",
+      body: normalizedReason ? { reason: normalizedReason } : {},
     },
   );
 }

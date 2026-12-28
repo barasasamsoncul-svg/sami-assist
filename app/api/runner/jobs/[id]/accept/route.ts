@@ -168,7 +168,8 @@ export async function POST(
          accepted_at = COALESCE(accepted_at, now()),
          exhausted_at = NULL,
          updated_at = now()
-       WHERE job_id = $1`,
+       WHERE job_id = $1
+      `,
       [id],
     );
 
@@ -184,7 +185,8 @@ export async function POST(
            ELSE 'withdrawn'
          END,
          responded_at = now()
-       WHERE job_id = $1`,
+       WHERE job_id = $1
+         AND offer_status = 'offered'`,
       [id, auth.runner.id],
     );
 

@@ -19,7 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
 
-import { apiRequest, type RunnerJob } from "@/api";
+import { apiRequest, cancelRunnerJob, type RunnerJob } from "@/api";
 import type { useRunnerDashboard } from "../useRunnerDashboard";
 import {
   updateRunnerErrandStage,
@@ -192,6 +192,9 @@ export function RunnerErrandExperience({
     useState<string | null>(null);
 
   const [actionBusy, setActionBusy] = useState(false);
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [cancellationReason, setCancellationReason] = useState("");
+  const [cancellationReasonVisible, setCancellationReasonVisible] = useState(false);
   const [routeChangeBusy, setRouteChangeBusy] = useState(false);
   const [verificationPhase, setVerificationPhase] =
   useState<RunnerVerificationPhase | null>(null);
@@ -208,6 +211,8 @@ const [verificationError, setVerificationError] =
   setVerificationPhase(null);
   setVerificationCode("");
   setVerificationError("");
+  setCancellationReason("");
+  setCancellationReasonVisible(false);
 }, [job?.id]);
   const [now, setNow] = useState(Date.now());
   const [panelExpanded, setPanelExpanded] = useState(false);
@@ -407,7 +412,7 @@ const showRunnerEarning =
   })();
 
   const isBusy =
-    actionBusy || Boolean(dashboard.jobBusyId);
+    actionBusy || cancelBusy || Boolean(dashboard.jobBusyId);
   const routeChangeBlocksProgress =
     pendingRouteChange?.status === "awaiting_runner" ||
     pendingRouteChange?.status === "awaiting_payment";
@@ -706,6 +711,55 @@ const panelPanResponder = useMemo(
   ]);
 
   if (!job) return null;
+
+  const canCancelAcceptedErrand =
+    stage === "accepted" ||
+    stage === "pickup_en_route" ||
+    stage === "pickup_arrived";
+
+  async function performAcceptedErrandCancellation() {
+    const currentJob = job;
+    if (!currentJob || !canCancelAcceptedErrand || isBusy) return;
+
+    setCancelBusy(true);
+    try {
+      await cancelRunnerJob(currentJob.id, cancellationReason.trim() || undefined);
+      setRouteState({ status: "idle" });
+      setVoiceInstruction(null);
+      setCancellationReasonVisible(false);
+      setCancellationReason("");
+      await loadDashboard(true);
+      Alert.alert(
+        "Errand cancelled",
+        "The errand has been cancelled. Your cancellation rate and performance tier are affected, but your star rating is not reduced.",
+      );
+    } catch (cause) {
+      Alert.alert(
+        "Could not cancel errand",
+        cause instanceof Error
+          ? cause.message
+          : "The errand could not be cancelled. Refresh and try again.",
+      );
+    } finally {
+      setCancelBusy(false);
+    }
+  }
+
+  function confirmAcceptedErrandCancellation() {
+    if (!job || !canCancelAcceptedErrand || isBusy) return;
+    Alert.alert(
+      "Cancel accepted errand?",
+      "Cancelling an accepted errand increases your cancellation rate and can affect your future incoming errand priority and performance tier. It does not reduce your star rating. Continue?",
+      [
+        { text: "Keep errand", style: "cancel" },
+        {
+          text: "Cancel errand",
+          style: "destructive",
+          onPress: () => setCancellationReasonVisible(true),
+        },
+      ],
+    );
+  }
 
   async function runStageAction(
     actionType:
@@ -1280,6 +1334,34 @@ function handleStageButtonPress() {
           </Text>
         </View>
       ) : null}
+
+      {canCancelAcceptedErrand ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Cancel accepted errand"
+          disabled={isBusy || routeChangeBlocksProgress}
+          onPress={confirmAcceptedErrandCancellation}
+          style={({ pressed }) => ({
+            minHeight: 48,
+            borderWidth: 1,
+            borderColor: colors.danger,
+            borderRadius: 14,
+            backgroundColor: colors.surface,
+            alignItems: "center",
+            justifyContent: "center",
+            opacity: isBusy || routeChangeBlocksProgress || pressed ? 0.6 : 1,
+            marginTop: 10,
+          })}
+        >
+          {cancelBusy ? (
+            <ActivityIndicator color={colors.danger} />
+          ) : (
+            <Text style={{ color: colors.danger, fontSize: 13, fontWeight: "800" }}>
+              CANCEL ERRAND
+            </Text>
+          )}
+        </Pressable>
+      ) : null}
     </View>
   );
 
@@ -1547,6 +1629,110 @@ function handleStageButtonPress() {
                   >
                     VERIFY CODE
                   </Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+      <Modal
+        visible={cancellationReasonVisible}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => {
+          if (!cancelBusy) setCancellationReasonVisible(false);
+        }}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          style={{
+            flex: 1,
+            justifyContent: "center",
+            padding: 24,
+            backgroundColor: colors.overlay,
+          }}
+        >
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 420,
+              alignSelf: "center",
+              padding: 24,
+              borderRadius: 22,
+              borderWidth: 1,
+              borderColor: colors.border,
+              backgroundColor: colors.surface,
+              gap: 14,
+            }}
+          >
+            <Text style={{ color: colors.text, fontSize: 20, fontWeight: "900" }}>
+              Cancel this errand?
+            </Text>
+            <Text style={{ color: colors.textMuted, fontSize: 14, lineHeight: 21 }}>
+              A reason helps SaMi understand the cancellation. This is optional and does not reduce your star rating.
+            </Text>
+            <TextInput
+              value={cancellationReason}
+              onChangeText={setCancellationReason}
+              maxLength={1000}
+              multiline
+              editable={!cancelBusy}
+              textAlignVertical="top"
+              placeholder="Add a cancellation reason (optional)"
+              placeholderTextColor={colors.textSubtle}
+              accessibilityLabel="Optional Runner cancellation reason"
+              style={{
+                minHeight: 112,
+                width: "100%",
+                borderRadius: 14,
+                borderWidth: 1,
+                borderColor: colors.borderStrong,
+                backgroundColor: colors.surfaceSunken,
+                color: colors.text,
+                padding: 14,
+                fontSize: 14,
+                lineHeight: 20,
+              }}
+            />
+            <Text style={{ color: colors.textMuted, fontSize: 11, textAlign: "right" }}>
+              {cancellationReason.length}/1000
+            </Text>
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <Pressable
+                disabled={cancelBusy}
+                onPress={() => setCancellationReasonVisible(false)}
+                style={{
+                  flex: 1,
+                  minHeight: 52,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  borderRadius: 14,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                  backgroundColor: colors.surfaceSunken,
+                  opacity: cancelBusy ? 0.6 : 1,
+                }}
+              >
+                <Text style={{ color: colors.text, fontSize: 14, fontWeight: "800" }}>KEEP ERRAND</Text>
+              </Pressable>
+              <Pressable
+                disabled={cancelBusy}
+                onPress={() => void performAcceptedErrandCancellation()}
+                style={{
+                  flex: 1,
+                  minHeight: 52,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  borderRadius: 14,
+                  backgroundColor: colors.danger,
+                  opacity: cancelBusy ? 0.6 : 1,
+                }}
+              >
+                {cancelBusy ? (
+                  <ActivityIndicator color={colors.onBlue} />
+                ) : (
+                  <Text style={{ color: colors.onBlue, fontSize: 14, fontWeight: "900" }}>CONFIRM CANCEL</Text>
                 )}
               </Pressable>
             </View>

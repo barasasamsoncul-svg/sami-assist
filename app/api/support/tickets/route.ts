@@ -120,6 +120,11 @@ export async function GET(request: Request) {
     Number.isInteger(limitValue) && limitValue >= 1
       ? Math.min(limitValue, 100)
       : 50;
+  const offsetValue = Number(params.get("offset") ?? 0);
+  if (!Number.isSafeInteger(offsetValue) || offsetValue < 0 || offsetValue > 1_000_000) {
+    return error("The support ticket offset is invalid.");
+  }
+  const offset = offsetValue;
 
   try {
     let result;
@@ -163,8 +168,8 @@ export async function GET(request: Request) {
              ELSE 4
            END,
            t.updated_at DESC
-         LIMIT $3`,
-        [requestedStatus, requestedCategory, limit],
+         LIMIT $3 OFFSET $4`,
+        [requestedStatus, requestedCategory, limit, offset],
       );
     } else {
       result = await query(
@@ -197,7 +202,9 @@ export async function GET(request: Request) {
     }
 
     return NextResponse.json(
-      { tickets: result.rows },
+      user.role === "admin"
+        ? { tickets: result.rows, hasMore: result.rows.length === limit, nextOffset: offset + result.rows.length }
+        : { tickets: result.rows },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (cause) {

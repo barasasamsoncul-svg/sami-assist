@@ -331,7 +331,39 @@ export async function POST(request: Request, context: RouteContext) {
          VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7)`,
         [job.id, errand.id, job.runner_id, user.id, score, selectedReason, comment || null],
       );
+
+      if (score >= 4) {
+        await runnerClient.query(
+          `INSERT INTO public.runner_performance_point_events (
+             runner_id,
+             job_id,
+             event_type,
+             points,
+             source_type,
+             source_ref,
+             period_start,
+             description
+           )
+           SELECT
+             $1::uuid,
+             $2::uuid,
+             rule.event_type,
+             rule.points,
+             'runner_service_rating',
+             $2::text,
+             date_trunc('quarter', now())::date,
+             'Received a positive Customer rating for a completed errand.'
+           FROM public.runner_performance_point_rules AS rule
+           WHERE rule.event_type = 'positive_customer_rating'
+             AND rule.severity = 'all'
+             AND rule.is_active = true
+             AND rule.points <> 0
+           ON CONFLICT (runner_id, source_type, source_ref) DO NOTHING`,
+          [job.runner_id, job.id],
+        );
+      }
     }
+
 
     const aggregate = await runnerClient.query<{
       average: number | string;

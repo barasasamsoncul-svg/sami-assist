@@ -1,0 +1,428 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import {
+  acceptanceMetrics,
+  applyRatingDelta,
+  compareDispatchCandidates,
+  customerCancellationMetrics,
+  isQuarterlyPromotionEligible,
+  isRunnerCancellationRetry,
+  isReversibleReputationEvent,
+  nullableMetric,
+  percentageRate,
+  reputationIncidentKey,
+  runnerCancellationMetrics,
+} from "../apps/runner/server/reputation-performance-metrics.mjs";
+import { sortRunnerMigrationFiles } from "../scripts/runner-migration-order.mjs";
+import {
+  findDuplicatePointRuleKey,
+  validateTierThresholdProgression,
+} from "../apps/runner/server/performance-config-validation.ts";
+
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+
+test("Runner migration ordering applies reputation schema before audit fixes", () => {
+  const ordered = sortRunnerMigrationFiles([
+    "2026-12-28-runner-dispatch-cancellation-snapshot-precision.sql",
+    "2026-12-28-runner-dispatch-offer-attempt-history.sql",
+    "2026-12-28-runner-reputation-performance-audit-fixes.sql",
+    "2026-12-28-runner-reputation-performance-policy-enforcement.sql",
+    "2026-12-28-runner-reputation-performance.sql",
+    "2026-12-19-runner-dispatch-cycles.sql",
+    "2026-12-13-runner-automatic-dispatch-foundation.sql",
+    "2026-11-27-runner-document-expiry-capture.sql",
+    "2026-11-27-runner-vehicle-management.sql",
+  ]);
+  assert.deepEqual(ordered, [
+    "2026-11-27-runner-vehicle-management.sql",
+    "2026-11-27-runner-document-expiry-capture.sql",
+    "2026-12-13-runner-automatic-dispatch-foundation.sql",
+    "2026-12-19-runner-dispatch-cycles.sql",
+    "2026-12-28-runner-reputation-performance.sql",
+    "2026-12-28-runner-reputation-performance-audit-fixes.sql",
+    "2026-12-28-runner-reputation-performance-policy-enforcement.sql",
+    "2026-12-28-runner-dispatch-offer-attempt-history.sql",
+    "2026-12-28-runner-dispatch-cancellation-snapshot-precision.sql",
+  ]);
+  const migrationRunner = read("../scripts/migrate-runner-database.mjs");
+  assert.match(migrationRunner, /sortRunnerMigrationFiles/);
+});
+
+test("Unavailable dispatch metrics remain null in persisted offer snapshots", () => {
+  assert.equal(nullableMetric(null), null);
+  assert.equal(nullableMetric(undefined), null);
+  assert.equal(nullableMetric("0"), 0);
+  assert.equal(nullableMetric("12.5"), 12.5);
+  assert.equal(nullableMetric("not-a-number"), null);
+  const dispatch = read("../apps/runner/server/automatic-dispatch.ts");
+  assert.match(dispatch, /nullableMetric\(candidate\.cancellation_rate\)/);
+  assert.match(dispatch, /nullableMetric\(candidate\.acceptance_rate\)/);
+});
+
+test("Only verified Admin deduction types can be reversed from the ledger", () => {
+  assert.equal(isReversibleReputationEvent("verified_complaint"), true);
+  assert.equal(isReversibleReputationEvent("verified_general_issue"), true);
+  assert.equal(isReversibleReputationEvent("verified_behaviour"), true);
+  assert.equal(isReversibleReputationEvent("customer_cancellation"), false);
+  assert.equal(isReversibleReputationEvent("reversal"), false);
+  const page = read("../apps/admin/features/reputation/ReputationEventsPage.tsx");
+  assert.match(page, /isReversibleReputationEvent\(item\.event_type\)/);
+});
+
+test("acceptance uses only the latest 100 accepted, declined and expired decisions", () => {
+  const now = Date.parse("2026-12-28T12:00:00.000Z");
+  const offers = Array.from({ length: 100 }, (_, index) => ({
+    status: index < 40 ? "accepted" : index % 2 ? "declined" : "expired",
+    decidedAt: new Date(now - index * 1000).toISOString(),
+  }));
+  offers.push({ status: "accepted", decidedAt: new Date(now - 101000).toISOString() });
+  offers.push({ status: "offered", decidedAt: new Date(now + 1000).toISOString() });
+  offers.push({ status: "withdrawn", decidedAt: new Date(now + 2000).toISOString() });
+  const metrics = acceptanceMetrics(offers);
+  assert.deepEqual(metrics, { sampleSize: 100, acceptedCount: 40, rate: 40 });
+});
+
+test("Runner cancellation rate uses the latest 100 completed or Runner-cancelled outcomes", () => {
+  const now = Date.parse("2026-12-28T12:00:00.000Z");
+  const outcomes = Array.from({ length: 100 }, (_, index) => ({
+    status: index < 4 ? "runner_cancelled" : "completed",
+    outcomeAt: new Date(now - index * 1000).toISOString(),
+  }));
+  outcomes.push({ status: "runner_cancelled", outcomeAt: new Date(now - 101000).toISOString() });
+  outcomes.push({ status: "customer_cancelled", outcomeAt: new Date(now + 1000).toISOString() });
+  outcomes.push({ status: "in_progress", outcomeAt: new Date(now + 2000).toISOString() });
+  const metrics = runnerCancellationMetrics(outcomes);
+  assert.deepEqual(metrics, { sampleSize: 100, cancellationCount: 4, rate: 4 });
+});
+
+test("Customer cancellation denominator excludes active errands and counts only Customer cancellations", () => {
+  const errands = [
+    ...Array.from({ length: 7 }, () => ({ status: "completed" })),
+    { status: "cancelled", cancelledBy: "customer" },
+    { status: "cancelled", cancelledBy: "customer" },
+    { status: "cancelled", cancelledBy: "runner" },
+    ...Array.from({ length: 5 }, () => ({ status: "in_progress" })),
+  ];
+  assert.deepEqual(customerCancellationMetrics(errands), {
+    sampleSize: 9, cancellationCount: 2, rate: 22.22,
+  });
+  assert.equal(percentageRate(0, 0), null);
+});
+
+test("Admin incident keys stay identical for retries and differ for new incidents", () => {
+  const first = reputationIncidentKey("runner", "admin_review", "incident-1");
+  const retry = reputationIncidentKey("runner", "admin_review", "incident-1");
+  const next = reputationIncidentKey("runner", "admin_review", "incident-2");
+  assert.equal(first, retry);
+  assert.notEqual(first, next);
+  const route = read("../app/api/admin/reputation-events/route.ts");
+  const page = read("../apps/admin/features/reputation/ReputationEventsPage.tsx");
+  assert.ok(route.includes("ON CONFLICT DO NOTHING"));
+  assert.match(route, /alreadyRecorded: !result\.rows\[0\]/);
+  assert.match(route, /ON CONFLICT \(runner_id, source_type, source_ref\) DO NOTHING/);
+  assert.match(page, /sessionStorage\.setItem\("sami-admin-reputation-incident-ref"/);
+  assert.match(page, /sessionStorage\.getItem\("sami-admin-reputation-incident-ref"/);
+});
+
+test("Runner cancellation retry resumes Customer finalisation without repeating Runner cancellation", () => {
+  assert.equal(isRunnerCancellationRetry("cancelled", { reason: "persisted" }), true);
+  assert.equal(isRunnerCancellationRetry("cancelled", null), false);
+  assert.equal(isRunnerCancellationRetry("in_progress", { reason: "persisted" }), false);
+  const route = read("../app/api/runner/jobs/[id]/cancel/route.ts");
+  assert.match(route, /reason_code = 'runner_cancelled_before_pickup'/);
+  assert.match(route, /isRunnerCancellationRetry\(job\.status, priorCancellation\)/);
+  assert.match(route, /if \(!isRecovery\) \{/);
+  assert.match(route, /queueAllRemainingMpesRefunds/);
+  assert.match(route, /event_type = 'runner_cancelled'/);
+});
+
+test("Rating deductions and reversals are clamped at the 0-to-5 boundaries", () => {
+  assert.equal(applyRatingDelta(4.5, -1), 3.5);
+  assert.equal(applyRatingDelta(3.5, 1), 4.5);
+  assert.equal(applyRatingDelta(0, -0.5), 0);
+  assert.equal(applyRatingDelta(5, 0.5), 5);
+  assert.equal(applyRatingDelta(2.25, 0), 2.25);
+  const profile = read("../app/api/customer/profile/route.ts");
+  assert.match(profile, /applyRatingDelta\(baseRating, reputationDelta\)/);
+  const adminReputation = read("../app/api/admin/reputation-events/route.ts");
+  assert.match(adminReputation, /reversesEventId/);
+  assert.match(adminReputation, /runner_reputation_reversal/);
+  assert.match(adminReputation, /-original\.points/);
+  assert.match(adminReputation, /normalizedEventType = isReversal/);
+  assert.ok(adminReputation.includes("isPositiveBehaviour"));
+  assert.ok(adminReputation.includes("isPositiveBehaviour && subjectType !== \"runner\""));
+  assert.ok(adminReputation.includes("isPositiveBehaviour && sourceType !== \"admin_review\""));
+  assert.ok(adminReputation.includes("isPositiveBehaviour ? null : severity"));
+  assert.ok(adminReputation.includes("isPositiveBehaviour ? 0 : -deduction"));
+  assert.ok(adminReputation.includes("ON CONFLICT DO NOTHING"));
+  assert.match(read("../apps/admin/features/reputation/ReputationEventsPage.tsx"), /option value="reversal"/);
+  const auditMigration = read("../apps/runner/database/migrations/2026-12-28-runner-reputation-performance-audit-fixes.sql");
+  assert.match(auditMigration, /runner_reputation_events_single_reversal_idx/);
+});
+
+test("Quarterly promotion accepts exactly 4%, rejects above 4%, and requires enough points", () => {
+  assert.equal(isQuarterlyPromotionEligible(1000, 1000, 4, 4, 100), true);
+  assert.equal(isQuarterlyPromotionEligible(1000, 1000, 4.01, 4, 100), false);
+  assert.equal(isQuarterlyPromotionEligible(999, 1000, 3.99, 4, 100), false);
+  assert.equal(isQuarterlyPromotionEligible(1000, 1000, 0, 4, 0), false);
+  const close = read("../app/api/internal/runner-performance/quarterly-close/route.ts");
+  assert.doesNotMatch(close, /COALESCE\(j\.completed_at, runner_cancellation\.created_at, j\.updated_at\) >= \$2::date/);
+  assert.doesNotMatch(close, /COALESCE\(o\.responded_at, o\.created_at\) >= \$2::date/);
+  assert.match(close, /LIMIT 100/);
+  assert.match(close, /isQuarterlyPromotionEligible\(/);
+  assert.equal(acceptanceMetrics([]).rate, 100);
+});
+
+test("Provisional dispatch ordering is deterministic but remains an unapproved weighting policy", () => {
+  const runners = [
+    { id: "far", tierOrder: 2, performancePoints: 900, acceptanceRate: 90, cancellationRate: 1, ratingAverage: 4.9, distanceMeters: 9000 },
+    { id: "points", tierOrder: 2, performancePoints: 950, acceptanceRate: 80, cancellationRate: 3, ratingAverage: 4.5, distanceMeters: 4000 },
+    { id: "tier", tierOrder: 3, performancePoints: 10, acceptanceRate: 50, cancellationRate: 20, ratingAverage: 3.5, distanceMeters: 1000 },
+    { id: "balanced", tierOrder: 2, performancePoints: 900, acceptanceRate: 95, cancellationRate: 0.5, ratingAverage: 5, distanceMeters: 1200 },
+  ];
+  assert.deepEqual(runners.sort(compareDispatchCandidates).map((runner) => runner.id), [
+    "tier", "points", "balanced", "far",
+  ]);
+  const dispatch = read("../apps/runner/server/automatic-dispatch.ts");
+  assert.match(dispatch, /PROVISIONAL DISPATCH POLICY/);
+  assert.match(dispatch, /performance_tier_sort_order DESC/);
+  assert.match(dispatch, /performance_points DESC/);
+  assert.match(dispatch, /acceptance\.acceptance_rate DESC/);
+  assert.match(dispatch, /cancellation\.cancellation_rate ASC/);
+  assert.match(dispatch, /ratings\.average_rating DESC/);
+  assert.match(dispatch, /distance_meters ASC/);
+});
+
+test("Accepting a Runner job withdraws only outstanding offers, preserving past declines and expiries", () => {
+  const accept = read("../app/api/runner/jobs/[id]/accept/route.ts");
+  assert.match(accept, /ELSE 'withdrawn'/);
+  assert.ok(accept.includes("WHERE job_id = $1\n         AND offer_status = 'offered'"));
+});
+
+test("Admin point rules cover completion, ratings, reliability, acceptance and verified issues", () => {
+  const api = read("../app/api/admin/runner-performance/route.ts");
+  const page = read("../apps/admin/features/runner-performance/RunnerPerformancePage.tsx");
+  const migration = read("../apps/runner/database/migrations/2026-12-28-runner-reputation-performance-audit-fixes.sql");
+  for (const event of [
+    "errand_completed", "positive_customer_rating", "acceptance_rate_qualified",
+    "low_cancellation_rate", "verified_complaint", "verified_general_issue", "verified_behaviour", "good_behaviour",
+  ]) {
+    assert.ok(api.includes(event), "Admin API missing " + event);
+    assert.ok(page.includes(event), "Admin UI missing " + event);
+  }
+  const policyMigration = read("../apps/runner/database/migrations/2026-12-28-runner-reputation-performance-policy-enforcement.sql");
+  assert.match(api, /severity, label, points/);
+  assert.match(policyMigration, /PRIMARY KEY \(event_type, severity\)/);
+  assert.match(policyMigration, /ADD COLUMN IF NOT EXISTS severity text/);
+  assert.match(policyMigration, /SET points_required = NULL[\s\S]*WHERE tier_key = 'gold'/);
+  assert.doesNotMatch(read("../apps/runner/database/migrations/2026-12-28-runner-reputation-performance.sql"), /\('gold', 'Gold', 1, 1000,/);
+  assert.match(read("../app/api/admin/reputation-events/route.ts"), /rule\.severity IN \(COALESCE\(\$4::text, 'all'\), 'all'\)/);
+  assert.match(api, /tier\.maximumCancellationRate > 4/);
+  assert.match(page, /max=\{4\}/);
+  assert.match(api, /qualification_threshold_percent/);
+  assert.match(migration, /qualification_threshold_percent numeric/);
+  assert.match(read("../apps/admin/features/reputation/ReputationEventsPage.tsx"), /option value="good_behaviour"/);
+});
+
+test("Customer cancellation rate excludes cancellations caused by other parties", () => {
+  const profile = read("../app/api/customer/profile/route.ts");
+  const cancellation = read("../app/api/customer/errands/[id]/cancel/route.ts");
+  assert.match(profile, /item\.status === "completed"/);
+  assert.match(profile, /item\.status === "cancelled" && item\.customer_cancelled/);
+  assert.match(profile, /event\.event_type = 'customer_cancelled'/);
+  assert.match(profile, /source_ref = ANY\(\$2::text\[\]\)/);
+  assert.ok(cancellation.includes("'customer_cancellation'"));
+  assert.ok(cancellation.includes("'customer_errand_cancellation'"));
+});
+
+test("Runner iOS VoIP pod does not force a static framework into the aggregate target", () => {
+  const podspec = read("../apps/runner/modules/sami-voip/ios/SaMiVoip.podspec");
+  assert.doesNotMatch(podspec, /s\.static_framework = true/);
+});
+
+
+test("Three-star Runner ratings do not require a reason and cannot block completion", () => {
+  const migration = read("../apps/runner/database/migrations/2026-12-28-runner-reputation-performance-audit-fixes.sql");
+  const status = read("../app/api/runner/jobs/[id]/status/route.ts");
+  const ratingReasons = read("../apps/admin/features/customer-rating-reasons/CustomerRatingReasonsPage.tsx");
+  assert.match(migration, /score < 3[\s\S]*?OR score = 3/);
+  assert.match(status, /ratingScore < 3/);
+  assert.match(ratingReasons, /one- or two-star rating/);
+  assert.match(migration, /DO \$\$[\s\S]*?END \$\$;/);
+});
+
+test("Errand completion points are recorded at Runner completion, not gated by Customer rating", () => {
+  const status = read("../app/api/runner/jobs/[id]/status/route.ts");
+  const customerRating = read("../app/api/customer/errands/[id]/rating/route.ts");
+  assert.match(status, /transition\.toStatus === "completed"[\s\S]*?rule\.event_type = 'errand_completed'/);
+  assert.match(status, /ON CONFLICT \(runner_id, source_type, source_ref\) DO NOTHING/);
+  assert.doesNotMatch(customerRating, /rule\.event_type = 'errand_completed'/);
+  assert.match(customerRating, /rule\.event_type = 'positive_customer_rating'/);
+});
+
+test("New Runner profile defaults to 5.00 rating and 100% acceptance", () => {
+  const profile = read("../app/api/runner/me/route.ts");
+  const types = read("../apps/runner/src/api.ts");
+  const dashboard = read("../apps/runner/src/features/runner-dashboard/RunnerDashboardView.tsx");
+  const chrome = read("../apps/runner/src/components/RunnerDashboardChrome.tsx");
+  assert.match(profile, /next_tier\.maximum_cancellation_rate AS next_tier_maximum_cancellation_rate/);
+  assert.match(profile, /COALESCE\(ratings\.rating_average, 5\.00\)/);
+  assert.match(profile, /WHEN acceptance\.acceptance_sample_size = 0 THEN 100\.0/);
+  assert.match(profile, /WHEN cancellation\.cancellation_sample_size = 0 THEN NULL/);
+  assert.match(profile, /acceptanceRate: Number\(row\.acceptance_rate\)/);
+  assert.match(profile, /cancellationRate: row\.cancellation_rate === null \? null/);
+  assert.match(types, /ratingAverage: number/);
+  assert.match(types, /acceptanceRate: number/);
+  assert.match(types, /cancellationRate: number \| null/);
+  assert.match(dashboard, /ratingAverage=\{runner\?\.ratingAverage \?\? 5\}/);
+  assert.match(dashboard, /acceptanceRate=\{runner\?\.acceptanceRate \?\? 100\}/);
+  assert.doesNotMatch(dashboard, /cancellationRate=\{runner\?\.cancellationRate \?\? 0\}/);
+  assert.match(chrome, /ratingAverage\.toFixed\(2\)/);
+  assert.match(chrome, /<Text[^>]*>\{acceptanceRate\.toFixed\(1\)\}%<\/Text>/);
+});
+
+test("Dispatch attempts are append-only across Customer retry cycles", () => {
+  const dispatch = read("../apps/runner/server/automatic-dispatch.ts");
+  assert.match(dispatch, /ON CONFLICT \(job_id, runner_id, dispatch_cycle\) DO NOTHING/);
+  assert.doesNotMatch(dispatch, /ON CONFLICT \(job_id, runner_id\) DO UPDATE SET/);
+  assert.match(dispatch, /if \(!insertedOffer\)/);
+  const history = read("../apps/runner/database/migrations/2026-12-28-runner-dispatch-offer-attempt-history.sql");
+  assert.match(history, /DROP CONSTRAINT IF EXISTS runner_job_offers_job_id_runner_id_key/);
+  assert.match(history, /runner_job_offers_cycle_identity_idx/);
+});
+test("Dispatch uses the new Runner defaults and consistent percentage cancellation units", () => {
+  const dispatch = read("../apps/runner/server/automatic-dispatch.ts");
+  assert.match(dispatch, /COALESCE\(rating_feedback\.average_rating, 5\.00\)/);
+  assert.match(dispatch, /WHEN COUNT\(\*\) = 0 THEN 100\.00/);
+  assert.match(dispatch, /COUNT\(\*\)::numeric \* 100/);
+  const snapshotMigration = read("../apps/runner/database/migrations/2026-12-28-runner-dispatch-cancellation-snapshot-precision.sql");
+  assert.match(snapshotMigration, /TYPE numeric\(7,4\)/);
+  assert.match(snapshotMigration, /runner_cancellation_rate_snapshot/);
+  assert.match(
+    read("../apps/runner/database/migrations/2026-12-13-runner-automatic-dispatch-foundation.sql"),
+    /runner_cancellation_rate_snapshot numeric\(7,4\)/,
+  );
+  assert.match(dispatch, /cancellation\.cancellation_rate ASC NULLS LAST/);
+});
+
+test("Runner cancellation UI submits the optional reason supported by the API", () => {
+  const ui = read("../apps/runner/src/features/runner-dashboard/components/RunnerErrandExperience.tsx");
+  const api = read("../apps/runner/src/api.ts");
+  assert.match(ui, /cancelRunnerJob\(currentJob\.id, cancellationReason\.trim\(\) \|\| undefined\)/);
+  assert.match(ui, /maxLength=\{1000\}/);
+  assert.match(api, /body: normalizedReason \? \{ reason: normalizedReason \} : \{\}/);
+});
+
+test("Admin can inspect and paginate the complete reputation ledger with valid reversal controls", () => {
+  const api = read("../app/api/admin/reputation-events/route.ts");
+  const page = read("../apps/admin/features/reputation/ReputationEventsPage.tsx");
+  assert.match(api, /FROM public\.runner_reputation_events[\s\S]*?metadata->>'reversesEventId'/);
+  assert.match(api, /LIMIT \$3 OFFSET \$4/);
+  assert.match(api, /hasMore/);
+  assert.match(page, /Reputation ledger/);
+  assert.match(page, /Load more history/);
+  assert.match(page, /isReversibleReputationEvent\(item\.event_type\)/);
+  assert.match(page, /reverses_event_id === item\.id/);
+});
+
+test("Reputation evidence selector can page through resolved and closed support tickets", () => {
+  const page = read("../apps/admin/features/reputation/ReputationEventsPage.tsx");
+  assert.match(page, /status=resolved&limit=100&offset=0/);
+  assert.match(page, /loadMoreResolvedTickets/);
+  assert.match(page, /Load more resolved tickets/);
+  assert.match(page, /resolvedHasMore/);
+  assert.match(page, /closedHasMore/);
+});
+
+test("Support inbox API and Admin UI page through the full ticket list", () => {
+  const api = read("../app/api/support/tickets/route.ts");
+  const page = read("../apps/admin/features/support/SupportInboxPage.tsx");
+  assert.match(api, /LIMIT \$3 OFFSET \$4/);
+  assert.match(api, /hasMore: result\.rows\.length === limit/);
+  assert.match(page, /URLSearchParams\(\{ limit: "100", offset: String\(offset\) \}\)/);
+  assert.match(page, /Load more tickets/);
+});
+
+
+test("Runner decline resolves only the current dispatch-cycle offer and updates its exact row", () => {
+  const handler = read("../apps/runner/server/runner-decline-handler.ts");
+  const route = read("../app/api/runner/jobs/[id]/decline/route.ts");
+  assert.ok(handler.includes("FROM public.runner_dispatch_state"));
+  assert.ok(handler.includes("FOR UPDATE"));
+  assert.ok(handler.includes("dispatchState.current_runner_id !== auth.runner.id"));
+  assert.ok(handler.includes("AND o.dispatch_cycle = $3"));
+  assert.ok(handler.includes("AND o.offer_status = 'offered'"));
+  assert.ok(handler.includes("WHERE id = $1"));
+  assert.ok(handler.includes("AND job_id = $2"));
+  assert.ok(handler.includes("AND runner_id = $3"));
+  assert.ok(handler.includes("AND ($4::integer IS NULL OR dispatch_cycle = $4)"));
+  assert.ok(!handler.includes("WHERE job_id = $1\n           AND runner_id = $2\n           AND offer_status = 'offered'"));
+  assert.ok(route.includes("createDeclinePostHandler(productionDependencies)"));
+});
+test("Admin performance configuration rejects unordered thresholds and duplicate severity keys", () => {
+  const current = [
+    { tierKey: "silver", sortOrder: 0, pointsRequired: 0 },
+    { tierKey: "gold", sortOrder: 1, pointsRequired: null },
+    { tierKey: "platinum", sortOrder: 2, pointsRequired: null },
+    { tierKey: "diamond", sortOrder: 3, pointsRequired: null },
+  ];
+  assert.equal(
+    validateTierThresholdProgression(current, [
+      { tierKey: "silver", pointsRequired: 2000 },
+      { tierKey: "gold", pointsRequired: 1000 },
+    ]),
+    "gold must require more points than silver.",
+  );
+  assert.equal(
+    validateTierThresholdProgression(current, [
+      { tierKey: "silver", pointsRequired: 0 },
+      { tierKey: "gold", pointsRequired: null },
+    ]),
+    null,
+  );
+  assert.equal(
+    validateTierThresholdProgression(current, [
+      { tierKey: "silver", pointsRequired: 0 },
+      { tierKey: "gold", pointsRequired: null },
+      { tierKey: "platinum", pointsRequired: 3000 },
+    ]),
+    "platinum cannot be configured while a lower tier has no points threshold.",
+  );
+  assert.equal(
+    validateTierThresholdProgression(current, [
+      { tierKey: "silver", pointsRequired: 0 },
+      { tierKey: "silver", pointsRequired: 100 },
+    ]),
+    "Tier silver was submitted more than once.",
+  );
+  assert.equal(
+    validateTierThresholdProgression(current, [
+      { tierKey: "unknown", pointsRequired: 100 },
+    ]),
+    "Unknown tier: unknown.",
+  );
+
+  assert.deepEqual(
+    findDuplicatePointRuleKey([
+      { eventType: "verified_general_issue", severity: "minor" },
+      { eventType: "verified_general_issue", severity: "critical" },
+    ]),
+    null,
+  );
+  assert.deepEqual(
+    findDuplicatePointRuleKey([
+      { eventType: "verified_general_issue", severity: "minor" },
+      { eventType: "verified_general_issue", severity: "minor" },
+    ]),
+    { eventType: "verified_general_issue", severity: "minor" },
+  );
+  assert.deepEqual(
+    findDuplicatePointRuleKey([
+      { eventType: "errand_completed" },
+      { eventType: "errand_completed", severity: "all" },
+    ]),
+    { eventType: "errand_completed", severity: "all" },
+  );
+});

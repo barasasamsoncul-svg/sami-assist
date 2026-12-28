@@ -311,7 +311,7 @@ export default function CustomerRatingReasonsPage() {
 
               <p>
                 Manage the reasons Runners can select when giving a
-                customer three stars or fewer.
+                Customer one- or two-star rating (below 3 stars).
               </p>
             </div>
 

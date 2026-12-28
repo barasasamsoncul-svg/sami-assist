@@ -9,7 +9,6 @@ Pod::Spec.new do |s|
   s.source = { :git => 'https://github.com/barasasamsoncul-svg/sami-assist.git', :branch => 'main' }
   s.platforms = { :ios => '16.4' }
   s.swift_version = '5.9'
-  s.static_framework = true
   s.requires_arc = true
   s.source_files = '*.swift'
   s.frameworks = 'AVFAudio', 'CallKit', 'PushKit'

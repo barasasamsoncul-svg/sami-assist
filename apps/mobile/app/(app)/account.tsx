@@ -35,6 +35,13 @@ type Customer = {
   rating?: {
     average: number | null;
     count: number;
+    deduction?: number;
+    available: boolean;
+  };
+  cancellation?: {
+    rate: number;
+    cancelledCount: number;
+    errandCount: number;
     available: boolean;
   };
 };
@@ -311,7 +318,6 @@ return (
           </Text>
 
           {customer?.rating?.available &&
-          customer.rating.count > 0 &&
           customer.rating.average !== null ? (
             <View
               style={{
@@ -343,7 +349,7 @@ return (
                 onPress={() =>
                   Alert.alert(
                     "Your SaMi rating",
-                    `This is your average rating from ${customer.rating!.count} Runner reviews.`,
+                    `Your general SaMi reputation score combines Runner feedback and confirmed deductions. ${customer.rating!.deduction ? `Confirmed deductions: ${customer.rating!.deduction.toFixed(2)} points. ` : ""}Runner reviews recorded: ${customer.rating!.count}.`,
                   )
                 }
               >
@@ -360,6 +366,18 @@ return (
               color={palette.blue}
               style={{ alignSelf: "flex-start" }}
             />
+          ) : null}
+
+          {customer?.cancellation?.available && customer.cancellation.errandCount > 0 ? (
+            <Text
+              style={{
+                color: palette.muted,
+                fontSize: 11,
+                fontWeight: "600",
+              }}
+            >
+              Cancellations: {customer.cancellation.cancelledCount}/{customer.cancellation.errandCount} errands · {customer.cancellation.rate.toFixed(1)}%
+            </Text>
           ) : null}
         </View>
 

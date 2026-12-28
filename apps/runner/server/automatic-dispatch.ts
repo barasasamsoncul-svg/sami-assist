@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { nullableMetric } from "./reputation-performance-metrics.mjs";
 
 const OFFER_TIMEOUT_SECONDS = 20;
 const LOCATION_FRESHNESS_SECONDS = 90;
@@ -28,7 +29,13 @@ type CandidateRunner = {
   distance_meters: number | string;
   average_rating: number | string | null;
   rating_count: number;
-  cancellation_rate: number | string;
+  acceptance_rate: number | string | null;
+  acceptance_sample_size: number;
+  cancellation_rate: number | string | null;
+  cancellation_sample_size: number;
+  performance_tier_key: string;
+  performance_tier_sort_order: number;
+  performance_points: number;
 };
 
 export type AutomaticDispatchResult =
@@ -37,7 +44,7 @@ export type AutomaticDispatchResult =
       runnerId: string;
       distanceMeters: number;
       averageRating: number | null;
-      cancellationRate: number;
+      cancellationRate: number | null;
       attempt: number;
       expiresAt: string;
     }
@@ -229,15 +236,13 @@ async function findNearestEligibleRunner(
 
        ratings.average_rating,
        ratings.rating_count,
-
-       LEAST(
-         1::numeric,
-         COALESCE(
-           cancellations.runner_cancellations::numeric
-           / NULLIF(history.accepted_jobs, 0),
-           0
-         )
-       )::numeric(6, 4) AS cancellation_rate
+       acceptance.acceptance_rate,
+       acceptance.acceptance_sample_size,
+       cancellation.cancellation_rate,
+       cancellation.cancellation_sample_size,
+       COALESCE(performance_tier.tier_key, 'silver') AS performance_tier_key,
+       COALESCE(performance_tier.sort_order, 0) AS performance_tier_sort_order,
+       COALESCE(performance_points.points, 0)::integer AS performance_points
 
      FROM public.runner_jobs AS j
 
@@ -268,28 +273,130 @@ async function findNearestEligibleRunner(
 
      LEFT JOIN LATERAL (
        SELECT
-         AVG(r.score)::numeric(4, 2) AS average_rating,
-         COUNT(*)::integer AS rating_count
-       FROM public.runner_service_ratings AS r
-       WHERE r.runner_id = a.id
+         GREATEST(
+           0,
+           LEAST(
+             5,
+             COALESCE(rating_feedback.average_rating, 5.00)
+             + COALESCE(reputation.rating_delta, 0)
+           )
+         )::numeric(4, 2) AS average_rating,
+         COALESCE(rating_feedback.rating_count, 0)::integer AS rating_count
+       FROM (
+         SELECT
+           AVG(r.score)::numeric(4, 2) AS average_rating,
+           COUNT(*)::integer AS rating_count
+         FROM public.runner_service_ratings AS r
+         WHERE r.runner_id = a.id
+       ) AS rating_feedback
+       CROSS JOIN LATERAL (
+         SELECT COALESCE(SUM(e.delta), 0)::numeric(8,2) AS rating_delta
+         FROM public.runner_reputation_events AS e
+         WHERE e.subject_type = 'runner'
+           AND e.subject_ref = a.id::text
+       ) AS reputation
      ) AS ratings ON true
 
      LEFT JOIN LATERAL (
        SELECT
-         COUNT(*)::integer AS runner_cancellations
-       FROM public.runner_job_cancellations AS c
-       WHERE c.runner_id = a.id
-         AND c.cancelled_by = 'runner'
-         AND c.cancellation_stage IN ('accepted', 'in_progress')
-     ) AS cancellations ON true
+         COUNT(*)::integer AS acceptance_sample_size,
+         COUNT(*) FILTER (
+           WHERE recent.offer_status = 'accepted'
+         )::integer AS accepted_offer_count,
+         CASE
+           WHEN COUNT(*) = 0 THEN 100.00
+           ELSE ROUND(
+             COUNT(*) FILTER (WHERE recent.offer_status = 'accepted')::numeric
+             / COUNT(*)::numeric * 100,
+             2
+           )
+         END AS acceptance_rate
+       FROM (
+         SELECT o.offer_status
+         FROM public.runner_job_offers AS o
+         WHERE o.runner_id = a.id
+           AND o.offer_status IN ('accepted', 'declined', 'expired')
+         ORDER BY COALESCE(o.responded_at, o.created_at) DESC, o.id DESC
+         LIMIT 100
+       ) AS recent
+     ) AS acceptance ON true
 
      LEFT JOIN LATERAL (
        SELECT
-         COUNT(*)::integer AS accepted_jobs
-       FROM public.runner_jobs AS history_jobs
-       WHERE history_jobs.accepted_runner_id = a.id
-         AND history_jobs.accepted_at IS NOT NULL
-     ) AS history ON true
+         COUNT(*)::integer AS cancellation_sample_size,
+         COUNT(*) FILTER (
+           WHERE recent.runner_cancelled
+         )::integer AS runner_cancellations,
+         CASE
+           WHEN COUNT(*) = 0 THEN NULL
+           ELSE ROUND(
+             COUNT(*) FILTER (WHERE recent.runner_cancelled)::numeric
+             / COUNT(*)::numeric * 100,
+             2
+           )
+         END AS cancellation_rate
+       FROM (
+         SELECT
+           history_jobs.id,
+           (runner_cancellation.id IS NOT NULL) AS runner_cancelled,
+           COALESCE(
+             history_jobs.completed_at,
+             runner_cancellation.created_at,
+             history_jobs.updated_at
+           ) AS outcome_at
+         FROM public.runner_jobs AS history_jobs
+         LEFT JOIN LATERAL (
+           SELECT c.id, c.created_at
+           FROM public.runner_job_cancellations AS c
+           WHERE c.job_id = history_jobs.id
+             AND c.runner_id = a.id
+             AND c.cancelled_by = 'runner'
+             AND c.cancellation_stage IN ('accepted', 'in_progress')
+           ORDER BY c.created_at DESC, c.id DESC
+           LIMIT 1
+         ) AS runner_cancellation ON true
+         WHERE history_jobs.accepted_runner_id = a.id
+           AND history_jobs.accepted_at IS NOT NULL
+           AND (
+             history_jobs.status = 'completed'
+             OR runner_cancellation.id IS NOT NULL
+           )
+         ORDER BY
+           COALESCE(
+             history_jobs.completed_at,
+             runner_cancellation.created_at,
+             history_jobs.updated_at
+           ) DESC,
+           history_jobs.id DESC
+         LIMIT 100
+       ) AS recent
+     ) AS cancellation ON true
+
+     LEFT JOIN LATERAL (
+       SELECT
+         tiers.tier_key,
+         tiers.sort_order
+       FROM public.runner_performance_tiers AS tiers
+       WHERE tiers.is_active = true
+         AND tiers.tier_key = COALESCE(
+           (
+             SELECT history.tier_after_key
+             FROM public.runner_performance_tier_history AS history
+             WHERE history.runner_id = a.id
+             ORDER BY history.period_end DESC, history.evaluated_at DESC
+             LIMIT 1
+           ),
+           'silver'
+         )
+       LIMIT 1
+     ) AS performance_tier ON true
+
+     LEFT JOIN LATERAL (
+       SELECT COALESCE(SUM(points.points), 0)::integer AS points
+       FROM public.runner_performance_point_events AS points
+       WHERE points.runner_id = a.id
+         AND points.period_start = date_trunc('quarter', now())::date
+     ) AS performance_points ON true
 
      WHERE j.id = $1
        AND j.status = 'offered'
@@ -352,10 +459,15 @@ AND NOT EXISTS (
     AND previous.dispatch_cycle = $3::integer
 )
 
+     -- PROVISIONAL DISPATCH POLICY: deterministic lexicographic ordering is
+     -- retained pending explicit approval of the relative performance weights.
      ORDER BY
-       distance_meters ASC,
+       performance_tier_sort_order DESC,
+       performance_points DESC,
+       acceptance.acceptance_rate DESC NULLS LAST,
+       cancellation.cancellation_rate ASC NULLS LAST,
        ratings.average_rating DESC NULLS LAST,
-       cancellation_rate ASC,
+       distance_meters ASC,
        a.created_at ASC
 
      LIMIT 1
@@ -647,6 +759,9 @@ const candidate = searchWindowStillOpen
    distance_to_pickup_meters,
    runner_rating_snapshot,
    runner_cancellation_rate_snapshot,
+   runner_acceptance_rate_snapshot,
+   runner_tier_snapshot,
+   runner_performance_points_snapshot,
    dispatch_rank
  )
  VALUES (
@@ -656,24 +771,17 @@ const candidate = searchWindowStillOpen
    'offered',
    LEAST(
      clock_timestamp() + ($4::integer * interval '1 second'),
-     $9::timestamptz
+     $12::timestamptz
    ),
    $5,
    $6,
    $7,
-   $8
+   $8,
+   $9,
+   $10,
+   $11
  )
- ON CONFLICT (job_id, runner_id) DO UPDATE SET
-   dispatch_cycle = EXCLUDED.dispatch_cycle,
-   offer_status = 'offered',
-   created_at = now(),
-   expires_at = EXCLUDED.expires_at,
-   responded_at = NULL,
-   distance_to_pickup_meters = EXCLUDED.distance_to_pickup_meters,
-   runner_rating_snapshot = EXCLUDED.runner_rating_snapshot,
-   runner_cancellation_rate_snapshot = EXCLUDED.runner_cancellation_rate_snapshot,
-   dispatch_rank = EXCLUDED.dispatch_rank
- WHERE public.runner_job_offers.offer_status IN ('declined', 'expired', 'withdrawn')
+ ON CONFLICT (job_id, runner_id, dispatch_cycle) DO NOTHING
 RETURNING expires_at::text AS expires_at`,
 [
   jobId,
@@ -684,13 +792,44 @@ RETURNING expires_at::text AS expires_at`,
   candidate.average_rating === null
     ? null
     : Number(candidate.average_rating),
-  Number(candidate.cancellation_rate),
+  nullableMetric(candidate.cancellation_rate),
+  nullableMetric(candidate.acceptance_rate),
+  candidate.performance_tier_key,
+  Number(candidate.performance_points),
   nextAttempt,
   state.search_deadline_at,
 ],
   );
 
-  const expiresAt = offerResult.rows[0].expires_at;
+  const insertedOffer = offerResult.rows[0];
+  if (!insertedOffer) {
+    const existingOffer = await client.query<{ expires_at: string }>(
+      `SELECT expires_at::text AS expires_at
+       FROM public.runner_job_offers
+       WHERE job_id = $1
+         AND runner_id = $2
+         AND dispatch_cycle = $3
+         AND offer_status = 'offered'
+         AND expires_at > now()
+       LIMIT 1`,
+      [jobId, candidate.runner_id, state.dispatch_cycle],
+    );
+
+    if (existingOffer.rows[0]) {
+      return {
+        status: "awaiting_runner_response",
+        runnerId: candidate.runner_id,
+        expiresAt: existingOffer.rows[0].expires_at,
+      };
+    }
+
+    return {
+      status: "waiting_for_runner",
+      nextAttemptAt: state.next_attempt_at,
+    };
+  }
+
+  const expiresAt = insertedOffer.expires_at;
 
   await client.query(
     `UPDATE public.runner_jobs
@@ -755,7 +894,13 @@ RETURNING expires_at::text AS expires_at`,
             ? null
             : Number(candidate.average_rating),
         ratingCount: candidate.rating_count,
-        cancellationRate: Number(candidate.cancellation_rate),
+        cancellationRate: candidate.cancellation_rate === null ? null : Number(candidate.cancellation_rate),
+        acceptanceRate: candidate.acceptance_rate === null ? null : Number(candidate.acceptance_rate),
+        acceptanceSampleSize: candidate.acceptance_sample_size,
+        performanceTier: candidate.performance_tier_key,
+        performanceTierSortOrder: candidate.performance_tier_sort_order,
+        performancePoints: Number(candidate.performance_points),
+        cancellationSampleSize: candidate.cancellation_sample_size,
         expiresAt,
       }),
     ],
@@ -769,7 +914,7 @@ RETURNING expires_at::text AS expires_at`,
       candidate.average_rating === null
         ? null
         : Number(candidate.average_rating),
-    cancellationRate: Number(candidate.cancellation_rate),
+    cancellationRate: candidate.cancellation_rate === null ? null : Number(candidate.cancellation_rate),
     attempt: nextAttempt,
     expiresAt,
   };

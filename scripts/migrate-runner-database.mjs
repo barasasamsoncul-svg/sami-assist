@@ -3,6 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { sortRunnerMigrationFiles } from "./runner-migration-order.mjs";
 
 const { Client } = pg;
 
@@ -20,18 +21,6 @@ const MIGRATIONS_DIR = path.join(
 );
 
 const MIGRATION_LOCK_ID = "73420520261107";
-
-// Explicit migration dependencies. Vehicle management must run before
-// vehicle-document-validity because it creates document_purpose and the
-// vehicle tables. Document-expiry-capture then attaches uploaded documents
-// to those vehicle records and configures requires_expiry.
-const MIGRATION_PRIORITY = new Map([
-  ["2026-11-07-runner-initial-schema.sql", 0],
-  ["2026-11-07-runner-email-auth.sql", 1],
-  ["2026-11-27-runner-vehicle-management.sql", 2],
-  ["2026-11-27-runner-vehicle-document-validity.sql", 3],
-  ["2026-11-27-runner-document-expiry-capture.sql", 4],
-]);
 
 async function migrateRunnerDatabase() {
   const configuredConnectionString =
@@ -93,31 +82,9 @@ async function migrateRunnerDatabase() {
       )
     `);
 
-    const files = (await readdir(MIGRATIONS_DIR))
-      .filter((file) => file.endsWith(".sql"))
-      .sort((a, b) => {
-        // Keep migrations from earlier dates ahead of later migrations.
-        // Priority ordering applies only within the same date, preventing
-        // new vehicle migrations from jumping ahead of their prerequisites.
-        const dateA = a.slice(0, 10);
-        const dateB = b.slice(0, 10);
-
-        if (dateA !== dateB) {
-          return dateA.localeCompare(dateB);
-        }
-
-        const priorityA = MIGRATION_PRIORITY.get(a);
-        const priorityB = MIGRATION_PRIORITY.get(b);
-
-        if (
-          priorityA !== undefined &&
-          priorityB !== undefined
-        ) {
-          return priorityA - priorityB;
-        }
-
-        return a.localeCompare(b);
-      });
+    const files = sortRunnerMigrationFiles(
+      (await readdir(MIGRATIONS_DIR)).filter((file) => file.endsWith(".sql")),
+    );
 
     console.log(`Runner migrations found: ${files.length}`);
     console.log("Runner migration execution order:");
