@@ -367,6 +367,18 @@ return (
               style={{ alignSelf: "flex-start" }}
             />
           ) : null}
+
+          {customer?.cancellation?.available ? (
+            <Text
+              style={{
+                color: palette.muted,
+                fontSize: 11,
+                fontWeight: "600",
+              }}
+            >
+              Cancellations: {customer.cancellation.cancelledCount}/{customer.cancellation.errandCount} errands · {customer.cancellation.rate.toFixed(1)}%
+            </Text>
+          ) : null}
         </View>
 
         <View
