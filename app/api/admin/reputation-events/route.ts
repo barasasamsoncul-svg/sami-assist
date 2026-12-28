@@ -59,7 +59,7 @@ export async function POST(request: Request) {
   if (!UUID.test(subjectRef)) {
     return respond({ ok: false, error: "The account reference is invalid." }, 400);
   }
-  if (!(severity in DEDUCTIONS)) {
+  if (typeof severity !== "string" || !(severity in DEDUCTIONS)) {
     return respond({ ok: false, error: "Choose a valid issue severity." }, 400);
   }
   if (!["complaint", "general_issue", "behaviour"].includes(String(eventKind))) {
