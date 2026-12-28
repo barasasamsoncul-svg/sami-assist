@@ -12,6 +12,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  Image,
   Text,
   TextInput,
   View,
@@ -203,6 +204,22 @@ function customerCharge(item: Errand): number {
   }
 
   return Number(item.service_fee_amount || 0);
+}
+
+function historyImage(item: Errand) {
+  if (item.category === "shopping") {
+    return require("../../../../assets/service-illustrations/shopping.png");
+  }
+
+  if (item.transport_type === "bicycle") {
+    return require("../../../../assets/transport/sami-bicycle-delivery.png");
+  }
+
+  if (item.transport_type === "vehicle") {
+    return require("../../../../assets/transport/sami-car-delivery.png");
+  }
+
+  return require("../../../../assets/transport/sami-motorbike-delivery.png");
 }
 
 function formatKes(value: number): string {
@@ -598,186 +615,108 @@ export default function ErrandHelpScreen() {
      the support ticket by the backend.
   ======================================================= */
 
-  const renderErrandIdentity = useCallback(() => {
-    if (!errand) return null;
+const renderErrandIdentity = useCallback(() => {
+  if (!errand) return null;
 
-    const amount = customerCharge(errand);
+  const amount = customerCharge(errand);
+  const outgoingText = isDark ? colors.paper : "#FFFFFF";
+  const outgoingMuted = isDark
+    ? colors.paper
+    : "rgba(255,255,255,0.78)";
 
-    return (
+  return (
+    <View
+      style={{
+        width: "100%",
+        alignItems: "flex-end",
+        paddingTop: 10,
+        paddingBottom: 18,
+      }}
+    >
       <View
         style={{
-          width: "100%",
-          alignItems: "flex-end",
-          paddingTop: 10,
-          paddingBottom: 22,
+          width: "96%",
+          minHeight: 92,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 13,
+          paddingHorizontal: 12,
+          paddingVertical: 12,
+          borderRadius: 17,
+          borderBottomRightRadius: 5,
+          backgroundColor: colors.navy,
         }}
       >
         <View
           style={{
-            width: "91%",
-            borderRadius: 19,
-            borderBottomRightRadius: 5,
-            padding: 15,
-            gap: 10,
-            backgroundColor: colors.blueSoft,
-            borderWidth: 1,
-            borderColor: colors.border,
+            width: 78,
+            height: 78,
+            borderRadius: 16,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: colors.mapBackground,
           }}
         >
-          <View
+          <Image
+            source={historyImage(errand)}
+            resizeMode="contain"
             style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
+              width: 68,
+              height: 62,
             }}
-          >
-            <Text
-              style={{
-                color: colors.blue,
-                fontSize: 10,
-                fontWeight: "900",
-                letterSpacing: 0.8,
-              }}
-            >
-              YOUR ERRAND
-            </Text>
+          />
+        </View>
 
-            <Ionicons
-              name="receipt-outline"
-              size={17}
-              color={colors.blue}
-            />
-          </View>
-
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-            }}
-          >
-            <Text
-              numberOfLines={1}
-              style={{
-                flex: 1,
-                color: colors.text,
-                fontSize: 14,
-                fontWeight: "900",
-              }}
-            >
-              {errand.public_code || "SaMi errand"}
-            </Text>
-
-            <View
-              style={{
-                borderRadius: 20,
-                backgroundColor: colors.successSoft,
-                paddingHorizontal: 9,
-                paddingVertical: 5,
-              }}
-            >
-              <Text
-                style={{
-                  color: colors.success,
-                  fontSize: 9,
-                  fontWeight: "900",
-                }}
-              >
-                COMPLETED
-              </Text>
-            </View>
-          </View>
-
+        <View
+          style={{
+            flex: 1,
+            minWidth: 0,
+            gap: 5,
+          }}
+        >
           <Text
+            numberOfLines={2}
             style={{
-              color: colors.textMuted,
-              fontSize: 11,
+              color: outgoingText,
+              fontSize: 15,
               fontWeight: "700",
-            }}
-          >
-            {errandCategoryLabel(errand.category)}
-          </Text>
-
-          <Text
-            style={{
-              color: colors.text,
-              fontSize: 13,
-              lineHeight: 19,
-              fontWeight: "800",
+              lineHeight: 20,
             }}
           >
             {errand.pickup_location ||
               "Pickup location unavailable"}
           </Text>
 
-          <View
-            style={{
-              height: 1,
-              backgroundColor: colors.border,
-            }}
-          />
-
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: 8,
-            }}
-          >
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 5,
-              }}
-            >
-              <Ionicons
-                name="calendar-outline"
-                size={13}
-                color={colors.textMuted}
-              />
-
-              <Text
-                style={{
-                  color: colors.textMuted,
-                  fontSize: 10,
-                  fontWeight: "600",
-                }}
-              >
-                {displayDate(
-                  errand.activity_at || errand.created_at,
-                )}
-              </Text>
-            </View>
-
-            <Text
-              style={{
-                color: colors.text,
-                fontSize: 11,
-                fontWeight: "900",
-              }}
-            >
-              {formatKes(amount)}
-            </Text>
-          </View>
-
           <Text
             style={{
-              color: colors.textMuted,
-              fontSize: 9,
-              textAlign: "right",
+              color: outgoingMuted,
+              fontSize: 12,
             }}
           >
-            Errand reference attached to this chat
+            {displayDate(
+              errand.activity_at || errand.created_at,
+            )}
           </Text>
         </View>
+
+        <Text
+          numberOfLines={1}
+          style={{
+            color: outgoingText,
+            fontSize: 13,
+            fontWeight: "700",
+            marginLeft: 3,
+          }}
+        >
+          KES{" "}
+          {amount.toLocaleString("en-KE", {
+            maximumFractionDigits: 2,
+          })}
+        </Text>
       </View>
-    );
-  }, [colors, errand]);
+    </View>
+  );
+}, [colors, errand, isDark]);
 
   /* =======================================================
      CONVERSATION STARTERS
@@ -1173,8 +1112,6 @@ export default function ErrandHelpScreen() {
 <View
   style={{
     backgroundColor: colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
     paddingHorizontal: 20,
     paddingTop: 14,
     paddingBottom: 14,
