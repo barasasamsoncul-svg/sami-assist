@@ -270,7 +270,7 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       }),
       connect: () => routeRunnerPool,
       offerNext: async () => ({
-        status: "waiting_for_runner" as const,
+        status: "waiting_for_runner",
         nextAttemptAt: new Date(Date.now() + 30000).toISOString(),
       }),
       scheduleWake: async () => undefined,
