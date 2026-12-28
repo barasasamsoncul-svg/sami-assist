@@ -249,7 +249,7 @@ export async function POST(request: Request, context: RouteContext) {
          SET offer_status = 'withdrawn',
              responded_at = COALESCE(responded_at, now())
          WHERE job_id = $1::uuid
-           AND offer_status IN ('offered', 'accepted')`,
+           AND offer_status = 'offered'`,
         [runnerJob.id],
       );
       await runnerClient.query(
