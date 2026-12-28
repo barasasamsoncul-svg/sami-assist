@@ -20,18 +20,26 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 test("Runner migration ordering applies reputation schema before audit fixes", () => {
   const ordered = sortRunnerMigrationFiles([
+    "2026-12-28-runner-dispatch-cancellation-snapshot-precision.sql",
+    "2026-12-28-runner-dispatch-offer-attempt-history.sql",
     "2026-12-28-runner-reputation-performance-audit-fixes.sql",
     "2026-12-28-runner-reputation-performance-policy-enforcement.sql",
     "2026-12-28-runner-reputation-performance.sql",
+    "2026-12-19-runner-dispatch-cycles.sql",
+    "2026-12-13-runner-automatic-dispatch-foundation.sql",
     "2026-11-27-runner-document-expiry-capture.sql",
     "2026-11-27-runner-vehicle-management.sql",
   ]);
   assert.deepEqual(ordered, [
     "2026-11-27-runner-vehicle-management.sql",
     "2026-11-27-runner-document-expiry-capture.sql",
+    "2026-12-13-runner-automatic-dispatch-foundation.sql",
+    "2026-12-19-runner-dispatch-cycles.sql",
     "2026-12-28-runner-reputation-performance.sql",
     "2026-12-28-runner-reputation-performance-audit-fixes.sql",
     "2026-12-28-runner-reputation-performance-policy-enforcement.sql",
+    "2026-12-28-runner-dispatch-offer-attempt-history.sql",
+    "2026-12-28-runner-dispatch-cancellation-snapshot-precision.sql",
   ]);
   const migrationRunner = read("../scripts/migrate-runner-database.mjs");
   assert.match(migrationRunner, /sortRunnerMigrationFiles/);
@@ -270,11 +278,27 @@ test("New Runner profile defaults to 5.00 rating and 100% acceptance", () => {
   assert.match(chrome, /<Text[^>]*>\{acceptanceRate\.toFixed\(1\)\}%<\/Text>/);
 });
 
+test("Dispatch attempts are append-only across Customer retry cycles", () => {
+  const dispatch = read("../apps/runner/server/automatic-dispatch.ts");
+  assert.match(dispatch, /ON CONFLICT \(job_id, runner_id, dispatch_cycle\) DO NOTHING/);
+  assert.doesNotMatch(dispatch, /ON CONFLICT \(job_id, runner_id\) DO UPDATE SET/);
+  assert.match(dispatch, /if \(!insertedOffer\)/);
+  const history = read("../apps/runner/database/migrations/2026-12-28-runner-dispatch-offer-attempt-history.sql");
+  assert.match(history, /DROP CONSTRAINT IF EXISTS runner_job_offers_job_id_runner_id_key/);
+  assert.match(history, /runner_job_offers_cycle_identity_idx/);
+});
 test("Dispatch uses the new Runner defaults and consistent percentage cancellation units", () => {
   const dispatch = read("../apps/runner/server/automatic-dispatch.ts");
   assert.match(dispatch, /COALESCE\(rating_feedback\.average_rating, 5\.00\)/);
   assert.match(dispatch, /WHEN COUNT\(\*\) = 0 THEN 100\.00/);
   assert.match(dispatch, /COUNT\(\*\)::numeric \* 100/);
+  const snapshotMigration = read("../apps/runner/database/migrations/2026-12-28-runner-dispatch-cancellation-snapshot-precision.sql");
+  assert.match(snapshotMigration, /TYPE numeric\(7,4\)/);
+  assert.match(snapshotMigration, /runner_cancellation_rate_snapshot/);
+  assert.match(
+    read("../apps/runner/database/migrations/2026-12-13-runner-automatic-dispatch-foundation.sql"),
+    /runner_cancellation_rate_snapshot numeric\(7,4\)/,
+  );
   assert.match(dispatch, /cancellation\.cancellation_rate ASC NULLS LAST/);
 });
 

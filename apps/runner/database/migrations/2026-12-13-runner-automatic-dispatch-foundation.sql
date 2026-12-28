@@ -125,7 +125,7 @@ ALTER TABLE public.runner_job_offers
   ADD COLUMN IF NOT EXISTS runner_rating_snapshot numeric(4,2);
 
 ALTER TABLE public.runner_job_offers
-  ADD COLUMN IF NOT EXISTS runner_cancellation_rate_snapshot numeric(6,4);
+  ADD COLUMN IF NOT EXISTS runner_cancellation_rate_snapshot numeric(7,4);
 
 ALTER TABLE public.runner_job_offers
   ADD COLUMN IF NOT EXISTS dispatch_rank integer;

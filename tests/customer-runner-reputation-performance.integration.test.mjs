@@ -63,8 +63,12 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
     `);
 
     const migrations = sortRunnerMigrationFiles([
+      "2026-12-13-runner-automatic-dispatch-foundation.sql",
+      "2026-12-19-runner-dispatch-cycles.sql",
       "2026-12-28-runner-reputation-performance-audit-fixes.sql",
       "2026-12-28-runner-reputation-performance-policy-enforcement.sql",
+      "2026-12-28-runner-dispatch-offer-attempt-history.sql",
+      "2026-12-28-runner-dispatch-cancellation-snapshot-precision.sql",
       "2026-12-28-runner-reputation-performance.sql",
     ]);
     for (const file of migrations) {
@@ -119,6 +123,27 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       "INSERT INTO public.runner_accounts (id) VALUES ($1::uuid), ($2::uuid)",
       [runnerA, runnerB],
     );
+
+    // The complete 100.0000 percentage boundary must persist without overflow.
+    const maximumSnapshotJobId = randomUUID();
+    await runner.query(
+      "INSERT INTO public.runner_jobs (id) VALUES ($1::uuid)",
+      [maximumSnapshotJobId],
+    );
+    await runner.query(
+      `INSERT INTO public.runner_job_offers (
+         job_id, runner_id, dispatch_cycle, offer_status, runner_cancellation_rate_snapshot
+       )
+       VALUES ($1::uuid, $2::uuid, 1, 'offered', 100.0000)`,
+      [maximumSnapshotJobId, runnerA],
+    );
+    const maximumSnapshot = await runner.query(
+      `SELECT runner_cancellation_rate_snapshot::text AS value
+       FROM public.runner_job_offers
+       WHERE job_id = $1::uuid`,
+      [maximumSnapshotJobId],
+    );
+    assert.equal(maximumSnapshot.rows[0].value, "100.0000");
     await runner.query(
       "INSERT INTO public.runner_jobs (id) VALUES ($1::uuid)",
       [jobId],
@@ -139,6 +164,66 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       ),
       (error) => error?.code === "23514",
     );
+
+    // The same Runner can be offered the errand again after a Customer retry.
+    // Each dispatch cycle must retain its own historical decision row.
+    const repeatedJobId = randomUUID();
+    await runner.query(
+      "INSERT INTO public.runner_jobs (id) VALUES ($1::uuid)",
+      [repeatedJobId],
+    );
+    for (const [index, decision] of ["declined", "declined", "accepted"].entries()) {
+      await runner.query(
+        `INSERT INTO public.runner_job_offers (
+           job_id, runner_id, dispatch_cycle, offer_status, responded_at
+         )
+         VALUES ($1::uuid, $2::uuid, $3, $4, now())`,
+        [repeatedJobId, runnerA, index + 1, decision],
+      );
+    }
+
+    const decisionHistory = await runner.query(
+      `SELECT dispatch_cycle, offer_status
+       FROM public.runner_job_offers
+       WHERE job_id = $1::uuid
+         AND runner_id = $2::uuid
+       ORDER BY dispatch_cycle ASC`,
+      [repeatedJobId, runnerA],
+    );
+    assert.deepEqual(
+      decisionHistory.rows.map((row) => [row.dispatch_cycle, row.offer_status]),
+      [[1, "declined"], [2, "declined"], [3, "accepted"]],
+    );
+
+    const recentDecisionMetrics = await runner.query(
+      `SELECT
+         COUNT(*)::int AS sample_size,
+         COUNT(*) FILTER (WHERE offer_status = 'accepted')::int AS accepted_count
+       FROM (
+         SELECT offer_status
+         FROM public.runner_job_offers
+         WHERE job_id = $1::uuid
+           AND runner_id = $2::uuid
+           AND offer_status IN ('accepted', 'declined', 'expired')
+         ORDER BY COALESCE(responded_at, created_at) DESC, id DESC
+         LIMIT 100
+       ) AS latest_attempts`,
+      [repeatedJobId, runnerA],
+    );
+    assert.equal(recentDecisionMetrics.rows[0].sample_size, 3);
+    assert.equal(recentDecisionMetrics.rows[0].accepted_count, 1);
+
+    // The same cycle cannot append a second decision row for this job/Runner.
+    const duplicateAttempt = await runner.query(
+      `INSERT INTO public.runner_job_offers (
+         job_id, runner_id, dispatch_cycle, offer_status
+       )
+       VALUES ($1::uuid, $2::uuid, 3, 'offered')
+       ON CONFLICT (job_id, runner_id, dispatch_cycle) DO NOTHING
+       RETURNING id`,
+      [repeatedJobId, runnerA],
+    );
+    assert.equal(duplicateAttempt.rows.length, 0);
 
     // Accepting B must not rewrite A's earlier decline.
     const declineJobId = randomUUID();

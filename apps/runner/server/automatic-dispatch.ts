@@ -781,20 +781,7 @@ const candidate = searchWindowStillOpen
    $10,
    $11
  )
- ON CONFLICT (job_id, runner_id) DO UPDATE SET
-   dispatch_cycle = EXCLUDED.dispatch_cycle,
-   offer_status = 'offered',
-   created_at = now(),
-   expires_at = EXCLUDED.expires_at,
-   responded_at = NULL,
-   distance_to_pickup_meters = EXCLUDED.distance_to_pickup_meters,
-   runner_rating_snapshot = EXCLUDED.runner_rating_snapshot,
-   runner_cancellation_rate_snapshot = EXCLUDED.runner_cancellation_rate_snapshot,
-   runner_acceptance_rate_snapshot = EXCLUDED.runner_acceptance_rate_snapshot,
-   runner_tier_snapshot = EXCLUDED.runner_tier_snapshot,
-   runner_performance_points_snapshot = EXCLUDED.runner_performance_points_snapshot,
-   dispatch_rank = EXCLUDED.dispatch_rank
- WHERE public.runner_job_offers.offer_status IN ('declined', 'expired', 'withdrawn')
+ ON CONFLICT (job_id, runner_id, dispatch_cycle) DO NOTHING
 RETURNING expires_at::text AS expires_at`,
 [
   jobId,
@@ -814,7 +801,35 @@ RETURNING expires_at::text AS expires_at`,
 ],
   );
 
-  const expiresAt = offerResult.rows[0].expires_at;
+  const insertedOffer = offerResult.rows[0];
+  if (!insertedOffer) {
+    const existingOffer = await client.query<{ expires_at: string }>(
+      `SELECT expires_at::text AS expires_at
+       FROM public.runner_job_offers
+       WHERE job_id = $1
+         AND runner_id = $2
+         AND dispatch_cycle = $3
+         AND offer_status = 'offered'
+         AND expires_at > now()
+       LIMIT 1`,
+      [jobId, candidate.runner_id, state.dispatch_cycle],
+    );
+
+    if (existingOffer.rows[0]) {
+      return {
+        status: "awaiting_runner_response",
+        runnerId: candidate.runner_id,
+        expiresAt: existingOffer.rows[0].expires_at,
+      };
+    }
+
+    return {
+      status: "waiting_for_runner",
+      nextAttemptAt: state.next_attempt_at,
+    };
+  }
+
+  const expiresAt = insertedOffer.expires_at;
 
   await client.query(
     `UPDATE public.runner_jobs
