@@ -21,6 +21,7 @@ type RouteContext = {
 
 type OfferRow = {
   id: string;
+  dispatch_cycle: number;
   job_status: string;
   offer_status: string;
   is_offer_active: boolean;
@@ -142,27 +143,94 @@ export async function POST(
   try {
     await client.query("BEGIN");
 
-    // Lock the offer and job together to prevent competing
-    // acceptance, decline and expiry operations.
-    const offerResult = await client.query<OfferRow>(
+    // Serialize automatic responses against dispatch retries. The state row
+    // is authoritative for the current cycle and active Runner.
+    const jobResult = await client.query<{
+      job_status: string;
+      offer_source: string | null;
+    }>(
       `SELECT
-         j.id,
          j.status AS job_status,
-         j.source_projection->>'source' AS offer_source,
-         o.offer_status,
-         (o.expires_at > now()) AS is_offer_active
+         j.source_projection->>'source' AS offer_source
        FROM public.runner_jobs AS j
-       INNER JOIN public.runner_job_offers AS o
-         ON o.job_id = j.id
        WHERE j.id = $1
-         AND o.runner_id = $2
-       LIMIT 1
-       FOR UPDATE OF j, o`,
-      [
-        id,
-        auth.runner.id,
-      ],
+       FOR UPDATE OF j`,
+      [id],
     );
+    const job = jobResult.rows[0];
+
+    if (!job) {
+      await client.query("ROLLBACK");
+      return errorResponse(
+        "This errand offer was not found or is no longer assigned to your account.",
+        404,
+      );
+    }
+
+    let offerResult;
+    if (job.offer_source === "automatic_dispatch") {
+      const dispatchStateResult = await client.query<{
+        dispatch_cycle: number;
+        current_runner_id: string | null;
+      }>(
+        `SELECT dispatch_cycle, current_runner_id
+         FROM public.runner_dispatch_state
+         WHERE job_id = $1
+         FOR UPDATE`,
+        [id],
+      );
+      const dispatchState = dispatchStateResult.rows[0];
+
+      if (
+        !dispatchState ||
+        dispatchState.current_runner_id !== auth.runner.id
+      ) {
+        await client.query("ROLLBACK");
+        return errorResponse(
+          "This errand offer is no longer assigned to your account.",
+          409,
+        );
+      }
+
+      offerResult = await client.query<OfferRow>(
+        `SELECT
+           o.id,
+           o.dispatch_cycle,
+           j.status AS job_status,
+           j.source_projection->>'source' AS offer_source,
+           o.offer_status,
+           (o.expires_at > now()) AS is_offer_active
+         FROM public.runner_jobs AS j
+         INNER JOIN public.runner_job_offers AS o
+           ON o.job_id = j.id
+         WHERE j.id = $1
+           AND o.runner_id = $2
+           AND o.dispatch_cycle = $3
+           AND o.offer_status = 'offered'
+         FOR UPDATE OF o`,
+        [id, auth.runner.id, dispatchState.dispatch_cycle],
+      );
+    } else {
+      // Legacy Admin-assigned offers do not participate in automatic
+      // dispatch cycles; retain their single outstanding-offer path.
+      offerResult = await client.query<OfferRow>(
+        `SELECT
+           o.id,
+           o.dispatch_cycle,
+           j.status AS job_status,
+           j.source_projection->>'source' AS offer_source,
+           o.offer_status,
+           (o.expires_at > now()) AS is_offer_active
+         FROM public.runner_jobs AS j
+         INNER JOIN public.runner_job_offers AS o
+           ON o.job_id = j.id
+         WHERE j.id = $1
+           AND o.runner_id = $2
+           AND o.offer_status = 'offered'
+         FOR UPDATE OF o`,
+        [id, auth.runner.id],
+      );
+    }
 
     const offer = offerResult.rows[0];
 
@@ -206,12 +274,16 @@ export async function POST(
          SET
            offer_status = 'expired',
            responded_at = COALESCE(responded_at, now())
-         WHERE job_id = $1
-           AND runner_id = $2
+         WHERE id = $1
+           AND job_id = $2
+           AND runner_id = $3
+           AND dispatch_cycle = $4
            AND offer_status = 'offered'`,
         [
+          offer.id,
           id,
           auth.runner.id,
+          offer.dispatch_cycle,
         ],
       );
 
@@ -237,14 +309,18 @@ export async function POST(
        SET
          offer_status = 'declined',
          responded_at = now()
-       WHERE job_id = $1
-         AND runner_id = $2
+       WHERE id = $1
+         AND job_id = $2
+         AND runner_id = $3
+         AND dispatch_cycle = $4
          AND offer_status = 'offered'
          AND expires_at > now()
        RETURNING id`,
       [
+        offer.id,
         id,
         auth.runner.id,
+        offer.dispatch_cycle,
       ],
     );
 
