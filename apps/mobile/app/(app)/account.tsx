@@ -368,7 +368,7 @@ return (
             />
           ) : null}
 
-          {customer?.cancellation?.available ? (
+          {customer?.cancellation?.available && customer.cancellation.errandCount > 0 ? (
             <Text
               style={{
                 color: palette.muted,
