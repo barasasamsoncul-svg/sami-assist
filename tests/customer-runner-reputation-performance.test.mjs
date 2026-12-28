@@ -40,7 +40,7 @@ test("Runner cancellation affects reliability but never creates a star-rating de
 
   assert.match(cancel, /pickup_verified_at/);
   assert.match(cancel, /'runner',[\s\S]{0,140}'runner_cancelled_before_pickup'/);
-  assert.match(cancel, /runner_cancellations/);
+  assert.match(cancel, /INSERT INTO public\\.runner_job_cancellations/);
   assert.match(cancel, /reputationRatingDeduction: 0/);
   assert.doesNotMatch(cancel, /INSERT INTO public\.runner_reputation_events/);
   assert.match(profile, /cancelled_by = 'runner'/);
