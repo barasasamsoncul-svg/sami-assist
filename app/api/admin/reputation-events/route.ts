@@ -31,6 +31,94 @@ function respond(body: object, status = 200) {
  * A support complaint is not a deduction until Operations has reviewed
  * and verified it. The reason and severity are retained in the ledger.
  */
+export async function GET(request: Request) {
+  const auth = await authenticateAdmin(request);
+  if (auth.response) return auth.response;
+
+  const ticketId = new URL(request.url).searchParams.get("ticketId")?.trim() ?? "";
+  if (!UUID.test(ticketId)) {
+    return respond({ ok: false, error: "A valid support ticket ID is required." }, 400);
+  }
+
+  try {
+    const ticketResult = await customerQuery<{
+      id: string;
+      public_code: string;
+      customer_id: string;
+      related_errand_id: string | null;
+      status: string;
+      subject: string;
+      errand_customer_id: string | null;
+    }>(
+      `SELECT
+         t.id::text AS id,
+         t.public_code,
+         t.customer_id::text AS customer_id,
+         t.related_errand_id::text AS related_errand_id,
+         t.status,
+         t.subject,
+         e.customer_id::text AS errand_customer_id
+       FROM public.support_tickets AS t
+       LEFT JOIN public.errands AS e
+         ON e.id = t.related_errand_id
+       WHERE t.id = $1::uuid
+       LIMIT 1`,
+      [ticketId],
+    );
+    const ticket = ticketResult.rows[0];
+    if (!ticket) {
+      return respond({ ok: false, error: "The support ticket could not be found." }, 404);
+    }
+    if (!["resolved", "closed"].includes(ticket.status)) {
+      return respond({ ok: false, error: "Resolve or close the support ticket before using it as verified reputation evidence." }, 409);
+    }
+    if (!ticket.related_errand_id || ticket.errand_customer_id !== ticket.customer_id) {
+      return respond({ ok: false, error: "This support ticket is not linked to an errand belonging to the ticket's Customer." }, 409);
+    }
+
+    const runnerResult = await runnerQuery<{
+      runner_id: string;
+      job_id: string;
+    }>(
+      `SELECT
+         accepted_runner_id::text AS runner_id,
+         id::text AS job_id
+       FROM public.runner_jobs
+       WHERE customer_errand_ref = $1
+         AND accepted_runner_id IS NOT NULL
+       ORDER BY accepted_at DESC, id DESC
+       LIMIT 1`,
+      [ticket.related_errand_id],
+    );
+    const assignment = runnerResult.rows[0];
+    if (!assignment) {
+      return respond({ ok: false, error: "No accepted Runner assignment is recorded for the errand linked to this ticket." }, 409);
+    }
+
+    return respond({
+      ok: true,
+      ticket: {
+        id: ticket.id,
+        publicCode: ticket.public_code,
+        subject: ticket.subject,
+        status: ticket.status,
+        customerId: ticket.customer_id,
+        errandId: ticket.related_errand_id,
+      },
+      runner: {
+        id: assignment.runner_id,
+        jobId: assignment.job_id,
+      },
+    });
+  } catch (cause) {
+    console.error(
+      "[SaMi admin reputation event] Support evidence lookup failed.",
+      cause instanceof Error ? cause.message : "Unknown error",
+    );
+    return respond({ ok: false, error: "The resolved support ticket could not be checked." }, 503);
+  }
+}
+
 export async function POST(request: Request) {
   if (!isSameOrigin(request)) {
     return respond({ ok: false, error: "Invalid request origin." }, 403);
@@ -73,6 +161,9 @@ export async function POST(request: Request) {
   }
   if (sourceType === "support_ticket" && !UUID.test(sourceRef)) {
     return respond({ ok: false, error: "A valid support ticket reference is required." }, 400);
+  }
+  if (sourceType === "support_ticket" && subjectType !== "runner") {
+    return respond({ ok: false, error: "Customer-created support tickets can only be used to assess the Runner assigned to the linked errand." }, 400);
   }
 
   try {
