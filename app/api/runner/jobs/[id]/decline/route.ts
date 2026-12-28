@@ -277,13 +277,15 @@ export async function POST(
          WHERE id = $1
            AND job_id = $2
            AND runner_id = $3
-           AND dispatch_cycle = $4
+           AND ($4::integer IS NULL OR dispatch_cycle = $4)
            AND offer_status = 'offered'`,
         [
           offer.id,
           id,
           auth.runner.id,
-          offer.dispatch_cycle,
+          offer.offer_source === "automatic_dispatch"
+            ? offer.dispatch_cycle
+            : null,
         ],
       );
 
