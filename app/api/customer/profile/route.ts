@@ -72,110 +72,86 @@ export async function GET(request: Request) {
     }
     
     let rating = {
-  average: null as number | null,
-  count: 0,
-  available: false,
-};
-
-let cancellation = {
-  rate: 0,
-  cancelledCount: 0,
-  acceptedCount: 0,
-  available: false,
-};
-
-try {
-  const customerErrands = await query<{ id: string }>(
-    `SELECT id::text AS id
-     FROM public.errands
-     WHERE customer_id = $1::uuid`,
-    [profile.id],
-  );
-
-  const errandRefs = customerErrands.rows.map((item) => item.id);
-
-  if (errandRefs.length === 0) {
-    rating = { average: 5, count: 0, available: true };
-    cancellation = {
+      average: 5,
+      count: 0,
+      deduction: 0,
+      available: true,
+    };
+    let cancellation = {
       rate: 0,
       cancelledCount: 0,
-      acceptedCount: 0,
-      available: true,
-    };
-  } else {
-    const [ratingResult, cancellationResult] = await Promise.all([
-      runnerQuery<{
-        average: number | string;
-        count: number | string;
-      }>(
-        `SELECT
-           COALESCE(ROUND(AVG(recent.score)::numeric, 2), 5.00) AS average,
-           COUNT(*)::int AS count
-         FROM (
-           SELECT score
-           FROM public.runner_customer_ratings
-           WHERE customer_errand_ref = ANY($1::text[])
-           ORDER BY created_at DESC, id DESC
-           LIMIT 50
-         ) AS recent`,
-        [errandRefs],
-      ),
-
-      runnerQuery<{
-        accepted_count: number | string;
-        cancelled_count: number | string;
-      }>(
-        `WITH recent_accepted_jobs AS (
-           SELECT id
-           FROM public.runner_jobs
-           WHERE customer_errand_ref = ANY($1::text[])
-             AND accepted_runner_id IS NOT NULL
-             AND accepted_at IS NOT NULL
-           ORDER BY accepted_at DESC, id DESC
-           LIMIT 50
-         )
-         SELECT
-           COUNT(DISTINCT jobs.id)::int AS accepted_count,
-           COUNT(DISTINCT cancellations.job_id)
-             FILTER (
-               WHERE cancellations.cancelled_by = 'customer'
-                 AND cancellations.cancellation_stage
-                   IN ('accepted', 'in_progress')
-             )::int AS cancelled_count
-         FROM recent_accepted_jobs AS jobs
-         LEFT JOIN public.runner_job_cancellations AS cancellations
-           ON cancellations.job_id = jobs.id`,
-        [errandRefs],
-      ),
-    ]);
-
-    const ratingRow = ratingResult.rows[0];
-    const cancellationRow = cancellationResult.rows[0];
-
-    const acceptedCount = Number(cancellationRow?.accepted_count ?? 0);
-    const cancelledCount = Number(cancellationRow?.cancelled_count ?? 0);
-
-    rating = {
-      average: Number(ratingRow?.average ?? 5),
-      count: Number(ratingRow?.count ?? 0),
+      errandCount: 0,
       available: true,
     };
 
-    cancellation = {
-      rate: acceptedCount > 0
-        ? Number(((cancelledCount / acceptedCount) * 100).toFixed(1))
-        : 0,
-      cancelledCount,
-      acceptedCount,
-      available: true,
-    };
-  }
-} catch (cause) {
-  console.error(
-    "[SaMi customer profile] Performance lookup failed.",
-    cause instanceof Error ? cause.message : "unknown error",
-  );
-}
+    try {
+      const customerErrands = await query<{ id: string }>(
+        `SELECT id::text AS id
+         FROM public.errands
+         WHERE customer_id = $1::uuid`,
+        [profile.id],
+      );
+      const errandRefs = customerErrands.rows.map((item) => item.id);
+
+      const [feedbackResult, reputationResult, cancellationResult] =
+        await Promise.all([
+          runnerQuery<{ average: number | string; count: number | string }>(
+            `SELECT
+               COALESCE(ROUND(AVG(score)::numeric, 2), 5.00) AS average,
+               COUNT(*)::int AS count
+             FROM public.runner_customer_ratings
+             WHERE customer_errand_ref = ANY($1::text[])`,
+            [errandRefs],
+          ),
+          runnerQuery<{ delta: number | string }>(
+            `SELECT COALESCE(SUM(delta), 0)::numeric(8,2) AS delta
+             FROM public.runner_reputation_events
+             WHERE subject_type = 'customer'
+               AND subject_ref = $1
+               AND delta < 0`,
+            [profile.id],
+          ),
+          runnerQuery<{ cancelled_count: number | string }>(
+            `SELECT COUNT(*)::int AS cancelled_count
+             FROM public.runner_reputation_events
+             WHERE subject_type = 'customer'
+               AND subject_ref = $1
+               AND event_type = 'customer_cancellation'
+               AND delta = -0.10`,
+            [profile.id],
+          ),
+        ]);
+
+      const feedback = feedbackResult.rows[0];
+      const reputationDelta = Number(reputationResult.rows[0]?.delta ?? 0);
+      const deduction = Math.max(0, -reputationDelta);
+      const baseRating = Number(feedback?.average ?? 5);
+      const errandCount = errandRefs.length;
+      const cancelledCount = Number(cancellationResult.rows[0]?.cancelled_count ?? 0);
+
+      rating = {
+        average: Number(Math.max(0, Math.min(5, baseRating + reputationDelta)).toFixed(2)),
+        count: Number(feedback?.count ?? 0),
+        deduction: Number(deduction.toFixed(2)),
+        available: true,
+      };
+
+      cancellation = {
+        rate: errandCount > 0
+          ? Number(((cancelledCount / errandCount) * 100).toFixed(1))
+          : 0,
+        cancelledCount,
+        errandCount,
+        available: true,
+      };
+    } catch (cause) {
+      console.error(
+        "[SaMi customer profile] Reputation lookup failed.",
+        cause instanceof Error ? cause.message : "unknown error",
+      );
+      rating.available = false;
+      cancellation.available = false;
+    }
 
     const avatarUrl = profile.avatar_key
       ? await createR2ReadUrl(profile.avatar_key)
