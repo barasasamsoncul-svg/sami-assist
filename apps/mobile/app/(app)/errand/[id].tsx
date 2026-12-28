@@ -568,13 +568,14 @@ export default function ErrandDetailScreen() {
     } as never);
   }, [errand, pickup, destination, stops, showOverlay]);
 
-  const getHelp = useCallback(() => {
-    if (!errand) return;
-    router.push({
-      pathname: "/(app)/account/support",
-      params: { errandId: errand.id },
-    });
-  }, [errand]);
+const getHelp = useCallback(() => {
+  if (!errand || !isCompleted) return;
+
+  router.push({
+    pathname: "/(app)/errand/[id]/help",
+    params: { id: errand.id },
+  } as never);
+}, [errand, isCompleted]);
 
   const showReceiptOptions = useCallback(() => {
     if (!errand || !isCompleted || receiptBusy) return;
@@ -1111,20 +1112,30 @@ return (
                   <Text style={{ color: common.primaryButtonText.color, fontSize: 14, fontWeight: "900" }}>Rebook</Text>
                 </Pressable>
 
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={getHelp}
-                  style={({ pressed }) => ({
-                    minHeight: 52,
-                    borderRadius: 28,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    backgroundColor: colors.blueSoft,
-                    opacity: pressed ? 0.82 : 1,
-                  })}
-                >
-                  <Text style={{ color: colors.text, fontSize: 14, fontWeight: "900" }}>Get help with errand</Text>
-                </Pressable>
+{isCompleted ? (
+  <Pressable
+    accessibilityRole="button"
+    onPress={getHelp}
+    style={({ pressed }) => ({
+      minHeight: 52,
+      borderRadius: 28,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: colors.blueSoft,
+      opacity: pressed ? 0.82 : 1,
+    })}
+  >
+    <Text
+      style={{
+        color: colors.text,
+        fontSize: 14,
+        fontWeight: "900",
+      }}
+    >
+      Get help with errand
+    </Text>
+  </Pressable>
+) : null}
               </View>
             </View>
 
