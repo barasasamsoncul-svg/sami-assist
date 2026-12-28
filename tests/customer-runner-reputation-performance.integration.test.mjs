@@ -265,7 +265,7 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
     const routeRunnerPool = new Pool({ connectionString: testUrl.toString() });
     const declineHandler = createDeclinePostHandler({
       authenticate: async () => ({
-        runner: { id: runnerA },
+        runner: { id: runnerA, phone_e164: null, email: null, full_name: null, account_status: "active", verification_status: "approved" },
         response: null,
       }),
       connect: () => routeRunnerPool,
