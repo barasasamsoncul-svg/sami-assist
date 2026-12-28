@@ -63,6 +63,23 @@ export type RunnerProfile = {
   vehicleType: string | null;
   vehicleRegistration: string | null;
   profileComplete: boolean;
+  ratingAverage: number;
+  ratingCount: number;
+  ratingDeduction: number;
+  acceptanceRate: number;
+  acceptanceSampleSize: number;
+  acceptedOfferCount: number;
+  cancellationRate: number;
+  cancellationSampleSize: number;
+  cancellationCount: number;
+  performancePoints: number;
+  performanceTierKey: string;
+  performanceTier: string;
+  nextPerformanceTierKey: string | null;
+  nextPerformanceTier: string | null;
+  nextPerformanceTierPoints: number | null;
+  performancePeriodStart: string;
+  performancePeriodEnd: string;
 };
 
 export type RunnerMe = RunnerProfile & {
