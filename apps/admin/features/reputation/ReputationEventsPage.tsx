@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import Brand from "@/components/Brand";
+import { isReversibleReputationEvent } from "@/apps/runner/server/reputation-performance-metrics.mjs";
 
 type EventResponse = {
   ok: boolean;
@@ -681,7 +682,7 @@ export default function ReputationEventsPage() {
                           <div style={{ color: "#667085", fontSize: 11, overflowWrap: "anywhere" }}>
                             {new Date(item.created_at).toLocaleString("en-KE")} · {item.source_type} · {item.id}
                           </div>
-                          {delta < 0 && ["verified_complaint", "verified_general_issue", "verified_behaviour"].includes(item.event_type) ? (
+                          {delta < 0 && isReversibleReputationEvent(item.event_type) ? (
                             <div>
                               {alreadyReversed
                                 ? <span style={{ color: "#18794E", fontSize: 12, fontWeight: 700 }}>Reversed</span>
