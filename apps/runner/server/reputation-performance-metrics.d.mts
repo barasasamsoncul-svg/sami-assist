@@ -1,3 +1,4 @@
+export function nullableMetric(value: number | string | null | undefined): number | null;
 export type OfferDecision = { status: string; decidedAt: string | number | Date };
 export type RunnerOutcome = { status: string; outcomeAt: string | number | Date };
 export type CustomerOutcome = { status: string; cancelledBy?: string };
