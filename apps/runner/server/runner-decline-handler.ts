@@ -68,6 +68,33 @@ export type DeclineRouteDependencies = {
   scheduleWake: (jobId: string, wakeAt: string | null) => Promise<void>;
 };
 
+async function advanceAutomaticDispatch(
+  dependencies: DeclineRouteDependencies,
+  jobId: string,
+): Promise<AutomaticDispatchResult | null> {
+  try {
+    const dispatchClient = await dependencies.connect().connect();
+
+    try {
+      await dispatchClient.query("BEGIN");
+      const result = await dependencies.offerNext(dispatchClient, jobId);
+      await dispatchClient.query("COMMIT");
+      return result;
+    } catch (cause) {
+      await dispatchClient.query("ROLLBACK").catch(() => undefined);
+      throw cause;
+    } finally {
+      dispatchClient.release();
+    }
+  } catch (cause) {
+    console.error(
+      "[SaMi automatic dispatch] Could not advance after Runner response.",
+      cause instanceof Error ? cause.message : "Unknown dispatch error.",
+    );
+    return null;
+  }
+}
+
 export function createDeclinePostHandler(
   dependencies: DeclineRouteDependencies,
 ) {
