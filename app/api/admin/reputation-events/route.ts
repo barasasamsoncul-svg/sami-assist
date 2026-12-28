@@ -108,10 +108,12 @@ export async function POST(request: Request) {
         id: string;
         customer_id: string;
         related_errand_id: string | null;
+        status: string;
       }>(
         `SELECT id::text AS id,
                 customer_id::text AS customer_id,
-                related_errand_id::text AS related_errand_id
+                related_errand_id::text AS related_errand_id,
+                status
          FROM public.support_tickets
          WHERE id = $1::uuid
          LIMIT 1`,
@@ -120,6 +122,9 @@ export async function POST(request: Request) {
       const row = ticket.rows[0];
       if (!row) {
         return respond({ ok: false, error: "The support ticket could not be found." }, 404);
+      }
+      if (!["resolved", "closed"].includes(row.status)) {
+        return respond({ ok: false, error: "Only resolved or closed support tickets can be used as verified reputation evidence." }, 409);
       }
 
       if (subjectType === "customer" && row.customer_id !== subjectRef) {
@@ -170,7 +175,7 @@ export async function POST(request: Request) {
          created_by,
          metadata
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'admin', $9::jsonb)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
        ON CONFLICT (subject_type, source_type, source_ref) DO NOTHING
        RETURNING id, subject_type, subject_ref, event_type, severity,
                  delta, description, source_type, source_ref, created_at`,
@@ -183,6 +188,7 @@ export async function POST(request: Request) {
         description,
         sourceType,
         resolvedSourceRef,
+        auth.user.id,
         JSON.stringify({
           verified: true,
           ...ticketMetadata,
