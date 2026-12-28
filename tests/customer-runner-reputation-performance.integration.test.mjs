@@ -40,6 +40,17 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
         id uuid PRIMARY KEY,
         status text NOT NULL DEFAULT 'offered'
       );
+      CREATE TABLE public.runner_job_events (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        job_id uuid NOT NULL REFERENCES public.runner_jobs(id) ON DELETE CASCADE,
+        runner_id uuid REFERENCES public.runner_accounts(id) ON DELETE SET NULL,
+        event_type text NOT NULL,
+        from_status text,
+        to_status text,
+        note text,
+        metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
       CREATE TABLE public.runner_job_offers (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
         job_id uuid NOT NULL REFERENCES public.runner_jobs(id) ON DELETE CASCADE,
@@ -483,8 +494,8 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
     await Promise.all([
       customer.end().catch(() => undefined),
       runner.end().catch(() => undefined),
+      admin.end().catch(() => undefined),
     ]);
     await admin.query(`DROP DATABASE IF EXISTS "${databaseName}"`).catch(() => undefined);
-    await admin.end();
   }
 });
