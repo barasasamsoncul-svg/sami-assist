@@ -182,6 +182,7 @@ export default function RunnerPerformancePage() {
           <Link className="nav-item" href="/admin"><span className="nav-glyph">⌂</span>Overview</Link>
           <div className="workspace-label">OPERATIONS</div>
           <Link className="nav-item" href="/admin/errands"><span className="nav-glyph">↗</span>Errands</Link>
+          <Link className="nav-item" href="/admin/support"><span className="nav-glyph">✉</span>Support inbox</Link>
           <Link className="nav-item" href="/admin/runner-applications"><span className="nav-glyph">♙</span>Runner applications</Link>
           <Link className="nav-item" href="/admin/runner-vehicle-changes"><span className="nav-glyph">◈</span>Vehicle changes</Link>
           <Link className="nav-item" href="/admin/transport-pricing"><span className="nav-glyph">₤</span>Transport pricing</Link>
