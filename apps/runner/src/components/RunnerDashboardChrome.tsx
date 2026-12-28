@@ -69,7 +69,7 @@ type Props = {
   offersCount: number;
   ratingAverage?: number;
   ratingCount?: number;
-  acceptanceRate?: number;
+  acceptanceRate?: number | null;
   cancellationRate?: number;
   performanceTier?: string;
   performancePoints?: number;
@@ -130,7 +130,7 @@ export function SaMiRunnerDashboardChrome({
   offersCount,
   ratingAverage = 5,
   ratingCount = 0,
-  acceptanceRate = 100,
+  acceptanceRate = null,
   cancellationRate = 0,
   performanceTier = "Silver",
   performancePoints = 0,
@@ -1144,7 +1144,7 @@ export function SaMiRunnerDashboardChrome({
                   style={styles.performanceMetric}
                 >
                   <Ionicons name="trending-up-outline" size={20} color={colors.blue} />
-                  <Text style={[styles.performanceMetricValue, { color: colors.text }]}>{acceptanceRate.toFixed(1)}%</Text>
+                  <Text style={[styles.performanceMetricValue, { color: colors.text }]}>{acceptanceRate === null ? "—" : `${acceptanceRate.toFixed(1)}%`}</Text>
                   <Text style={[styles.performanceMetricLabel, { color: colors.textMuted }]}>Acceptance</Text>
                 </Pressable>
 

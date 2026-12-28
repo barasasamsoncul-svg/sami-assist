@@ -1,5 +1,6 @@
 
 import { NextResponse } from "next/server";
+import { percentageRate } from "@/apps/runner/server/reputation-performance-metrics.mjs";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import {
@@ -218,7 +219,7 @@ function shapeRunner(row: RunnerProfileRow) {
     acceptanceSampleSize,
     acceptedOfferCount: Number(row.accepted_offer_count ?? 0),
 
-    cancellationRate: Number(row.cancellation_rate ?? 0),
+    cancellationRate: percentageRate(cancellationCount, cancellationSampleSize) ?? 0,
     cancellationSampleSize,
     cancellationCount,
 

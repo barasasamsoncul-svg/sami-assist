@@ -95,7 +95,33 @@ export async function POST(request: Request, context: RouteContext) {
       return response({ ok: false, error: "This errand is not assigned to your Runner account." }, 404);
     }
 
+    // A Runner-side commit can succeed while the Customer-side commit fails.
+    // Only a persisted Runner cancellation record authorizes retry recovery.
+    const priorCancellationResult = await runnerClient.query<{
+      cancellation_stage: string;
+      reason: string;
+    }>(
+      `SELECT cancellation_stage, reason
+       FROM public.runner_job_cancellations
+       WHERE job_id = $1::uuid
+         AND runner_id = $2::uuid
+         AND cancelled_by = 'runner'
+         AND reason_code = 'runner_cancelled_before_pickup'
+       ORDER BY created_at DESC, id DESC
+       LIMIT 1`,
+      [job.id, auth.runner.id],
+    );
+    const priorCancellation = priorCancellationResult.rows[0] ?? null;
+    const isRecovery = isRunnerCancellationRetry(job.status, priorCancellation);
+
+    if (job.status === "cancelled" && !isRecovery) {
+      await rollback(runnerClient);
+      runnerTransactionOpen = false;
+      return response({ ok: false, error: "This errand was cancelled by another process and cannot be recovered as a Runner cancellation." }, 409);
+    }
+
     if (
+      !isRecovery &&
       !(
         (job.status === "accepted" && job.errand_stage === "accepted") ||
         (job.status === "in_progress" && ["pickup_en_route", "pickup_arrived"].includes(job.errand_stage))
@@ -135,7 +161,11 @@ export async function POST(request: Request, context: RouteContext) {
     );
     const errand = errandResult.rows[0];
 
-    if (!errand || !["assigned", "accepted", "in_progress"].includes(errand.status)) {
+    if (
+      !errand ||
+      (!["assigned", "accepted", "in_progress"].includes(errand.status) &&
+        !(isRecovery && errand.status === "cancelled"))
+    ) {
       await rollback(customerClient);
       customerTransactionOpen = false;
       await rollback(runnerClient);
@@ -166,8 +196,11 @@ export async function POST(request: Request, context: RouteContext) {
       }, 409);
     }
 
-    const cancellationStage = job.status === "accepted" ? "accepted" : "in_progress";
+    const cancellationStage = isRecovery
+      ? (priorCancellation!.cancellation_stage as "accepted" | "in_progress")
+      : job.status === "accepted" ? "accepted" : "in_progress";
 
+    if (!isRecovery) {
     const endedCalls = await runnerClient.query<{ id: string }>(
       `UPDATE public.runner_job_voice_calls
        SET status = 'ended',
@@ -323,8 +356,11 @@ export async function POST(request: Request, context: RouteContext) {
          AND a.verification_status = 'approved'`,
       [auth.runner.id],
     );
+    } // The Runner-side state is already committed during a recovery retry.
 
-    const updatedErrand = await customerClient.query(
+    let updatedErrandRows: Array<{ id: string }> = [];
+    if (errand.status !== "cancelled") {
+      const updatedErrand = await customerClient.query(
       `UPDATE public.errands
        SET status = 'cancelled',
            cancellation_reason = $3,
@@ -334,9 +370,13 @@ export async function POST(request: Request, context: RouteContext) {
          AND customer_id = $2::uuid
          AND status IN ('assigned', 'accepted', 'in_progress')
        RETURNING id`,
-      [errand.id, errand.customer_id, cancellationReason],
-    );
-    if (!updatedErrand.rows[0]) {
+      [errand.id, errand.customer_id, isRecovery ? priorCancellation!.reason : cancellationReason],
+      );
+      updatedErrandRows = updatedErrand.rows;
+    } else {
+      updatedErrandRows = [{ id: errand.id }];
+    }
+    if (!updatedErrandRows[0]) {
       await rollback(customerClient);
       customerTransactionOpen = false;
       await rollback(runnerClient);
@@ -375,25 +415,34 @@ export async function POST(request: Request, context: RouteContext) {
       }
     }
 
-    await customerClient.query(
-      `INSERT INTO public.errand_events (
-         errand_id, actor_id, event_type, from_status, to_status, note, metadata
-       )
-       VALUES ($1::uuid, NULL, 'runner_cancelled', $2, 'cancelled', $3, $4::jsonb)`,
-      [
-        errand.id,
-        errand.status,
-        cancellationReason,
-        JSON.stringify({
-          source: "runner_app",
-          runnerRef: auth.runner.id,
-          runnerJobId: job.id,
-          cancellationStage,
-          pickupVerified: false,
-          customerReputationDeduction: 0,
-        }),
-      ],
-    );
+    if (!isRecovery || errand.status !== "cancelled") {
+      await customerClient.query(
+        `INSERT INTO public.errand_events (
+           errand_id, actor_id, event_type, from_status, to_status, note, metadata
+         )
+         SELECT $1::uuid, NULL, 'runner_cancelled', $2, 'cancelled', $3, $4::jsonb
+         WHERE NOT EXISTS (
+           SELECT 1 FROM public.errand_events
+           WHERE errand_id = $1::uuid
+             AND event_type = 'runner_cancelled'
+             AND metadata->>'runnerJobId' = $5
+         )`,
+        [
+          errand.id,
+          errand.status,
+          isRecovery ? priorCancellation!.reason : cancellationReason,
+          JSON.stringify({
+            source: "runner_app",
+            runnerRef: auth.runner.id,
+            runnerJobId: job.id,
+            cancellationStage,
+            pickupVerified: false,
+            customerReputationDeduction: 0,
+          }),
+          job.id,
+        ],
+      );
+    }
 
     await customerClient.query(
       `UPDATE public.customer_runner_dispatch_outbox

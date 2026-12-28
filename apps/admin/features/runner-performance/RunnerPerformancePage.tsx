@@ -17,6 +17,7 @@ type PointRule = {
   event_type: string;
   label: string;
   points: number;
+  qualification_threshold_percent: number | string | null;
   is_active: boolean;
 };
 
@@ -40,7 +41,16 @@ const fieldStyle = {
 const ALLOWED_EVENTS = [
   { value: "errand_completed", label: "Completed errand" },
   { value: "positive_customer_rating", label: "Positive Customer rating" },
+  { value: "acceptance_rate_qualified", label: "Acceptance rate meets threshold" },
+  { value: "low_cancellation_rate", label: "Cancellation rate meets threshold" },
+  { value: "verified_complaint", label: "Verified complaint" },
+  { value: "verified_general_issue", label: "Verified general issue" },
+  { value: "verified_behaviour", label: "Verified behaviour issue" },
 ];
+const QUALIFICATION_EVENTS = new Set([
+  "acceptance_rate_qualified",
+  "low_cancellation_rate",
+]);
 
 export default function RunnerPerformancePage() {
   const [tiers, setTiers] = useState<Tier[]>([]);
@@ -49,6 +59,7 @@ export default function RunnerPerformancePage() {
     eventType: "errand_completed",
     label: "Completed errand",
     points: "",
+    thresholdPercent: "",
     isActive: true,
   });
   const [loading, setLoading] = useState(true);
@@ -105,6 +116,22 @@ export default function RunnerPerformancePage() {
       setError("Enter a valid point-rule label and whole-number value.");
       return;
     }
+    const threshold = newRule.thresholdPercent.trim() === "" ? null : Number(newRule.thresholdPercent);
+    if (
+      QUALIFICATION_EVENTS.has(newRule.eventType) &&
+      (threshold === null || !Number.isFinite(threshold) || threshold < 0 || threshold > 100)
+    ) {
+      setError("Enter the qualification threshold as a percentage from 0 to 100.");
+      return;
+    }
+    if (
+      newRule.isActive &&
+      ((["errand_completed", "positive_customer_rating", "acceptance_rate_qualified", "low_cancellation_rate"].includes(newRule.eventType) && points <= 0) ||
+        (["verified_complaint", "verified_general_issue", "verified_behaviour"].includes(newRule.eventType) && points >= 0))
+    ) {
+      setError("Active positive performance rules need positive points; verified issue rules need negative points. Deactivate a rule to stop applying it.");
+      return;
+    }
     if (rules.some((rule) => rule.event_type === newRule.eventType)) {
       setError("This point rule already exists. Edit the existing rule below.");
       return;
@@ -113,6 +140,7 @@ export default function RunnerPerformancePage() {
       event_type: newRule.eventType,
       label: newRule.label.trim(),
       points,
+      qualification_threshold_percent: threshold,
       is_active: newRule.isActive,
     }].sort((a, b) => a.event_type.localeCompare(b.event_type)));
     setNotice("Point rule added to the unsaved settings.");
@@ -132,11 +160,17 @@ export default function RunnerPerformancePage() {
           tiers: tiers.map((tier) => ({
             tierKey: tier.tier_key,
             pointsRequired: tier.points_required,
+            maximumCancellationRate: Number(tier.maximum_cancellation_rate),
           })),
           pointRules: rules.map((rule) => ({
             eventType: rule.event_type,
             label: rule.label,
             points: rule.points,
+            qualificationThresholdPercent:
+              rule.qualification_threshold_percent === null ||
+              rule.qualification_threshold_percent === ""
+                ? null
+                : Number(rule.qualification_threshold_percent),
             isActive: rule.is_active,
           })),
         }),
@@ -237,7 +271,22 @@ export default function RunnerPerformancePage() {
                         Required points
                         <input type="number" min={0} step={1} value={tier.points_required ?? ""} disabled={tier.sort_order === 0} onChange={(event) => updateTier(tier.tier_key, event.target.value)} style={fieldStyle} />
                       </label>
-                      <div style={{ fontSize: 12, color: "#64748B" }}>Cancellation requirement: {Number(tier.maximum_cancellation_rate).toFixed(1)}% or below</div>
+                      <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
+                        Maximum cancellation rate (%)
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step={0.1}
+                          value={tier.maximum_cancellation_rate}
+                          onChange={(event) => setTiers((current) => current.map((item) =>
+                            item.tier_key === tier.tier_key
+                              ? { ...item, maximum_cancellation_rate: event.target.value }
+                              : item
+                          ))}
+                          style={fieldStyle}
+                        />
+                      </label>
                     </div>
                   ))}
                 </div>
@@ -249,16 +298,30 @@ export default function RunnerPerformancePage() {
               {!rules.length ? <p className="muted">No point rules configured yet. Add the first rule below.</p> : (
                 <div style={{ display: "grid", gap: 10 }}>
                   {rules.map((rule) => (
-                    <div key={rule.event_type} style={{ display: "grid", gridTemplateColumns: "minmax(160px,1fr) minmax(150px,200px) minmax(110px,130px) 100px", gap: 12, alignItems: "center", padding: 12, border: "1px solid #E2E8F0", borderRadius: 10 }}>
+                    <div key={rule.event_type} style={{ display: "grid", gridTemplateColumns: "minmax(150px,1fr) minmax(130px,180px) minmax(100px,120px) minmax(110px,140px) 90px", gap: 12, alignItems: "center", padding: 12, border: "1px solid #E2E8F0", borderRadius: 10 }}>
                       <div><strong>{rule.label}</strong><div style={{ color: "#64748B", fontSize: 12 }}>{rule.event_type}</div></div>
                       <input aria-label={`Label for ${rule.event_type}`} value={rule.label} onChange={(event) => updateRule(rule.event_type, { label: event.target.value })} style={fieldStyle} />
                       <input aria-label={`Points for ${rule.event_type}`} type="number" step={1} value={rule.points} onChange={(event) => updateRule(rule.event_type, { points: Number(event.target.value) })} style={fieldStyle} />
+                      <input
+                        aria-label={`Qualification threshold percentage for ${rule.event_type}`}
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={0.1}
+                        disabled={!QUALIFICATION_EVENTS.has(rule.event_type)}
+                        value={rule.qualification_threshold_percent ?? ""}
+                        onChange={(event) => updateRule(rule.event_type, {
+                          qualification_threshold_percent: event.target.value === "" ? null : Number(event.target.value),
+                        })}
+                        placeholder="Threshold %"
+                        style={fieldStyle}
+                      />
                       <label style={{ display: "flex", gap: 7, alignItems: "center", color: "#142B3A", fontSize: 13 }}><input type="checkbox" checked={rule.is_active} onChange={(event) => updateRule(rule.event_type, { is_active: event.target.checked })} /> Active</label>
                     </div>
                   ))}
                 </div>
               )}
-              <div style={{ display: "grid", gridTemplateColumns: "minmax(150px,1fr) minmax(150px,1fr) 120px 100px auto", gap: 10, marginTop: 20, alignItems: "end" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "minmax(150px,1fr) minmax(150px,1fr) 120px 120px 100px auto", gap: 10, marginTop: 20, alignItems: "end" }}>
                 <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>Event
                   <select value={newRule.eventType} onChange={(event) => {
                     const item = ALLOWED_EVENTS.find((entry) => entry.value === event.target.value);
@@ -272,6 +335,18 @@ export default function RunnerPerformancePage() {
                 </label>
                 <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>Points (+ / −)
                   <input type="number" step={1} value={newRule.points} onChange={(event) => setNewRule((current) => ({ ...current, points: event.target.value }))} style={fieldStyle} />
+                </label>
+                <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>Threshold %
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={0.1}
+                    disabled={!QUALIFICATION_EVENTS.has(newRule.eventType)}
+                    value={newRule.thresholdPercent}
+                    onChange={(event) => setNewRule((current) => ({ ...current, thresholdPercent: event.target.value }))}
+                    style={fieldStyle}
+                  />
                 </label>
                 <label style={{ display: "flex", gap: 7, alignItems: "center", minHeight: 42, color: "#142B3A", fontSize: 13 }}><input type="checkbox" checked={newRule.isActive} onChange={(event) => setNewRule((current) => ({ ...current, isActive: event.target.checked }))} /> Active</label>
                 <button type="button" className="button" onClick={addRule}>Add rule</button>

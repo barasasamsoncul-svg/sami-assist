@@ -66,7 +66,7 @@ export type RunnerProfile = {
   ratingAverage: number;
   ratingCount: number;
   ratingDeduction: number;
-  acceptanceRate: number;
+  acceptanceRate: number | null;
   acceptanceSampleSize: number;
   acceptedOfferCount: number;
   cancellationRate: number;
@@ -78,6 +78,7 @@ export type RunnerProfile = {
   nextPerformanceTierKey: string | null;
   nextPerformanceTier: string | null;
   nextPerformanceTierPoints: number | null;
+  nextPerformanceTierMaximumCancellationRate: number | null;
   performancePeriodStart: string;
   performancePeriodEnd: string;
 };

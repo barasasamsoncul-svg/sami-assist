@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { reputationIncidentKey } from "@/apps/runner/server/reputation-performance-metrics.mjs";
 
 import {
   authenticateAdmin,
@@ -140,6 +141,8 @@ export async function POST(request: Request) {
   const description = typeof value.description === "string" ? value.description.trim() : "";
   const sourceType = value.sourceType === undefined ? "admin_review" : value.sourceType;
   const sourceRef = typeof value.sourceRef === "string" ? value.sourceRef.trim() : "";
+  const reversesEventId = typeof value.reversesEventId === "string" ? value.reversesEventId.trim() : "";
+  const isReversal = eventKind === "reversal";
 
   if (subjectType !== "customer" && subjectType !== "runner") {
     return respond({ ok: false, error: "Choose a Customer or Runner account." }, 400);
@@ -147,11 +150,14 @@ export async function POST(request: Request) {
   if (!UUID.test(subjectRef)) {
     return respond({ ok: false, error: "The account reference is invalid." }, 400);
   }
-  if (typeof severity !== "string" || !Object.hasOwn(DEDUCTIONS, severity)) {
+  if (!isReversal && (typeof severity !== "string" || !Object.hasOwn(DEDUCTIONS, severity))) {
     return respond({ ok: false, error: "Choose a valid issue severity." }, 400);
   }
-  if (!["complaint", "general_issue", "behaviour"].includes(String(eventKind))) {
-    return respond({ ok: false, error: "Choose a complaint, general issue or behaviour event." }, 400);
+  if (!["complaint", "general_issue", "behaviour", "reversal"].includes(String(eventKind))) {
+    return respond({ ok: false, error: "Choose a complaint, general issue, behaviour event or reversal." }, 400);
+  }
+  if (isReversal && (!UUID.test(reversesEventId) || sourceType !== "admin_review")) {
+    return respond({ ok: false, error: "A valid original event ID and Admin review source are required to reverse a reputation deduction." }, 400);
   }
   if (description.length < 2 || description.length > 1200) {
     return respond({ ok: false, error: "The verified issue description must contain 2–1,200 characters." }, 400);
@@ -159,8 +165,10 @@ export async function POST(request: Request) {
   if (sourceType !== "admin_review" && sourceType !== "support_ticket") {
     return respond({ ok: false, error: "Unsupported reputation event source." }, 400);
   }
-  if (sourceType === "support_ticket" && !UUID.test(sourceRef)) {
-    return respond({ ok: false, error: "A valid support ticket reference is required." }, 400);
+  // Every submission needs a stable incident reference. The UI retains the
+  // same UUID after a timeout so retries hit the database uniqueness key.
+  if (!UUID.test(sourceRef)) {
+    return respond({ ok: false, error: "A stable incident reference is required. Retry the same review with its original reference." }, 400);
   }
   if (sourceType === "support_ticket" && subjectType !== "runner") {
     return respond({ ok: false, error: "Customer-created support tickets can only be used to assess the Runner assigned to the linked errand." }, 400);
@@ -192,7 +200,7 @@ export async function POST(request: Request) {
     }
 
     let ticketMetadata: Record<string, unknown> = {};
-    let resolvedSourceRef = sourceRef || crypto.randomUUID();
+    let resolvedSourceRef = sourceRef;
 
     if (sourceType === "support_ticket") {
       const ticket = await customerQuery<{
@@ -246,14 +254,52 @@ export async function POST(request: Request) {
       resolvedSourceRef = row.id;
     }
 
-    const normalizedEventType =
-      eventKind === "complaint"
+    const normalizedEventType = isReversal
+      ? "reversal"
+      : eventKind === "complaint"
         ? "verified_complaint"
         : eventKind === "behaviour"
           ? "verified_behaviour"
           : "verified_general_issue";
-    const deduction = DEDUCTIONS[severity as keyof typeof DEDUCTIONS];
-    const result = await runnerQuery(
+    const deduction = isReversal ? 0 : DEDUCTIONS[severity as keyof typeof DEDUCTIONS];
+    const incidentKey = reputationIncidentKey(subjectType, sourceType, resolvedSourceRef);
+
+    let reversalOriginal: { id: string; delta: number | string; severity: string | null; event_type: string } | null = null;
+    if (isReversal) {
+      const originalResult = await runnerQuery<{
+        id: string;
+        delta: number | string;
+        severity: string | null;
+        event_type: string;
+      }>(
+        `SELECT id::text AS id, delta, severity, event_type
+         FROM public.runner_reputation_events
+         WHERE id = $1::uuid
+           AND subject_type = $2
+           AND subject_ref = $3
+           AND event_type IN ('verified_complaint', 'verified_general_issue', 'verified_behaviour')
+           AND delta < 0
+         LIMIT 1`,
+        [reversesEventId, subjectType, subjectRef],
+      );
+      reversalOriginal = originalResult.rows[0] ?? null;
+      if (!reversalOriginal) {
+        return respond({ ok: false, error: "The original verified deduction was not found for this account." }, 404);
+      }
+    }
+
+    const result = await runnerQuery<{
+      id: string;
+      subject_type: string;
+      subject_ref: string;
+      event_type: string;
+      severity: string;
+      delta: number | string;
+      description: string;
+      source_type: string;
+      source_ref: string;
+      created_at: string;
+    }>(
       `INSERT INTO public.runner_reputation_events (
          subject_type,
          subject_ref,
@@ -268,30 +314,116 @@ export async function POST(request: Request) {
        )
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
        ON CONFLICT (subject_type, source_type, source_ref) DO NOTHING
-       RETURNING id, subject_type, subject_ref, event_type, severity,
-                 delta, description, source_type, source_ref, created_at`,
+       RETURNING id::text AS id, subject_type, subject_ref, event_type, severity,
+                 delta, description, source_type, source_ref, created_at::text AS created_at`,
       [
         subjectType,
         subjectRef,
         normalizedEventType,
-        severity,
-        -deduction,
+        isReversal ? reversalOriginal!.severity : severity,
+        isReversal ? -Number(reversalOriginal!.delta) : -deduction,
         description,
         sourceType,
         resolvedSourceRef,
         auth.user.id,
         JSON.stringify({
           verified: true,
+          incidentKey,
+          ...(isReversal ? { reversesEventId: reversalOriginal!.id } : {}),
           ...ticketMetadata,
         }),
       ],
     );
 
-    if (!result.rows[0]) {
-      return respond({ ok: false, error: "A reputation event for this source has already been recorded." }, 409);
+    // A timeout retry returns the original event instead of reporting a
+    // misleading failure. Its UUID is also the idempotency key for points.
+    const event = result.rows[0] ?? (await runnerQuery<{
+      id: string;
+      subject_type: string;
+      subject_ref: string;
+      event_type: string;
+      severity: string;
+      delta: number | string;
+      description: string;
+      source_type: string;
+      source_ref: string;
+      created_at: string;
+    }>(
+      `SELECT id::text AS id, subject_type, subject_ref, event_type, severity,
+              delta, description, source_type, source_ref, created_at::text AS created_at
+       FROM public.runner_reputation_events
+       WHERE subject_type = $1
+         AND source_type = $2
+         AND source_ref = $3
+       LIMIT 1`,
+      [subjectType, sourceType, resolvedSourceRef],
+    )).rows[0];
+
+    if (!event || event.subject_ref !== subjectRef || event.event_type !== normalizedEventType) {
+      return respond({ ok: false, error: "The incident reference is already attached to a different reputation event." }, 409);
     }
 
-    return respond({ ok: true, event: result.rows[0] }, 201);
+    if (subjectType === "runner" && !isReversal) {
+      await runnerQuery(
+        `INSERT INTO public.runner_performance_point_events (
+           runner_id,
+           event_type,
+           points,
+           source_type,
+           source_ref,
+           period_start,
+           description
+         )
+         SELECT
+           $1::uuid,
+           rule.event_type,
+           rule.points,
+           'runner_reputation_event',
+           $2,
+           date_trunc('quarter', now())::date,
+           'Performance adjustment for a verified Admin reputation event.'
+         FROM public.runner_performance_point_rules AS rule
+         WHERE rule.event_type = $3
+           AND rule.is_active = true
+           AND rule.points <> 0
+         ON CONFLICT (runner_id, source_type, source_ref) DO NOTHING`,
+        [subjectRef, event.id, normalizedEventType],
+      );
+    }
+
+    if (subjectType === "runner" && isReversal && reversalOriginal) {
+      await runnerQuery(
+        `INSERT INTO public.runner_performance_point_events (
+           runner_id,
+           event_type,
+           points,
+           source_type,
+           source_ref,
+           period_start,
+           description
+         )
+         SELECT
+           original.runner_id,
+           'reversal',
+           -original.points,
+           'runner_reputation_reversal',
+           $2,
+           date_trunc('quarter', now())::date,
+           'Performance point reversal for an Admin-reversed reputation deduction.'
+         FROM public.runner_performance_point_events AS original
+         WHERE original.runner_id = $1::uuid
+           AND original.source_type = 'runner_reputation_event'
+           AND original.source_ref = $2
+         ON CONFLICT (runner_id, source_type, source_ref) DO NOTHING`,
+        [subjectRef, reversalOriginal.id],
+      );
+    }
+
+    return respond({
+      ok: true,
+      alreadyRecorded: !result.rows[0],
+      event,
+    }, result.rows[0] ? 201 : 200);
   } catch (cause) {
     console.error(
       "[SaMi admin reputation event] Save failed.",

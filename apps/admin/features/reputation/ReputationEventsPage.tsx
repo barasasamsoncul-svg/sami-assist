@@ -7,6 +7,7 @@ import Brand from "@/components/Brand";
 type EventResponse = {
   ok: boolean;
   error?: string;
+  alreadyRecorded?: boolean;
   event?: {
     id: string;
     event_type: string;
@@ -43,6 +44,7 @@ export default function ReputationEventsPage() {
   const [subjectType, setSubjectType] = useState<"customer" | "runner">("customer");
   const [subjectRef, setSubjectRef] = useState("");
   const [eventKind, setEventKind] = useState("complaint");
+  const [reversesEventId, setReversesEventId] = useState("");
   const [severity, setSeverity] = useState("minor");
   const [description, setDescription] = useState("");
   const [sourceType, setSourceType] = useState<"admin_review" | "support_ticket">("admin_review");
@@ -155,6 +157,27 @@ export default function ReputationEventsPage() {
       setError("Enter the support ticket ID that supports this decision.");
       return;
     }
+    if (eventKind === "reversal" && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(reversesEventId.trim())) {
+      setError("Enter the original verified deduction event UUID to reverse.");
+      return;
+    }
+    if (eventKind === "reversal" && sourceType !== "admin_review") {
+      setError("A reversal must use an Admin review record as its evidence source.");
+      return;
+    }
+
+    // Generate a single incident UUID and retain it in state after failures.
+    // A retry therefore reuses exactly the same database idempotency key.
+    const storedIncidentRef = sourceType === "admin_review"
+      ? window.sessionStorage.getItem("sami-admin-reputation-incident-ref") || ""
+      : "";
+    const incidentRef = sourceType === "support_ticket"
+      ? sourceRef.trim()
+      : sourceRef.trim() || storedIncidentRef || crypto.randomUUID();
+    if (sourceType === "admin_review") {
+      window.sessionStorage.setItem("sami-admin-reputation-incident-ref", incidentRef);
+      if (!sourceRef.trim()) setSourceRef(incidentRef);
+    }
 
     setSaving(true);
     setError("");
@@ -172,7 +195,8 @@ export default function ReputationEventsPage() {
           severity,
           description: description.trim(),
           sourceType,
-          ...(sourceType === "support_ticket" ? { sourceRef: sourceRef.trim() } : {}),
+          sourceRef: incidentRef,
+          ...(eventKind === "reversal" ? { reversesEventId: reversesEventId.trim() } : {}),
         }),
       });
 
@@ -186,12 +210,15 @@ export default function ReputationEventsPage() {
         throw new Error(data.error || "The reputation event could not be recorded.");
       }
 
+      const adjustment = Number(data.event.delta);
       setNotice(
-        `Verified ${data.event.event_type.replaceAll("_", " ")} recorded. ${Math.abs(Number(data.event.delta)).toFixed(2)} points deducted from the ${subjectType} reputation score.`,
+        `Verified ${data.event.event_type.replaceAll("_", " ")} ${data.alreadyRecorded ? "was already recorded" : "recorded"}. ${Math.abs(adjustment).toFixed(2)} reputation points ${adjustment < 0 ? "deducted" : "restored"} for this ${subjectType} account.`,
       );
       setSubjectRef("");
       setDescription("");
+      setReversesEventId("");
       setSourceRef("");
+      window.sessionStorage.removeItem("sami-admin-reputation-incident-ref");
       setSelectedTicketId("");
       setSubjectRef("");
       setVerified(false);
@@ -297,16 +324,26 @@ export default function ReputationEventsPage() {
 
                 <label style={{ display: "grid", gap: 6, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
                   Verified issue type
-                  <select value={eventKind} onChange={(event) => setEventKind(event.target.value)} style={fieldStyle}>
+                  <select value={eventKind} onChange={(event) => {
+                    const next = event.target.value;
+                    setEventKind(next);
+                    if (next === "reversal") {
+                      setSourceType("admin_review");
+                      setSourceRef("");
+                      setSelectedTicketId("");
+                      setTicketLookupError("");
+                    }
+                  }} style={fieldStyle}>
                     <option value="complaint">Complaint</option>
                     <option value="general_issue">General issue</option>
                     <option value="behaviour">Behaviour</option>
+                    <option value="reversal">Reverse a verified deduction</option>
                   </select>
                 </label>
 
                 <label style={{ display: "grid", gap: 6, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
                   Severity
-                  <select value={severity} onChange={(event) => setSeverity(event.target.value)} style={fieldStyle}>
+                  <select value={severity} disabled={eventKind === "reversal"} onChange={(event) => setSeverity(event.target.value)} style={fieldStyle}>
                     <option value="minor">Minor · −0.10</option>
                     <option value="moderate">Moderate · −0.25</option>
                     <option value="serious">Serious · −0.50</option>
@@ -316,9 +353,10 @@ export default function ReputationEventsPage() {
 
                 <label style={{ display: "grid", gap: 6, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
                   Evidence source
-                  <select value={sourceType} onChange={(event) => {
+                  <select value={sourceType} disabled={eventKind === "reversal"} onChange={(event) => {
                     const next = event.target.value as "admin_review" | "support_ticket";
                     setSourceType(next);
+                    window.sessionStorage.removeItem("sami-admin-reputation-incident-ref");
                     setSourceRef("");
                     setSelectedTicketId("");
                     setSubjectRef("");
@@ -346,6 +384,13 @@ export default function ReputationEventsPage() {
                 </label>
               </div>
 
+              {eventKind === "reversal" ? (
+                <label style={{ display: "grid", gap: 6, marginTop: 16, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
+                  Original verified deduction event UUID
+                  <input value={reversesEventId} onChange={(event) => setReversesEventId(event.target.value)} placeholder="Paste the original event UUID" style={fieldStyle} />
+                </label>
+              ) : null}
+
               {sourceType === "support_ticket" && ticketLookupError ? <div className="alert error" role="alert">{ticketLookupError}</div> : null}
               {sourceType === "support_ticket" && subjectRef ? <div className="alert" role="status">The ticket is verified and linked to Runner {subjectRef}.</div> : null}
               {sourceType === "support_ticket" && !loadingTickets && resolvedTickets.length === 0 && !ticketLookupError ? <div className="alert" role="status">No resolved or closed support tickets are available.</div> : null}
@@ -357,15 +402,19 @@ export default function ReputationEventsPage() {
 
               <label style={{ display: "flex", gap: 10, alignItems: "flex-start", marginTop: 18, color: "#142B3A", fontSize: 13, lineHeight: 1.5 }}>
                 <input type="checkbox" checked={verified} onChange={(event) => setVerified(event.target.checked)} style={{ marginTop: 3 }} />
-                <span>I confirm that this issue has been reviewed and verified, and that the selected account is responsible for it.</span>
+                <span>{eventKind === "reversal"
+                  ? "I confirm that this original deduction was reviewed and should be reversed."
+                  : "I confirm that this issue has been reviewed and verified, and that the selected account is responsible for it."}</span>
               </label>
 
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, marginTop: 18, flexWrap: "wrap" }}>
                 <span style={{ color: "#64748B", fontSize: 13 }}>
-                  This action deducts {deductions[severity]} points and is retained in the reputation audit ledger.
+                  {eventKind === "reversal"
+                    ? "This action restores the original verified deduction once and records the reversal."
+                    : `This action deducts ${deductions[severity]} points and is retained in the reputation audit ledger.`}
                 </span>
                 <button type="button" className="button" disabled={saving || !verified} onClick={() => void submit()}>
-                  {saving ? "Recording…" : "Apply verified deduction"}
+                  {saving ? "Recording…" : eventKind === "reversal" ? "Reverse deduction" : "Apply verified deduction"}
                 </button>
               </div>
             </section>

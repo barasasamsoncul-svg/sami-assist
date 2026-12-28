@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { applyRatingDelta, percentageRate } from "@/apps/runner/server/reputation-performance-metrics.mjs";
 import { getCurrentUser } from "@/lib/auth";
 import { query } from "@/lib/db";
 import { createR2ReadUrl } from "@/lib/storage/r2";
@@ -85,13 +86,19 @@ export async function GET(request: Request) {
     };
 
     try {
-      const customerErrands = await query<{ id: string }>(
-        `SELECT id::text AS id
+      const customerErrands = await query<{ id: string; status: string }>(
+        `SELECT id::text AS id,
+                status
          FROM public.errands
          WHERE customer_id = $1::uuid`,
         [profile.id],
       );
       const errandRefs = customerErrands.rows.map((item) => item.id);
+      // Cancellation rate uses only final outcomes; active and unresolved errands
+      // must not dilute the Customer's cancellation history.
+      const finalizedErrandRefs = customerErrands.rows
+        .filter((item) => item.status === "completed" || item.status === "cancelled")
+        .map((item) => item.id);
 
       const [feedbackResult, reputationResult, cancellationResult] =
         await Promise.all([
@@ -111,13 +118,14 @@ export async function GET(request: Request) {
             [profile.id],
           ),
           runnerQuery<{ cancelled_count: number | string }>(
-            `SELECT COUNT(*)::int AS cancelled_count
+            `SELECT COUNT(DISTINCT source_ref)::int AS cancelled_count
              FROM public.runner_reputation_events
              WHERE subject_type = 'customer'
                AND subject_ref = $1
                AND event_type = 'customer_cancellation'
-               AND delta = -0.10`,
-            [profile.id],
+               AND delta = -0.10
+               AND source_ref = ANY($2::text[])`,
+            [profile.id, finalizedErrandRefs],
           ),
         ]);
 
@@ -125,20 +133,18 @@ export async function GET(request: Request) {
       const reputationDelta = Number(reputationResult.rows[0]?.delta ?? 0);
       const deduction = Math.max(0, -reputationDelta);
       const baseRating = Number(feedback?.average ?? 5);
-      const errandCount = errandRefs.length;
+      const errandCount = finalizedErrandRefs.length;
       const cancelledCount = Number(cancellationResult.rows[0]?.cancelled_count ?? 0);
 
       rating = {
-        average: Number(Math.max(0, Math.min(5, baseRating + reputationDelta)).toFixed(2)),
+        average: applyRatingDelta(baseRating, reputationDelta),
         count: Number(feedback?.count ?? 0),
         deduction: Number(deduction.toFixed(2)),
         available: true,
       };
 
       cancellation = {
-        rate: errandCount > 0
-          ? Number(((cancelledCount / errandCount) * 100).toFixed(1))
-          : 0,
+        rate: percentageRate(cancelledCount, errandCount) ?? 0,
         cancelledCount,
         errandCount,
         available: true,

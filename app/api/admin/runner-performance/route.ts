@@ -28,7 +28,7 @@ export async function GET(request: Request) {
          ORDER BY sort_order ASC`,
       ),
       runnerQuery(
-        `SELECT event_type, label, points, is_active
+        `SELECT event_type, label, points, qualification_threshold_percent, is_active
          FROM public.runner_performance_point_rules
          ORDER BY event_type ASC`,
       ),
@@ -73,7 +73,11 @@ export async function PATCH(request: Request) {
       typeof tier.tierKey !== "string" ||
       !/^[a-z][a-z0-9_-]{1,39}$/.test(tier.tierKey) ||
       (tier.pointsRequired !== null &&
-        (!Number.isInteger(tier.pointsRequired) || Number(tier.pointsRequired) < 0))
+        (!Number.isInteger(tier.pointsRequired) || Number(tier.pointsRequired) < 0)) ||
+      typeof tier.maximumCancellationRate !== "number" ||
+      !Number.isFinite(tier.maximumCancellationRate) ||
+      tier.maximumCancellationRate < 0 ||
+      tier.maximumCancellationRate > 100
     ) {
       return response({ ok: false, error: "Each tier needs a valid key and non-negative point threshold." }, 400);
     }
@@ -82,6 +86,26 @@ export async function PATCH(request: Request) {
   const allowedPointEvents = new Set([
     "errand_completed",
     "positive_customer_rating",
+    "acceptance_rate_qualified",
+    "low_cancellation_rate",
+    "verified_complaint",
+    "verified_general_issue",
+    "verified_behaviour",
+  ]);
+  const qualificationEvents = new Set([
+    "acceptance_rate_qualified",
+    "low_cancellation_rate",
+  ]);
+  const positivePointEvents = new Set([
+    "errand_completed",
+    "positive_customer_rating",
+    "acceptance_rate_qualified",
+    "low_cancellation_rate",
+  ]);
+  const deductionPointEvents = new Set([
+    "verified_complaint",
+    "verified_general_issue",
+    "verified_behaviour",
   ]);
   for (const item of pointRules) {
     if (!item || typeof item !== "object" || Array.isArray(item)) {
@@ -97,7 +121,20 @@ export async function PATCH(request: Request) {
       !Number.isInteger(rule.points) ||
       Number(rule.points) < -100000 ||
       Number(rule.points) > 100000 ||
-      (rule.isActive !== undefined && typeof rule.isActive !== "boolean")
+      (rule.isActive !== undefined && typeof rule.isActive !== "boolean") ||
+      (rule.qualificationThresholdPercent !== null &&
+        rule.qualificationThresholdPercent !== undefined &&
+        (typeof rule.qualificationThresholdPercent !== "number" ||
+          !Number.isFinite(rule.qualificationThresholdPercent) ||
+          rule.qualificationThresholdPercent < 0 ||
+          rule.qualificationThresholdPercent > 100)) ||
+      (qualificationEvents.has(String(rule.eventType)) &&
+        (typeof rule.qualificationThresholdPercent !== "number" ||
+          !Number.isFinite(rule.qualificationThresholdPercent) ||
+          rule.qualificationThresholdPercent < 0 ||
+          rule.qualificationThresholdPercent > 100)) ||
+      (rule.isActive !== false && positivePointEvents.has(String(rule.eventType)) && Number(rule.points) <= 0) ||
+      (rule.isActive !== false && deductionPointEvents.has(String(rule.eventType)) && Number(rule.points) >= 0)
     ) {
       return response({ ok: false, error: "A point rule has an invalid event, label, point value or active state." }, 400);
     }
@@ -111,10 +148,11 @@ export async function PATCH(request: Request) {
       const result = await client.query(
         `UPDATE public.runner_performance_tiers
          SET points_required = $2,
+             maximum_cancellation_rate = $3,
              updated_at = now()
          WHERE tier_key = $1
          RETURNING tier_key`,
-        [item.tierKey, item.pointsRequired],
+        [item.tierKey, item.pointsRequired, item.maximumCancellationRate],
       );
       if (!result.rows[0]) {
         await client.query("ROLLBACK");
@@ -125,17 +163,19 @@ export async function PATCH(request: Request) {
     for (const item of pointRules as Array<Record<string, unknown>>) {
       await client.query(
         `INSERT INTO public.runner_performance_point_rules
-           (event_type, label, points, is_active, updated_at)
-         VALUES ($1, $2, $3, $4, now())
+           (event_type, label, points, qualification_threshold_percent, is_active, updated_at)
+         VALUES ($1, $2, $3, $4, $5, now())
          ON CONFLICT (event_type) DO UPDATE SET
            label = EXCLUDED.label,
            points = EXCLUDED.points,
+           qualification_threshold_percent = EXCLUDED.qualification_threshold_percent,
            is_active = EXCLUDED.is_active,
            updated_at = now()`,
         [
           item.eventType,
           String(item.label).trim(),
           item.points,
+          item.qualificationThresholdPercent ?? null,
           item.isActive !== false,
         ],
       );

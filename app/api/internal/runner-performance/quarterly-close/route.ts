@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { databasePool } from "@/apps/runner/server/db";
+import { isQuarterlyPromotionEligible, percentageRate } from "@/apps/runner/server/reputation-performance-metrics.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -92,7 +93,7 @@ export async function POST(request: Request) {
            AND period_start = $2::date`,
         [runner.id, periodStart],
       );
-      const points = Number(pointsResult.rows[0]?.points ?? 0);
+      let points = Number(pointsResult.rows[0]?.points ?? 0);
 
       const cancellationResult = await client.query<{
         sample_size: number | string;
@@ -113,6 +114,7 @@ export async function POST(request: Request) {
                AND c.runner_id = $1::uuid
                AND c.cancelled_by = 'runner'
                AND c.cancellation_stage IN ('accepted', 'in_progress')
+               AND c.created_at >= $2::date
                AND c.created_at < $3::date
              ORDER BY c.created_at DESC, c.id DESC
              LIMIT 1
@@ -120,6 +122,7 @@ export async function POST(request: Request) {
            WHERE j.accepted_runner_id = $1::uuid
              AND j.accepted_at IS NOT NULL
              AND (j.status = 'completed' OR runner_cancellation.id IS NOT NULL)
+             AND COALESCE(j.completed_at, runner_cancellation.created_at, j.updated_at) >= $2::date
              AND COALESCE(j.completed_at, runner_cancellation.created_at, j.updated_at) < $3::date
            ORDER BY
              COALESCE(j.completed_at, runner_cancellation.created_at, j.updated_at) DESC,
@@ -130,9 +133,88 @@ export async function POST(request: Request) {
       );
       const sampleSize = Number(cancellationResult.rows[0]?.sample_size ?? 0);
       const cancellationCount = Number(cancellationResult.rows[0]?.cancellation_count ?? 0);
-      const cancellationRate = sampleSize > 0
-        ? Number((cancellationCount / sampleSize * 100).toFixed(2))
-        : 0;
+      const cancellationRate = percentageRate(cancellationCount, sampleSize) ?? 0;
+
+      // Quarterly qualification uses only decisions made in this quarter.
+      // The active Admin rules carry their own threshold and points value.
+      const acceptanceResult = await client.query<{
+        sample_size: number | string;
+        accepted_count: number | string;
+      }>(
+        `SELECT
+           COUNT(*)::int AS sample_size,
+           COUNT(*) FILTER (WHERE recent.offer_status = 'accepted')::int AS accepted_count
+         FROM (
+           SELECT o.offer_status
+           FROM public.runner_job_offers AS o
+           WHERE o.runner_id = $1::uuid
+             AND o.offer_status IN ('accepted', 'declined', 'expired')
+             AND COALESCE(o.responded_at, o.created_at) >= $2::date
+             AND COALESCE(o.responded_at, o.created_at) < $3::date
+           ORDER BY COALESCE(o.responded_at, o.created_at) DESC, o.id DESC
+           LIMIT 100
+         ) AS recent`,
+        [runner.id, periodStart, periodEnd],
+      );
+      const acceptanceSampleSize = Number(acceptanceResult.rows[0]?.sample_size ?? 0);
+      const acceptedCount = Number(acceptanceResult.rows[0]?.accepted_count ?? 0);
+      const acceptanceRate = percentageRate(acceptedCount, acceptanceSampleSize);
+
+      if (sampleSize > 0 || acceptanceSampleSize > 0) {
+        const qualificationRules = await client.query<{
+          event_type: string;
+          points: number | string;
+          qualification_threshold_percent: number | string | null;
+        }>(
+          `SELECT event_type, points, qualification_threshold_percent
+           FROM public.runner_performance_point_rules
+           WHERE is_active = true
+             AND points <> 0
+             AND event_type IN ('acceptance_rate_qualified', 'low_cancellation_rate')
+             AND qualification_threshold_percent IS NOT NULL`,
+        );
+
+        for (const rule of qualificationRules.rows) {
+          const threshold = Number(rule.qualification_threshold_percent);
+          const qualifies = rule.event_type === "acceptance_rate_qualified"
+            ? acceptanceRate !== null && acceptanceRate >= threshold
+            : sampleSize > 0 && cancellationRate <= threshold;
+          if (!qualifies) continue;
+
+          await client.query(
+            `INSERT INTO public.runner_performance_point_events (
+               runner_id,
+               event_type,
+               points,
+               source_type,
+               source_ref,
+               period_start,
+               description
+             )
+             VALUES ($1::uuid, $2, $3, 'quarterly_performance', $4, $5::date, $6)
+             ON CONFLICT (runner_id, source_type, source_ref) DO NOTHING`,
+            [
+              runner.id,
+              rule.event_type,
+              Number(rule.points),
+              `${periodStart}:${rule.event_type}`,
+              periodStart,
+              rule.event_type === "acceptance_rate_qualified"
+                ? `Quarterly acceptance rate met the configured ${threshold}% requirement.`
+                : `Quarterly Runner cancellation rate met the configured maximum of ${threshold}%.`,
+            ],
+          );
+        }
+
+        const updatedPoints = await client.query<{ points: number | string }>(
+          `SELECT COALESCE(SUM(points), 0)::int AS points
+           FROM public.runner_performance_point_events
+           WHERE runner_id = $1::uuid
+             AND period_start = $2::date`,
+          [runner.id, periodStart],
+        );
+        points = Number(updatedPoints.rows[0]?.points ?? 0);
+      }
 
       const currentResult = await client.query<{
         tier_key: string;
@@ -177,8 +259,13 @@ export async function POST(request: Request) {
       const promoted = Boolean(
         nextTier &&
         nextTier.points_required !== null &&
-        points >= nextTier.points_required &&
-        cancellationRate <= Number(nextTier.maximum_cancellation_rate),
+        isQuarterlyPromotionEligible(
+          points,
+          nextTier.points_required,
+          cancellationRate,
+          Number(nextTier.maximum_cancellation_rate),
+          sampleSize,
+        ),
       );
       const tierAfter = promoted ? nextTier!.tier_key : currentTier.tier_key;
 

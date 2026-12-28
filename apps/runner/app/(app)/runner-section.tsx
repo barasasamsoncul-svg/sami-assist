@@ -354,12 +354,16 @@ function PerformanceOverview({
   const progress = runner.nextPerformanceTierPoints && runner.nextPerformanceTierPoints > 0
     ? Math.max(0, Math.min(100, runner.performancePoints / runner.nextPerformanceTierPoints * 100))
     : 0;
-  const cancellationEligible = runner.cancellationRate <= 4;
+  const cancellationThreshold = runner.nextPerformanceTierMaximumCancellationRate;
+  const cancellationEligible =
+    runner.cancellationSampleSize > 0 &&
+    cancellationThreshold !== null &&
+    runner.cancellationRate <= cancellationThreshold;
 
   const metrics = [
     { label: "General rating", value: `${runner.ratingAverage.toFixed(2)} / 5`, detail: `${runner.ratingCount} Customer ratings` },
-    { label: "Acceptance rate", value: `${runner.acceptanceRate.toFixed(1)}%`, detail: `Last ${runner.acceptanceSampleSize} incoming errands decided` },
-    { label: "Cancellation rate", value: `${runner.cancellationRate.toFixed(1)}%`, detail: `${runner.cancellationCount} Runner cancellations in last ${runner.cancellationSampleSize} eligible outcomes` },
+    { label: "Acceptance rate", value: runner.acceptanceRate === null ? "—" : `${runner.acceptanceRate.toFixed(1)}%`, detail: runner.acceptanceSampleSize > 0 ? `Last ${runner.acceptanceSampleSize} incoming errands decided` : "No completed offer decisions yet" },
+    { label: "Cancellation rate", value: runner.cancellationSampleSize > 0 ? `${runner.cancellationRate.toFixed(1)}%` : "—", detail: runner.cancellationSampleSize > 0 ? `${runner.cancellationCount} Runner cancellations in last ${runner.cancellationSampleSize} eligible outcomes` : "No eligible errand outcomes yet" },
   ];
 
   return (
@@ -385,9 +389,13 @@ function PerformanceOverview({
         <View style={[styles.informationRow, { borderBottomColor: colors.divider }]}>
           <Ionicons name={cancellationEligible ? "checkmark-circle" : "alert-circle"} size={18} color={cancellationEligible ? colors.success : colors.red} />
           <Text style={[styles.secondaryText, { color: colors.textMuted }]}>
-            {cancellationEligible
-              ? "Your cancellation rate meets the maximum 4% tier-promotion requirement."
-              : "Your cancellation rate is above 4%. You must bring it to 4% or below to qualify for promotion."}
+            {cancellationThreshold === null
+              ? "The next tier's cancellation requirement has not been configured."
+              : runner.cancellationSampleSize === 0
+                ? "There are no eligible errand outcomes yet, so cancellation qualification is not available."
+                : cancellationEligible
+                  ? `Your cancellation rate meets the maximum ${cancellationThreshold.toFixed(1)}% requirement for the next tier.`
+                  : `Your cancellation rate is above the next tier's maximum ${cancellationThreshold.toFixed(1)}% requirement.`}
           </Text>
         </View>
         <Text style={[styles.bodyText, { color: colors.textMuted }]}>
