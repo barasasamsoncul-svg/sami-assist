@@ -1,0 +1,285 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { Client } from "pg";
+
+import { isRunnerCancellationRetry } from "../apps/runner/server/reputation-performance-metrics.mjs";
+import { sortRunnerMigrationFiles } from "../scripts/runner-migration-order.mjs";
+
+const databaseUrl = process.env.TEST_RUNNER_DATABASE_URL;
+
+test("PostgreSQL enforces reputation migrations, decisions, idempotency and cancellation recovery", {
+  skip: !databaseUrl,
+}, async () => {
+  const databaseName = `sami_reputation_${randomUUID().replaceAll("-", "")}`;
+  const adminUrl = new URL(databaseUrl);
+  adminUrl.pathname = "/postgres";
+  const testUrl = new URL(databaseUrl);
+  testUrl.pathname = `/${databaseName}`;
+
+  const admin = new Client({ connectionString: adminUrl.toString() });
+  await admin.connect();
+  await admin.query(`CREATE DATABASE "${databaseName}"`);
+
+  const runner = new Client({ connectionString: testUrl.toString() });
+  const customer = new Client({ connectionString: testUrl.toString() });
+
+  try {
+    await Promise.all([runner.connect(), customer.connect()]);
+    await runner.query(`
+      CREATE TABLE public.schema_migrations (
+        version text PRIMARY KEY,
+        applied_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE TABLE public.runner_accounts (
+        id uuid PRIMARY KEY
+      );
+      CREATE TABLE public.runner_jobs (
+        id uuid PRIMARY KEY,
+        status text NOT NULL DEFAULT 'offered'
+      );
+      CREATE TABLE public.runner_job_offers (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        job_id uuid NOT NULL REFERENCES public.runner_jobs(id) ON DELETE CASCADE,
+        runner_id uuid NOT NULL REFERENCES public.runner_accounts(id) ON DELETE CASCADE,
+        offer_status text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        expires_at timestamptz NOT NULL DEFAULT now() + interval '1 minute',
+        responded_at timestamptz,
+        UNIQUE (job_id, runner_id)
+      );
+      CREATE TABLE public.runner_customer_ratings (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        job_id uuid NOT NULL UNIQUE REFERENCES public.runner_jobs(id) ON DELETE CASCADE,
+        score smallint NOT NULL,
+        reason text,
+        CONSTRAINT runner_customer_rating_reason_check
+          CHECK (
+            (score <= 3 AND reason IS NOT NULL AND char_length(trim(reason)) BETWEEN 1 AND 160)
+            OR (score >= 4 AND reason IS NULL)
+          )
+      );
+    `);
+
+    const migrations = sortRunnerMigrationFiles([
+      "2026-12-28-runner-reputation-performance-audit-fixes.sql",
+      "2026-12-28-runner-reputation-performance.sql",
+    ]);
+    for (const file of migrations) {
+      const sql = await readFile(
+        new URL(`../apps/runner/database/migrations/${file}`, import.meta.url),
+        "utf8",
+      );
+      await runner.query(sql);
+    }
+
+    const runnerA = randomUUID();
+    const runnerB = randomUUID();
+    const jobId = randomUUID();
+    await runner.query(
+      "INSERT INTO public.runner_accounts (id) VALUES ($1::uuid), ($2::uuid)",
+      [runnerA, runnerB],
+    );
+    await runner.query(
+      "INSERT INTO public.runner_jobs (id) VALUES ($1::uuid)",
+      [jobId],
+    );
+
+    // The corrected schema accepts a three-star rating without a reason,
+    // while still rejecting a one- or two-star rating without one.
+    await runner.query(
+      "INSERT INTO public.runner_customer_ratings (job_id, score, reason) VALUES ($1::uuid, 3, NULL)",
+      [jobId],
+    );
+    await assert.rejects(
+      runner.query(
+        "INSERT INTO public.runner_customer_ratings (job_id, score, reason) VALUES ($1::uuid, 2, NULL)",
+        [randomUUID()],
+      ),
+      (error) => error?.code === "23514",
+    );
+
+    // Accepting B must not rewrite A's earlier decline.
+    const declineJobId = randomUUID();
+    await runner.query("INSERT INTO public.runner_jobs (id) VALUES ($1::uuid)", [declineJobId]);
+    await runner.query(
+      `INSERT INTO public.runner_job_offers (job_id, runner_id, offer_status)
+       VALUES ($1::uuid, $2::uuid, 'declined'), ($1::uuid, $3::uuid, 'offered')`,
+      [declineJobId, runnerA, runnerB],
+    );
+    await runner.query(
+      `UPDATE public.runner_job_offers
+       SET offer_status = CASE WHEN runner_id = $2::uuid THEN 'accepted' ELSE 'withdrawn' END,
+           responded_at = now()
+       WHERE job_id = $1::uuid AND offer_status = 'offered'`,
+      [declineJobId, runnerB],
+    );
+    const offerStates = await runner.query(
+      "SELECT runner_id::text, offer_status FROM public.runner_job_offers WHERE job_id = $1::uuid ORDER BY runner_id",
+      [declineJobId],
+    );
+    assert.equal(offerStates.rows.find((row) => row.runner_id === runnerA)?.offer_status, "declined");
+    assert.equal(offerStates.rows.find((row) => row.runner_id === runnerB)?.offer_status, "accepted");
+
+    // Completion-point source keys prevent duplicate awards on retries.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await runner.query(
+        `INSERT INTO public.runner_performance_point_events (
+           runner_id, job_id, event_type, points, source_type, source_ref,
+           period_start, description
+         )
+         VALUES ($1::uuid, $2::uuid, 'errand_completed', 50,
+                 'runner_job_completed', $2::text,
+                 date_trunc('quarter', now())::date, 'Completed errand.')
+         ON CONFLICT (runner_id, source_type, source_ref) DO NOTHING`,
+        [runnerA, jobId],
+      );
+    }
+    const points = await runner.query(
+      `SELECT COUNT(*)::int AS count
+       FROM public.runner_performance_point_events
+       WHERE runner_id = $1::uuid
+         AND source_type = 'runner_job_completed'
+         AND source_ref = $2`,
+      [runnerA, jobId],
+    );
+    assert.equal(points.rows[0].count, 1);
+
+    // The partial unique index allows only one reversal per original event,
+    // even when two Admin requests race with different incident references.
+    const original = await runner.query(
+      `INSERT INTO public.runner_reputation_events (
+         subject_type, subject_ref, event_type, delta, description,
+         source_type, source_ref
+       )
+       VALUES ('runner', $1, 'verified_complaint', -0.25, 'Verified incident.',
+               'admin_review', $2)
+       RETURNING id::text AS id`,
+      [runnerA, randomUUID()],
+    );
+    const originalId = original.rows[0].id;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await runner.query(
+        `INSERT INTO public.runner_reputation_events (
+           subject_type, subject_ref, event_type, delta, description,
+           source_type, source_ref, metadata
+         )
+         VALUES ('runner', $1, 'reversal', 0.25, 'Reversed verified incident.',
+                 'admin_review', $2, jsonb_build_object('reversesEventId', $3))
+         ON CONFLICT DO NOTHING`,
+        [runnerA, randomUUID(), originalId],
+      );
+    }
+    const reversals = await runner.query(
+      `SELECT COUNT(*)::int AS count
+       FROM public.runner_reputation_events
+       WHERE event_type = 'reversal'
+         AND metadata->>'reversesEventId' = $1`,
+      [originalId],
+    );
+    assert.equal(reversals.rows[0].count, 1);
+
+    // Simulate the Runner database committing while Customer finalisation
+    // rolls back. The persisted cancellation record authorises a retry that
+    // completes Customer state without inserting a second Runner cancellation.
+    await runner.query(`
+      ALTER TABLE public.runner_jobs ADD COLUMN accepted_runner_id uuid;
+      CREATE TABLE public.runner_job_cancellations (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        job_id uuid NOT NULL REFERENCES public.runner_jobs(id),
+        runner_id uuid NOT NULL REFERENCES public.runner_accounts(id),
+        cancelled_by text NOT NULL,
+        cancellation_stage text NOT NULL,
+        reason_code text NOT NULL,
+        reason text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE TABLE public.customer_errands_for_recovery (
+        id uuid PRIMARY KEY,
+        status text NOT NULL
+      );
+    `);
+    const recoveryJobId = randomUUID();
+    const customerErrandId = randomUUID();
+    await runner.query(
+      "INSERT INTO public.runner_jobs (id, status, accepted_runner_id) VALUES ($1::uuid, 'accepted', $2::uuid)",
+      [recoveryJobId, runnerA],
+    );
+    await customer.query(
+      "INSERT INTO public.customer_errands_for_recovery (id, status) VALUES ($1::uuid, 'accepted')",
+      [customerErrandId],
+    );
+
+    await runner.query("BEGIN");
+    await runner.query(
+      "UPDATE public.runner_jobs SET status = 'cancelled' WHERE id = $1::uuid",
+      [recoveryJobId],
+    );
+    await runner.query(
+      `INSERT INTO public.runner_job_cancellations (
+         job_id, runner_id, cancelled_by, cancellation_stage, reason_code, reason
+       )
+       VALUES ($1::uuid, $2::uuid, 'runner', 'accepted',
+               'runner_cancelled_before_pickup', 'Runner cancelled before pickup.')`,
+      [recoveryJobId, runnerA],
+    );
+    await runner.query("COMMIT");
+
+    await customer.query("BEGIN");
+    await customer.query(
+      "UPDATE public.customer_errands_for_recovery SET status = 'cancelled' WHERE id = $1::uuid",
+      [customerErrandId],
+    );
+    await customer.query("ROLLBACK");
+    const customerBeforeRetry = await customer.query(
+      "SELECT status FROM public.customer_errands_for_recovery WHERE id = $1::uuid",
+      [customerErrandId],
+    );
+    assert.equal(customerBeforeRetry.rows[0].status, "accepted");
+
+    const jobState = await runner.query(
+      "SELECT status FROM public.runner_jobs WHERE id = $1::uuid",
+      [recoveryJobId],
+    );
+    const priorCancellation = await runner.query(
+      `SELECT cancellation_stage, reason
+       FROM public.runner_job_cancellations
+       WHERE job_id = $1::uuid
+         AND runner_id = $2::uuid
+         AND cancelled_by = 'runner'
+         AND reason_code = 'runner_cancelled_before_pickup'
+       ORDER BY created_at DESC, id DESC
+       LIMIT 1`,
+      [recoveryJobId, runnerA],
+    );
+    assert.equal(
+      isRunnerCancellationRetry(jobState.rows[0].status, priorCancellation.rows[0]),
+      true,
+    );
+
+    await customer.query("BEGIN");
+    await customer.query(
+      "UPDATE public.customer_errands_for_recovery SET status = 'cancelled' WHERE id = $1::uuid",
+      [customerErrandId],
+    );
+    await customer.query("COMMIT");
+    const customerAfterRetry = await customer.query(
+      "SELECT status FROM public.customer_errands_for_recovery WHERE id = $1::uuid",
+      [customerErrandId],
+    );
+    const cancellationCount = await runner.query(
+      "SELECT COUNT(*)::int AS count FROM public.runner_job_cancellations WHERE job_id = $1::uuid",
+      [recoveryJobId],
+    );
+    assert.equal(customerAfterRetry.rows[0].status, "cancelled");
+    assert.equal(cancellationCount.rows[0].count, 1);
+  } finally {
+    await Promise.all([
+      customer.end().catch(() => undefined),
+      runner.end().catch(() => undefined),
+    ]);
+    await admin.query(`DROP DATABASE IF EXISTS "${databaseName}"`).catch(() => undefined);
+    await admin.end();
+  }
+});
