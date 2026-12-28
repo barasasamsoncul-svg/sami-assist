@@ -109,12 +109,12 @@ useEffect(() => {
               onToggleAvailability={() => void toggleAvailability()}
               onOpenSection={dashboard.openDashboardSection}
               offersCount={jobs.offers.length}
-              ratingAverage={runner?.ratingAverage ?? 5}
+              ratingAverage={runner?.ratingAverage ?? null}
               ratingCount={runner?.ratingCount ?? 0}
               acceptanceRate={runner?.acceptanceRate ?? null}
-              cancellationRate={runner?.cancellationRate ?? 0}
-              performanceTier={runner?.performanceTier ?? "Silver"}
-              performancePoints={runner?.performancePoints ?? 0}
+              cancellationRate={runner?.cancellationRate ?? null}
+              performanceTier={runner?.performanceTier ?? null}
+              performancePoints={runner?.performancePoints ?? null}
               nextPerformanceTier={runner?.nextPerformanceTier ?? null}
               nextPerformanceTierPoints={runner?.nextPerformanceTierPoints ?? null}
               activeErrand={false}

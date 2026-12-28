@@ -67,12 +67,12 @@ type Props = {
   onToggleAvailability: () => void;
   onOpenSection: (section: RunnerDashboardSection) => void;
   offersCount: number;
-  ratingAverage?: number;
+  ratingAverage?: number | null;
   ratingCount?: number;
   acceptanceRate?: number | null;
-  cancellationRate?: number;
-  performanceTier?: string;
-  performancePoints?: number;
+  cancellationRate?: number | null;
+  performanceTier?: string | null;
+  performancePoints?: number | null;
   nextPerformanceTier?: string | null;
   nextPerformanceTierPoints?: number | null;
   activeErrand: boolean;
@@ -128,12 +128,12 @@ export function SaMiRunnerDashboardChrome({
   onToggleAvailability,
   onOpenSection,
   offersCount,
-  ratingAverage = 5,
+  ratingAverage = null,
   ratingCount = 0,
   acceptanceRate = null,
-  cancellationRate = 0,
-  performanceTier = "Silver",
-  performancePoints = 0,
+  cancellationRate = null,
+  performanceTier = null,
+  performancePoints = null,
   nextPerformanceTier = null,
   nextPerformanceTierPoints = null,
   activeErrand,
@@ -152,10 +152,10 @@ export function SaMiRunnerDashboardChrome({
 
   const safeTop = Math.max(topInset, insets.top, 0);
   const safeBottom = Math.max(bottomInset, insets.bottom, 0);
-  const tierProgressPercent = nextPerformanceTierPoints && nextPerformanceTierPoints > 0
+  const tierProgressPercent = performancePoints !== null && nextPerformanceTierPoints !== null && nextPerformanceTierPoints > 0
     ? Math.max(0, Math.min(100, (performancePoints / nextPerformanceTierPoints) * 100))
     : 0;
-  const pointsToNextTier = nextPerformanceTierPoints === null
+  const pointsToNextTier = nextPerformanceTierPoints === null || performancePoints === null
     ? null
     : Math.max(0, nextPerformanceTierPoints - performancePoints);
 
@@ -992,7 +992,7 @@ export function SaMiRunnerDashboardChrome({
                         },
                       ]}
                     >
-                      {performanceTier} tier
+                      {performanceTier ? `${performanceTier} tier` : "Tier unavailable"}
                     </Text>
                   </View>
 
@@ -1024,8 +1024,8 @@ export function SaMiRunnerDashboardChrome({
                     ]}
                   >
                     {nextPerformanceTierPoints === null
-                      ? `${performancePoints.toLocaleString()} PTS`
-                      : `${performancePoints.toLocaleString()} / ${nextPerformanceTierPoints.toLocaleString()} PTS`}
+                      ? performancePoints === null ? "— PTS" : `${performancePoints.toLocaleString()} PTS`
+                      : `${performancePoints?.toLocaleString() ?? "—"} / ${nextPerformanceTierPoints.toLocaleString()} PTS`}
                   </Text>
                 </View>
 
@@ -1058,7 +1058,7 @@ export function SaMiRunnerDashboardChrome({
                     ]}
                   >
                     {pointsToNextTier === null
-                      ? "Next tier points are being configured"
+                      ? "Tier progress is unavailable until performance data is loaded"
                       : `${pointsToNextTier.toLocaleString()} points to ${nextPerformanceTier ?? "next tier"}`}
                   </Text>
 
@@ -1127,12 +1127,12 @@ export function SaMiRunnerDashboardChrome({
               <View style={styles.performanceMetricRow}>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`Runner rating ${ratingAverage.toFixed(2)} based on ${ratingCount} Customer ratings`}
+                  accessibilityLabel={ratingAverage === null ? "Runner rating not yet available" : `Runner rating ${ratingAverage.toFixed(2)} based on ${ratingCount} Customer ratings`}
                   onPress={() => openSection("performance")}
                   style={styles.performanceMetric}
                 >
                   <Ionicons name="star" size={20} color={gold} />
-                  <Text style={[styles.performanceMetricValue, { color: colors.text }]}>{ratingAverage.toFixed(2)}</Text>
+                  <Text style={[styles.performanceMetricValue, { color: colors.text }]}>{ratingAverage === null ? "—" : ratingAverage.toFixed(2)}</Text>
                   <Text style={[styles.performanceMetricLabel, { color: colors.textMuted }]}>Rating</Text>
                 </Pressable>
 
@@ -1156,7 +1156,7 @@ export function SaMiRunnerDashboardChrome({
                   style={styles.performanceMetric}
                 >
                   <Ionicons name="close-circle-outline" size={20} color={colors.danger} />
-                  <Text style={[styles.performanceMetricValue, { color: colors.text }]}>{cancellationRate.toFixed(1)}%</Text>
+                  <Text style={[styles.performanceMetricValue, { color: colors.text }]}>{cancellationRate === null ? "—" : `${cancellationRate.toFixed(1)}%`}</Text>
                   <Text style={[styles.performanceMetricLabel, { color: colors.textMuted }]}>Cancellation</Text>
                 </Pressable>
               </View>

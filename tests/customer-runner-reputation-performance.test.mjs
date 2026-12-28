@@ -170,3 +170,74 @@ test("Runner iOS VoIP pod does not force a static framework into the aggregate t
   const podspec = read("../apps/runner/modules/sami-voip/ios/SaMiVoip.podspec");
   assert.doesNotMatch(podspec, /s\.static_framework = true/);
 });
+
+
+test("Three-star Runner ratings do not require a reason and cannot block completion", () => {
+  const migration = read("../apps/runner/database/migrations/2026-12-28-runner-reputation-performance-audit-fixes.sql");
+  const status = read("../app/api/runner/jobs/[id]/status/route.ts");
+  const ratingReasons = read("../apps/admin/features/customer-rating-reasons/CustomerRatingReasonsPage.tsx");
+  assert.match(migration, /score < 3[\s\S]*?OR score = 3/);
+  assert.match(status, /ratingScore < 3/);
+  assert.match(ratingReasons, /one- or two-star rating/);
+  assert.match(migration, /DO \$\$[\s\S]*?END \$\$;/);
+});
+
+test("Errand completion points are recorded at Runner completion, not gated by Customer rating", () => {
+  const status = read("../app/api/runner/jobs/[id]/status/route.ts");
+  const customerRating = read("../app/api/customer/errands/[id]/rating/route.ts");
+  assert.match(status, /transition\.toStatus === "completed"[\s\S]*?rule\.event_type = 'errand_completed'/);
+  assert.match(status, /ON CONFLICT \(runner_id, source_type, source_ref\) DO NOTHING/);
+  assert.doesNotMatch(customerRating, /rule\.event_type = 'errand_completed'/);
+  assert.match(customerRating, /rule\.event_type = 'positive_customer_rating'/);
+});
+
+test("Runner profile exposes configured tier cancellation ceiling and returns null for missing metric samples", () => {
+  const profile = read("../app/api/runner/me/route.ts");
+  const types = read("../apps/runner/src/api.ts");
+  const dashboard = read("../apps/runner/src/features/runner-dashboard/RunnerDashboardView.tsx");
+  const chrome = read("../apps/runner/src/components/RunnerDashboardChrome.tsx");
+  assert.match(profile, /next_tier\.maximum_cancellation_rate AS next_tier_maximum_cancellation_rate/);
+  assert.match(profile, /WHEN acceptance\.acceptance_sample_size = 0 THEN NULL/);
+  assert.match(profile, /WHEN cancellation\.cancellation_sample_size = 0 THEN NULL/);
+  assert.match(profile, /acceptanceRate: row\.acceptance_rate === null \? null/);
+  assert.match(profile, /cancellationRate: row\.cancellation_rate === null \? null/);
+  assert.match(types, /ratingAverage: number \| null/);
+  assert.match(types, /cancellationRate: number \| null/);
+  assert.doesNotMatch(dashboard, /ratingAverage=\{runner\?\.ratingAverage \?\? 5\}/);
+  assert.doesNotMatch(dashboard, /cancellationRate=\{runner\?\.cancellationRate \?\? 0\}/);
+  assert.match(chrome, /ratingAverage === null \? "—"/);
+});
+
+test("Dispatch treats unavailable Runner history as unknown rather than perfect metrics", () => {
+  const dispatch = read("../apps/runner/server/automatic-dispatch.ts");
+  assert.match(dispatch, /WHEN COUNT\(\*\) = 0 THEN NULL/);
+  assert.match(dispatch, /acceptance\.acceptance_rate DESC NULLS LAST/);
+  assert.match(dispatch, /cancellation\.cancellation_rate ASC NULLS LAST/);
+  assert.match(dispatch, /ratings\.average_rating DESC NULLS LAST/);
+});
+
+test("Runner cancellation UI submits the optional reason supported by the API", () => {
+  const ui = read("../apps/runner/src/features/runner-dashboard/components/RunnerErrandExperience.tsx");
+  const api = read("../apps/runner/src/api.ts");
+  assert.match(ui, /cancelRunnerJob\(currentJob\.id, cancellationReason\.trim\(\) \|\| undefined\)/);
+  assert.match(ui, /maxLength=\{1000\}/);
+  assert.match(api, /body: normalizedReason \? \{ reason: normalizedReason \} : \{\}/);
+});
+
+test("Admin can inspect the reputation ledger and initiate a single reversal", () => {
+  const api = read("../app/api/admin/reputation-events/route.ts");
+  const page = read("../apps/admin/features/reputation/ReputationEventsPage.tsx");
+  assert.match(api, /FROM public\.runner_reputation_events[\s\S]*?metadata->>'reversesEventId'/);
+  assert.match(page, /Reputation ledger/);
+  assert.match(page, /Reverse this deduction/);
+  assert.match(page, /reverses_event_id === item\.id/);
+});
+
+test("Support inbox API and Admin UI page through the full ticket list", () => {
+  const api = read("../app/api/support/tickets/route.ts");
+  const page = read("../apps/admin/features/support/SupportInboxPage.tsx");
+  assert.match(api, /LIMIT \$3 OFFSET \$4/);
+  assert.match(api, /hasMore: result\.rows\.length === limit/);
+  assert.match(page, /URLSearchParams\(\{ limit: "100", offset: String\(offset\) \}\)/);
+  assert.match(page, /Load more tickets/);
+});

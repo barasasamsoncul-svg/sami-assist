@@ -36,9 +36,53 @@ export async function GET(request: Request) {
   const auth = await authenticateAdmin(request);
   if (auth.response) return auth.response;
 
-  const ticketId = new URL(request.url).searchParams.get("ticketId")?.trim() ?? "";
+  const params = new URL(request.url).searchParams;
+  const ticketId = params.get("ticketId")?.trim() ?? "";
+  const subjectType = params.get("subjectType");
+  const subjectRef = params.get("subjectRef")?.trim() ?? "";
+
+  if ((subjectType === "customer" || subjectType === "runner") && UUID.test(subjectRef)) {
+    try {
+      const ledger = await runnerQuery<{
+        id: string;
+        event_type: string;
+        severity: string | null;
+        delta: string | number;
+        description: string;
+        source_type: string;
+        source_ref: string;
+        reverses_event_id: string | null;
+        created_at: string;
+      }>(
+        `SELECT
+           id::text AS id,
+           event_type,
+           severity,
+           delta,
+           description,
+           source_type,
+           source_ref,
+           metadata->>'reversesEventId' AS reverses_event_id,
+           created_at::text AS created_at
+         FROM public.runner_reputation_events
+         WHERE subject_type = $1
+           AND subject_ref = $2
+         ORDER BY created_at DESC, id DESC
+         LIMIT 100`,
+        [subjectType, subjectRef],
+      );
+      return respond({ ok: true, events: ledger.rows });
+    } catch (cause) {
+      console.error(
+        "[SaMi admin reputation event] Ledger lookup failed.",
+        cause instanceof Error ? cause.message : "Unknown error",
+      );
+      return respond({ ok: false, error: "The reputation ledger could not be loaded." }, 503);
+    }
+  }
+
   if (!UUID.test(ticketId)) {
-    return respond({ ok: false, error: "A valid support ticket ID is required." }, 400);
+    return respond({ ok: false, error: "A valid support ticket ID or account reference is required." }, 400);
   }
 
   try {

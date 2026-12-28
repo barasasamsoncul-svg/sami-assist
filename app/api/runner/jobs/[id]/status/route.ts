@@ -851,6 +851,29 @@ export async function POST(
       ],
     );
 
+    // Completion points are awarded on the Runner's durable completion
+    // transition, independently of whether the Customer later submits a rating.
+    // The Runner/job source key prevents duplicate awards if the status request
+    // is retried after the completion has already been committed.
+    if (transition.toStatus === "completed") {
+      await client.query(
+        `INSERT INTO public.runner_performance_point_events (
+           runner_id, job_id, event_type, points, source_type,
+           source_ref, period_start, description
+         )
+         SELECT $1::uuid, $2::uuid, rule.event_type, rule.points,
+                'runner_job_completed', $2::text,
+                date_trunc('quarter', now())::date,
+                'Runner completed the SaMi errand.'
+         FROM public.runner_performance_point_rules AS rule
+         WHERE rule.event_type = 'errand_completed'
+           AND rule.is_active = true
+           AND rule.points <> 0
+         ON CONFLICT (runner_id, source_type, source_ref) DO NOTHING`,
+        [auth.runner.id, id],
+      );
+    }
+
     /*
      * Queue the Customer-side projection.
      *

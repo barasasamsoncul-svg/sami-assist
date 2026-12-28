@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Brand from "@/components/Brand";
 
 type TicketStatus = "open" | "in_progress" | "waiting_customer" | "resolved" | "closed";
@@ -60,6 +60,9 @@ export default function SupportInboxPage() {
   const [selectedId, setSelectedId] = useState("");
   const [detail, setDetail] = useState<TicketDetail | null>(null);
   const [loadingTickets, setLoadingTickets] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [nextOffset, setNextOffset] = useState(0);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [filterStatus, setFilterStatus] = useState<"all" | TicketStatus>("all");
   const [message, setMessage] = useState("");
@@ -69,11 +72,14 @@ export default function SupportInboxPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const loadTickets = useCallback(async () => {
-    setLoadingTickets(true);
+  const loadTickets = useCallback(async (offset = 0, append = false) => {
+    if (append) setLoadingMore(true);
+    else setLoadingTickets(true);
     setError("");
     try {
-      const response = await fetch("/api/support/tickets?limit=100", {
+      const params = new URLSearchParams({ limit: "100", offset: String(offset) });
+      if (filterStatus !== "all") params.set("status", filterStatus);
+      const response = await fetch(`/api/support/tickets?${params.toString()}`, {
         credentials: "same-origin",
         cache: "no-store",
       });
@@ -85,13 +91,17 @@ export default function SupportInboxPage() {
       if (!response.ok || !Array.isArray(data.tickets)) {
         throw new Error(data.error || "Support tickets could not be loaded.");
       }
-      setTickets(data.tickets as SupportTicket[]);
+      const nextTickets = data.tickets as SupportTicket[];
+      setTickets((current) => append ? [...current, ...nextTickets] : nextTickets);
+      setHasMore(Boolean(data.hasMore));
+      setNextOffset(Number.isSafeInteger(data.nextOffset) ? data.nextOffset : offset + nextTickets.length);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Support tickets could not be loaded.");
     } finally {
       setLoadingTickets(false);
+      setLoadingMore(false);
     }
-  }, []);
+  }, [filterStatus]);
 
   const loadDetail = useCallback(async (ticketId: string) => {
     if (!ticketId) {
@@ -131,12 +141,7 @@ export default function SupportInboxPage() {
     if (selectedId) void loadDetail(selectedId);
   }, [selectedId, loadDetail]);
 
-  const visibleTickets = useMemo(
-    () => filterStatus === "all"
-      ? tickets
-      : tickets.filter((ticket) => ticket.status === filterStatus),
-    [tickets, filterStatus],
-  );
+  const visibleTickets = tickets;
 
   async function saveMessage() {
     if (!selectedId || !message.trim()) {
@@ -291,6 +296,17 @@ export default function SupportInboxPage() {
                     </button>
                   ))}
                 </div>
+                {hasMore ? (
+                  <button
+                    type="button"
+                    className="button ghost"
+                    disabled={loadingMore || loadingTickets}
+                    onClick={() => void loadTickets(nextOffset, true)}
+                    style={{ marginTop: 12, width: "100%" }}
+                  >
+                    {loadingMore ? "Loading more tickets…" : "Load more tickets"}
+                  </button>
+                ) : null}
               )}
             </section>
 

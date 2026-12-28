@@ -19,7 +19,7 @@ ALTER TABLE public.runner_customer_ratings
 
 -- Positive Runner behaviour is an audited event that can award configured
 -- performance points without changing the Runner's star-rating aggregate.
-DO $
+DO $$
 DECLARE
   event_type_constraint record;
 BEGIN
@@ -35,7 +35,7 @@ BEGIN
       event_type_constraint.conname
     );
   END LOOP;
-END $;
+END $$;
 
 ALTER TABLE public.runner_reputation_events
   ADD CONSTRAINT runner_reputation_events_event_type_check

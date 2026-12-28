@@ -1,6 +1,5 @@
 
 import { NextResponse } from "next/server";
-import { percentageRate } from "@/apps/runner/server/reputation-performance-metrics.mjs";
 
 import { authenticateRunner } from "@/apps/runner/server/auth";
 import {
@@ -27,13 +26,13 @@ type RunnerProfileRow = {
   vehicle_registration: string | null;
   is_online: boolean;
   last_heartbeat_at: string | null;
-  rating_average: number | string;
+  rating_average: number | string | null;
   rating_count: number | string;
   rating_deduction: number | string;
-  acceptance_rate: number | string;
+  acceptance_rate: number | string | null;
   acceptance_sample_size: number | string;
   accepted_offer_count: number | string;
-  cancellation_rate: number | string;
+  cancellation_rate: number | string | null;
   cancellation_sample_size: number | string;
   cancellation_count: number | string;
   performance_points: number | string;
@@ -42,6 +41,7 @@ type RunnerProfileRow = {
   next_tier_key: string | null;
   next_tier_label: string | null;
   next_tier_points: number | string | null;
+  next_tier_maximum_cancellation_rate: number | string | null;
   period_start: string;
   period_end: string;
 };
@@ -211,15 +211,15 @@ function shapeRunner(row: RunnerProfileRow) {
       row.vehicle_type,
     ),
 
-    ratingAverage: Number(row.rating_average ?? 5),
+    ratingAverage: row.rating_average === null ? null : Number(row.rating_average),
     ratingCount: Number(row.rating_count ?? 0),
     ratingDeduction: Number(row.rating_deduction ?? 0),
 
-    acceptanceRate: Number(row.acceptance_rate ?? 100),
+    acceptanceRate: row.acceptance_rate === null ? null : Number(row.acceptance_rate),
     acceptanceSampleSize,
     acceptedOfferCount: Number(row.accepted_offer_count ?? 0),
 
-    cancellationRate: percentageRate(cancellationCount, cancellationSampleSize) ?? 0,
+    cancellationRate: row.cancellation_rate === null ? null : Number(row.cancellation_rate),
     cancellationSampleSize,
     cancellationCount,
 
@@ -231,6 +231,9 @@ function shapeRunner(row: RunnerProfileRow) {
     nextPerformanceTierPoints: row.next_tier_points === null
       ? null
       : Number(row.next_tier_points),
+    nextPerformanceTierMaximumCancellationRate: row.next_tier_maximum_cancellation_rate === null
+      ? null
+      : Number(row.next_tier_maximum_cancellation_rate),
     performancePeriodStart: row.period_start,
     performancePeriodEnd: row.period_end,
 
@@ -258,7 +261,7 @@ export async function GET(request: Request) {
            0,
            LEAST(
              5,
-             COALESCE(ratings.rating_average, 5) + COALESCE(reputation.rating_delta, 0)
+             ratings.rating_average + COALESCE(reputation.rating_delta, 0)
            )
          )::numeric(4,2) AS rating_average,
          COALESCE(ratings.rating_count, 0)::int AS rating_count,
@@ -266,7 +269,7 @@ export async function GET(request: Request) {
          acceptance.acceptance_sample_size,
          acceptance.accepted_offer_count,
          CASE
-           WHEN acceptance.acceptance_sample_size = 0 THEN 100.00
+           WHEN acceptance.acceptance_sample_size = 0 THEN NULL
            ELSE ROUND(
              acceptance.accepted_offer_count::numeric
              / acceptance.acceptance_sample_size * 100,
@@ -276,7 +279,7 @@ export async function GET(request: Request) {
          cancellation.cancellation_sample_size,
          cancellation.cancellation_count,
          CASE
-           WHEN cancellation.cancellation_sample_size = 0 THEN 0.00
+           WHEN cancellation.cancellation_sample_size = 0 THEN NULL
            ELSE ROUND(
              cancellation.cancellation_count::numeric
              / cancellation.cancellation_sample_size * 100,
@@ -289,6 +292,7 @@ export async function GET(request: Request) {
          next_tier.tier_key AS next_tier_key,
          next_tier.label AS next_tier_label,
          next_tier.points_required AS next_tier_points,
+         next_tier.maximum_cancellation_rate AS next_tier_maximum_cancellation_rate,
          date_trunc('quarter', now())::date::text AS period_start,
          (date_trunc('quarter', now()) + interval '3 months')::date::text AS period_end,
          a.id,
@@ -385,7 +389,8 @@ export async function GET(request: Request) {
          LIMIT 1
        ) AS current_tier ON true
        LEFT JOIN LATERAL (
-         SELECT t.tier_key, t.label, t.points_required
+         SELECT t.tier_key, t.label, t.points_required,
+                 t.maximum_cancellation_rate
          FROM public.runner_performance_tiers AS t
          WHERE t.is_active = true
            AND t.sort_order = current_tier.sort_order + 1

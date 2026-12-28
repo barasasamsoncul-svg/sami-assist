@@ -16,6 +16,18 @@ type EventResponse = {
   };
 };
 
+type LedgerEvent = {
+  id: string;
+  event_type: string;
+  severity: string | null;
+  delta: number | string;
+  description: string;
+  source_type: string;
+  source_ref: string;
+  reverses_event_id: string | null;
+  created_at: string;
+};
+
 type ResolvedTicket = {
   id: string;
   public_code: string;
@@ -29,6 +41,8 @@ type TicketLookupResponse = {
   error?: string;
   runner?: { id: string; jobId: string };
 };
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const fieldStyle = {
   width: "100%",
@@ -57,6 +71,10 @@ export default function ReputationEventsPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [ledgerEvents, setLedgerEvents] = useState<LedgerEvent[]>([]);
+  const [ledgerLoading, setLedgerLoading] = useState(false);
+  const [ledgerError, setLedgerError] = useState("");
+  const [ledgerRefresh, setLedgerRefresh] = useState(0);
 
   const deductions: Record<string, string> = {
     minor: "0.10",
@@ -115,6 +133,46 @@ export default function ReputationEventsPage() {
 
     return () => { active = false; };
   }, [subjectType, sourceType]);
+
+  useEffect(() => {
+    const accountRef = subjectRef.trim();
+    if (!UUID_PATTERN.test(accountRef)) {
+      setLedgerEvents([]);
+      setLedgerError("");
+      setLedgerLoading(false);
+      return;
+    }
+
+    let active = true;
+    setLedgerLoading(true);
+    setLedgerError("");
+    fetch(
+      `/api/admin/reputation-events?subjectType=${subjectType}&subjectRef=${encodeURIComponent(accountRef)}`,
+      { credentials: "same-origin", cache: "no-store" },
+    )
+      .then(async (response) => {
+        if (response.status === 401) {
+          window.location.assign("/admin/login");
+          throw new Error("Administrator session expired.");
+        }
+        const data = await response.json();
+        if (!response.ok || !data.ok || !Array.isArray(data.events)) {
+          throw new Error(data.error || "The reputation ledger could not be loaded.");
+        }
+        if (active) setLedgerEvents(data.events as LedgerEvent[]);
+      })
+      .catch((cause) => {
+        if (active) {
+          setLedgerEvents([]);
+          setLedgerError(cause instanceof Error ? cause.message : "The reputation ledger could not be loaded.");
+        }
+      })
+      .finally(() => {
+        if (active) setLedgerLoading(false);
+      });
+
+    return () => { active = false; };
+  }, [subjectType, subjectRef, ledgerRefresh]);
 
   async function selectSupportTicket(ticketId: string) {
     setSelectedTicketId(ticketId);
@@ -216,7 +274,6 @@ export default function ReputationEventsPage() {
           ? `Verified good behaviour ${data.alreadyRecorded ? "was already recorded" : "recorded"}. The star-rating score was not changed; any configured performance points were applied.`
           : `Verified ${data.event.event_type.replaceAll("_", " ")} ${data.alreadyRecorded ? "was already recorded" : "recorded"}. ${adjustment === 0 ? "No star-rating adjustment was made." : `${Math.abs(adjustment).toFixed(2)} reputation points ${adjustment < 0 ? "deducted" : "restored"} for this ${subjectType} account.`}`,
       );
-      setSubjectRef("");
       setDescription("");
       setReversesEventId("");
       setSourceRef("");
@@ -224,6 +281,7 @@ export default function ReputationEventsPage() {
       setSelectedTicketId("");
       setSubjectRef("");
       setVerified(false);
+      setLedgerRefresh((value) => value + 1);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The reputation event could not be recorded.");
     } finally {
@@ -424,6 +482,68 @@ export default function ReputationEventsPage() {
                   {saving ? "Recording…" : eventKind === "reversal" ? "Reverse deduction" : eventKind === "good_behaviour" ? "Record good behaviour" : "Apply verified deduction"}
                 </button>
               </div>
+            </section>
+
+            <section className="surface-card">
+              <div className="surface-heading">
+                <div>
+                  <h2>Reputation ledger</h2>
+                  <p>Recorded adjustments for the selected account. A reversed deduction remains visible for audit history.</p>
+                </div>
+                {UUID_PATTERN.test(subjectRef.trim()) ? <span className="account-pill">{ledgerEvents.length} latest events</span> : null}
+              </div>
+              {!UUID_PATTERN.test(subjectRef.trim()) ? (
+                <p className="muted">Enter a Customer or Runner UUID above to inspect its reputation history.</p>
+              ) : ledgerLoading ? (
+                <p className="muted">Loading reputation history…</p>
+              ) : ledgerError ? (
+                <div className="alert error" role="alert">{ledgerError}</div>
+              ) : ledgerEvents.length === 0 ? (
+                <p className="muted">No reputation events have been recorded for this account.</p>
+              ) : (
+                <div style={{ display: "grid", gap: 10, maxHeight: 420, overflowY: "auto" }}>
+                  {ledgerEvents.map((item) => {
+                    const alreadyReversed = ledgerEvents.some((candidate) =>
+                      candidate.event_type === "reversal" && candidate.reverses_event_id === item.id
+                    );
+                    const delta = Number(item.delta);
+                    return (
+                      <div key={item.id} style={{ border: "1px solid #E2E8F0", borderRadius: 10, padding: 12, display: "grid", gap: 7 }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+                          <strong style={{ color: "#142B3A", textTransform: "capitalize" }}>{item.event_type.replaceAll("_", " ")}</strong>
+                          <strong style={{ color: delta < 0 ? "#B42318" : "#18794E" }}>{delta > 0 ? "+" : ""}{delta.toFixed(2)}</strong>
+                        </div>
+                        <p style={{ margin: 0, color: "#475467", fontSize: 13 }}>{item.description}</p>
+                        <div style={{ color: "#667085", fontSize: 11, overflowWrap: "anywhere" }}>
+                          {new Date(item.created_at).toLocaleString("en-KE")} · {item.source_type} · {item.id}
+                        </div>
+                        {delta < 0 && item.event_type !== "reversal" ? (
+                          <div>
+                            {alreadyReversed
+                              ? <span style={{ color: "#18794E", fontSize: 12, fontWeight: 700 }}>Reversed</span>
+                              : <button
+                                  type="button"
+                                  className="button ghost"
+                                  onClick={() => {
+                                    setEventKind("reversal");
+                                    setSourceType("admin_review");
+                                    setSourceRef("");
+                                    setSelectedTicketId("");
+                                    setReversesEventId(item.id);
+                                    setDescription(`Reversal of ${item.event_type.replaceAll("_", " ")}: ${item.description}`);
+                                    setVerified(false);
+                                    setError("");
+                                    setNotice("");
+                                    window.sessionStorage.removeItem("sami-admin-reputation-incident-ref");
+                                  }}
+                                >Reverse this deduction</button>}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </section>
 
             <section className="surface-card">

@@ -26,11 +26,11 @@ type DispatchState = {
 type CandidateRunner = {
   runner_id: string;
   distance_meters: number | string;
-  average_rating: number | string;
+  average_rating: number | string | null;
   rating_count: number;
-  acceptance_rate: number | string;
+  acceptance_rate: number | string | null;
   acceptance_sample_size: number;
-  cancellation_rate: number | string;
+  cancellation_rate: number | string | null;
   cancellation_sample_size: number;
   performance_tier_key: string;
   performance_tier_sort_order: number;
@@ -43,7 +43,7 @@ export type AutomaticDispatchResult =
       runnerId: string;
       distanceMeters: number;
       averageRating: number | null;
-      cancellationRate: number;
+      cancellationRate: number | null;
       attempt: number;
       expiresAt: string;
     }
@@ -276,7 +276,7 @@ async function findNearestEligibleRunner(
            0,
            LEAST(
              5,
-             COALESCE(rating_feedback.average_rating, 5)
+             rating_feedback.average_rating
              + COALESCE(reputation.rating_delta, 0)
            )
          )::numeric(4, 2) AS average_rating,
@@ -303,7 +303,7 @@ async function findNearestEligibleRunner(
            WHERE recent.offer_status = 'accepted'
          )::integer AS accepted_offer_count,
          CASE
-           WHEN COUNT(*) = 0 THEN 100.00
+           WHEN COUNT(*) = 0 THEN NULL
            ELSE ROUND(
              COUNT(*) FILTER (WHERE recent.offer_status = 'accepted')::numeric
              / COUNT(*)::numeric * 100,
@@ -327,7 +327,7 @@ async function findNearestEligibleRunner(
            WHERE recent.runner_cancelled
          )::integer AS runner_cancellations,
          CASE
-           WHEN COUNT(*) = 0 THEN 0.0000
+           WHEN COUNT(*) = 0 THEN NULL
            ELSE ROUND(
              COUNT(*) FILTER (WHERE recent.runner_cancelled)::numeric
              / COUNT(*)::numeric,
@@ -461,9 +461,9 @@ AND NOT EXISTS (
      ORDER BY
        performance_tier_sort_order DESC,
        performance_points DESC,
-       acceptance.acceptance_rate DESC,
-       cancellation.cancellation_rate ASC,
-       ratings.average_rating DESC,
+       acceptance.acceptance_rate DESC NULLS LAST,
+       cancellation.cancellation_rate ASC NULLS LAST,
+       ratings.average_rating DESC NULLS LAST,
        distance_meters ASC,
        a.created_at ASC
 
@@ -876,8 +876,8 @@ RETURNING expires_at::text AS expires_at`,
             ? null
             : Number(candidate.average_rating),
         ratingCount: candidate.rating_count,
-        cancellationRate: Number(candidate.cancellation_rate),
-        acceptanceRate: Number(candidate.acceptance_rate),
+        cancellationRate: candidate.cancellation_rate === null ? null : Number(candidate.cancellation_rate),
+        acceptanceRate: candidate.acceptance_rate === null ? null : Number(candidate.acceptance_rate),
         acceptanceSampleSize: candidate.acceptance_sample_size,
         performanceTier: candidate.performance_tier_key,
         performanceTierSortOrder: candidate.performance_tier_sort_order,
@@ -896,7 +896,7 @@ RETURNING expires_at::text AS expires_at`,
       candidate.average_rating === null
         ? null
         : Number(candidate.average_rating),
-    cancellationRate: Number(candidate.cancellation_rate),
+    cancellationRate: candidate.cancellation_rate === null ? null : Number(candidate.cancellation_rate),
     attempt: nextAttempt,
     expiresAt,
   };

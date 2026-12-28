@@ -358,12 +358,13 @@ function PerformanceOverview({
   const cancellationEligible =
     runner.cancellationSampleSize > 0 &&
     cancellationThreshold !== null &&
+    runner.cancellationRate !== null &&
     runner.cancellationRate <= cancellationThreshold;
 
   const metrics = [
-    { label: "General rating", value: `${runner.ratingAverage.toFixed(2)} / 5`, detail: `${runner.ratingCount} Customer ratings` },
+    { label: "General rating", value: runner.ratingAverage === null ? "—" : `${runner.ratingAverage.toFixed(2)} / 5`, detail: `${runner.ratingCount} Customer ratings` },
     { label: "Acceptance rate", value: runner.acceptanceRate === null ? "—" : `${runner.acceptanceRate.toFixed(1)}%`, detail: runner.acceptanceSampleSize > 0 ? `Last ${runner.acceptanceSampleSize} incoming errands decided` : "No completed offer decisions yet" },
-    { label: "Cancellation rate", value: runner.cancellationSampleSize > 0 ? `${runner.cancellationRate.toFixed(1)}%` : "—", detail: runner.cancellationSampleSize > 0 ? `${runner.cancellationCount} Runner cancellations in last ${runner.cancellationSampleSize} eligible outcomes` : "No eligible errand outcomes yet" },
+    { label: "Cancellation rate", value: runner.cancellationSampleSize > 0 && runner.cancellationRate !== null ? `${runner.cancellationRate.toFixed(1)}%` : "—", detail: runner.cancellationSampleSize > 0 ? `${runner.cancellationCount} Runner cancellations in last ${runner.cancellationSampleSize} eligible outcomes` : "No eligible errand outcomes yet" },
   ];
 
   return (

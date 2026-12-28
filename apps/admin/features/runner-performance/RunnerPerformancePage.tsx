@@ -247,7 +247,7 @@ export default function RunnerPerformancePage() {
             <div>
               <div className="section-kicker">RUNNER QUALITY</div>
               <h1>Performance settings</h1>
-              <p>Configure point awards and the points required for each tier. Tier progression is evaluated after each three-month period and requires cancellation of 4% or below.</p>
+              <p>Configure point awards and the points required for each tier. Tier progression is evaluated after each three-month period and uses the cancellation-rate ceiling configured for that tier.</p>
             </div>
             <div className="page-heading-actions">
               <button type="button" className="button ghost" onClick={() => void load()} disabled={loading}>Refresh</button>

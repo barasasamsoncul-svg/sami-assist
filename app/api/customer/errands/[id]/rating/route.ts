@@ -363,36 +363,6 @@ export async function POST(request: Request, context: RouteContext) {
       }
     }
 
-    // Award configured completion points only at Customer confirmation.
-    // This route finalizes the Customer errand; Runner completion submission alone
-    // is not sufficient because the Customer can still dispute the completion.
-    await runnerClient.query(
-      `INSERT INTO public.runner_performance_point_events (
-         runner_id,
-         job_id,
-         event_type,
-         points,
-         source_type,
-         source_ref,
-         period_start,
-         description
-       )
-       SELECT
-         $1::uuid,
-         $2::uuid,
-         rule.event_type,
-         rule.points,
-         'runner_job_completed',
-         $2::text,
-         date_trunc('quarter', now())::date,
-         'Customer confirmed completion of the SaMi errand.'
-       FROM public.runner_performance_point_rules AS rule
-       WHERE rule.event_type = 'errand_completed'
-         AND rule.is_active = true
-         AND rule.points <> 0
-       ON CONFLICT (runner_id, source_type, source_ref) DO NOTHING`,
-      [job.runner_id, job.id],
-    );
 
     const aggregate = await runnerClient.query<{
       average: number | string;
