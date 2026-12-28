@@ -347,20 +347,20 @@ test("Support inbox API and Admin UI page through the full ticket list", () => {
 
 
 test("Runner decline resolves only the current dispatch-cycle offer and updates its exact row", () => {
+  const handler = read("../apps/runner/server/runner-decline-handler.ts");
   const route = read("../app/api/runner/jobs/[id]/decline/route.ts");
-  assert.ok(route.includes("FROM public.runner_dispatch_state"));
-  assert.ok(route.includes("FOR UPDATE"));
-  assert.ok(route.includes("dispatchState.current_runner_id !== auth.runner.id"));
-  assert.ok(route.includes("AND o.dispatch_cycle = $3"));
-  assert.ok(route.includes("AND o.offer_status = 'offered'"));
-  assert.ok(route.includes("WHERE id = $1"));
-  assert.ok(route.includes("AND job_id = $2"));
-  assert.ok(route.includes("AND runner_id = $3"));
-  assert.ok(route.includes("AND dispatch_cycle = $4"));
-  assert.ok(!route.includes("WHERE job_id = $1\n           AND runner_id = $2\n           AND offer_status = 'offered'"));
+  assert.ok(handler.includes("FROM public.runner_dispatch_state"));
+  assert.ok(handler.includes("FOR UPDATE"));
+  assert.ok(handler.includes("dispatchState.current_runner_id !== auth.runner.id"));
+  assert.ok(handler.includes("AND o.dispatch_cycle = $3"));
+  assert.ok(handler.includes("AND o.offer_status = 'offered'"));
+  assert.ok(handler.includes("WHERE id = $1"));
+  assert.ok(handler.includes("AND job_id = $2"));
+  assert.ok(handler.includes("AND runner_id = $3"));
+  assert.ok(handler.includes("AND ($4::integer IS NULL OR dispatch_cycle = $4)"));
+  assert.ok(!handler.includes("WHERE job_id = $1\n           AND runner_id = $2\n           AND offer_status = 'offered'"));
+  assert.ok(route.includes("createDeclinePostHandler(productionDependencies)"));
 });
-
-
 test("Admin performance configuration rejects unordered thresholds and duplicate severity keys", () => {
   const current = [
     { tierKey: "silver", sortOrder: 0, pointsRequired: 0 },
