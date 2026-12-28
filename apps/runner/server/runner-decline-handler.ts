@@ -59,10 +59,10 @@ export type RunnerAccount = {
 export type RunnerAccountForDecline = RunnerAccount;
 
 export type DeclineRouteDependencies = {
-  authenticate: (request: Request) => Promise<{
-    runner: RunnerAccountForDecline | null;
-    response: Response | null;
-  }>;
+  authenticate: (request: Request) => Promise<
+    | { runner: RunnerAccountForDecline; response: null }
+    | { runner: null; response: Response }
+  >;
   connect: () => Pool;
   offerNext: (client: PoolClient, jobId: string) => Promise<AutomaticDispatchResult>;
   scheduleWake: (jobId: string, wakeAt: string | null) => Promise<void>;
@@ -123,6 +123,9 @@ export function createDeclinePostHandler(
 
   if (auth.response) {
     return auth.response;
+  }
+  if (!auth.runner) {
+    return errorResponse("Sign in to continue.", 401);
   }
 
   const { id } = await context.params;
