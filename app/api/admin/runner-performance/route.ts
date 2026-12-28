@@ -1,0 +1,155 @@
+import { NextResponse } from "next/server";
+
+import {
+  authenticateAdmin,
+  isSameOrigin,
+} from "@/apps/admin/server/auth";
+import { query as runnerQuery } from "@/apps/runner/server/db";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const response = (body: object, status = 200) =>
+  NextResponse.json(body, {
+    status,
+    headers: { "Cache-Control": "no-store, private" },
+  });
+
+export async function GET(request: Request) {
+  const auth = await authenticateAdmin(request);
+  if (auth.response) return auth.response;
+
+  try {
+    const [tiers, rules] = await Promise.all([
+      runnerQuery(
+        `SELECT tier_key, label, sort_order, points_required,
+                maximum_cancellation_rate, is_active
+         FROM public.runner_performance_tiers
+         ORDER BY sort_order ASC`,
+      ),
+      runnerQuery(
+        `SELECT event_type, label, points, is_active
+         FROM public.runner_performance_point_rules
+         ORDER BY event_type ASC`,
+      ),
+    ]);
+    return response({ ok: true, tiers: tiers.rows, pointRules: rules.rows });
+  } catch (cause) {
+    console.error("[SaMi admin performance config] Load failed.", cause);
+    return response({ ok: false, error: "Performance configuration could not be loaded." }, 503);
+  }
+}
+
+export async function PATCH(request: Request) {
+  if (!isSameOrigin(request)) {
+    return response({ ok: false, error: "Invalid request origin." }, 403);
+  }
+
+  const auth = await authenticateAdmin(request);
+  if (auth.response) return auth.response;
+
+  const body: unknown = await request.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return response({ ok: false, error: "Performance settings are required." }, 400);
+  }
+
+  const value = body as Record<string, unknown>;
+  const tiers = value.tiers === undefined ? [] : value.tiers;
+  const pointRules = value.pointRules === undefined ? [] : value.pointRules;
+
+  if (!Array.isArray(tiers) || !Array.isArray(pointRules)) {
+    return response({ ok: false, error: "Tier and point-rule settings must be arrays." }, 400);
+  }
+  if (tiers.length > 10 || pointRules.length > 20) {
+    return response({ ok: false, error: "Too many performance settings were submitted." }, 400);
+  }
+
+  for (const item of tiers) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return response({ ok: false, error: "Invalid tier configuration." }, 400);
+    }
+    const tier = item as Record<string, unknown>;
+    if (
+      typeof tier.tierKey !== "string" ||
+      !/^[a-z][a-z0-9_-]{1,39}$/.test(tier.tierKey) ||
+      (tier.pointsRequired !== null &&
+        (!Number.isInteger(tier.pointsRequired) || Number(tier.pointsRequired) < 0))
+    ) {
+      return response({ ok: false, error: "Each tier needs a valid key and non-negative point threshold." }, 400);
+    }
+  }
+
+  const allowedPointEvents = new Set([
+    "errand_completed",
+    "positive_customer_rating",
+    "verified_positive_feedback",
+    "manual_adjustment",
+  ]);
+  for (const item of pointRules) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return response({ ok: false, error: "Invalid point rule." }, 400);
+    }
+    const rule = item as Record<string, unknown>;
+    if (
+      typeof rule.eventType !== "string" ||
+      !allowedPointEvents.has(rule.eventType) ||
+      typeof rule.label !== "string" ||
+      rule.label.trim().length < 2 ||
+      rule.label.trim().length > 100 ||
+      !Number.isInteger(rule.points) ||
+      Number(rule.points) < -100000 ||
+      Number(rule.points) > 100000 ||
+      (rule.isActive !== undefined && typeof rule.isActive !== "boolean")
+    ) {
+      return response({ ok: false, error: "A point rule has an invalid event, label, point value or active state." }, 400);
+    }
+  }
+
+  const client = await (await import("@/apps/runner/server/db")).databasePool().connect();
+  try {
+    await client.query("BEGIN");
+
+    for (const item of tiers as Array<Record<string, unknown>>) {
+      const result = await client.query(
+        `UPDATE public.runner_performance_tiers
+         SET points_required = $2,
+             updated_at = now()
+         WHERE tier_key = $1
+         RETURNING tier_key`,
+        [item.tierKey, item.pointsRequired],
+      );
+      if (!result.rows[0]) {
+        await client.query("ROLLBACK");
+        return response({ ok: false, error: `Unknown tier: ${String(item.tierKey)}.` }, 404);
+      }
+    }
+
+    for (const item of pointRules as Array<Record<string, unknown>>) {
+      await client.query(
+        `INSERT INTO public.runner_performance_point_rules
+           (event_type, label, points, is_active, updated_at)
+         VALUES ($1, $2, $3, $4, now())
+         ON CONFLICT (event_type) DO UPDATE SET
+           label = EXCLUDED.label,
+           points = EXCLUDED.points,
+           is_active = EXCLUDED.is_active,
+           updated_at = now()`,
+        [
+          item.eventType,
+          String(item.label).trim(),
+          item.points,
+          item.isActive !== false,
+        ],
+      );
+    }
+
+    await client.query("COMMIT");
+    return response({ ok: true, message: "Performance configuration saved." });
+  } catch (cause) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    console.error("[SaMi admin performance config] Save failed.", cause);
+    return response({ ok: false, error: "Performance configuration could not be saved." }, 503);
+  } finally {
+    client.release();
+  }
+}
