@@ -268,6 +268,7 @@ export default function SupportInboxPage() {
               {loadingTickets ? <p className="muted">Loading tickets…</p> : visibleTickets.length === 0 ? (
                 <p className="muted">No tickets match this filter.</p>
               ) : (
+                <>
                 <div style={{ display: "grid", gap: 8, maxHeight: "68vh", overflowY: "auto" }}>
                   {visibleTickets.map((ticket) => (
                     <button
@@ -307,6 +308,7 @@ export default function SupportInboxPage() {
                     {loadingMore ? "Loading more tickets…" : "Load more tickets"}
                   </button>
                 ) : null}
+                </>
               )}
             </section>
 

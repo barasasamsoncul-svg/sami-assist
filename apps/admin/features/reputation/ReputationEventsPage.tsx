@@ -279,7 +279,6 @@ export default function ReputationEventsPage() {
       setSourceRef("");
       window.sessionStorage.removeItem("sami-admin-reputation-incident-ref");
       setSelectedTicketId("");
-      setSubjectRef("");
       setVerified(false);
       setLedgerRefresh((value) => value + 1);
     } catch (cause) {

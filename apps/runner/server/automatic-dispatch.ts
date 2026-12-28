@@ -272,14 +272,17 @@ async function findNearestEligibleRunner(
 
      LEFT JOIN LATERAL (
        SELECT
-         GREATEST(
-           0,
-           LEAST(
-             5,
-             rating_feedback.average_rating
-             + COALESCE(reputation.rating_delta, 0)
-           )
-         )::numeric(4, 2) AS average_rating,
+         CASE
+            WHEN COALESCE(rating_feedback.rating_count, 0) = 0 THEN NULL
+            ELSE GREATEST(
+              0,
+              LEAST(
+                5,
+                rating_feedback.average_rating
+                + COALESCE(reputation.rating_delta, 0)
+              )
+            )::numeric(4, 2)
+          END AS average_rating,
          COALESCE(rating_feedback.rating_count, 0)::integer AS rating_count
        FROM (
          SELECT

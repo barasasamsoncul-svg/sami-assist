@@ -257,13 +257,16 @@ export async function GET(request: Request) {
 
     const result = await query<RunnerProfileRow>(
       `SELECT
-         GREATEST(
-           0,
-           LEAST(
-             5,
-             ratings.rating_average + COALESCE(reputation.rating_delta, 0)
-           )
-         )::numeric(4,2) AS rating_average,
+         CASE
+           WHEN COALESCE(ratings.rating_count, 0) = 0 THEN NULL
+           ELSE GREATEST(
+             0,
+             LEAST(
+               5,
+               ratings.rating_average + COALESCE(reputation.rating_delta, 0)
+             )
+           )::numeric(4,2)
+         END AS rating_average,
          COALESCE(ratings.rating_count, 0)::int AS rating_count,
          GREATEST(0, -COALESCE(reputation.rating_delta, 0))::numeric(8,2) AS rating_deduction,
          acceptance.acceptance_sample_size,
