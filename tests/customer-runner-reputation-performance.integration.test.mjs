@@ -6,7 +6,7 @@ import { Client } from "pg";
 
 import { isRunnerCancellationRetry } from "../apps/runner/server/reputation-performance-metrics.mjs";
 import { sortRunnerMigrationFiles } from "../scripts/runner-migration-order.mjs";
-import { createDeclinePostHandler } from "../app/api/runner/jobs/[id]/decline/route.ts";
+import { createDeclinePostHandler } from "../apps/runner/server/runner-decline-handler.ts";
 
 const databaseUrl = process.env.TEST_RUNNER_DATABASE_URL;
 
