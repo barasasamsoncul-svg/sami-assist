@@ -176,7 +176,16 @@ jobs:
                 esac
 
                 case "$file" in
-                 apps/runner/app.config.ts|\
+                  # iOS-only native changes do not invalidate the Android runtime.
+                  # Keep Runner eligible; the Android fingerprint gate below decides
+                  # whether the installed Android APK can safely receive this OTA.
+                  apps/runner/modules/sami-voip/ios/*|\
+                  apps/runner/ios/*)
+                    echo "Runner iOS-only native change; Android OTA will be fingerprint-checked: $file"
+                    ;;
+
+                  # Shared configuration and Android native inputs still block OTA.
+                  apps/runner/app.config.ts|\
                   apps/runner/app.json|\
                   apps/runner/eas.json|\
                   apps/runner/package.json|\
@@ -188,10 +197,9 @@ jobs:
                   apps/runner/modules/sami-mapbox/*|\
                   apps/runner/modules/sami-voip/*|\
                   apps/runner/google-services.json|\
-                  apps/runner/android/*|\
-                  apps/runner/ios/*)
+                  apps/runner/android/*)
                     RUNNER_NATIVE=true
-                    echo "Runner native change: $file"
+                    echo "Runner Android/shared native change: $file"
                     ;;
                 esac
               done <<< "$CHANGED_FILES"
