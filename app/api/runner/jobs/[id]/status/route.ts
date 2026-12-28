@@ -818,39 +818,6 @@ export async function POST(
       endedVoiceCalls.push(...endedCalls.rows);
     }
 
-    if (
-      action === "submit_completion" &&
-      updatedJob.status === "completed"
-    ) {
-      await client.query(
-        `INSERT INTO public.runner_performance_point_events (
-           runner_id,
-           job_id,
-           event_type,
-           points,
-           source_type,
-           source_ref,
-           period_start,
-           description
-         )
-         SELECT
-           $1::uuid,
-           $2::uuid,
-           rule.event_type,
-           rule.points,
-           'runner_job_completed',
-           $2::text,
-           date_trunc('quarter', now())::date,
-           'Completed an accepted SaMi errand.'
-         FROM public.runner_performance_point_rules AS rule
-         WHERE rule.event_type = 'errand_completed'
-           AND rule.is_active = true
-           AND rule.points <> 0
-         ON CONFLICT (runner_id, source_type, source_ref) DO NOTHING`,
-        [auth.runner.id, id],
-      );
-    }
-
     /*
      * Record the transition in the Runner event history.
      */
