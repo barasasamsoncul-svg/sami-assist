@@ -82,8 +82,6 @@ export async function PATCH(request: Request) {
   const allowedPointEvents = new Set([
     "errand_completed",
     "positive_customer_rating",
-    "verified_positive_feedback",
-    "manual_adjustment",
   ]);
   for (const item of pointRules) {
     if (!item || typeof item !== "object" || Array.isArray(item)) {
