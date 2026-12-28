@@ -31,11 +31,44 @@ export async function POST(request: Request) {
   const periodStart = periodResult.rows[0].period_start;
   const periodEnd = periodResult.rows[0].period_end;
 
+  const pendingAssessment = await pool.query<{ count: number | string }>(
+    `SELECT COUNT(*)::int AS count
+     FROM public.runner_accounts AS a
+     WHERE a.account_status IN ('active', 'pending_verification', 'restricted')
+       AND NOT EXISTS (
+         SELECT 1
+         FROM public.runner_performance_tier_history AS h
+         WHERE h.runner_id = a.id
+           AND h.period_start = $1::date
+       )`,
+    [periodStart],
+  );
+
+  if (Number(pendingAssessment.rows[0]?.count ?? 0) === 0) {
+    return NextResponse.json(
+      {
+        ok: true,
+        skipped: true,
+        reason: "The previous three-month period has already been evaluated.",
+        periodStart,
+        periodEnd,
+      },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
   const runners = await pool.query<{ id: string }>(
     `SELECT id::text AS id
      FROM public.runner_accounts
      WHERE account_status IN ('active', 'pending_verification', 'restricted')
+       AND NOT EXISTS (
+         SELECT 1
+         FROM public.runner_performance_tier_history AS h
+         WHERE h.runner_id = runner_accounts.id
+           AND h.period_start = $1::date
+       )
      ORDER BY id ASC`,
+    [periodStart],
   );
 
   const totals = {
