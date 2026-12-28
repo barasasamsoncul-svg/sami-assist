@@ -1170,84 +1170,26 @@ export default function ErrandHelpScreen() {
       >
         {/* CHAT HEADER */}
 
-        <View
-          style={{
-            minHeight: 76,
-            paddingHorizontal: 15,
-            paddingVertical: 10,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 11,
-            backgroundColor: colors.surface,
-            borderBottomWidth: 1,
-            borderBottomColor: colors.border,
-          }}
-        >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Go back to errand"
-            onPress={() => router.back()}
-            style={{
-              width: 42,
-              height: 42,
-              borderRadius: 14,
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: colors.input,
-              borderWidth: 1,
-              borderColor: colors.border,
-            }}
-          >
-          </Pressable>
-
-          <View
-            style={{
-              width: 42,
-              height: 42,
-              borderRadius: 15,
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: colors.blueSoft,
-            }}
-          >
-            <Ionicons
-              name="headset"
-              size={21}
-              color={colors.blue}
-            />
-          </View>
-
-          <View
-            style={{
-              flex: 1,
-              minWidth: 0,
-              gap: 3,
-            }}
-          >
-            <Text
-              numberOfLines={1}
-              style={{
-                color: colors.text,
-                fontSize: 16,
-                fontWeight: "900",
-              }}
-            >
-              Get help with errand
-            </Text>
-
-            <Text
-              numberOfLines={1}
-              style={{
-                color: colors.textMuted,
-                fontSize: 11,
-              }}
-            >
-              {ticket?.public_code ||
-                errand?.public_code ||
-                "SaMi Customer Support"}
-            </Text>
-          </View>
-        </View>
+<View
+  style={{
+    backgroundColor: colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    paddingHorizontal: 20,
+    paddingTop: 14,
+    paddingBottom: 14,
+  }}
+>
+  <Text
+    style={{
+      color: colors.text,
+      fontSize: 20,
+      fontWeight: "700",
+    }}
+  >
+    SaMi Support
+  </Text>
+</View>
 
         {/* INITIAL LOADING */}
 
