@@ -1498,6 +1498,29 @@ export async function declineRunnerJob(
   );
 }
 
+export async function cancelRunnerJob(
+  jobId: string,
+  reason?: string,
+): Promise<void> {
+  const normalizedId = jobId.trim();
+  if (!normalizedId) {
+    throw new Error("A valid accepted errand is required.");
+  }
+
+  const normalizedReason = reason?.trim();
+  if (normalizedReason && normalizedReason.length > 1000) {
+    throw new Error("The cancellation reason cannot exceed 1,000 characters.");
+  }
+
+  await apiRequest(
+    "/api/runner/jobs/" + encodeURIComponent(normalizedId) + "/cancel",
+    {
+      method: "POST",
+      body: normalizedReason ? { reason: normalizedReason } : {},
+    },
+  );
+}
+
 export async function acceptRunnerJob(
   jobId: string,
 ): Promise<void> {
