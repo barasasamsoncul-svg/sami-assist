@@ -1,12 +1,50 @@
 import type { Pool, PoolClient } from "pg";
 
 export type AutomaticDispatchResult =
-  | { status: "offered"; expiresAt: string }
-  | { status: "awaiting_runner_response"; expiresAt: string }
-  | { status: "waiting_for_runner"; nextAttemptAt: string }
-  | { status: "exhausted" }
-  | { status: "accepted" }
-  | { status: "cancelled" };
+  | {
+      status: "offered";
+      runnerId: string;
+      distanceMeters: number;
+      averageRating: number | null;
+      cancellationRate: number | null;
+      attempt: number;
+      expiresAt: string;
+    }
+  | { status: "awaiting_runner_response"; runnerId: string; expiresAt: string }
+  | { status: "waiting_for_runner"; nextAttemptAt: string | null }
+  | { status: "exhausted" | "accepted" | "cancelled" | "closed" }
+  | { status: "missing_pickup_location" };
+
+type RouteContext = {
+  params: Promise<{ id: string }> | { id: string };
+};
+
+type OfferRow = {
+  id: string;
+  dispatch_cycle: number;
+  job_status: string;
+  offer_status: string;
+  is_offer_active: boolean;
+  offer_source: string | null;
+};
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+function response(body: Record<string, unknown>, status = 200): Response {
+  return Response.json(body, {
+    status,
+    headers: { "Cache-Control": "no-store, private" },
+  });
+}
+
+function errorResponse(message: string, status = 400): Response {
+  return Response.json(
+    { error: message },
+    { status, headers: { "Cache-Control": "no-store, private" } },
+  );
+}
 
 export type RunnerAccountForDecline = { id: string };
 
@@ -15,7 +53,7 @@ export type DeclineRouteDependencies = {
     runner: RunnerAccountForDecline | null;
     response: Response | null;
   }>;
-  connect: () => { connect: () => Promise<PoolClient> } | Pool;
+  connect: () => Pool;
   offerNext: (client: PoolClient, jobId: string) => Promise<AutomaticDispatchResult>;
   scheduleWake: (jobId: string, wakeAt: string | null) => Promise<void>;
 };
