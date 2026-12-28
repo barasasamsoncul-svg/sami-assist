@@ -15,6 +15,11 @@ import {
   runnerCancellationMetrics,
 } from "../apps/runner/server/reputation-performance-metrics.mjs";
 import { sortRunnerMigrationFiles } from "../scripts/runner-migration-order.mjs";
+import {
+  findDuplicatePointRuleKey,
+  validateTierThresholdProgression,
+} from "../apps/runner/server/performance-config-validation.ts";
+
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -356,15 +361,60 @@ test("Runner decline resolves only the current dispatch-cycle offer and updates 
 });
 
 
-test("Admin performance API validates ordered tier thresholds and duplicate severity keys", () => {
-  const api = read("../app/api/admin/runner-performance/route.ts");
-  assert.ok(api.includes("ORDER BY sort_order ASC"));
-  assert.ok(api.includes("FOR UPDATE"));
-  assert.ok(api.includes("submittedTiers.has(key)"));
-  assert.ok(api.includes("tier.pointsRequired <= previousConfigured.pointsRequired"));
-  assert.ok(api.includes("submittedRuleKeys.has(key)"));
-  assert.ok(api.includes("Duplicate point rule submitted"));
-  assert.ok(api.includes("ON CONFLICT (event_type, severity) DO UPDATE SET"));
-  assert.ok(api.indexOf("submittedRuleKeys.has(key)") < api.indexOf("const client = await databasePool().connect()"));
-  assert.ok(api.indexOf("tier.pointsRequired <= previousConfigured.pointsRequired") < api.indexOf("for (const item of tiers as Array<Record<string, unknown>>) {\n      const result"));
+test("Admin performance configuration rejects unordered thresholds and duplicate severity keys", () => {
+  const current = [
+    { tierKey: "silver", sortOrder: 0, pointsRequired: 0 },
+    { tierKey: "gold", sortOrder: 1, pointsRequired: null },
+    { tierKey: "platinum", sortOrder: 2, pointsRequired: null },
+    { tierKey: "diamond", sortOrder: 3, pointsRequired: null },
+  ];
+  assert.equal(
+    validateTierThresholdProgression(current, [
+      { tierKey: "silver", pointsRequired: 2000 },
+      { tierKey: "gold", pointsRequired: 1000 },
+    ]),
+    "gold must require more points than silver.",
+  );
+  assert.equal(
+    validateTierThresholdProgression(current, [
+      { tierKey: "silver", pointsRequired: 0 },
+      { tierKey: "gold", pointsRequired: null },
+    ]),
+    null,
+  );
+  assert.equal(
+    validateTierThresholdProgression(current, [
+      { tierKey: "silver", pointsRequired: 0 },
+      { tierKey: "silver", pointsRequired: 100 },
+    ]),
+    "Tier silver was submitted more than once.",
+  );
+  assert.equal(
+    validateTierThresholdProgression(current, [
+      { tierKey: "unknown", pointsRequired: 100 },
+    ]),
+    "Unknown tier: unknown.",
+  );
+
+  assert.deepEqual(
+    findDuplicatePointRuleKey([
+      { eventType: "verified_general_issue", severity: "minor" },
+      { eventType: "verified_general_issue", severity: "critical" },
+    ]),
+    null,
+  );
+  assert.deepEqual(
+    findDuplicatePointRuleKey([
+      { eventType: "verified_general_issue", severity: "minor" },
+      { eventType: "verified_general_issue", severity: "minor" },
+    ]),
+    { eventType: "verified_general_issue", severity: "minor" },
+  );
+  assert.deepEqual(
+    findDuplicatePointRuleKey([
+      { eventType: "errand_completed" },
+      { eventType: "errand_completed", severity: "all" },
+    ]),
+    { eventType: "errand_completed", severity: "all" },
+  );
 });
