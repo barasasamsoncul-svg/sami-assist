@@ -268,7 +268,7 @@ export default function SupportInboxPage() {
                     <button
                       key={ticket.id}
                       type="button"
-                      onClick={() => { setSelectedId(ticket.id); setNotice(""); }}
+                      onClick={() => { setSelectedId(ticket.id); setNotice(""); setMessage(""); setIsInternal(true); setError(""); }}
                       style={{
                         textAlign: "left",
                         border: selectedId === ticket.id ? "1px solid #153A5B" : "1px solid #E2E8F0",
