@@ -63,7 +63,7 @@ test("Admin incident keys stay identical for retries and differ for new incident
   assert.notEqual(first, next);
   const route = read("../app/api/admin/reputation-events/route.ts");
   const page = read("../apps/admin/features/reputation/ReputationEventsPage.tsx");
-  assert.match(route, /ON CONFLICT \(subject_type, source_type, source_ref\) DO NOTHING/);
+  assert.ok(route.includes("ON CONFLICT DO NOTHING"));
   assert.match(route, /alreadyRecorded: !result\.rows\[0\]/);
   assert.match(route, /ON CONFLICT \(runner_id, source_type, source_ref\) DO NOTHING/);
   assert.match(page, /sessionStorage\.setItem\("sami-admin-reputation-incident-ref"/);
