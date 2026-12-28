@@ -361,7 +361,7 @@ export function createDeclinePostHandler(
     // Commit the decision before attempting the next Runner.
     await client.query("COMMIT");
 
-      let nextDispatch: string | null = null;
+    let nextDispatch: string | null = null;
 
     if (automatic) {
       const next = await advanceAutomaticDispatch(dependencies, id);
