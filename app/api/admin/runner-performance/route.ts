@@ -1,3 +1,8 @@
+import {
+  findDuplicatePointRuleKey,
+  validateTierThresholdProgression,
+} from "@/apps/runner/server/performance-config-validation";
+
 import { NextResponse } from "next/server";
 
 import {
@@ -83,21 +88,19 @@ export async function PATCH(request: Request) {
     }
   }
 
-  const submittedRuleKeys = new Set<string>();
-  for (const item of pointRules as Array<Record<string, unknown>>) {
+  for (const item of pointRules) {
     if (!item || typeof item !== "object" || Array.isArray(item)) {
       return response({ ok: false, error: "Invalid point rule." }, 400);
     }
-    const rule = item as Record<string, unknown>;
-    const severity = rule.severity === undefined ? "all" : rule.severity;
-    const key = JSON.stringify([rule.eventType, severity]);
-    if (submittedRuleKeys.has(key)) {
-      return response({
-        ok: false,
-        error: `Duplicate point rule submitted for ${String(rule.eventType)} / ${String(severity)}.`,
-      }, 400);
-    }
-    submittedRuleKeys.add(key);
+  }
+  const duplicatePointRule = findDuplicatePointRuleKey(
+    pointRules as Array<Record<string, unknown>>,
+  );
+  if (duplicatePointRule) {
+    return response({
+      ok: false,
+      error: `Duplicate point rule submitted for ${duplicatePointRule.eventType} / ${duplicatePointRule.severity}.`,
+    }, 400);
   }
 
   const allowedPointEvents = new Set([
@@ -183,38 +186,20 @@ export async function PATCH(request: Request) {
        ORDER BY sort_order ASC
        FOR UPDATE`,
     );
-    const submittedTiers = new Map<string, number | null>();
-    for (const item of tiers as Array<Record<string, unknown>>) {
-      const key = String(item.tierKey);
-      if (submittedTiers.has(key)) {
-        await client.query("ROLLBACK");
-        return response({ ok: false, error: `Tier ${key} was submitted more than once.` }, 400);
-      }
-      submittedTiers.set(key, item.pointsRequired as number | null);
-    }
-    const nextThresholds = currentTiers.rows.map((tier) => ({
-      tierKey: tier.tier_key,
-      pointsRequired: submittedTiers.has(tier.tier_key)
-        ? submittedTiers.get(tier.tier_key)!
-        : tier.points_required,
-    }));
-    let previousConfigured: { tierKey: string; pointsRequired: number } | null = null;
-    for (const tier of nextThresholds) {
-      if (tier.pointsRequired === null) continue;
-      if (
-        previousConfigured &&
-        tier.pointsRequired <= previousConfigured.pointsRequired
-      ) {
-        await client.query("ROLLBACK");
-        return response({
-          ok: false,
-          error: `${tier.tierKey} must require more points than ${previousConfigured.tierKey}.`,
-        }, 400);
-      }
-      previousConfigured = {
-        tierKey: tier.tierKey,
-        pointsRequired: tier.pointsRequired,
-      };
+    const tierValidationError = validateTierThresholdProgression(
+      currentTiers.rows.map((tier) => ({
+        tierKey: tier.tier_key,
+        sortOrder: tier.sort_order,
+        pointsRequired: tier.points_required,
+      })),
+      (tiers as Array<Record<string, unknown>>).map((tier) => ({
+        tierKey: String(tier.tierKey),
+        pointsRequired: tier.pointsRequired as number | null,
+      })),
+    );
+    if (tierValidationError) {
+      await client.query("ROLLBACK");
+      return response({ ok: false, error: tierValidationError }, 400);
     }
 
     for (const item of tiers as Array<Record<string, unknown>>) {
