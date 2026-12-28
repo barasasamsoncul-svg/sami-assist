@@ -40,8 +40,6 @@ const fieldStyle = {
 const ALLOWED_EVENTS = [
   { value: "errand_completed", label: "Completed errand" },
   { value: "positive_customer_rating", label: "Positive Customer rating" },
-  { value: "verified_positive_feedback", label: "Verified positive feedback" },
-  { value: "manual_adjustment", label: "Admin point adjustment" },
 ];
 
 export default function RunnerPerformancePage() {
