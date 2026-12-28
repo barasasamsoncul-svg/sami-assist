@@ -8,12 +8,53 @@ import {
   customerCancellationMetrics,
   isQuarterlyPromotionEligible,
   isRunnerCancellationRetry,
+  isReversibleReputationEvent,
+  nullableMetric,
   percentageRate,
   reputationIncidentKey,
   runnerCancellationMetrics,
 } from "../apps/runner/server/reputation-performance-metrics.mjs";
+import { sortRunnerMigrationFiles } from "../scripts/runner-migration-order.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+
+test("Runner migration ordering applies reputation schema before audit fixes", () => {
+  const ordered = sortRunnerMigrationFiles([
+    "2026-12-28-runner-reputation-performance-audit-fixes.sql",
+    "2026-12-28-runner-reputation-performance.sql",
+    "2026-11-27-runner-document-expiry-capture.sql",
+    "2026-11-27-runner-vehicle-management.sql",
+  ]);
+  assert.deepEqual(ordered, [
+    "2026-11-27-runner-vehicle-management.sql",
+    "2026-11-27-runner-document-expiry-capture.sql",
+    "2026-12-28-runner-reputation-performance.sql",
+    "2026-12-28-runner-reputation-performance-audit-fixes.sql",
+  ]);
+  const migrationRunner = read("../scripts/migrate-runner-database.mjs");
+  assert.match(migrationRunner, /sortRunnerMigrationFiles/);
+});
+
+test("Unavailable dispatch metrics remain null in persisted offer snapshots", () => {
+  assert.equal(nullableMetric(null), null);
+  assert.equal(nullableMetric(undefined), null);
+  assert.equal(nullableMetric("0"), 0);
+  assert.equal(nullableMetric("12.5"), 12.5);
+  assert.equal(nullableMetric("not-a-number"), null);
+  const dispatch = read("../apps/runner/server/automatic-dispatch.ts");
+  assert.match(dispatch, /nullableMetric\(candidate\.cancellation_rate\)/);
+  assert.match(dispatch, /nullableMetric\(candidate\.acceptance_rate\)/);
+});
+
+test("Only verified Admin deduction types can be reversed from the ledger", () => {
+  assert.equal(isReversibleReputationEvent("verified_complaint"), true);
+  assert.equal(isReversibleReputationEvent("verified_general_issue"), true);
+  assert.equal(isReversibleReputationEvent("verified_behaviour"), true);
+  assert.equal(isReversibleReputationEvent("customer_cancellation"), false);
+  assert.equal(isReversibleReputationEvent("reversal"), false);
+  const page = read("../apps/admin/features/reputation/ReputationEventsPage.tsx");
+  assert.match(page, /isReversibleReputationEvent\(item\.event_type\)/);
+});
 
 test("acceptance uses only the latest 100 accepted, declined and expired decisions", () => {
   const now = Date.parse("2026-12-28T12:00:00.000Z");
@@ -224,13 +265,25 @@ test("Runner cancellation UI submits the optional reason supported by the API", 
   assert.match(api, /body: normalizedReason \? \{ reason: normalizedReason \} : \{\}/);
 });
 
-test("Admin can inspect the reputation ledger and initiate a single reversal", () => {
+test("Admin can inspect and paginate the complete reputation ledger with valid reversal controls", () => {
   const api = read("../app/api/admin/reputation-events/route.ts");
   const page = read("../apps/admin/features/reputation/ReputationEventsPage.tsx");
   assert.match(api, /FROM public\.runner_reputation_events[\s\S]*?metadata->>'reversesEventId'/);
+  assert.match(api, /LIMIT \$3 OFFSET \$4/);
+  assert.match(api, /hasMore/);
   assert.match(page, /Reputation ledger/);
-  assert.match(page, /Reverse this deduction/);
+  assert.match(page, /Load more history/);
+  assert.match(page, /isReversibleReputationEvent\(item\.event_type\)/);
   assert.match(page, /reverses_event_id === item\.id/);
+});
+
+test("Reputation evidence selector can page through resolved and closed support tickets", () => {
+  const page = read("../apps/admin/features/reputation/ReputationEventsPage.tsx");
+  assert.match(page, /status=resolved&limit=100&offset=0/);
+  assert.match(page, /loadMoreResolvedTickets/);
+  assert.match(page, /Load more resolved tickets/);
+  assert.match(page, /resolvedHasMore/);
+  assert.match(page, /closedHasMore/);
 });
 
 test("Support inbox API and Admin UI page through the full ticket list", () => {
