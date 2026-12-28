@@ -75,6 +75,10 @@ export default function ReputationEventsPage() {
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [ledgerError, setLedgerError] = useState("");
   const [ledgerRefresh, setLedgerRefresh] = useState(0);
+  const [ledgerHasMore, setLedgerHasMore] = useState(false);
+  const [ledgerNextOffset, setLedgerNextOffset] = useState(0);
+  const [ledgerLoadingMore, setLedgerLoadingMore] = useState(false);
+  const [ledgerMoreError, setLedgerMoreError] = useState("");
 
   const deductions: Record<string, string> = {
     minor: "0.10",
@@ -139,6 +143,9 @@ export default function ReputationEventsPage() {
     if (!UUID_PATTERN.test(accountRef)) {
       setLedgerEvents([]);
       setLedgerError("");
+      setLedgerHasMore(false);
+      setLedgerNextOffset(0);
+      setLedgerMoreError("");
       setLedgerLoading(false);
       return;
     }
@@ -146,8 +153,11 @@ export default function ReputationEventsPage() {
     let active = true;
     setLedgerLoading(true);
     setLedgerError("");
+    setLedgerHasMore(false);
+    setLedgerNextOffset(0);
+    setLedgerMoreError("");
     fetch(
-      `/api/admin/reputation-events?subjectType=${subjectType}&subjectRef=${encodeURIComponent(accountRef)}`,
+      `/api/admin/reputation-events?subjectType=${subjectType}&subjectRef=${encodeURIComponent(accountRef)}&limit=100&offset=0`,
       { credentials: "same-origin", cache: "no-store" },
     )
       .then(async (response) => {
@@ -159,7 +169,11 @@ export default function ReputationEventsPage() {
         if (!response.ok || !data.ok || !Array.isArray(data.events)) {
           throw new Error(data.error || "The reputation ledger could not be loaded.");
         }
-        if (active) setLedgerEvents(data.events as LedgerEvent[]);
+        if (active) {
+          setLedgerEvents(data.events as LedgerEvent[]);
+          setLedgerHasMore(Boolean(data.hasMore));
+          setLedgerNextOffset(Number.isSafeInteger(data.nextOffset) ? data.nextOffset : data.events.length);
+        }
       })
       .catch((cause) => {
         if (active) {
@@ -173,6 +187,43 @@ export default function ReputationEventsPage() {
 
     return () => { active = false; };
   }, [subjectType, subjectRef, ledgerRefresh]);
+
+  async function loadMoreLedger() {
+    if (!ledgerHasMore || ledgerLoadingMore || !UUID_PATTERN.test(subjectRef.trim())) return;
+    setLedgerLoadingMore(true);
+    setLedgerMoreError("");
+    try {
+      const params = new URLSearchParams({
+        subjectType,
+        subjectRef: subjectRef.trim(),
+        limit: "100",
+        offset: String(ledgerNextOffset),
+      });
+      const response = await fetch(`/api/admin/reputation-events?${params.toString()}`, {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (response.status === 401) {
+        window.location.assign("/admin/login");
+        return;
+      }
+      const data = await response.json();
+      if (!response.ok || !data.ok || !Array.isArray(data.events)) {
+        throw new Error(data.error || "More reputation history could not be loaded.");
+      }
+      setLedgerEvents((current) => {
+        const unique = new Map(current.map((event) => [event.id, event]));
+        for (const event of data.events as LedgerEvent[]) unique.set(event.id, event);
+        return [...unique.values()];
+      });
+      setLedgerHasMore(Boolean(data.hasMore));
+      setLedgerNextOffset(Number.isSafeInteger(data.nextOffset) ? data.nextOffset : ledgerNextOffset + data.events.length);
+    } catch (cause) {
+      setLedgerMoreError(cause instanceof Error ? cause.message : "More reputation history could not be loaded.");
+    } finally {
+      setLedgerLoadingMore(false);
+    }
+  }
 
   async function selectSupportTicket(ticketId: string) {
     setSelectedTicketId(ticketId);
@@ -489,7 +540,7 @@ export default function ReputationEventsPage() {
                   <h2>Reputation ledger</h2>
                   <p>Recorded adjustments for the selected account. A reversed deduction remains visible for audit history.</p>
                 </div>
-                {UUID_PATTERN.test(subjectRef.trim()) ? <span className="account-pill">{ledgerEvents.length} latest events</span> : null}
+                {UUID_PATTERN.test(subjectRef.trim()) ? <span className="account-pill">{ledgerEvents.length} events loaded</span> : null}
               </div>
               {!UUID_PATTERN.test(subjectRef.trim()) ? (
                 <p className="muted">Enter a Customer or Runner UUID above to inspect its reputation history.</p>
@@ -500,6 +551,7 @@ export default function ReputationEventsPage() {
               ) : ledgerEvents.length === 0 ? (
                 <p className="muted">No reputation events have been recorded for this account.</p>
               ) : (
+                <>
                 <div style={{ display: "grid", gap: 10, maxHeight: 420, overflowY: "auto" }}>
                   {ledgerEvents.map((item) => {
                     const alreadyReversed = ledgerEvents.some((candidate) =>
@@ -512,11 +564,18 @@ export default function ReputationEventsPage() {
                           <strong style={{ color: "#142B3A", textTransform: "capitalize" }}>{item.event_type.replaceAll("_", " ")}</strong>
                           <strong style={{ color: delta < 0 ? "#B42318" : "#18794E" }}>{delta > 0 ? "+" : ""}{delta.toFixed(2)}</strong>
                         </div>
+                {ledgerMoreError ? <div className="alert error" role="alert">{ledgerMoreError}</div> : null}
+                {ledgerHasMore ? (
+                  <button type="button" className="button ghost" disabled={ledgerLoadingMore} onClick={() => void loadMoreLedger()}>
+                    {ledgerLoadingMore ? "Loading more history…" : "Load more history"}
+                  </button>
+                ) : null}
+                </>
                         <p style={{ margin: 0, color: "#475467", fontSize: 13 }}>{item.description}</p>
                         <div style={{ color: "#667085", fontSize: 11, overflowWrap: "anywhere" }}>
                           {new Date(item.created_at).toLocaleString("en-KE")} · {item.source_type} · {item.id}
                         </div>
-                        {delta < 0 && item.event_type !== "reversal" ? (
+                        {delta < 0 && ["verified_complaint", "verified_general_issue", "verified_behaviour"].includes(item.event_type) ? (
                           <div>
                             {alreadyReversed
                               ? <span style={{ color: "#18794E", fontSize: 12, fontWeight: 700 }}>Reversed</span>
