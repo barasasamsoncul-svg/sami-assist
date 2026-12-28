@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { nullableMetric } from "./reputation-performance-metrics.mjs";
 
 const OFFER_TIMEOUT_SECONDS = 20;
 const LOCATION_FRESHNESS_SECONDS = 90;
@@ -805,8 +806,8 @@ RETURNING expires_at::text AS expires_at`,
   candidate.average_rating === null
     ? null
     : Number(candidate.average_rating),
-  Number(candidate.cancellation_rate),
-  Number(candidate.acceptance_rate),
+  nullableMetric(candidate.cancellation_rate),
+  nullableMetric(candidate.acceptance_rate),
   candidate.performance_tier_key,
   Number(candidate.performance_points),
   nextAttempt,
