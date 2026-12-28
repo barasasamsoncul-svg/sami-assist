@@ -552,55 +552,55 @@ export default function ReputationEventsPage() {
                 <p className="muted">No reputation events have been recorded for this account.</p>
               ) : (
                 <>
-                <div style={{ display: "grid", gap: 10, maxHeight: 420, overflowY: "auto" }}>
-                  {ledgerEvents.map((item) => {
-                    const alreadyReversed = ledgerEvents.some((candidate) =>
-                      candidate.event_type === "reversal" && candidate.reverses_event_id === item.id
-                    );
-                    const delta = Number(item.delta);
-                    return (
-                      <div key={item.id} style={{ border: "1px solid #E2E8F0", borderRadius: 10, padding: 12, display: "grid", gap: 7 }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-                          <strong style={{ color: "#142B3A", textTransform: "capitalize" }}>{item.event_type.replaceAll("_", " ")}</strong>
-                          <strong style={{ color: delta < 0 ? "#B42318" : "#18794E" }}>{delta > 0 ? "+" : ""}{delta.toFixed(2)}</strong>
-                        </div>
-                {ledgerMoreError ? <div className="alert error" role="alert">{ledgerMoreError}</div> : null}
-                {ledgerHasMore ? (
-                  <button type="button" className="button ghost" disabled={ledgerLoadingMore} onClick={() => void loadMoreLedger()}>
-                    {ledgerLoadingMore ? "Loading more history…" : "Load more history"}
-                  </button>
-                ) : null}
-                </>
-                        <p style={{ margin: 0, color: "#475467", fontSize: 13 }}>{item.description}</p>
-                        <div style={{ color: "#667085", fontSize: 11, overflowWrap: "anywhere" }}>
-                          {new Date(item.created_at).toLocaleString("en-KE")} · {item.source_type} · {item.id}
-                        </div>
-                        {delta < 0 && ["verified_complaint", "verified_general_issue", "verified_behaviour"].includes(item.event_type) ? (
-                          <div>
-                            {alreadyReversed
-                              ? <span style={{ color: "#18794E", fontSize: 12, fontWeight: 700 }}>Reversed</span>
-                              : <button
-                                  type="button"
-                                  className="button ghost"
-                                  onClick={() => {
-                                    setEventKind("reversal");
-                                    setSourceType("admin_review");
-                                    setSourceRef("");
-                                    setSelectedTicketId("");
-                                    setReversesEventId(item.id);
-                                    setDescription(`Reversal of ${item.event_type.replaceAll("_", " ")}: ${item.description}`);
-                                    setVerified(false);
-                                    setError("");
-                                    setNotice("");
-                                    window.sessionStorage.removeItem("sami-admin-reputation-incident-ref");
-                                  }}
-                                >Reverse this deduction</button>}
+                  <div style={{ display: "grid", gap: 10, maxHeight: 420, overflowY: "auto" }}>
+                    {ledgerEvents.map((item) => {
+                      const alreadyReversed = ledgerEvents.some((candidate) =>
+                        candidate.event_type === "reversal" && candidate.reverses_event_id === item.id
+                      );
+                      const delta = Number(item.delta);
+                      return (
+                        <div key={item.id} style={{ border: "1px solid #E2E8F0", borderRadius: 10, padding: 12, display: "grid", gap: 7 }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+                            <strong style={{ color: "#142B3A", textTransform: "capitalize" }}>{item.event_type.replaceAll("_", " ")}</strong>
+                            <strong style={{ color: delta < 0 ? "#B42318" : "#18794E" }}>{delta > 0 ? "+" : ""}{delta.toFixed(2)}</strong>
                           </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
+                          <p style={{ margin: 0, color: "#475467", fontSize: 13 }}>{item.description}</p>
+                          <div style={{ color: "#667085", fontSize: 11, overflowWrap: "anywhere" }}>
+                            {new Date(item.created_at).toLocaleString("en-KE")} · {item.source_type} · {item.id}
+                          </div>
+                          {delta < 0 && ["verified_complaint", "verified_general_issue", "verified_behaviour"].includes(item.event_type) ? (
+                            <div>
+                              {alreadyReversed
+                                ? <span style={{ color: "#18794E", fontSize: 12, fontWeight: 700 }}>Reversed</span>
+                                : <button
+                                    type="button"
+                                    className="button ghost"
+                                    onClick={() => {
+                                      setEventKind("reversal");
+                                      setSourceType("admin_review");
+                                      setSourceRef("");
+                                      setSelectedTicketId("");
+                                      setReversesEventId(item.id);
+                                      setDescription(`Reversal of ${item.event_type.replaceAll("_", " ")}: ${item.description}`);
+                                      setVerified(false);
+                                      setError("");
+                                      setNotice("");
+                                      window.sessionStorage.removeItem("sami-admin-reputation-incident-ref");
+                                    }}
+                                  >Reverse this deduction</button>}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {ledgerMoreError ? <div className="alert error" role="alert">{ledgerMoreError}</div> : null}
+                  {ledgerHasMore ? (
+                    <button type="button" className="button ghost" disabled={ledgerLoadingMore} onClick={() => void loadMoreLedger()}>
+                      {ledgerLoadingMore ? "Loading more history…" : "Load more history"}
+                    </button>
+                  ) : null}
+                </>
               )}
             </section>
 
