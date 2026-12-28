@@ -325,16 +325,6 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
     // completes Customer state without inserting a second Runner cancellation.
     await runner.query(`
       ALTER TABLE public.runner_jobs ADD COLUMN accepted_runner_id uuid;
-      CREATE TABLE public.runner_job_cancellations (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-        job_id uuid NOT NULL REFERENCES public.runner_jobs(id),
-        runner_id uuid NOT NULL REFERENCES public.runner_accounts(id),
-        cancelled_by text NOT NULL,
-        cancellation_stage text NOT NULL,
-        reason_code text NOT NULL,
-        reason text NOT NULL,
-        created_at timestamptz NOT NULL DEFAULT now()
-      );
       CREATE TABLE public.customer_errands_for_recovery (
         id uuid PRIMARY KEY,
         status text NOT NULL
@@ -358,11 +348,12 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
     );
     await runner.query(
       `INSERT INTO public.runner_job_cancellations (
-         job_id, runner_id, cancelled_by, cancellation_stage, reason_code, reason
+         job_id, customer_errand_ref, runner_id, cancelled_by,
+         cancellation_stage, reason_code, reason
        )
-       VALUES ($1::uuid, $2::uuid, 'runner', 'accepted',
+       VALUES ($1::uuid, $2::text, $3::uuid, 'runner', 'accepted',
                'runner_cancelled_before_pickup', 'Runner cancelled before pickup.')`,
-      [recoveryJobId, runnerA],
+      [recoveryJobId, customerErrandId, runnerA],
     );
     await runner.query("COMMIT");
 
