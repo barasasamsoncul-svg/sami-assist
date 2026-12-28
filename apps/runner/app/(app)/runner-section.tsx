@@ -24,12 +24,14 @@ import {
 import {
   apiRequest,
   clearRunnerSession,
+  getRunnerMe,
 } from "@/api";
 
-type Section = "menu" | "earnings" | "settings" | "privacy";
+type Section = "menu" | "earnings" | "settings" | "privacy" | "performance";
 
 const TITLES: Record<Section, string> = {
   earnings: "Earnings",
+  performance: "Performance",
   settings: "Settings",
   privacy: "Privacy",
   menu: "Runner menu",
@@ -49,7 +51,7 @@ export default function RunnerDashboardSectionScreen() {
   const rawSection = String(params.section ?? "menu");
 
   const section: Section = (
-    ["menu", "earnings", "settings", "privacy"] as string[]
+    ["menu", "earnings", "settings", "privacy", "performance"] as string[]
   ).includes(rawSection)
     ? (rawSection as Section)
     : "menu";
@@ -156,7 +158,9 @@ void (async () => {
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {section === "earnings" ? (
+        {section === "performance" ? (
+          <PerformanceOverview colors={colors} />
+        ) : section === "earnings" ? (
           <EarningsOverview colors={colors} />
         ) : section === "settings" ? (
           <SettingsOverview
@@ -301,6 +305,114 @@ function MenuRow({
         color={danger ? colors.red : colors.iconMuted}
       />
     </Pressable>
+  );
+}
+
+function PerformanceOverview({
+  colors,
+}: {
+  colors: RunnerThemeColors;
+}) {
+  const [runner, setRunner] = useState<Awaited<ReturnType<typeof getRunnerMe>>["runner"] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    getRunnerMe()
+      .then((result) => {
+        if (active) setRunner(result.runner);
+      })
+      .catch((cause) => {
+        if (active) setError(cause instanceof Error ? cause.message : "Performance details could not be loaded.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  if (loading) {
+    return (
+      <View style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <Text style={[styles.bodyText, { color: colors.textMuted }]}>Loading performance…</Text>
+      </View>
+    );
+  }
+
+  if (!runner) {
+    return (
+      <View style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <Text style={[styles.bodyText, { color: colors.red }]}>{error || "Performance details are unavailable."}</Text>
+      </View>
+    );
+  }
+
+  const pointsRemaining = runner.nextPerformanceTierPoints === null
+    ? null
+    : Math.max(0, runner.nextPerformanceTierPoints - runner.performancePoints);
+  const progress = runner.nextPerformanceTierPoints && runner.nextPerformanceTierPoints > 0
+    ? Math.max(0, Math.min(100, runner.performancePoints / runner.nextPerformanceTierPoints * 100))
+    : 0;
+  const cancellationEligible = runner.cancellationRate <= 4;
+
+  const metrics = [
+    { label: "General rating", value: `${runner.ratingAverage.toFixed(2)} / 5`, detail: `${runner.ratingCount} Customer ratings` },
+    { label: "Acceptance rate", value: `${runner.acceptanceRate.toFixed(1)}%`, detail: `Last ${runner.acceptanceSampleSize} incoming errands decided` },
+    { label: "Cancellation rate", value: `${runner.cancellationRate.toFixed(1)}%`, detail: `${runner.cancellationCount} Runner cancellations in last ${runner.cancellationSampleSize} eligible outcomes` },
+  ];
+
+  return (
+    <View style={styles.overviewStack}>
+      <View style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <Text style={[styles.subsectionTitle, { color: colors.text }]}>Current performance tier</Text>
+        <Text style={[styles.earningsValue, { color: colors.text }]}>{runner.performanceTier}</Text>
+        <Text style={[styles.bodyText, { color: colors.textMuted }]}>
+          {runner.performancePoints.toLocaleString()} points earned this three-month period.
+        </Text>
+        {runner.nextPerformanceTier ? (
+          <>
+            <Text style={[styles.bodyText, { color: colors.textMuted }]}>
+              {pointsRemaining === null ? "The next tier threshold is not configured." : `${pointsRemaining.toLocaleString()} points to ${runner.nextPerformanceTier}.`}
+            </Text>
+            <View style={[styles.progressTrack, { backgroundColor: colors.border }]}>
+              <View style={[styles.progressFill, { backgroundColor: colors.amber, width: `${progress}%` }]} />
+            </View>
+          </>
+        ) : (
+          <Text style={[styles.bodyText, { color: colors.textMuted }]}>You are currently at the highest configured tier.</Text>
+        )}
+        <View style={[styles.informationRow, { borderBottomColor: colors.divider }]}>
+          <Ionicons name={cancellationEligible ? "checkmark-circle" : "alert-circle"} size={18} color={cancellationEligible ? colors.green : colors.red} />
+          <Text style={[styles.secondaryText, { color: colors.textMuted }]}>
+            {cancellationEligible
+              ? "Your cancellation rate meets the maximum 4% tier-promotion requirement."
+              : "Your cancellation rate is above 4%. You must bring it to 4% or below to qualify for promotion."}
+          </Text>
+        </View>
+        <Text style={[styles.bodyText, { color: colors.textMuted }]}>
+          Qualification period: {runner.performancePeriodStart} to {runner.performancePeriodEnd}.
+        </Text>
+      </View>
+
+      <View style={styles.subsection}>
+        <Text style={[styles.subsectionTitle, { color: colors.text }]}>Runner performance metrics</Text>
+        <View style={[styles.metricList, { borderColor: colors.border, backgroundColor: colors.surface }]}>
+          {metrics.map((metric, index) => (
+            <View key={metric.label}>
+              {index > 0 ? <View style={[styles.separator, { backgroundColor: colors.divider }]} /> : null}
+              <View style={styles.metricRow}>
+                <View style={styles.flexOne}>
+                  <Text style={[styles.metricLabel, { color: colors.text }]}>{metric.label}</Text>
+                  <Text style={[styles.caption, { color: colors.textMuted }]}>{metric.detail}</Text>
+                </View>
+                <Text style={[styles.metricValue, { color: colors.text }]}>{metric.value}</Text>
+              </View>
+            </View>
+          ))}
+        </View>
+      </View>
+    </View>
   );
 }
 
