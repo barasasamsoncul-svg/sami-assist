@@ -187,6 +187,7 @@ export default function RunnerPerformancePage() {
           <Link className="nav-item" href="/admin/transport-pricing"><span className="nav-glyph">₤</span>Transport pricing</Link>
           <Link className="nav-item" href="/admin/customer-rating-reasons"><span className="nav-glyph">★</span>Customer rating reasons</Link>
           <Link className="nav-item current" href="/admin/runner-performance" aria-current="page"><span className="nav-glyph">◆</span>Runner performance</Link>
+          <Link className="nav-item" href="/admin/reputation"><span className="nav-glyph">!</span>Reputation review</Link>
           <div className="workspace-label">ACCOUNT</div>
           <Link className="nav-item" href="/admin/security"><span className="nav-glyph">⚙</span>Security settings</Link>
         </nav>
