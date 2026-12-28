@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - ".github/workflows/sami-production-ota.yml"
+      - ".github/runner-ota-release.txt"
       - "apps/mobile/app/**"
       - "apps/mobile/app.json"
       - "apps/mobile/app.config.ts"
@@ -132,6 +133,13 @@ jobs:
                   apps/mobile/android/*|\
                   apps/mobile/ios/*)
                     CUSTOMER_CHANGED=true
+                    ;;
+                esac
+
+                case "$file" in
+                  .github/runner-ota-release.txt)
+                    RUNNER_CHANGED=true
+                    echo "Explicit Runner Android OTA release requested."
                     ;;
                 esac
 
