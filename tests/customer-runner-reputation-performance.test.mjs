@@ -21,6 +21,7 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 test("Runner migration ordering applies reputation schema before audit fixes", () => {
   const ordered = sortRunnerMigrationFiles([
     "2026-12-28-runner-reputation-performance-audit-fixes.sql",
+    "2026-12-28-runner-reputation-performance-policy-enforcement.sql",
     "2026-12-28-runner-reputation-performance.sql",
     "2026-11-27-runner-document-expiry-capture.sql",
     "2026-11-27-runner-vehicle-management.sql",
@@ -30,6 +31,7 @@ test("Runner migration ordering applies reputation schema before audit fixes", (
     "2026-11-27-runner-document-expiry-capture.sql",
     "2026-12-28-runner-reputation-performance.sql",
     "2026-12-28-runner-reputation-performance-audit-fixes.sql",
+    "2026-12-28-runner-reputation-performance-policy-enforcement.sql",
   ]);
   const migrationRunner = read("../scripts/migrate-runner-database.mjs");
   assert.match(migrationRunner, /sortRunnerMigrationFiles/);
@@ -91,7 +93,7 @@ test("Customer cancellation denominator excludes active errands and counts only 
     ...Array.from({ length: 5 }, () => ({ status: "in_progress" })),
   ];
   assert.deepEqual(customerCancellationMetrics(errands), {
-    sampleSize: 10, cancellationCount: 2, rate: 20,
+    sampleSize: 9, cancellationCount: 2, rate: 22.22,
   });
   assert.equal(percentageRate(0, 0), null);
 });
@@ -153,11 +155,14 @@ test("Quarterly promotion accepts exactly 4%, rejects above 4%, and requires eno
   assert.equal(isQuarterlyPromotionEligible(999, 1000, 3.99, 4, 100), false);
   assert.equal(isQuarterlyPromotionEligible(1000, 1000, 0, 4, 0), false);
   const close = read("../app/api/internal/runner-performance/quarterly-close/route.ts");
-  assert.match(close, /COALESCE\(j\.completed_at, runner_cancellation\.created_at, j\.updated_at\) >= \$2::date/);
+  assert.doesNotMatch(close, /COALESCE\(j\.completed_at, runner_cancellation\.created_at, j\.updated_at\) >= \$2::date/);
+  assert.doesNotMatch(close, /COALESCE\(o\.responded_at, o\.created_at\) >= \$2::date/);
+  assert.match(close, /LIMIT 100/);
   assert.match(close, /isQuarterlyPromotionEligible\(/);
+  assert.equal(acceptanceMetrics([]).rate, 100);
 });
 
-test("Dispatch ranks multiple eligible Runners by tier, points, acceptance, cancellation, rating, then distance", () => {
+test("Provisional dispatch ordering is deterministic but remains an unapproved weighting policy", () => {
   const runners = [
     { id: "far", tierOrder: 2, performancePoints: 900, acceptanceRate: 90, cancellationRate: 1, ratingAverage: 4.9, distanceMeters: 9000 },
     { id: "points", tierOrder: 2, performancePoints: 950, acceptanceRate: 80, cancellationRate: 3, ratingAverage: 4.5, distanceMeters: 4000 },
@@ -168,6 +173,7 @@ test("Dispatch ranks multiple eligible Runners by tier, points, acceptance, canc
     "tier", "points", "balanced", "far",
   ]);
   const dispatch = read("../apps/runner/server/automatic-dispatch.ts");
+  assert.match(dispatch, /PROVISIONAL DISPATCH POLICY/);
   assert.match(dispatch, /performance_tier_sort_order DESC/);
   assert.match(dispatch, /performance_points DESC/);
   assert.match(dispatch, /acceptance\.acceptance_rate DESC/);
@@ -193,15 +199,24 @@ test("Admin point rules cover completion, ratings, reliability, acceptance and v
     assert.ok(api.includes(event), "Admin API missing " + event);
     assert.ok(page.includes(event), "Admin UI missing " + event);
   }
+  const policyMigration = read("../apps/runner/database/migrations/2026-12-28-runner-reputation-performance-policy-enforcement.sql");
+  assert.match(api, /severity, label, points/);
+  assert.match(policyMigration, /PRIMARY KEY \(event_type, severity\)/);
+  assert.match(policyMigration, /ADD COLUMN IF NOT EXISTS severity text/);
+  assert.match(read("../app/api/admin/reputation-events/route.ts"), /rule\.severity IN \(COALESCE\(\$4::text, 'all'\), 'all'\)/);
+  assert.match(api, /tier\.maximumCancellationRate > 4/);
+  assert.match(page, /max=\{4\}/);
   assert.match(api, /qualification_threshold_percent/);
   assert.match(migration, /qualification_threshold_percent numeric/);
   assert.match(read("../apps/admin/features/reputation/ReputationEventsPage.tsx"), /option value="good_behaviour"/);
 });
 
-test("Customer cancellation rate uses completed and cancelled errand outcomes only", () => {
+test("Customer cancellation rate excludes cancellations caused by other parties", () => {
   const profile = read("../app/api/customer/profile/route.ts");
   const cancellation = read("../app/api/customer/errands/[id]/cancel/route.ts");
-  assert.match(profile, /item\.status === "completed" \|\| item\.status === "cancelled"/);
+  assert.match(profile, /item\.status === "completed"/);
+  assert.match(profile, /item\.status === "cancelled" && item\.customer_cancelled/);
+  assert.match(profile, /event\.event_type = 'customer_cancelled'/);
   assert.match(profile, /source_ref = ANY\(\$2::text\[\]\)/);
   assert.ok(cancellation.includes("'customer_cancellation'"));
   assert.ok(cancellation.includes("'customer_errand_cancellation'"));
@@ -232,29 +247,33 @@ test("Errand completion points are recorded at Runner completion, not gated by C
   assert.match(customerRating, /rule\.event_type = 'positive_customer_rating'/);
 });
 
-test("Runner profile exposes configured tier cancellation ceiling and returns null for missing metric samples", () => {
+test("New Runner profile defaults to 5.00 rating and 100% acceptance", () => {
   const profile = read("../app/api/runner/me/route.ts");
   const types = read("../apps/runner/src/api.ts");
   const dashboard = read("../apps/runner/src/features/runner-dashboard/RunnerDashboardView.tsx");
   const chrome = read("../apps/runner/src/components/RunnerDashboardChrome.tsx");
   assert.match(profile, /next_tier\.maximum_cancellation_rate AS next_tier_maximum_cancellation_rate/);
-  assert.match(profile, /WHEN acceptance\.acceptance_sample_size = 0 THEN NULL/);
+  assert.match(profile, /COALESCE\(ratings\.rating_average, 5\.00\)/);
+  assert.match(profile, /WHEN acceptance\.acceptance_sample_size = 0 THEN 100\.0/);
   assert.match(profile, /WHEN cancellation\.cancellation_sample_size = 0 THEN NULL/);
-  assert.match(profile, /acceptanceRate: row\.acceptance_rate === null \? null/);
+  assert.match(profile, /acceptanceRate: Number\(row\.acceptance_rate\)/);
   assert.match(profile, /cancellationRate: row\.cancellation_rate === null \? null/);
-  assert.match(types, /ratingAverage: number \| null/);
+  assert.match(types, /ratingAverage: number/);
+  assert.match(types, /acceptanceRate: number/);
   assert.match(types, /cancellationRate: number \| null/);
-  assert.doesNotMatch(dashboard, /ratingAverage=\{runner\?\.ratingAverage \?\? 5\}/);
+  assert.match(dashboard, /ratingAverage=\{runner\?\.ratingAverage \?\? 5\}/);
+  assert.match(dashboard, /acceptanceRate=\{runner\?\.acceptanceRate \?\? 100\}/);
   assert.doesNotMatch(dashboard, /cancellationRate=\{runner\?\.cancellationRate \?\? 0\}/);
-  assert.match(chrome, /ratingAverage === null \? "—"/);
+  assert.match(chrome, /ratingAverage\.toFixed\(2\)/);
+  assert.match(chrome, /acceptanceRate\.toFixed\(1\)/);
 });
 
-test("Dispatch treats unavailable Runner history as unknown rather than perfect metrics", () => {
+test("Dispatch uses the new Runner defaults and consistent percentage cancellation units", () => {
   const dispatch = read("../apps/runner/server/automatic-dispatch.ts");
-  assert.match(dispatch, /WHEN COUNT\(\*\) = 0 THEN NULL/);
-  assert.match(dispatch, /acceptance\.acceptance_rate DESC NULLS LAST/);
+  assert.match(dispatch, /COALESCE\(rating_feedback\.average_rating, 5\.00\)/);
+  assert.match(dispatch, /WHEN COUNT\(\*\) = 0 THEN 100\.00/);
+  assert.match(dispatch, /COUNT\(\*\)::numeric \* 100/);
   assert.match(dispatch, /cancellation\.cancellation_rate ASC NULLS LAST/);
-  assert.match(dispatch, /ratings\.average_rating DESC NULLS LAST/);
 });
 
 test("Runner cancellation UI submits the optional reason supported by the API", () => {

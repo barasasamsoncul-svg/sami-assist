@@ -64,6 +64,7 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
 
     const migrations = sortRunnerMigrationFiles([
       "2026-12-28-runner-reputation-performance-audit-fixes.sql",
+      "2026-12-28-runner-reputation-performance-policy-enforcement.sql",
       "2026-12-28-runner-reputation-performance.sql",
     ]);
     for (const file of migrations) {
@@ -73,6 +74,39 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       );
       await runner.query(sql);
     }
+
+    await assert.rejects(
+      runner.query(
+        "UPDATE public.runner_performance_tiers SET maximum_cancellation_rate = 4.01 WHERE tier_key = 'silver'",
+      ),
+      (error) => error?.code === "23514",
+    );
+    await runner.query(
+      `INSERT INTO public.runner_performance_point_rules
+         (event_type, severity, label, points, is_active)
+       VALUES
+         ('verified_complaint', 'all', 'Fallback complaint', -5, true),
+         ('verified_complaint', 'minor', 'Minor complaint', -2, true),
+         ('verified_complaint', 'critical', 'Critical complaint', -40, true)`,
+    );
+    const criticalRule = await runner.query(
+      `SELECT points
+       FROM public.runner_performance_point_rules
+       WHERE event_type = 'verified_complaint'
+         AND severity IN ('critical', 'all')
+       ORDER BY CASE WHEN severity = 'critical' THEN 0 ELSE 1 END
+       LIMIT 1`,
+    );
+    const moderateFallback = await runner.query(
+      `SELECT points
+       FROM public.runner_performance_point_rules
+       WHERE event_type = 'verified_complaint'
+         AND severity IN ('moderate', 'all')
+       ORDER BY CASE WHEN severity = 'moderate' THEN 0 ELSE 1 END
+       LIMIT 1`,
+    );
+    assert.equal(criticalRule.rows[0].points, -40);
+    assert.equal(moderateFallback.rows[0].points, -5);
 
     const runnerA = randomUUID();
     const runnerB = randomUUID();
@@ -147,6 +181,21 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       [runnerA, jobId],
     );
     assert.equal(points.rows[0].count, 1);
+
+    await runner.query(
+      `INSERT INTO public.runner_performance_point_events (
+         runner_id, severity, event_type, points, source_type, source_ref,
+         period_start, description
+       )
+       VALUES ($1::uuid, 'critical', 'verified_complaint', -40,
+               'test_severity', $2, date_trunc('quarter', now())::date,
+               'Critical verified complaint test.')`,
+      [runnerA, randomUUID()],
+    );
+    const severityPointEvent = await runner.query(
+      "SELECT severity FROM public.runner_performance_point_events WHERE source_type = 'test_severity'",
+    );
+    assert.equal(severityPointEvent.rows[0].severity, "critical");
 
     // The partial unique index allows only one reversal per original event,
     // even when two Admin requests race with different incident references.

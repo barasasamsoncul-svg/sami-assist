@@ -114,29 +114,25 @@ export async function POST(request: Request) {
                AND c.runner_id = $1::uuid
                AND c.cancelled_by = 'runner'
                AND c.cancellation_stage IN ('accepted', 'in_progress')
-               AND c.created_at >= $2::date
-               AND c.created_at < $3::date
              ORDER BY c.created_at DESC, c.id DESC
              LIMIT 1
            ) AS runner_cancellation ON true
            WHERE j.accepted_runner_id = $1::uuid
              AND j.accepted_at IS NOT NULL
              AND (j.status = 'completed' OR runner_cancellation.id IS NOT NULL)
-             AND COALESCE(j.completed_at, runner_cancellation.created_at, j.updated_at) >= $2::date
-             AND COALESCE(j.completed_at, runner_cancellation.created_at, j.updated_at) < $3::date
            ORDER BY
              COALESCE(j.completed_at, runner_cancellation.created_at, j.updated_at) DESC,
              j.id DESC
            LIMIT 100
          ) AS recent`,
-        [runner.id, periodStart, periodEnd],
+        [runner.id],
       );
       const sampleSize = Number(cancellationResult.rows[0]?.sample_size ?? 0);
       const cancellationCount = Number(cancellationResult.rows[0]?.cancellation_count ?? 0);
       const cancellationRate = percentageRate(cancellationCount, sampleSize) ?? 0;
 
-      // Quarterly qualification uses only decisions made in this quarter.
-      // The active Admin rules carry their own threshold and points value.
+      // Quarterly qualification uses the same canonical rolling last-100
+      // accepted/declined/expired decisions shown by profile and dispatch.
       const acceptanceResult = await client.query<{
         sample_size: number | string;
         accepted_count: number | string;
@@ -149,12 +145,10 @@ export async function POST(request: Request) {
            FROM public.runner_job_offers AS o
            WHERE o.runner_id = $1::uuid
              AND o.offer_status IN ('accepted', 'declined', 'expired')
-             AND COALESCE(o.responded_at, o.created_at) >= $2::date
-             AND COALESCE(o.responded_at, o.created_at) < $3::date
            ORDER BY COALESCE(o.responded_at, o.created_at) DESC, o.id DESC
            LIMIT 100
          ) AS recent`,
-        [runner.id, periodStart, periodEnd],
+        [runner.id],
       );
       const acceptanceSampleSize = Number(acceptanceResult.rows[0]?.sample_size ?? 0);
       const acceptedCount = Number(acceptanceResult.rows[0]?.accepted_count ?? 0);
@@ -169,6 +163,7 @@ export async function POST(request: Request) {
           `SELECT event_type, points, qualification_threshold_percent
            FROM public.runner_performance_point_rules
            WHERE is_active = true
+             AND severity = 'all'
              AND points <> 0
              AND event_type IN ('acceptance_rate_qualified', 'low_cancellation_rate')
              AND qualification_threshold_percent IS NOT NULL`,

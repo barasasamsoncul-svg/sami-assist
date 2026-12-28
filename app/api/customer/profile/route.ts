@@ -86,18 +86,32 @@ export async function GET(request: Request) {
     };
 
     try {
-      const customerErrands = await query<{ id: string; status: string }>(
-        `SELECT id::text AS id,
-                status
-         FROM public.errands
-         WHERE customer_id = $1::uuid`,
+      const customerErrands = await query<{
+        id: string;
+        status: string;
+        customer_cancelled: boolean;
+      }>(
+        `SELECT
+           e.id::text AS id,
+           e.status,
+           EXISTS (
+             SELECT 1
+             FROM public.errand_events AS event
+             WHERE event.errand_id = e.id
+               AND event.event_type = 'customer_cancelled'
+           ) AS customer_cancelled
+         FROM public.errands AS e
+         WHERE e.customer_id = $1::uuid`,
         [profile.id],
       );
       const errandRefs = customerErrands.rows.map((item) => item.id);
-      // Cancellation rate uses only final outcomes; active and unresolved errands
-      // must not dilute the Customer's cancellation history.
+      // Only completed errands and Customer-attributable cancellations belong
+      // in this metric. Runner, SaMi and Admin cancellations are excluded.
       const finalizedErrandRefs = customerErrands.rows
-        .filter((item) => item.status === "completed" || item.status === "cancelled")
+        .filter((item) =>
+          item.status === "completed" ||
+          (item.status === "cancelled" && item.customer_cancelled)
+        )
         .map((item) => item.id);
 
       const [feedbackResult, reputationResult, cancellationResult] =

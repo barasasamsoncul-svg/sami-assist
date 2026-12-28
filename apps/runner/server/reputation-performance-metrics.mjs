@@ -31,7 +31,11 @@ export function acceptanceMetrics(offers) {
     .sort((a, b) => new Date(b.decidedAt).getTime() - new Date(a.decidedAt).getTime())
     .slice(0, 100);
   const accepted = decided.filter((offer) => offer.status === "accepted").length;
-  return { sampleSize: decided.length, acceptedCount: accepted, rate: percentageRate(accepted, decided.length) };
+  return {
+    sampleSize: decided.length,
+    acceptedCount: accepted,
+    rate: decided.length === 0 ? 100 : percentageRate(accepted, decided.length),
+  };
 }
 
 export function runnerCancellationMetrics(outcomes) {
@@ -44,9 +48,18 @@ export function runnerCancellationMetrics(outcomes) {
 }
 
 export function customerCancellationMetrics(errands) {
-  const terminal = errands.filter((errand) => errand.status === "completed" || errand.status === "cancelled");
-  const cancelled = terminal.filter((errand) => errand.status === "cancelled" && errand.cancelledBy === "customer").length;
-  return { sampleSize: terminal.length, cancellationCount: cancelled, rate: percentageRate(cancelled, terminal.length) };
+  const eligible = errands.filter((errand) =>
+    errand.status === "completed" ||
+    (errand.status === "cancelled" && errand.cancelledBy === "customer")
+  );
+  const cancelled = eligible.filter((errand) =>
+    errand.status === "cancelled" && errand.cancelledBy === "customer"
+  ).length;
+  return {
+    sampleSize: eligible.length,
+    cancellationCount: cancelled,
+    rate: percentageRate(cancelled, eligible.length),
+  };
 }
 
 export function isRunnerCancellationRetry(jobStatus, priorCancellation) {
@@ -61,6 +74,8 @@ export function reputationIncidentKey(subjectType, sourceType, sourceRef) {
   return [subjectType, sourceType, sourceRef].join(":");
 }
 
+// Provisional only: these deterministic tie-breaks are not an approved weighted
+// dispatch model. Replace them only after Operations approves relative weights.
 export function compareDispatchCandidates(a, b) {
   return (b.tierOrder - a.tierOrder) ||
     (b.performancePoints - a.performancePoints) ||

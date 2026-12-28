@@ -14,7 +14,7 @@ export type DispatchCandidate = {
 export function percentageRate(numerator: number, denominator: number): number | null;
 export function isQuarterlyPromotionEligible(points: number, pointsRequired: number, cancellationRate: number, maximumCancellationRate: number, sampleSize: number): boolean;
 export function applyRatingDelta(baseRating: number, delta: number): number;
-export function acceptanceMetrics(offers: OfferDecision[]): { sampleSize: number; acceptedCount: number; rate: number | null };
+export function acceptanceMetrics(offers: OfferDecision[]): { sampleSize: number; acceptedCount: number; rate: number };
 export function runnerCancellationMetrics(outcomes: RunnerOutcome[]): { sampleSize: number; cancellationCount: number; rate: number | null };
 export function customerCancellationMetrics(errands: CustomerOutcome[]): { sampleSize: number; cancellationCount: number; rate: number | null };
 export function isRunnerCancellationRetry(jobStatus: string, priorCancellation: unknown): boolean;
