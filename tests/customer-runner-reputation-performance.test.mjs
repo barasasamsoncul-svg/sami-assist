@@ -265,7 +265,7 @@ test("New Runner profile defaults to 5.00 rating and 100% acceptance", () => {
   assert.match(dashboard, /acceptanceRate=\{runner\?\.acceptanceRate \?\? 100\}/);
   assert.doesNotMatch(dashboard, /cancellationRate=\{runner\?\.cancellationRate \?\? 0\}/);
   assert.match(chrome, /ratingAverage\.toFixed\(2\)/);
-  assert.match(chrome, /acceptanceRate\.toFixed\(1\)/);
+  assert.match(chrome, /<Text[^>]*>\{acceptanceRate\.toFixed\(1\)\}%<\/Text>/);
 });
 
 test("Dispatch uses the new Runner defaults and consistent percentage cancellation units", () => {
