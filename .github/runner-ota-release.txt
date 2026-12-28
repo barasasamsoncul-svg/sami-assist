@@ -1,0 +1,5 @@
+SaMi Runner Android OTA release request
+
+Publish the current main-branch Runner JavaScript bundle to the runner-production channel.
+Reason: the SaMiVoip Podspec change is iOS-only. Android OTA eligibility must be decided by the production APK fingerprint comparison.
+Safety: publish only when the existing EAS production APK or registered local APK runtime fingerprint matches the current Android project. Do not bypass or weaken either comparison.
