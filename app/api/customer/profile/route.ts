@@ -107,8 +107,7 @@ export async function GET(request: Request) {
             `SELECT COALESCE(SUM(delta), 0)::numeric(8,2) AS delta
              FROM public.runner_reputation_events
              WHERE subject_type = 'customer'
-               AND subject_ref = $1
-               AND delta < 0`,
+               AND subject_ref = $1`,
             [profile.id],
           ),
           runnerQuery<{ cancelled_count: number | string }>(
