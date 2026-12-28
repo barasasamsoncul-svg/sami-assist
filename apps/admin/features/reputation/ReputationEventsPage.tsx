@@ -66,6 +66,13 @@ export default function ReputationEventsPage() {
   const [resolvedTickets, setResolvedTickets] = useState<ResolvedTicket[]>([]);
   const [selectedTicketId, setSelectedTicketId] = useState("");
   const [loadingTickets, setLoadingTickets] = useState(false);
+  const [loadingMoreTickets, setLoadingMoreTickets] = useState(false);
+  const [ticketPaging, setTicketPaging] = useState({
+    resolvedOffset: 0,
+    closedOffset: 0,
+    resolvedHasMore: false,
+    closedHasMore: false,
+  });
   const [ticketLookupError, setTicketLookupError] = useState("");
   const [verified, setVerified] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -90,19 +97,32 @@ export default function ReputationEventsPage() {
   useEffect(() => {
     if (subjectType !== "runner" || sourceType !== "support_ticket") {
       setResolvedTickets([]);
+      setTicketPaging({
+        resolvedOffset: 0,
+        closedOffset: 0,
+        resolvedHasMore: false,
+        closedHasMore: false,
+      });
       return;
     }
 
     let active = true;
     setLoadingTickets(true);
     setTicketLookupError("");
+    setResolvedTickets([]);
+    setTicketPaging({
+      resolvedOffset: 0,
+      closedOffset: 0,
+      resolvedHasMore: false,
+      closedHasMore: false,
+    });
 
     Promise.all([
-      fetch("/api/support/tickets?status=resolved&limit=100", {
+      fetch("/api/support/tickets?status=resolved&limit=100&offset=0", {
         credentials: "same-origin",
         cache: "no-store",
       }),
-      fetch("/api/support/tickets?status=closed&limit=100", {
+      fetch("/api/support/tickets?status=closed&limit=100&offset=0", {
         credentials: "same-origin",
         cache: "no-store",
       }),
@@ -122,6 +142,12 @@ export default function ReputationEventsPage() {
         const unique = new Map(items.map((ticket) => [ticket.id, ticket]));
         if (active) {
           setResolvedTickets([...unique.values()]);
+          setTicketPaging({
+            resolvedOffset: Number.isSafeInteger(resolvedData.nextOffset) ? resolvedData.nextOffset : items.length,
+            closedOffset: Number.isSafeInteger(closedData.nextOffset) ? closedData.nextOffset : items.length,
+            resolvedHasMore: Boolean(resolvedData.hasMore),
+            closedHasMore: Boolean(closedData.hasMore),
+          });
         }
       })
       .catch((cause) => {
@@ -137,6 +163,83 @@ export default function ReputationEventsPage() {
 
     return () => { active = false; };
   }, [subjectType, sourceType]);
+
+  async function loadMoreResolvedTickets() {
+    if (
+      loadingMoreTickets ||
+      (!ticketPaging.resolvedHasMore && !ticketPaging.closedHasMore)
+    ) return;
+
+    setLoadingMoreTickets(true);
+    setTicketLookupError("");
+    try {
+      const requests: Array<{
+        status: "resolved" | "closed";
+        offset: number;
+      }> = [];
+      if (ticketPaging.resolvedHasMore) {
+        requests.push({ status: "resolved", offset: ticketPaging.resolvedOffset });
+      }
+      if (ticketPaging.closedHasMore) {
+        requests.push({ status: "closed", offset: ticketPaging.closedOffset });
+      }
+
+      const pages = await Promise.all(requests.map(async (request) => {
+        const params = new URLSearchParams({
+          status: request.status,
+          limit: "100",
+          offset: String(request.offset),
+        });
+        const response = await fetch(`/api/support/tickets?${params.toString()}`, {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (response.status === 401) {
+          window.location.assign("/admin/login");
+          throw new Error("Administrator session expired.");
+        }
+        const data = await response.json();
+        if (!response.ok || !Array.isArray(data.tickets)) {
+          throw new Error(data.error || "More resolved support tickets could not be loaded.");
+        }
+        return {
+          status: request.status,
+          tickets: data.tickets as ResolvedTicket[],
+          nextOffset: Number.isSafeInteger(data.nextOffset)
+            ? data.nextOffset
+            : request.offset + data.tickets.length,
+          hasMore: Boolean(data.hasMore),
+        };
+      }));
+
+      setResolvedTickets((current) => {
+        const unique = new Map(current.map((ticket) => [ticket.id, ticket]));
+        for (const page of pages) {
+          for (const ticket of page.tickets) unique.set(ticket.id, ticket);
+        }
+        return [...unique.values()];
+      });
+      setTicketPaging((current) => {
+        const next = { ...current };
+        for (const page of pages) {
+          if (page.status === "resolved") {
+            next.resolvedOffset = page.nextOffset;
+            next.resolvedHasMore = page.hasMore;
+          } else {
+            next.closedOffset = page.nextOffset;
+            next.closedHasMore = page.hasMore;
+          }
+        }
+        return next;
+      });
+    } catch (cause) {
+      setTicketLookupError(
+        cause instanceof Error ? cause.message : "More resolved support tickets could not be loaded.",
+      );
+    } finally {
+      setLoadingMoreTickets(false);
+    }
+  }
 
   useEffect(() => {
     const accountRef = subjectRef.trim();
@@ -493,6 +596,16 @@ export default function ReputationEventsPage() {
                     <input value="" disabled placeholder="Use Admin review record for Customer issues" style={fieldStyle} />
                   )}
                 </label>
+                {sourceType === "support_ticket" && (ticketPaging.resolvedHasMore || ticketPaging.closedHasMore) ? (
+                  <button
+                    type="button"
+                    className="button ghost"
+                    disabled={loadingMoreTickets || loadingTickets}
+                    onClick={() => void loadMoreResolvedTickets()}
+                  >
+                    {loadingMoreTickets ? "Loading tickets…" : "Load more resolved tickets"}
+                  </button>
+                ) : null}
               </div>
 
               {eventKind === "reversal" ? (
