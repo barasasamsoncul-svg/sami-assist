@@ -19,7 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
 
-import { apiRequest, type RunnerJob } from "@/api";
+import { apiRequest, cancelRunnerJob, type RunnerJob } from "@/api";
 import type { useRunnerDashboard } from "../useRunnerDashboard";
 import {
   updateRunnerErrandStage,
@@ -192,6 +192,7 @@ export function RunnerErrandExperience({
     useState<string | null>(null);
 
   const [actionBusy, setActionBusy] = useState(false);
+  const [cancelBusy, setCancelBusy] = useState(false);
   const [routeChangeBusy, setRouteChangeBusy] = useState(false);
   const [verificationPhase, setVerificationPhase] =
   useState<RunnerVerificationPhase | null>(null);
@@ -407,7 +408,7 @@ const showRunnerEarning =
   })();
 
   const isBusy =
-    actionBusy || Boolean(dashboard.jobBusyId);
+    actionBusy || cancelBusy || Boolean(dashboard.jobBusyId);
   const routeChangeBlocksProgress =
     pendingRouteChange?.status === "awaiting_runner" ||
     pendingRouteChange?.status === "awaiting_payment";
@@ -706,6 +707,53 @@ const panelPanResponder = useMemo(
   ]);
 
   if (!job) return null;
+
+  const canCancelAcceptedErrand =
+    stage === "accepted" ||
+    stage === "pickup_en_route" ||
+    stage === "pickup_arrived";
+
+  async function performAcceptedErrandCancellation() {
+    const currentJob = job;
+    if (!currentJob || !canCancelAcceptedErrand || isBusy) return;
+
+    setCancelBusy(true);
+    try {
+      await cancelRunnerJob(currentJob.id);
+      setRouteState({ status: "idle" });
+      setVoiceInstruction(null);
+      await loadDashboard(true);
+      Alert.alert(
+        "Errand cancelled",
+        "The errand has been cancelled. Your cancellation rate and performance tier are affected, but your star rating is not reduced.",
+      );
+    } catch (cause) {
+      Alert.alert(
+        "Could not cancel errand",
+        cause instanceof Error
+          ? cause.message
+          : "The errand could not be cancelled. Refresh and try again.",
+      );
+    } finally {
+      setCancelBusy(false);
+    }
+  }
+
+  function confirmAcceptedErrandCancellation() {
+    if (!job || !canCancelAcceptedErrand || isBusy) return;
+    Alert.alert(
+      "Cancel accepted errand?",
+      "Cancelling an accepted errand increases your cancellation rate and can affect your future incoming errand priority and performance tier. It does not reduce your star rating. Continue?",
+      [
+        { text: "Keep errand", style: "cancel" },
+        {
+          text: "Cancel errand",
+          style: "destructive",
+          onPress: () => void performAcceptedErrandCancellation(),
+        },
+      ],
+    );
+  }
 
   async function runStageAction(
     actionType:
@@ -1279,6 +1327,34 @@ function handleStageButtonPress() {
             SUBMITTED
           </Text>
         </View>
+      ) : null}
+
+      {canCancelAcceptedErrand ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Cancel accepted errand"
+          disabled={isBusy || routeChangeBlocksProgress}
+          onPress={confirmAcceptedErrandCancellation}
+          style={({ pressed }) => ({
+            minHeight: 48,
+            borderWidth: 1,
+            borderColor: colors.danger,
+            borderRadius: 14,
+            backgroundColor: colors.surface,
+            alignItems: "center",
+            justifyContent: "center",
+            opacity: isBusy || routeChangeBlocksProgress || pressed ? 0.6 : 1,
+            marginTop: 10,
+          })}
+        >
+          {cancelBusy ? (
+            <ActivityIndicator color={colors.danger} />
+          ) : (
+            <Text style={{ color: colors.danger, fontSize: 13, fontWeight: "800" }}>
+              CANCEL ERRAND
+            </Text>
+          )}
+        </Pressable>
       ) : null}
     </View>
   );
