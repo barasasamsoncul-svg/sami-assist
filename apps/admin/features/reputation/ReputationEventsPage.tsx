@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Brand from "@/components/Brand";
 
 type EventResponse = {
@@ -13,6 +13,20 @@ type EventResponse = {
     severity: string;
     delta: number | string;
   };
+};
+
+type ResolvedTicket = {
+  id: string;
+  public_code: string;
+  subject: string;
+  status: string;
+  related_errand_id: string | null;
+};
+
+type TicketLookupResponse = {
+  ok: boolean;
+  error?: string;
+  runner?: { id: string; jobId: string };
 };
 
 const fieldStyle = {
@@ -33,6 +47,10 @@ export default function ReputationEventsPage() {
   const [description, setDescription] = useState("");
   const [sourceType, setSourceType] = useState<"admin_review" | "support_ticket">("admin_review");
   const [sourceRef, setSourceRef] = useState("");
+  const [resolvedTickets, setResolvedTickets] = useState<ResolvedTicket[]>([]);
+  const [selectedTicketId, setSelectedTicketId] = useState("");
+  const [loadingTickets, setLoadingTickets] = useState(false);
+  const [ticketLookupError, setTicketLookupError] = useState("");
   const [verified, setVerified] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -44,6 +62,85 @@ export default function ReputationEventsPage() {
     serious: "0.50",
     critical: "1.00",
   };
+
+  useEffect(() => {
+    if (subjectType !== "runner" || sourceType !== "support_ticket") {
+      setResolvedTickets([]);
+      return;
+    }
+
+    let active = true;
+    setLoadingTickets(true);
+    setTicketLookupError("");
+
+    Promise.all([
+      fetch("/api/support/tickets?status=resolved&limit=100", {
+        credentials: "same-origin",
+        cache: "no-store",
+      }),
+      fetch("/api/support/tickets?status=closed&limit=100", {
+        credentials: "same-origin",
+        cache: "no-store",
+      }),
+    ])
+      .then(async ([resolvedResponse, closedResponse]) => {
+        if (!resolvedResponse.ok || !closedResponse.ok) {
+          throw new Error("Resolved support tickets could not be loaded.");
+        }
+        const [resolvedData, closedData] = await Promise.all([
+          resolvedResponse.json(),
+          closedResponse.json(),
+        ]);
+        const items = [
+          ...(Array.isArray(resolvedData.tickets) ? resolvedData.tickets : []),
+          ...(Array.isArray(closedData.tickets) ? closedData.tickets : []),
+        ] as ResolvedTicket[];
+        const unique = new Map(items.map((ticket) => [ticket.id, ticket]));
+        if (active) {
+          setResolvedTickets([...unique.values()]);
+        }
+      })
+      .catch((cause) => {
+        if (active) {
+          setTicketLookupError(
+            cause instanceof Error ? cause.message : "Resolved support tickets could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingTickets(false);
+      });
+
+    return () => { active = false; };
+  }, [subjectType, sourceType]);
+
+  async function selectSupportTicket(ticketId: string) {
+    setSelectedTicketId(ticketId);
+    setSourceRef(ticketId);
+    setSubjectRef("");
+    setTicketLookupError("");
+    if (!ticketId) return;
+
+    try {
+      const response = await fetch(
+        `/api/admin/reputation-events?ticketId=${encodeURIComponent(ticketId)}`,
+        { credentials: "same-origin", cache: "no-store" },
+      );
+      if (response.status === 401) {
+        window.location.assign("/admin/login");
+        return;
+      }
+      const data = (await response.json()) as TicketLookupResponse;
+      if (!response.ok || !data.ok || !data.runner?.id) {
+        throw new Error(data.error || "The Runner assigned to this support ticket could not be identified.");
+      }
+      setSubjectRef(data.runner.id);
+    } catch (cause) {
+      setTicketLookupError(
+        cause instanceof Error ? cause.message : "The support ticket could not be verified.",
+      );
+    }
+  }
 
   async function submit() {
     if (!subjectRef.trim() || !description.trim()) {
@@ -95,6 +192,8 @@ export default function ReputationEventsPage() {
       setSubjectRef("");
       setDescription("");
       setSourceRef("");
+      setSelectedTicketId("");
+      setSubjectRef("");
       setVerified(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The reputation event could not be recorded.");
@@ -175,7 +274,16 @@ export default function ReputationEventsPage() {
               <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 16 }}>
                 <label style={{ display: "grid", gap: 6, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
                   Account type
-                  <select value={subjectType} onChange={(event) => setSubjectType(event.target.value as "customer" | "runner")} style={fieldStyle}>
+                  <select value={subjectType} onChange={(event) => {
+                    const next = event.target.value as "customer" | "runner";
+                    setSubjectType(next);
+                    if (next === "customer" && sourceType === "support_ticket") {
+                      setSourceType("admin_review");
+                      setSourceRef("");
+                      setSelectedTicketId("");
+                      setTicketLookupError("");
+                    }
+                  }} style={fieldStyle}>
                     <option value="customer">Customer</option>
                     <option value="runner">Runner</option>
                   </select>
@@ -207,17 +315,39 @@ export default function ReputationEventsPage() {
 
                 <label style={{ display: "grid", gap: 6, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
                   Evidence source
-                  <select value={sourceType} onChange={(event) => setSourceType(event.target.value as "admin_review" | "support_ticket")} style={fieldStyle}>
+                  <select value={sourceType} onChange={(event) => {
+                    const next = event.target.value as "admin_review" | "support_ticket";
+                    setSourceType(next);
+                    setSourceRef("");
+                    setSelectedTicketId("");
+                    setSubjectRef("");
+                    setTicketLookupError("");
+                  }} style={fieldStyle}>
                     <option value="admin_review">Admin review record</option>
-                    <option value="support_ticket">Support ticket</option>
+                    {subjectType === "runner" ? <option value="support_ticket">Resolved support ticket</option> : null}
                   </select>
                 </label>
 
                 <label style={{ display: "grid", gap: 6, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
-                  Support ticket UUID {sourceType === "support_ticket" ? "(required)" : "(not required)"}
-                  <input value={sourceRef} onChange={(event) => setSourceRef(event.target.value)} disabled={sourceType !== "support_ticket"} placeholder="Paste support ticket UUID" style={fieldStyle} />
+                  {sourceType === "support_ticket" ? "Resolved support ticket" : "Support ticket"}
+                  {sourceType === "support_ticket" ? (
+                    <select value={selectedTicketId} onChange={(event) => void selectSupportTicket(event.target.value)} style={fieldStyle}>
+                      <option value="">{loadingTickets ? "Loading resolved tickets…" : "Choose a resolved or closed ticket"}</option>
+                      {resolvedTickets.map((ticket) => (
+                        <option key={ticket.id} value={ticket.id}>
+                          {ticket.public_code} · {ticket.subject}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input value="" disabled placeholder="Use Admin review record for Customer issues" style={fieldStyle} />
+                  )}
                 </label>
               </div>
+
+              {sourceType === "support_ticket" && ticketLookupError ? <div className="alert error" role="alert">{ticketLookupError}</div> : null}
+              {sourceType === "support_ticket" && subjectRef ? <div className="alert" role="status">The ticket is verified and linked to Runner {subjectRef}.</div> : null}
+              {sourceType === "support_ticket" && !loadingTickets && resolvedTickets.length === 0 && !ticketLookupError ? <div className="alert" role="status">No resolved or closed support tickets are available.</div> : null}
 
               <label style={{ display: "grid", gap: 6, marginTop: 16, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
                 Verified issue summary
