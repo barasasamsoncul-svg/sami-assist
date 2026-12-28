@@ -343,7 +343,7 @@ export async function GET(request: Request) {
              (runner_cancellation.id IS NOT NULL) AS runner_cancelled
            FROM public.runner_jobs AS j
            LEFT JOIN LATERAL (
-             SELECT c.id
+             SELECT c.id, c.created_at
              FROM public.runner_job_cancellations AS c
              WHERE c.job_id = j.id
                AND c.runner_id = a.id
@@ -356,7 +356,7 @@ export async function GET(request: Request) {
              AND j.accepted_at IS NOT NULL
              AND (j.status = 'completed' OR runner_cancellation.id IS NOT NULL)
            ORDER BY
-             COALESCE(j.completed_at, runner_cancellation.id::text::timestamptz, j.updated_at) DESC,
+             COALESCE(j.completed_at, runner_cancellation.created_at, j.updated_at) DESC,
              j.id DESC
            LIMIT 100
          ) AS recent
@@ -393,7 +393,6 @@ export async function GET(request: Request) {
        WHERE a.id = $1
        LIMIT 1`,
       [auth.runner.id],
-    );      [auth.runner.id],
     );
 
     const row = result.rows[0];
