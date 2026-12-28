@@ -38,8 +38,9 @@ import {
 
 import { useSaMiTheme } from "@/theme";
 
-import type {
-  CustomerActivityErrand,
+import {
+  getCachedCustomerActivity,
+  type CustomerActivityErrand,
 } from "@/features/errands/customer-activity-cache";
 
 /* =========================================================
@@ -179,7 +180,7 @@ function formatMessageTime(value?: string | null): string {
  * This is the same Customer charge calculation used by
  * apps/mobile/app/(app)/errands.tsx.
  */
-function customerCharge(item: Errand): number {
+function customerCharge(item: CustomerActivityErrand): number {
   const recordedCount = Number(
     item.customer_payment_count || 0,
   );
@@ -206,7 +207,7 @@ function customerCharge(item: Errand): number {
   return Number(item.service_fee_amount || 0);
 }
 
-function historyImage(item: Errand) {
+function historyImage(item: CustomerActivityErrand) {
   if (item.category === "shopping") {
     return require("../../../../assets/service-illustrations/shopping.png");
   }
@@ -262,6 +263,9 @@ export default function ErrandHelpScreen() {
   const [errand, setErrand] =
     useState<Errand | null>(null);
 
+    const [activityRecord, setActivityRecord] =
+  useState<CustomerActivityErrand | null>(null);
+
   const [ticket, setTicket] =
     useState<SupportTicket | null>(null);
 
@@ -311,7 +315,11 @@ export default function ErrandHelpScreen() {
       setLoading(false);
       return;
     }
+    const cachedActivity = getCachedCustomerActivity()?.find(
+  (item) => item.id === errandId,
+);
 
+setActivityRecord(cachedActivity ?? null);
     try {
       const detail = await dispatchGet<ErrandDetailResponse>(
         "errandDetail",
@@ -618,7 +626,8 @@ export default function ErrandHelpScreen() {
 const renderErrandIdentity = useCallback(() => {
   if (!errand) return null;
 
-  const amount = customerCharge(errand);
+ const identity = activityRecord ?? errand;
+const amount = customerCharge(identity);
   const outgoingText = isDark ? colors.paper : "#FFFFFF";
   const outgoingMuted = isDark
     ? colors.paper
@@ -657,14 +666,14 @@ const renderErrandIdentity = useCallback(() => {
             backgroundColor: colors.mapBackground,
           }}
         >
-          <Image
-            source={historyImage(errand)}
-            resizeMode="contain"
-            style={{
-              width: 68,
-              height: 62,
-            }}
-          />
+<Image
+  source={historyImage(identity)}
+  resizeMode="contain"
+  style={{
+    width: 68,
+    height: 62,
+  }}
+/>
         </View>
 
         <View
@@ -683,8 +692,7 @@ const renderErrandIdentity = useCallback(() => {
               lineHeight: 20,
             }}
           >
-            {errand.pickup_location ||
-              "Pickup location unavailable"}
+            {identity.pickup_location || "Pickup location unavailable"}
           </Text>
 
           <Text
@@ -693,9 +701,7 @@ const renderErrandIdentity = useCallback(() => {
               fontSize: 12,
             }}
           >
-            {displayDate(
-              errand.activity_at || errand.created_at,
-            )}
+            {displayDate(identity.activity_at || identity.created_at)}
           </Text>
         </View>
 
@@ -716,7 +722,7 @@ const renderErrandIdentity = useCallback(() => {
       </View>
     </View>
   );
-}, [colors, errand, isDark]);
+}, [colors, errand, activityRecord, isDark]);
 
   /* =======================================================
      CONVERSATION STARTERS
@@ -1257,8 +1263,6 @@ const renderErrandIdentity = useCallback(() => {
                   10,
                 ),
                 backgroundColor: colors.surface,
-                borderTopWidth: 1,
-                borderTopColor: colors.border,
               }}
             >
               <View
@@ -1333,18 +1337,6 @@ const renderErrandIdentity = useCallback(() => {
                   )}
                 </Pressable>
               </View>
-
-              <Text
-                style={{
-                  color: colors.textMuted,
-                  fontSize: 9,
-                  textAlign: "center",
-                  marginTop: 7,
-                }}
-              >
-                SaMi Support · This conversation is linked to
-                your errand
-              </Text>
             </View>
           </>
         )}
