@@ -1127,6 +1127,7 @@ export function SaMiRunnerDashboardChrome({
               <View style={styles.performanceMetricRow}>
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel={`Runner rating ${ratingAverage.toFixed(2)} based on ${ratingCount} Customer ratings`}
                   onPress={() => openSection("performance")}
                   style={styles.performanceMetric}
                 >
