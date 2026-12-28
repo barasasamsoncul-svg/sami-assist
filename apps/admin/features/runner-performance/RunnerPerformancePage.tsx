@@ -50,7 +50,7 @@ export default function RunnerPerformancePage() {
   const [newRule, setNewRule] = useState({
     eventType: "errand_completed",
     label: "Completed errand",
-    points: "10",
+    points: "",
     isActive: true,
   });
   const [loading, setLoading] = useState(true);
@@ -103,7 +103,7 @@ export default function RunnerPerformancePage() {
 
   function addRule() {
     const points = Number(newRule.points);
-    if (!newRule.label.trim() || !Number.isInteger(points) || points < -100000 || points > 100000) {
+    if (!newRule.points.trim() || !newRule.label.trim() || !Number.isInteger(points) || points < -100000 || points > 100000) {
       setError("Enter a valid point-rule label and whole-number value.");
       return;
     }
