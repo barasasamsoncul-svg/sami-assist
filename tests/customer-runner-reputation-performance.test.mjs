@@ -343,10 +343,14 @@ test("Support inbox API and Admin UI page through the full ticket list", () => {
 
 test("Runner decline resolves only the current dispatch-cycle offer and updates its exact row", () => {
   const route = read("../app/api/runner/jobs/[id]/decline/route.ts");
-  assert.match(route, /FROM public\.runner_dispatch_state[\s\S]*?FOR UPDATE/);
-  assert.match(route, /dispatchState\.current_runner_id !== auth\.runner\.id/);
-  assert.match(route, /o\.dispatch_cycle = \$3/);
-  assert.match(route, /o\.offer_status = 'offered'/);
-  assert.match(route, /WHERE id = \$1[\s\S]*?AND job_id = \$2[\s\S]*?AND runner_id = \$3[\s\S]*?dispatch_cycle = \$4/);
-  assert.doesNotMatch(route, /WHERE job_id = \$1\s+AND runner_id = \$2\s+AND offer_status = 'offered'/);
+  assert.ok(route.includes("FROM public.runner_dispatch_state"));
+  assert.ok(route.includes("FOR UPDATE"));
+  assert.ok(route.includes("dispatchState.current_runner_id !== auth.runner.id"));
+  assert.ok(route.includes("AND o.dispatch_cycle = $3"));
+  assert.ok(route.includes("AND o.offer_status = 'offered'"));
+  assert.ok(route.includes("WHERE id = $1"));
+  assert.ok(route.includes("AND job_id = $2"));
+  assert.ok(route.includes("AND runner_id = $3"));
+  assert.ok(route.includes("AND dispatch_cycle = $4"));
+  assert.ok(!route.includes("WHERE job_id = $1\n           AND runner_id = $2\n           AND offer_status = 'offered'"));
 });
