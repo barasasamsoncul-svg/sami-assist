@@ -143,6 +143,7 @@ export async function POST(request: Request) {
   const sourceRef = typeof value.sourceRef === "string" ? value.sourceRef.trim() : "";
   const reversesEventId = typeof value.reversesEventId === "string" ? value.reversesEventId.trim() : "";
   const isReversal = eventKind === "reversal";
+  const isPositiveBehaviour = eventKind === "good_behaviour";
 
   if (subjectType !== "customer" && subjectType !== "runner") {
     return respond({ ok: false, error: "Choose a Customer or Runner account." }, 400);
@@ -150,11 +151,11 @@ export async function POST(request: Request) {
   if (!UUID.test(subjectRef)) {
     return respond({ ok: false, error: "The account reference is invalid." }, 400);
   }
-  if (!isReversal && (typeof severity !== "string" || !Object.hasOwn(DEDUCTIONS, severity))) {
+  if (!isReversal && !isPositiveBehaviour && (typeof severity !== "string" || !Object.hasOwn(DEDUCTIONS, severity))) {
     return respond({ ok: false, error: "Choose a valid issue severity." }, 400);
   }
-  if (!["complaint", "general_issue", "behaviour", "reversal"].includes(String(eventKind))) {
-    return respond({ ok: false, error: "Choose a complaint, general issue, behaviour event or reversal." }, 400);
+  if (!["complaint", "general_issue", "behaviour", "reversal", "good_behaviour"].includes(String(eventKind))) {
+    return respond({ ok: false, error: "Choose a complaint, general issue, behaviour event, good behaviour or reversal." }, 400);
   }
   if (isReversal && (!UUID.test(reversesEventId) || sourceType !== "admin_review")) {
     return respond({ ok: false, error: "A valid original event ID and Admin review source are required to reverse a reputation deduction." }, 400);
@@ -169,6 +170,12 @@ export async function POST(request: Request) {
   // same UUID after a timeout so retries hit the database uniqueness key.
   if (!UUID.test(sourceRef)) {
     return respond({ ok: false, error: "A stable incident reference is required. Retry the same review with its original reference." }, 400);
+  }
+  if (isPositiveBehaviour && subjectType !== "runner") {
+    return respond({ ok: false, error: "Positive behaviour recognition is available for Runner accounts only." }, 400);
+  }
+  if (isPositiveBehaviour && sourceType !== "admin_review") {
+    return respond({ ok: false, error: "Positive Runner behaviour must be recorded against an Admin review, not a Customer support ticket." }, 400);
   }
   if (sourceType === "support_ticket" && subjectType !== "runner") {
     return respond({ ok: false, error: "Customer-created support tickets can only be used to assess the Runner assigned to the linked errand." }, 400);
@@ -256,12 +263,14 @@ export async function POST(request: Request) {
 
     const normalizedEventType = isReversal
       ? "reversal"
-      : eventKind === "complaint"
-        ? "verified_complaint"
-        : eventKind === "behaviour"
-          ? "verified_behaviour"
-          : "verified_general_issue";
-    const deduction = isReversal ? 0 : DEDUCTIONS[severity as keyof typeof DEDUCTIONS];
+      : isPositiveBehaviour
+        ? "good_behaviour"
+        : eventKind === "complaint"
+          ? "verified_complaint"
+          : eventKind === "behaviour"
+            ? "verified_behaviour"
+            : "verified_general_issue";
+    const deduction = isReversal || isPositiveBehaviour ? 0 : DEDUCTIONS[severity as keyof typeof DEDUCTIONS];
     const incidentKey = reputationIncidentKey(subjectType, sourceType, resolvedSourceRef);
 
     let reversalOriginal: { id: string; delta: number | string; severity: string | null; event_type: string } | null = null;
@@ -293,7 +302,7 @@ export async function POST(request: Request) {
       subject_type: string;
       subject_ref: string;
       event_type: string;
-      severity: string;
+      severity: string | null;
       delta: number | string;
       description: string;
       source_type: string;
@@ -313,15 +322,15 @@ export async function POST(request: Request) {
          metadata
        )
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
-       ON CONFLICT (subject_type, source_type, source_ref) DO NOTHING
+       ON CONFLICT DO NOTHING
        RETURNING id::text AS id, subject_type, subject_ref, event_type, severity,
                  delta, description, source_type, source_ref, created_at::text AS created_at`,
       [
         subjectType,
         subjectRef,
         normalizedEventType,
-        isReversal ? reversalOriginal!.severity : severity,
-        isReversal ? -Number(reversalOriginal!.delta) : -deduction,
+        isReversal ? reversalOriginal!.severity : isPositiveBehaviour ? null : severity,
+        isReversal ? -Number(reversalOriginal!.delta) : isPositiveBehaviour ? 0 : -deduction,
         description,
         sourceType,
         resolvedSourceRef,
@@ -342,7 +351,7 @@ export async function POST(request: Request) {
       subject_type: string;
       subject_ref: string;
       event_type: string;
-      severity: string;
+      severity: string | null;
       delta: number | string;
       description: string;
       source_type: string;
@@ -358,6 +367,33 @@ export async function POST(request: Request) {
        LIMIT 1`,
       [subjectType, sourceType, resolvedSourceRef],
     )).rows[0];
+
+    if (!event && isReversal) {
+      const existingReversal = await runnerQuery<{
+        id: string;
+        subject_type: string;
+        subject_ref: string;
+        event_type: string;
+        severity: string | null;
+        delta: number | string;
+        description: string;
+        source_type: string;
+        source_ref: string;
+        created_at: string;
+      }>(
+        `SELECT id::text AS id, subject_type, subject_ref, event_type, severity,
+                delta, description, source_type, source_ref, created_at::text AS created_at
+         FROM public.runner_reputation_events
+         WHERE event_type = 'reversal'
+           AND metadata->>'reversesEventId' = $1
+         LIMIT 1`,
+        [reversesEventId],
+      );
+      const prior = existingReversal.rows[0];
+      if (prior && prior.subject_ref === subjectRef && prior.subject_type === subjectType) {
+        return respond({ ok: true, alreadyRecorded: true, event: prior }, 200);
+      }
+    }
 
     if (!event || event.subject_ref !== subjectRef || event.event_type !== normalizedEventType) {
       return respond({ ok: false, error: "The incident reference is already attached to a different reputation event." }, 409);

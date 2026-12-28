@@ -46,6 +46,7 @@ const ALLOWED_EVENTS = [
   { value: "verified_complaint", label: "Verified complaint" },
   { value: "verified_general_issue", label: "Verified general issue" },
   { value: "verified_behaviour", label: "Verified behaviour issue" },
+  { value: "good_behaviour", label: "Verified good behaviour" },
 ];
 const QUALIFICATION_EVENTS = new Set([
   "acceptance_rate_qualified",
@@ -126,7 +127,7 @@ export default function RunnerPerformancePage() {
     }
     if (
       newRule.isActive &&
-      ((["errand_completed", "positive_customer_rating", "acceptance_rate_qualified", "low_cancellation_rate"].includes(newRule.eventType) && points <= 0) ||
+      ((["errand_completed", "positive_customer_rating", "acceptance_rate_qualified", "low_cancellation_rate", "good_behaviour"].includes(newRule.eventType) && points <= 0) ||
         (["verified_complaint", "verified_general_issue", "verified_behaviour"].includes(newRule.eventType) && points >= 0))
     ) {
       setError("Active positive performance rules need positive points; verified issue rules need negative points. Deactivate a rule to stop applying it.");

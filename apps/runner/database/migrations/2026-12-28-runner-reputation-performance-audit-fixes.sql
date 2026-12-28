@@ -17,6 +17,38 @@ ALTER TABLE public.runner_customer_ratings
     OR (score > 3 AND reason IS NULL)
   );
 
+-- Positive Runner behaviour is an audited event that can award configured
+-- performance points without changing the Runner's star-rating aggregate.
+DO $
+DECLARE
+  event_type_constraint record;
+BEGIN
+  FOR event_type_constraint IN
+    SELECT conname
+    FROM pg_constraint
+    WHERE conrelid = 'public.runner_reputation_events'::regclass
+      AND contype = 'c'
+      AND pg_get_constraintdef(oid) ILIKE '%event_type%'
+  LOOP
+    EXECUTE format(
+      'ALTER TABLE public.runner_reputation_events DROP CONSTRAINT %I',
+      event_type_constraint.conname
+    );
+  END LOOP;
+END $;
+
+ALTER TABLE public.runner_reputation_events
+  ADD CONSTRAINT runner_reputation_events_event_type_check
+  CHECK (event_type IN (
+    'customer_cancellation',
+    'verified_complaint',
+    'verified_general_issue',
+    'verified_behaviour',
+    'admin_adjustment',
+    'reversal',
+    'good_behaviour'
+  ));
+
 -- A reputation deduction may be reversed once only. This database-level
 -- unique index protects the ledger from concurrent Admin reversal requests.
 CREATE UNIQUE INDEX IF NOT EXISTS runner_reputation_events_single_reversal_idx

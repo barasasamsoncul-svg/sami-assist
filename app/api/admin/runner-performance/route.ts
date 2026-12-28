@@ -91,6 +91,7 @@ export async function PATCH(request: Request) {
     "verified_complaint",
     "verified_general_issue",
     "verified_behaviour",
+    "good_behaviour",
   ]);
   const qualificationEvents = new Set([
     "acceptance_rate_qualified",
@@ -101,6 +102,7 @@ export async function PATCH(request: Request) {
     "positive_customer_rating",
     "acceptance_rate_qualified",
     "low_cancellation_rate",
+    "good_behaviour",
   ]);
   const deductionPointEvents = new Set([
     "verified_complaint",

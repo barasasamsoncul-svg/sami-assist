@@ -11,7 +11,7 @@ type EventResponse = {
   event?: {
     id: string;
     event_type: string;
-    severity: string;
+    severity: string | null;
     delta: number | string;
   };
 };
@@ -212,7 +212,9 @@ export default function ReputationEventsPage() {
 
       const adjustment = Number(data.event.delta);
       setNotice(
-        `Verified ${data.event.event_type.replaceAll("_", " ")} ${data.alreadyRecorded ? "was already recorded" : "recorded"}. ${Math.abs(adjustment).toFixed(2)} reputation points ${adjustment < 0 ? "deducted" : "restored"} for this ${subjectType} account.`,
+        data.event.event_type === "good_behaviour"
+          ? `Verified good behaviour ${data.alreadyRecorded ? "was already recorded" : "recorded"}. The star-rating score was not changed; any configured performance points were applied.`
+          : `Verified ${data.event.event_type.replaceAll("_", " ")} ${data.alreadyRecorded ? "was already recorded" : "recorded"}. ${adjustment === 0 ? "No star-rating adjustment was made." : `${Math.abs(adjustment).toFixed(2)} reputation points ${adjustment < 0 ? "deducted" : "restored"} for this ${subjectType} account.`}`,
       );
       setSubjectRef("");
       setDescription("");
@@ -323,11 +325,11 @@ export default function ReputationEventsPage() {
                 </label>
 
                 <label style={{ display: "grid", gap: 6, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
-                  Verified issue type
+                  {eventKind === "good_behaviour" ? "Verified conduct type" : "Verified issue type"}
                   <select value={eventKind} onChange={(event) => {
                     const next = event.target.value;
                     setEventKind(next);
-                    if (next === "reversal") {
+                    if (next === "reversal" || next === "good_behaviour") {
                       setSourceType("admin_review");
                       setSourceRef("");
                       setSelectedTicketId("");
@@ -336,14 +338,15 @@ export default function ReputationEventsPage() {
                   }} style={fieldStyle}>
                     <option value="complaint">Complaint</option>
                     <option value="general_issue">General issue</option>
-                    <option value="behaviour">Behaviour</option>
+                    <option value="behaviour">Behaviour issue</option>
+                    {subjectType === "runner" ? <option value="good_behaviour">Good behaviour</option> : null}
                     <option value="reversal">Reverse a verified deduction</option>
                   </select>
                 </label>
 
                 <label style={{ display: "grid", gap: 6, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
                   Severity
-                  <select value={severity} disabled={eventKind === "reversal"} onChange={(event) => setSeverity(event.target.value)} style={fieldStyle}>
+                  <select value={severity} disabled={eventKind === "reversal" || eventKind === "good_behaviour"} onChange={(event) => setSeverity(event.target.value)} style={fieldStyle}>
                     <option value="minor">Minor · −0.10</option>
                     <option value="moderate">Moderate · −0.25</option>
                     <option value="serious">Serious · −0.50</option>
@@ -396,7 +399,7 @@ export default function ReputationEventsPage() {
               {sourceType === "support_ticket" && !loadingTickets && resolvedTickets.length === 0 && !ticketLookupError ? <div className="alert" role="status">No resolved or closed support tickets are available.</div> : null}
 
               <label style={{ display: "grid", gap: 6, marginTop: 16, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
-                Verified issue summary
+                {eventKind === "good_behaviour" ? "Positive conduct summary" : "Verified issue summary"}
                 <textarea value={description} onChange={(event) => setDescription(event.target.value)} maxLength={1200} rows={5} placeholder="Describe the verified conduct or incident and the evidence reviewed." style={{ ...fieldStyle, minHeight: 120, resize: "vertical" }} />
               </label>
 
@@ -404,17 +407,21 @@ export default function ReputationEventsPage() {
                 <input type="checkbox" checked={verified} onChange={(event) => setVerified(event.target.checked)} style={{ marginTop: 3 }} />
                 <span>{eventKind === "reversal"
                   ? "I confirm that this original deduction was reviewed and should be reversed."
-                  : "I confirm that this issue has been reviewed and verified, and that the selected account is responsible for it."}</span>
+                  : eventKind === "good_behaviour"
+                    ? "I confirm that this positive conduct has been reviewed and verified for recognition."
+                    : "I confirm that this issue has been reviewed and verified, and that the selected account is responsible for it."}</span>
               </label>
 
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, marginTop: 18, flexWrap: "wrap" }}>
                 <span style={{ color: "#64748B", fontSize: 13 }}>
                   {eventKind === "reversal"
                     ? "This action restores the original verified deduction once and records the reversal."
-                    : `This action deducts ${deductions[severity]} points and is retained in the reputation audit ledger.`}
+                    : eventKind === "good_behaviour"
+                      ? "This records verified positive conduct and applies only the configured performance points."
+                      : `This action deducts ${deductions[severity]} points and is retained in the reputation audit ledger.`}
                 </span>
                 <button type="button" className="button" disabled={saving || !verified} onClick={() => void submit()}>
-                  {saving ? "Recording…" : eventKind === "reversal" ? "Reverse deduction" : "Apply verified deduction"}
+                  {saving ? "Recording…" : eventKind === "reversal" ? "Reverse deduction" : eventKind === "good_behaviour" ? "Record good behaviour" : "Apply verified deduction"}
                 </button>
               </div>
             </section>

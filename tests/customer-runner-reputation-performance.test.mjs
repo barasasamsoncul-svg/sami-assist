@@ -95,6 +95,12 @@ test("Rating deductions and reversals are clamped at the 0-to-5 boundaries", () 
   assert.match(adminReputation, /runner_reputation_reversal/);
   assert.match(adminReputation, /-original\.points/);
   assert.match(adminReputation, /normalizedEventType = isReversal/);
+  assert.ok(adminReputation.includes("isPositiveBehaviour"));
+  assert.ok(adminReputation.includes("isPositiveBehaviour && subjectType !== \"runner\""));
+  assert.ok(adminReputation.includes("isPositiveBehaviour && sourceType !== \"admin_review\""));
+  assert.ok(adminReputation.includes("isPositiveBehaviour ? null : severity"));
+  assert.ok(adminReputation.includes("isPositiveBehaviour ? 0 : -deduction"));
+  assert.ok(adminReputation.includes("ON CONFLICT DO NOTHING"));
   assert.match(read("../apps/admin/features/reputation/ReputationEventsPage.tsx"), /option value="reversal"/);
   const auditMigration = read("../apps/runner/database/migrations/2026-12-28-runner-reputation-performance-audit-fixes.sql");
   assert.match(auditMigration, /runner_reputation_events_single_reversal_idx/);
@@ -141,13 +147,14 @@ test("Admin point rules cover completion, ratings, reliability, acceptance and v
   const migration = read("../apps/runner/database/migrations/2026-12-28-runner-reputation-performance-audit-fixes.sql");
   for (const event of [
     "errand_completed", "positive_customer_rating", "acceptance_rate_qualified",
-    "low_cancellation_rate", "verified_complaint", "verified_general_issue", "verified_behaviour",
+    "low_cancellation_rate", "verified_complaint", "verified_general_issue", "verified_behaviour", "good_behaviour",
   ]) {
     assert.ok(api.includes(event), "Admin API missing " + event);
     assert.ok(page.includes(event), "Admin UI missing " + event);
   }
   assert.match(api, /qualification_threshold_percent/);
   assert.match(migration, /qualification_threshold_percent numeric/);
+  assert.match(read("../apps/admin/features/reputation/ReputationEventsPage.tsx"), /option value="good_behaviour"/);
 });
 
 test("Customer cancellation rate uses completed and cancelled errand outcomes only", () => {
