@@ -28,8 +28,21 @@ type RunnerProfileRow = {
   last_heartbeat_at: string | null;
   rating_average: number | string;
   rating_count: number | string;
-  accepted_errand_count: number | string;
+  rating_deduction: number | string;
+  acceptance_rate: number | string;
+  acceptance_sample_size: number | string;
+  accepted_offer_count: number | string;
+  cancellation_rate: number | string;
+  cancellation_sample_size: number | string;
   cancellation_count: number | string;
+  performance_points: number | string;
+  current_tier_key: string;
+  current_tier_label: string;
+  next_tier_key: string | null;
+  next_tier_label: string | null;
+  next_tier_points: number | string | null;
+  period_start: string;
+  period_end: string;
 };
 
 type RunnerVehicleType =
@@ -172,7 +185,8 @@ function isVehicleRegistrationUniqueViolation(
 /* -------------------------------------------------------------------------- */
 
 function shapeRunner(row: RunnerProfileRow) {
-  const acceptedCount = Number(row.accepted_errand_count ?? 0);
+  const acceptanceSampleSize = Number(row.acceptance_sample_size ?? 0);
+  const cancellationSampleSize = Number(row.cancellation_sample_size ?? 0);
   const cancellationCount = Number(row.cancellation_count ?? 0);
 
   return {
@@ -198,13 +212,26 @@ function shapeRunner(row: RunnerProfileRow) {
 
     ratingAverage: Number(row.rating_average ?? 5),
     ratingCount: Number(row.rating_count ?? 0),
+    ratingDeduction: Number(row.rating_deduction ?? 0),
 
-    cancellationRate: acceptedCount > 0
-      ? Number(((cancellationCount / acceptedCount) * 100).toFixed(1))
-      : 0,
+    acceptanceRate: Number(row.acceptance_rate ?? 100),
+    acceptanceSampleSize,
+    acceptedOfferCount: Number(row.accepted_offer_count ?? 0),
 
+    cancellationRate: Number(row.cancellation_rate ?? 0),
+    cancellationSampleSize,
     cancellationCount,
-    acceptedErrandCount: acceptedCount,
+
+    performancePoints: Number(row.performance_points ?? 0),
+    performanceTierKey: row.current_tier_key || "silver",
+    performanceTier: row.current_tier_label || "Silver",
+    nextPerformanceTierKey: row.next_tier_key,
+    nextPerformanceTier: row.next_tier_label,
+    nextPerformanceTierPoints: row.next_tier_points === null
+      ? null
+      : Number(row.next_tier_points),
+    performancePeriodStart: row.period_start,
+    performancePeriodEnd: row.period_end,
 
     availability: {
       isOnline: row.is_online,
@@ -226,10 +253,43 @@ export async function GET(request: Request) {
 
     const result = await query<RunnerProfileRow>(
       `SELECT
-         ratings.rating_average,
-         ratings.rating_count,
-         performance.accepted_errand_count,
-         performance.cancellation_count,
+         GREATEST(
+           0,
+           LEAST(
+             5,
+             COALESCE(ratings.rating_average, 5) + COALESCE(reputation.rating_delta, 0)
+           )
+         )::numeric(4,2) AS rating_average,
+         COALESCE(ratings.rating_count, 0)::int AS rating_count,
+         GREATEST(0, -COALESCE(reputation.rating_delta, 0))::numeric(8,2) AS rating_deduction,
+         acceptance.acceptance_sample_size,
+         acceptance.accepted_offer_count,
+         CASE
+           WHEN acceptance.acceptance_sample_size = 0 THEN 100.00
+           ELSE ROUND(
+             acceptance.accepted_offer_count::numeric
+             / acceptance.acceptance_sample_size * 100,
+             1
+           )
+         END AS acceptance_rate,
+         cancellation.cancellation_sample_size,
+         cancellation.cancellation_count,
+         CASE
+           WHEN cancellation.cancellation_sample_size = 0 THEN 0.00
+           ELSE ROUND(
+             cancellation.cancellation_count::numeric
+             / cancellation.cancellation_sample_size * 100,
+             1
+           )
+         END AS cancellation_rate,
+         points.performance_points,
+         current_tier.tier_key AS current_tier_key,
+         current_tier.label AS current_tier_label,
+         next_tier.tier_key AS next_tier_key,
+         next_tier.label AS next_tier_label,
+         next_tier.points_required AS next_tier_points,
+         date_trunc('quarter', now())::date::text AS period_start,
+         (date_trunc('quarter', now()) + interval '3 months')::date::text AS period_end,
          a.id,
          a.phone_e164,
          a.email,
@@ -246,44 +306,94 @@ export async function GET(request: Request) {
          ON p.runner_id = a.id
        LEFT JOIN public.runner_availability AS v
          ON v.runner_id = a.id
-              LEFT JOIN LATERAL (
-        SELECT
-          COALESCE(ROUND(AVG(recent.score)::numeric, 2), 5.00)
-            AS rating_average,
-          COUNT(*)::int AS rating_count
-        FROM (
-          SELECT score
-          FROM public.runner_service_ratings
-          WHERE runner_id = a.id
-          ORDER BY created_at DESC, id DESC
-          LIMIT 50
-        ) AS recent
-      ) AS ratings ON true
-
-      LEFT JOIN LATERAL (
-        SELECT
-          COUNT(DISTINCT recent_jobs.id)::int AS accepted_errand_count,
-          COUNT(DISTINCT cancellations.job_id)
-            FILTER (
-              WHERE cancellations.cancelled_by = 'runner'
-                AND cancellations.cancellation_stage
-                  IN ('accepted', 'in_progress')
-            )::int AS cancellation_count
-        FROM (
-          SELECT id
-          FROM public.runner_jobs
-          WHERE accepted_runner_id = a.id
-            AND accepted_at IS NOT NULL
-          ORDER BY accepted_at DESC, id DESC
-          LIMIT 50
-        ) AS recent_jobs
-        LEFT JOIN public.runner_job_cancellations AS cancellations
-          ON cancellations.job_id = recent_jobs.id
-        AND cancellations.runner_id = a.id
-      ) AS performance ON true
-            WHERE a.id = $1
+       LEFT JOIN LATERAL (
+         SELECT
+           ROUND(AVG(r.score)::numeric, 2) AS rating_average,
+           COUNT(*)::int AS rating_count
+         FROM public.runner_service_ratings AS r
+         WHERE r.runner_id = a.id
+       ) AS ratings ON true
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(SUM(e.delta), 0)::numeric(8,2) AS rating_delta
+         FROM public.runner_reputation_events AS e
+         WHERE e.subject_type = 'runner'
+           AND e.subject_ref = a.id::text
+       ) AS reputation ON true
+       LEFT JOIN LATERAL (
+         SELECT
+           COUNT(*)::int AS acceptance_sample_size,
+           COUNT(*) FILTER (WHERE recent.offer_status = 'accepted')::int
+             AS accepted_offer_count
+         FROM (
+           SELECT o.offer_status
+           FROM public.runner_job_offers AS o
+           WHERE o.runner_id = a.id
+             AND o.offer_status IN ('accepted', 'declined', 'expired')
+           ORDER BY COALESCE(o.responded_at, o.created_at) DESC, o.id DESC
+           LIMIT 100
+         ) AS recent
+       ) AS acceptance ON true
+       LEFT JOIN LATERAL (
+         SELECT
+           COUNT(*)::int AS cancellation_sample_size,
+           COUNT(*) FILTER (WHERE recent.runner_cancelled)::int AS cancellation_count
+         FROM (
+           SELECT
+             j.id,
+             (runner_cancellation.id IS NOT NULL) AS runner_cancelled
+           FROM public.runner_jobs AS j
+           LEFT JOIN LATERAL (
+             SELECT c.id
+             FROM public.runner_job_cancellations AS c
+             WHERE c.job_id = j.id
+               AND c.runner_id = a.id
+               AND c.cancelled_by = 'runner'
+               AND c.cancellation_stage IN ('accepted', 'in_progress')
+             ORDER BY c.created_at DESC, c.id DESC
+             LIMIT 1
+           ) AS runner_cancellation ON true
+           WHERE j.accepted_runner_id = a.id
+             AND j.accepted_at IS NOT NULL
+             AND (j.status = 'completed' OR runner_cancellation.id IS NOT NULL)
+           ORDER BY
+             COALESCE(j.completed_at, runner_cancellation.id::text::timestamptz, j.updated_at) DESC,
+             j.id DESC
+           LIMIT 100
+         ) AS recent
+       ) AS cancellation ON true
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(SUM(e.points), 0)::int AS performance_points
+         FROM public.runner_performance_point_events AS e
+         WHERE e.runner_id = a.id
+           AND e.period_start = date_trunc('quarter', now())::date
+       ) AS points ON true
+       LEFT JOIN LATERAL (
+         SELECT t.tier_key, t.label, t.sort_order
+         FROM public.runner_performance_tiers AS t
+         WHERE t.tier_key = COALESCE(
+           (
+             SELECT h.tier_after_key
+             FROM public.runner_performance_tier_history AS h
+             WHERE h.runner_id = a.id
+             ORDER BY h.period_end DESC, h.evaluated_at DESC
+             LIMIT 1
+           ),
+           'silver'
+         )
+           AND t.is_active = true
+         LIMIT 1
+       ) AS current_tier ON true
+       LEFT JOIN LATERAL (
+         SELECT t.tier_key, t.label, t.points_required
+         FROM public.runner_performance_tiers AS t
+         WHERE t.is_active = true
+           AND t.sort_order = current_tier.sort_order + 1
+         LIMIT 1
+       ) AS next_tier ON true
+       WHERE a.id = $1
        LIMIT 1`,
       [auth.runner.id],
+    );      [auth.runner.id],
     );
 
     const row = result.rows[0];
