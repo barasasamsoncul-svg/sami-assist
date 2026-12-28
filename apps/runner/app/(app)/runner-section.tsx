@@ -383,7 +383,7 @@ function PerformanceOverview({
           <Text style={[styles.bodyText, { color: colors.textMuted }]}>You are currently at the highest configured tier.</Text>
         )}
         <View style={[styles.informationRow, { borderBottomColor: colors.divider }]}>
-          <Ionicons name={cancellationEligible ? "checkmark-circle" : "alert-circle"} size={18} color={cancellationEligible ? colors.green : colors.red} />
+          <Ionicons name={cancellationEligible ? "checkmark-circle" : "alert-circle"} size={18} color={cancellationEligible ? colors.success : colors.red} />
           <Text style={[styles.secondaryText, { color: colors.textMuted }]}>
             {cancellationEligible
               ? "Your cancellation rate meets the maximum 4% tier-promotion requirement."
@@ -404,7 +404,7 @@ function PerformanceOverview({
               <View style={styles.metricRow}>
                 <View style={styles.flexOne}>
                   <Text style={[styles.metricLabel, { color: colors.text }]}>{metric.label}</Text>
-                  <Text style={[styles.caption, { color: colors.textMuted }]}>{metric.detail}</Text>
+                  <Text style={[styles.bodyText, { color: colors.textMuted }]}>{metric.detail}</Text>
                 </View>
                 <Text style={[styles.metricValue, { color: colors.text }]}>{metric.value}</Text>
               </View>
