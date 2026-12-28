@@ -67,9 +67,9 @@ type Props = {
   onToggleAvailability: () => void;
   onOpenSection: (section: RunnerDashboardSection) => void;
   offersCount: number;
-  ratingAverage?: number | null;
+  ratingAverage?: number;
   ratingCount?: number;
-  acceptanceRate?: number | null;
+  acceptanceRate?: number;
   cancellationRate?: number | null;
   performanceTier?: string | null;
   performancePoints?: number | null;
@@ -128,9 +128,9 @@ export function SaMiRunnerDashboardChrome({
   onToggleAvailability,
   onOpenSection,
   offersCount,
-  ratingAverage = null,
+  ratingAverage = 5,
   ratingCount = 0,
-  acceptanceRate = null,
+  acceptanceRate = 100,
   cancellationRate = null,
   performanceTier = null,
   performancePoints = null,
@@ -1127,12 +1127,12 @@ export function SaMiRunnerDashboardChrome({
               <View style={styles.performanceMetricRow}>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={ratingAverage === null ? "Runner rating not yet available" : `Runner rating ${ratingAverage.toFixed(2)} based on ${ratingCount} Customer ratings`}
+                  accessibilityLabel={`Runner rating ${ratingAverage.toFixed(2)} based on ${ratingCount} Customer ratings`}
                   onPress={() => openSection("performance")}
                   style={styles.performanceMetric}
                 >
                   <Ionicons name="star" size={20} color={gold} />
-                  <Text style={[styles.performanceMetricValue, { color: colors.text }]}>{ratingAverage === null ? "—" : ratingAverage.toFixed(2)}</Text>
+                  <Text style={[styles.performanceMetricValue, { color: colors.text }]}>{ratingAverage.toFixed(2)}</Text>
                   <Text style={[styles.performanceMetricLabel, { color: colors.textMuted }]}>Rating</Text>
                 </Pressable>
 
@@ -1144,7 +1144,7 @@ export function SaMiRunnerDashboardChrome({
                   style={styles.performanceMetric}
                 >
                   <Ionicons name="trending-up-outline" size={20} color={colors.blue} />
-                  <Text style={[styles.performanceMetricValue, { color: colors.text }]}>{acceptanceRate === null ? "—" : `${acceptanceRate.toFixed(1)}%`}</Text>
+                  <Text style={[styles.performanceMetricValue, { color: colors.text }]}>`${acceptanceRate.toFixed(1)}%`</Text>
                   <Text style={[styles.performanceMetricLabel, { color: colors.textMuted }]}>Acceptance</Text>
                 </Pressable>
 

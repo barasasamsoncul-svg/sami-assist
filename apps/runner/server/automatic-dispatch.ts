@@ -273,17 +273,14 @@ async function findNearestEligibleRunner(
 
      LEFT JOIN LATERAL (
        SELECT
-         CASE
-            WHEN COALESCE(rating_feedback.rating_count, 0) = 0 THEN NULL
-            ELSE GREATEST(
-              0,
-              LEAST(
-                5,
-                rating_feedback.average_rating
-                + COALESCE(reputation.rating_delta, 0)
-              )
-            )::numeric(4, 2)
-          END AS average_rating,
+         GREATEST(
+           0,
+           LEAST(
+             5,
+             COALESCE(rating_feedback.average_rating, 5.00)
+             + COALESCE(reputation.rating_delta, 0)
+           )
+         )::numeric(4, 2) AS average_rating,
          COALESCE(rating_feedback.rating_count, 0)::integer AS rating_count
        FROM (
          SELECT
@@ -307,7 +304,7 @@ async function findNearestEligibleRunner(
            WHERE recent.offer_status = 'accepted'
          )::integer AS accepted_offer_count,
          CASE
-           WHEN COUNT(*) = 0 THEN NULL
+           WHEN COUNT(*) = 0 THEN 100.00
            ELSE ROUND(
              COUNT(*) FILTER (WHERE recent.offer_status = 'accepted')::numeric
              / COUNT(*)::numeric * 100,
@@ -334,8 +331,8 @@ async function findNearestEligibleRunner(
            WHEN COUNT(*) = 0 THEN NULL
            ELSE ROUND(
              COUNT(*) FILTER (WHERE recent.runner_cancelled)::numeric
-             / COUNT(*)::numeric,
-             4
+             / COUNT(*)::numeric * 100,
+             2
            )
          END AS cancellation_rate
        FROM (
@@ -462,6 +459,8 @@ AND NOT EXISTS (
     AND previous.dispatch_cycle = $3::integer
 )
 
+     -- PROVISIONAL DISPATCH POLICY: deterministic lexicographic ordering is
+     -- retained pending explicit approval of the relative performance weights.
      ORDER BY
        performance_tier_sort_order DESC,
        performance_points DESC,

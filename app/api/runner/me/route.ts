@@ -26,10 +26,10 @@ type RunnerProfileRow = {
   vehicle_registration: string | null;
   is_online: boolean;
   last_heartbeat_at: string | null;
-  rating_average: number | string | null;
+  rating_average: number | string;
   rating_count: number | string;
   rating_deduction: number | string;
-  acceptance_rate: number | string | null;
+  acceptance_rate: number | string;
   acceptance_sample_size: number | string;
   accepted_offer_count: number | string;
   cancellation_rate: number | string | null;
@@ -211,11 +211,11 @@ function shapeRunner(row: RunnerProfileRow) {
       row.vehicle_type,
     ),
 
-    ratingAverage: row.rating_average === null ? null : Number(row.rating_average),
+    ratingAverage: Number(row.rating_average),
     ratingCount: Number(row.rating_count ?? 0),
     ratingDeduction: Number(row.rating_deduction ?? 0),
 
-    acceptanceRate: row.acceptance_rate === null ? null : Number(row.acceptance_rate),
+    acceptanceRate: Number(row.acceptance_rate),
     acceptanceSampleSize,
     acceptedOfferCount: Number(row.accepted_offer_count ?? 0),
 
@@ -257,22 +257,19 @@ export async function GET(request: Request) {
 
     const result = await query<RunnerProfileRow>(
       `SELECT
-         CASE
-           WHEN COALESCE(ratings.rating_count, 0) = 0 THEN NULL
-           ELSE GREATEST(
-             0,
-             LEAST(
-               5,
-               ratings.rating_average + COALESCE(reputation.rating_delta, 0)
-             )
-           )::numeric(4,2)
-         END AS rating_average,
+         GREATEST(
+           0,
+           LEAST(
+             5,
+             COALESCE(ratings.rating_average, 5.00) + COALESCE(reputation.rating_delta, 0)
+           )
+         )::numeric(4,2) AS rating_average,
          COALESCE(ratings.rating_count, 0)::int AS rating_count,
          GREATEST(0, -COALESCE(reputation.rating_delta, 0))::numeric(8,2) AS rating_deduction,
          acceptance.acceptance_sample_size,
          acceptance.accepted_offer_count,
          CASE
-           WHEN acceptance.acceptance_sample_size = 0 THEN NULL
+           WHEN acceptance.acceptance_sample_size = 0 THEN 100.0
            ELSE ROUND(
              acceptance.accepted_offer_count::numeric
              / acceptance.acceptance_sample_size * 100,

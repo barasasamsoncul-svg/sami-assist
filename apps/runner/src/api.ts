@@ -63,10 +63,10 @@ export type RunnerProfile = {
   vehicleType: string | null;
   vehicleRegistration: string | null;
   profileComplete: boolean;
-  ratingAverage: number | null;
+  ratingAverage: number;
   ratingCount: number;
   ratingDeduction: number;
-  acceptanceRate: number | null;
+  acceptanceRate: number;
   acceptanceSampleSize: number;
   acceptedOfferCount: number;
   cancellationRate: number | null;
