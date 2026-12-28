@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { query } from "@/lib/db";
 import { createR2ReadUrl } from "@/lib/storage/r2";
+import { query as runnerQuery } from "@/apps/runner/server/db";
 
 export const runtime = "nodejs";
 
@@ -69,6 +70,62 @@ export async function GET(request: Request) {
     if (!profile) {
       return error("Your customer profile could not be found.", 404);
     }
+    
+    let rating = {
+  average: null as number | null,
+  count: 0,
+  available: false,
+};
+
+try {
+  // Get only errands owned by this authenticated Customer.
+  const customerErrands = await query<{ id: string }>(
+    `SELECT id::text AS id
+     FROM public.errands
+     WHERE customer_id = $1::uuid`,
+    [profile.id],
+  );
+
+  const errandRefs = customerErrands.rows.map(
+    (item) => item.id,
+  );
+
+  if (errandRefs.length === 0) {
+    rating.available = true;
+  } else {
+    // Runner ratings are stored in the separate Runner database.
+    const aggregate = await runnerQuery<{
+      average: number | string | null;
+      count: number | string;
+    }>(
+      `SELECT
+         ROUND(AVG(score)::numeric, 2) AS average,
+         COUNT(*)::int AS count
+       FROM public.runner_customer_ratings
+       WHERE customer_errand_ref = ANY($1::text[])`,
+      [errandRefs],
+    );
+
+    const averageValue = aggregate.rows[0]?.average ?? null;
+    const count = Number(aggregate.rows[0]?.count ?? 0);
+
+    rating = {
+      average:
+        count > 0 && averageValue !== null
+          ? Number(averageValue)
+          : null,
+      count,
+      available: true,
+    };
+  }
+} catch (cause) {
+  // A Runner database issue must not prevent the Customer
+  // from opening their own profile.
+  console.error(
+    "[SaMi customer profile] Customer rating lookup failed.",
+    cause instanceof Error ? cause.message : "unknown error",
+  );
+}
 
     const avatarUrl = profile.avatar_key
       ? await createR2ReadUrl(profile.avatar_key)
@@ -86,6 +143,7 @@ export async function GET(request: Request) {
           phone_verified: Boolean(profile.phone_verified_at),
           email_verified_at: profile.email_verified_at,
           phone_verified_at: profile.phone_verified_at,
+          rating,
         },
       },
       { headers: { "Cache-Control": "no-store" } },
