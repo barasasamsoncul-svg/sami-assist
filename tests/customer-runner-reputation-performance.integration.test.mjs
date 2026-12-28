@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { Client } from "pg";
+import { Client, Pool } from "pg";
 
 import { isRunnerCancellationRetry } from "../apps/runner/server/reputation-performance-metrics.mjs";
 import { sortRunnerMigrationFiles } from "../scripts/runner-migration-order.mjs";
@@ -262,20 +262,17 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       [declineOfferOldId, declineOfferCurrentId, declineHistoryJobId, runnerA],
     );
 
-    const routeRunnerClient = new Client({ connectionString: testUrl.toString() });
-    await routeRunnerClient.connect();
+    const routeRunnerPool = new Pool({ connectionString: testUrl.toString() });
     const declineHandler = createDeclinePostHandler({
       authenticate: async () => ({
         runner: { id: runnerA },
         response: null,
       }),
-      connect: () => ({
-        connect: async () => routeRunnerClient,
-      }) as never,
+      connect: () => routeRunnerPool,
       offerNext: async () => ({
-        status: "waiting_for_runner",
+        status: "waiting_for_runner" as const,
         nextAttemptAt: new Date(Date.now() + 30000).toISOString(),
-      }) as never,
+      }),
       scheduleWake: async () => undefined,
     });
     const declineResponse = await declineHandler(
@@ -286,7 +283,7 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       { params: { id: declineHistoryJobId } },
     );
     assert.equal(declineResponse.status, 200);
-    await routeRunnerClient.end();
+    await routeRunnerPool.end();
     const postDeclineHistory = await runner.query(
       `SELECT id::text, dispatch_cycle, offer_status
        FROM public.runner_job_offers
