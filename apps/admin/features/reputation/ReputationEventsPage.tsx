@@ -144,8 +144,12 @@ export default function ReputationEventsPage() {
         if (active) {
           setResolvedTickets([...unique.values()]);
           setTicketPaging({
-            resolvedOffset: Number.isSafeInteger(resolvedData.nextOffset) ? resolvedData.nextOffset : items.length,
-            closedOffset: Number.isSafeInteger(closedData.nextOffset) ? closedData.nextOffset : items.length,
+            resolvedOffset: Number.isSafeInteger(resolvedData.nextOffset)
+              ? resolvedData.nextOffset
+              : (Array.isArray(resolvedData.tickets) ? resolvedData.tickets.length : 0),
+            closedOffset: Number.isSafeInteger(closedData.nextOffset)
+              ? closedData.nextOffset
+              : (Array.isArray(closedData.tickets) ? closedData.tickets.length : 0),
             resolvedHasMore: Boolean(resolvedData.hasMore),
             closedHasMore: Boolean(closedData.hasMore),
           });
@@ -257,6 +261,7 @@ export default function ReputationEventsPage() {
     let active = true;
     setLedgerLoading(true);
     setLedgerError("");
+    setLedgerEvents([]);
     setLedgerHasMore(false);
     setLedgerNextOffset(0);
     setLedgerMoreError("");
