@@ -5,6 +5,12 @@
       "path": "/api/internal/platform-recovery",
       "requestMethod": "POST",
       "timezone": "Africa/Nairobi"
+    },
+    "runner-performance-quarterly-close": {
+      "schedule": "15 0 * * *",
+      "path": "/api/internal/runner-performance/quarterly-close",
+      "requestMethod": "POST",
+      "timezone": "Africa/Nairobi"
     }
   },
   "functions": {
