@@ -53,6 +53,10 @@ export function isRunnerCancellationRetry(jobStatus, priorCancellation) {
   return jobStatus === "cancelled" && Boolean(priorCancellation);
 }
 
+export function isReversibleReputationEvent(eventType) {
+  return ["verified_complaint", "verified_general_issue", "verified_behaviour"].includes(eventType);
+}
+
 export function reputationIncidentKey(subjectType, sourceType, sourceRef) {
   return [subjectType, sourceType, sourceRef].join(":");
 }
