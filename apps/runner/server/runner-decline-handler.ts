@@ -46,7 +46,17 @@ function errorResponse(message: string, status = 400): Response {
   );
 }
 
-export type RunnerAccountForDecline = { id: string };
+export type RunnerAccount = {
+  id: string;
+  phone_e164: string | null;
+  email: string | null;
+  full_name: string | null;
+  account_status: string;
+  verification_status: string;
+};
+
+
+export type RunnerAccountForDecline = RunnerAccount;
 
 export type DeclineRouteDependencies = {
   authenticate: (request: Request) => Promise<{
