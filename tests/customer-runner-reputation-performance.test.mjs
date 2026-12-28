@@ -339,3 +339,14 @@ test("Support inbox API and Admin UI page through the full ticket list", () => {
   assert.match(page, /URLSearchParams\(\{ limit: "100", offset: String\(offset\) \}\)/);
   assert.match(page, /Load more tickets/);
 });
+
+
+test("Runner decline resolves only the current dispatch-cycle offer and updates its exact row", () => {
+  const route = read("../app/api/runner/jobs/[id]/decline/route.ts");
+  assert.match(route, /FROM public\\.runner_dispatch_state[\\s\\S]*?FOR UPDATE/);
+  assert.match(route, /dispatchState\\.current_runner_id !== auth\\.runner\\.id/);
+  assert.match(route, /o\\.dispatch_cycle = \\$3/);
+  assert.match(route, /o\\.offer_status = 'offered'/);
+  assert.match(route, /WHERE id = \\$1[\\s\\S]*?AND job_id = \\$2[\\s\\S]*?AND runner_id = \\$3[\\s\\S]*?dispatch_cycle = \\$4/);
+  assert.doesNotMatch(route, /WHERE job_id = \\$1\\s+AND runner_id = \\$2\\s+AND offer_status = 'offered'/);
+});
