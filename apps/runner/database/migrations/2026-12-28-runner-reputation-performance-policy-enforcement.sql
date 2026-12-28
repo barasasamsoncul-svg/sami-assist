@@ -7,6 +7,14 @@ SET maximum_cancellation_rate = 4.00,
     updated_at = now()
 WHERE maximum_cancellation_rate > 4.00;
 
+-- Gold's 1,000-point seed was not an approved progression threshold. Keep it
+-- unavailable until Operations configures an explicit threshold in Admin.
+UPDATE public.runner_performance_tiers
+SET points_required = NULL,
+    updated_at = now()
+WHERE tier_key = 'gold'
+  AND points_required = 1000;
+
 ALTER TABLE public.runner_performance_tiers
   DROP CONSTRAINT IF EXISTS runner_performance_tiers_maximum_cancellation_rate_check;
 

@@ -81,6 +81,10 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       ),
       (error) => error?.code === "23514",
     );
+    const goldTier = await runner.query(
+      "SELECT points_required FROM public.runner_performance_tiers WHERE tier_key = 'gold'",
+    );
+    assert.equal(goldTier.rows[0].points_required, null);
     await runner.query(
       `INSERT INTO public.runner_performance_point_rules
          (event_type, severity, label, points, is_active)

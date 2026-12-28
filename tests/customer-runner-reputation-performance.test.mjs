@@ -203,6 +203,8 @@ test("Admin point rules cover completion, ratings, reliability, acceptance and v
   assert.match(api, /severity, label, points/);
   assert.match(policyMigration, /PRIMARY KEY \(event_type, severity\)/);
   assert.match(policyMigration, /ADD COLUMN IF NOT EXISTS severity text/);
+  assert.match(policyMigration, /SET points_required = NULL[\s\S]*WHERE tier_key = 'gold'/);
+  assert.doesNotMatch(read("../apps/runner/database/migrations/2026-12-28-runner-reputation-performance.sql"), /\('gold', 'Gold', 1, 1000,/);
   assert.match(read("../app/api/admin/reputation-events/route.ts"), /rule\.severity IN \(COALESCE\(\$4::text, 'all'\), 'all'\)/);
   assert.match(api, /tier\.maximumCancellationRate > 4/);
   assert.match(page, /max=\{4\}/);

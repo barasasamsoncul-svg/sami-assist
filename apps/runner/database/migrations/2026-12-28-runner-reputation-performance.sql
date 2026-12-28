@@ -60,7 +60,7 @@ INSERT INTO public.runner_performance_tiers
   (tier_key, label, sort_order, points_required, maximum_cancellation_rate)
 VALUES
   ('silver', 'Silver', 0, 0, 4.00),
-  ('gold', 'Gold', 1, 1000, 4.00),
+  ('gold', 'Gold', 1, NULL, 4.00),
   ('platinum', 'Platinum', 2, NULL, 4.00),
   ('diamond', 'Diamond', 3, NULL, 4.00)
 ON CONFLICT (tier_key) DO NOTHING;
