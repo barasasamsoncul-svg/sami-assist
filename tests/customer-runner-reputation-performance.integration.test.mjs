@@ -92,10 +92,12 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       "INSERT INTO public.runner_customer_ratings (job_id, score, reason) VALUES ($1::uuid, 3, NULL)",
       [jobId],
     );
+    const lowRatingJobId = randomUUID();
+    await runner.query("INSERT INTO public.runner_jobs (id) VALUES ($1::uuid)", [lowRatingJobId]);
     await assert.rejects(
       runner.query(
         "INSERT INTO public.runner_customer_ratings (job_id, score, reason) VALUES ($1::uuid, 2, NULL)",
-        [randomUUID()],
+        [lowRatingJobId],
       ),
       (error) => error?.code === "23514",
     );
