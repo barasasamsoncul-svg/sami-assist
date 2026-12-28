@@ -18,5 +18,6 @@ export function acceptanceMetrics(offers: OfferDecision[]): { sampleSize: number
 export function runnerCancellationMetrics(outcomes: RunnerOutcome[]): { sampleSize: number; cancellationCount: number; rate: number | null };
 export function customerCancellationMetrics(errands: CustomerOutcome[]): { sampleSize: number; cancellationCount: number; rate: number | null };
 export function isRunnerCancellationRetry(jobStatus: string, priorCancellation: unknown): boolean;
+export function isReversibleReputationEvent(eventType: string): boolean;
 export function reputationIncidentKey(subjectType: string, sourceType: string, sourceRef: string): string;
 export function compareDispatchCandidates(a: DispatchCandidate, b: DispatchCandidate): number;
