@@ -68,6 +68,23 @@ export type DeclineRouteDependencies = {
   scheduleWake: (jobId: string, wakeAt: string | null) => Promise<void>;
 };
 
+async function scheduleNextDispatchWake(
+  dependencies: DeclineRouteDependencies,
+  jobId: string,
+  result: AutomaticDispatchResult | null,
+): Promise<void> {
+  if (!result) return;
+
+  let wakeAt: string | null = null;
+  if (result.status === "offered" || result.status === "awaiting_runner_response") {
+    wakeAt = result.expiresAt;
+  } else if (result.status === "waiting_for_runner") {
+    wakeAt = result.nextAttemptAt;
+  }
+  if (!wakeAt) return;
+  await dependencies.scheduleWake(jobId, wakeAt);
+}
+
 async function advanceAutomaticDispatch(
   dependencies: DeclineRouteDependencies,
   jobId: string,
