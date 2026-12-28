@@ -4,7 +4,7 @@ import {
   authenticateAdmin,
   isSameOrigin,
 } from "@/apps/admin/server/auth";
-import { query as runnerQuery } from "@/apps/runner/server/db";
+import { databasePool, query as runnerQuery } from "@/apps/runner/server/db";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -105,7 +105,7 @@ export async function PATCH(request: Request) {
     }
   }
 
-  const client = await (await import("@/apps/runner/server/db")).databasePool().connect();
+  const client = await databasePool().connect();
   try {
     await client.query("BEGIN");
 
