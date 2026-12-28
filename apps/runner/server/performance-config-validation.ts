@@ -31,8 +31,15 @@ export function validateTierThresholdProgression(
     }));
 
   let previous: { tierKey: string; pointsRequired: number } | null = null;
+  let hasGap = false;
   for (const tier of next) {
-    if (tier.pointsRequired === null) continue;
+    if (tier.pointsRequired === null) {
+      hasGap = true;
+      continue;
+    }
+    if (hasGap) {
+      return `${tier.tierKey} cannot be configured while a lower tier has no points threshold.`;
+    }
     if (previous && tier.pointsRequired <= previous.pointsRequired) {
       return `${tier.tierKey} must require more points than ${previous.tierKey}.`;
     }
