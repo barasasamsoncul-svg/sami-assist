@@ -1,0 +1,261 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import Brand from "@/components/Brand";
+
+type EventResponse = {
+  ok: boolean;
+  error?: string;
+  event?: {
+    id: string;
+    event_type: string;
+    severity: string;
+    delta: number | string;
+  };
+};
+
+const fieldStyle = {
+  width: "100%",
+  minHeight: 44,
+  padding: "10px 12px",
+  border: "1px solid #CBD5E1",
+  borderRadius: 9,
+  background: "#FFFFFF",
+  color: "#142B3A",
+};
+
+export default function ReputationEventsPage() {
+  const [subjectType, setSubjectType] = useState<"customer" | "runner">("customer");
+  const [subjectRef, setSubjectRef] = useState("");
+  const [eventKind, setEventKind] = useState("complaint");
+  const [severity, setSeverity] = useState("minor");
+  const [description, setDescription] = useState("");
+  const [sourceType, setSourceType] = useState<"admin_review" | "support_ticket">("admin_review");
+  const [sourceRef, setSourceRef] = useState("");
+  const [verified, setVerified] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const deductions: Record<string, string> = {
+    minor: "0.10",
+    moderate: "0.25",
+    serious: "0.50",
+    critical: "1.00",
+  };
+
+  async function submit() {
+    if (!subjectRef.trim() || !description.trim()) {
+      setError("Enter the account reference and a clear description of the verified issue.");
+      return;
+    }
+    if (!verified) {
+      setError("Confirm that the issue has been reviewed and verified before applying a deduction.");
+      return;
+    }
+    if (sourceType === "support_ticket" && !sourceRef.trim()) {
+      setError("Enter the support ticket ID that supports this decision.");
+      return;
+    }
+
+    setSaving(true);
+    setError("");
+    setNotice("");
+
+    try {
+      const response = await fetch("/api/admin/reputation-events", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subjectType,
+          subjectRef: subjectRef.trim(),
+          eventKind,
+          severity,
+          description: description.trim(),
+          sourceType,
+          ...(sourceType === "support_ticket" ? { sourceRef: sourceRef.trim() } : {}),
+        }),
+      });
+
+      if (response.status === 401) {
+        window.location.assign("/admin/login");
+        return;
+      }
+
+      const data = (await response.json()) as EventResponse;
+      if (!response.ok || !data.ok || !data.event) {
+        throw new Error(data.error || "The reputation event could not be recorded.");
+      }
+
+      setNotice(
+        `Verified ${data.event.event_type.replaceAll("_", " ")} recorded. ${Math.abs(Number(data.event.delta)).toFixed(2)} points deducted from the ${subjectType} reputation score.`,
+      );
+      setSubjectRef("");
+      setDescription("");
+      setSourceRef("");
+      setVerified(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The reputation event could not be recorded.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function logout() {
+    const response = await fetch("/api/admin/auth/logout", {
+      method: "POST",
+      credentials: "same-origin",
+    });
+    if (response.ok) window.location.assign("/admin/login");
+    else setError("Administrator sign-out could not be completed.");
+  }
+
+  return (
+    <div className="app-shell">
+      <a href="#main-content" className="skip-link">Skip to main content</a>
+      <aside className="app-sidebar">
+        <div className="sidebar-brand">
+          <Brand />
+          <div className="product-tag">ADMIN WORKSPACE</div>
+        </div>
+        <div className="workspace-label">WORKSPACE</div>
+        <nav className="sidebar-nav" aria-label="Admin navigation">
+          <Link className="nav-item" href="/admin"><span className="nav-glyph">⌂</span>Overview</Link>
+          <div className="workspace-label">OPERATIONS</div>
+          <Link className="nav-item" href="/admin/errands"><span className="nav-glyph">↗</span>Errands</Link>
+          <Link className="nav-item" href="/admin/runner-applications"><span className="nav-glyph">♙</span>Runner applications</Link>
+          <Link className="nav-item" href="/admin/runner-vehicle-changes"><span className="nav-glyph">◈</span>Vehicle changes</Link>
+          <Link className="nav-item" href="/admin/transport-pricing"><span className="nav-glyph">₤</span>Transport pricing</Link>
+          <Link className="nav-item" href="/admin/customer-rating-reasons"><span className="nav-glyph">★</span>Customer rating reasons</Link>
+          <Link className="nav-item" href="/admin/runner-performance"><span className="nav-glyph">◆</span>Runner performance</Link>
+          <Link className="nav-item current" href="/admin/reputation" aria-current="page"><span className="nav-glyph">!</span>Reputation review</Link>
+          <div className="workspace-label">ACCOUNT</div>
+          <Link className="nav-item" href="/admin/security"><span className="nav-glyph">⚙</span>Security settings</Link>
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="sidebar-profile">
+            <div className="avatar">SA</div>
+            <div className="sidebar-profile-copy"><b>SaMi Administrator</b><small>Admin workspace</small></div>
+          </div>
+        </div>
+      </aside>
+
+      <div className="app-main">
+        <header className="app-topbar">
+          <nav className="breadcrumbs"><Link href="/admin">Admin</Link><span>/</span><strong>Reputation review</strong></nav>
+          <div className="topbar-actions">
+            <span className="account-pill"><i />Admin session</span>
+            <button className="button ghost" type="button" onClick={logout}>Sign out</button>
+          </div>
+        </header>
+
+        <main id="main-content" className="page-content">
+          <div className="page-heading">
+            <div>
+              <div className="section-kicker">CUSTOMER AND RUNNER QUALITY</div>
+              <h1>Reputation review</h1>
+              <p>Record a reputation deduction only after Operations has reviewed and verified the complaint, issue or behaviour. An unverified support ticket does not change a score.</p>
+            </div>
+          </div>
+
+          {error ? <div className="alert error" role="alert">{error}</div> : null}
+          {notice ? <div className="alert" role="status">{notice}</div> : null}
+
+          <div className="view-stack">
+            <section className="surface-card">
+              <div className="surface-heading">
+                <div>
+                  <h2>Record a verified issue</h2>
+                  <p>The account reference must be the Customer UUID or Runner UUID. When using a support ticket, the server checks that the Customer owns it or that the selected Runner was assigned to its linked errand.</p>
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 16 }}>
+                <label style={{ display: "grid", gap: 6, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
+                  Account type
+                  <select value={subjectType} onChange={(event) => setSubjectType(event.target.value as "customer" | "runner")} style={fieldStyle}>
+                    <option value="customer">Customer</option>
+                    <option value="runner">Runner</option>
+                  </select>
+                </label>
+
+                <label style={{ display: "grid", gap: 6, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
+                  Account UUID
+                  <input value={subjectRef} onChange={(event) => setSubjectRef(event.target.value)} placeholder="Paste Customer or Runner UUID" style={fieldStyle} />
+                </label>
+
+                <label style={{ display: "grid", gap: 6, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
+                  Verified issue type
+                  <select value={eventKind} onChange={(event) => setEventKind(event.target.value)} style={fieldStyle}>
+                    <option value="complaint">Complaint</option>
+                    <option value="general_issue">General issue</option>
+                    <option value="behaviour">Behaviour</option>
+                  </select>
+                </label>
+
+                <label style={{ display: "grid", gap: 6, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
+                  Severity
+                  <select value={severity} onChange={(event) => setSeverity(event.target.value)} style={fieldStyle}>
+                    <option value="minor">Minor · −0.10</option>
+                    <option value="moderate">Moderate · −0.25</option>
+                    <option value="serious">Serious · −0.50</option>
+                    <option value="critical">Critical · −1.00</option>
+                  </select>
+                </label>
+
+                <label style={{ display: "grid", gap: 6, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
+                  Evidence source
+                  <select value={sourceType} onChange={(event) => setSourceType(event.target.value as "admin_review" | "support_ticket")} style={fieldStyle}>
+                    <option value="admin_review">Admin review record</option>
+                    <option value="support_ticket">Support ticket</option>
+                  </select>
+                </label>
+
+                <label style={{ display: "grid", gap: 6, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
+                  Support ticket UUID {sourceType === "support_ticket" ? "(required)" : "(not required)"}
+                  <input value={sourceRef} onChange={(event) => setSourceRef(event.target.value)} disabled={sourceType !== "support_ticket"} placeholder="Paste support ticket UUID" style={fieldStyle} />
+                </label>
+              </div>
+
+              <label style={{ display: "grid", gap: 6, marginTop: 16, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
+                Verified issue summary
+                <textarea value={description} onChange={(event) => setDescription(event.target.value)} maxLength={1200} rows={5} placeholder="Describe the verified conduct or incident and the evidence reviewed." style={{ ...fieldStyle, minHeight: 120, resize: "vertical" }} />
+              </label>
+
+              <label style={{ display: "flex", gap: 10, alignItems: "flex-start", marginTop: 18, color: "#142B3A", fontSize: 13, lineHeight: 1.5 }}>
+                <input type="checkbox" checked={verified} onChange={(event) => setVerified(event.target.checked)} style={{ marginTop: 3 }} />
+                <span>I confirm that this issue has been reviewed and verified, and that the selected account is responsible for it.</span>
+              </label>
+
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, marginTop: 18, flexWrap: "wrap" }}>
+                <span style={{ color: "#64748B", fontSize: 13 }}>
+                  This action deducts {deductions[severity]} points and is retained in the reputation audit ledger.
+                </span>
+                <button type="button" className="button" disabled={saving || !verified} onClick={() => void submit()}>
+                  {saving ? "Recording…" : "Apply verified deduction"}
+                </button>
+              </div>
+            </section>
+
+            <section className="surface-card">
+              <div className="surface-heading"><div><h2>Deduction rules</h2><p>These are the current severity weights used by both Customer and Runner general reputation scores.</p></div></div>
+              <div className="metrics-grid four">
+                {Object.entries(deductions).map(([key, amount]) => (
+                  <div className="metric-card" key={key}>
+                    <div className="metric-label">{key}</div>
+                    <div className="metric-value">−{amount}</div>
+                  </div>
+                ))}
+              </div>
+              <p style={{ color: "#64748B", fontSize: 13, marginTop: 14 }}>Customer-initiated errand cancellations use their separate automatic −0.10 rule. Runner-initiated accepted-errand cancellations affect cancellation rate and dispatch priority, not the Runner's star rating.</p>
+            </section>
+          </div>
+
+          <footer className="app-footer"><span>SaMi Administration</span><span>Reputation audit management</span></footer>
+        </main>
+      </div>
+    </div>
+  );
+}
