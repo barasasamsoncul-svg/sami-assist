@@ -233,13 +233,18 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
     const declineOfferCurrentId = randomUUID();
     await runner.query(
       `ALTER TABLE public.runner_jobs
-         ADD COLUMN source_projection jsonb NOT NULL DEFAULT '{}'::jsonb;
-       INSERT INTO public.runner_jobs (id, status, source_projection)
-       VALUES ($1::uuid, 'offered', '{"source":"automatic_dispatch"}'::jsonb);
-       INSERT INTO public.runner_dispatch_state (
+       ADD COLUMN source_projection jsonb NOT NULL DEFAULT '{}'::jsonb`,
+    );
+    await runner.query(
+      `INSERT INTO public.runner_jobs (id, status, source_projection)
+       VALUES ($1::uuid, 'offered', '{"source":"automatic_dispatch"}'::jsonb)`,
+      [declineHistoryJobId],
+    );
+    await runner.query(
+      `INSERT INTO public.runner_dispatch_state (
          job_id, dispatch_status, dispatch_cycle, current_runner_id
        )
-       VALUES ($1::uuid, 'offering', 2, $2::uuid);`,
+       VALUES ($1::uuid, 'offering', 2, $2::uuid)`,
       [declineHistoryJobId, runnerA],
     );
     await runner.query(
