@@ -1,0 +1,287 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import Brand from "@/components/Brand";
+
+type Tier = {
+  tier_key: string;
+  label: string;
+  sort_order: number;
+  points_required: number | null;
+  maximum_cancellation_rate: number | string;
+  is_active: boolean;
+};
+
+type PointRule = {
+  event_type: string;
+  label: string;
+  points: number;
+  is_active: boolean;
+};
+
+type ConfigResponse = {
+  ok: boolean;
+  error?: string;
+  tiers?: Tier[];
+  pointRules?: PointRule[];
+};
+
+const fieldStyle = {
+  width: "100%",
+  minHeight: 42,
+  padding: "9px 12px",
+  border: "1px solid #CBD5E1",
+  borderRadius: 9,
+  background: "#FFFFFF",
+  color: "#142B3A",
+};
+
+const ALLOWED_EVENTS = [
+  { value: "errand_completed", label: "Completed errand" },
+  { value: "positive_customer_rating", label: "Positive Customer rating" },
+  { value: "verified_positive_feedback", label: "Verified positive feedback" },
+  { value: "manual_adjustment", label: "Admin point adjustment" },
+];
+
+export default function RunnerPerformancePage() {
+  const [tiers, setTiers] = useState<Tier[]>([]);
+  const [rules, setRules] = useState<PointRule[]>([]);
+  const [newRule, setNewRule] = useState({
+    eventType: "errand_completed",
+    label: "Completed errand",
+    points: "10",
+    isActive: true,
+  });
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch("/api/admin/runner-performance", {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (response.status === 401) {
+        window.location.assign("/admin/login");
+        return;
+      }
+      const data = (await response.json()) as ConfigResponse;
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || "Performance settings could not be loaded.");
+      }
+      setTiers(Array.isArray(data.tiers) ? data.tiers : []);
+      setRules(Array.isArray(data.pointRules) ? data.pointRules : []);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Performance settings could not be loaded.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  function updateTier(tierKey: string, pointsRequired: string) {
+    setTiers((current) => current.map((tier) =>
+      tier.tier_key === tierKey
+        ? { ...tier, points_required: pointsRequired.trim() === "" ? null : Number(pointsRequired) }
+        : tier,
+    ));
+  }
+
+  function updateRule(eventType: string, changes: Partial<PointRule>) {
+    setRules((current) => current.map((rule) =>
+      rule.event_type === eventType ? { ...rule, ...changes } : rule,
+    ));
+  }
+
+  function addRule() {
+    const points = Number(newRule.points);
+    if (!newRule.label.trim() || !Number.isInteger(points) || points < -100000 || points > 100000) {
+      setError("Enter a valid point-rule label and whole-number value.");
+      return;
+    }
+    if (rules.some((rule) => rule.event_type === newRule.eventType)) {
+      setError("This point rule already exists. Edit the existing rule below.");
+      return;
+    }
+    setRules((current) => [...current, {
+      event_type: newRule.eventType,
+      label: newRule.label.trim(),
+      points,
+      is_active: newRule.isActive,
+    }].sort((a, b) => a.event_type.localeCompare(b.event_type)));
+    setNotice("Point rule added to the unsaved settings.");
+    setError("");
+  }
+
+  async function save() {
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/admin/runner-performance", {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tiers: tiers.map((tier) => ({
+            tierKey: tier.tier_key,
+            pointsRequired: tier.points_required,
+          })),
+          pointRules: rules.map((rule) => ({
+            eventType: rule.event_type,
+            label: rule.label,
+            points: rule.points,
+            isActive: rule.is_active,
+          })),
+        }),
+      });
+      if (response.status === 401) {
+        window.location.assign("/admin/login");
+        return;
+      }
+      const data = await response.json();
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || "Performance settings could not be saved.");
+      }
+      setNotice("Runner performance settings saved.");
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Performance settings could not be saved.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function logout() {
+    const response = await fetch("/api/admin/auth/logout", {
+      method: "POST",
+      credentials: "same-origin",
+    });
+    if (response.ok) window.location.assign("/admin/login");
+    else setError("Administrator sign-out could not be completed.");
+  }
+
+  return (
+    <div className="app-shell">
+      <a href="#main-content" className="skip-link">Skip to main content</a>
+      <aside className="app-sidebar">
+        <div className="sidebar-brand">
+          <Brand />
+          <div className="product-tag">ADMIN WORKSPACE</div>
+        </div>
+        <div className="workspace-label">WORKSPACE</div>
+        <nav className="sidebar-nav" aria-label="Admin navigation">
+          <Link className="nav-item" href="/admin"><span className="nav-glyph">⌂</span>Overview</Link>
+          <div className="workspace-label">OPERATIONS</div>
+          <Link className="nav-item" href="/admin/errands"><span className="nav-glyph">↗</span>Errands</Link>
+          <Link className="nav-item" href="/admin/runner-applications"><span className="nav-glyph">♙</span>Runner applications</Link>
+          <Link className="nav-item" href="/admin/runner-vehicle-changes"><span className="nav-glyph">◈</span>Vehicle changes</Link>
+          <Link className="nav-item" href="/admin/transport-pricing"><span className="nav-glyph">₤</span>Transport pricing</Link>
+          <Link className="nav-item" href="/admin/customer-rating-reasons"><span className="nav-glyph">★</span>Customer rating reasons</Link>
+          <Link className="nav-item current" href="/admin/runner-performance" aria-current="page"><span className="nav-glyph">◆</span>Runner performance</Link>
+          <div className="workspace-label">ACCOUNT</div>
+          <Link className="nav-item" href="/admin/security"><span className="nav-glyph">⚙</span>Security settings</Link>
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="sidebar-profile">
+            <div className="avatar">SA</div>
+            <div className="sidebar-profile-copy"><b>SaMi Administrator</b><small>Admin workspace</small></div>
+          </div>
+        </div>
+      </aside>
+
+      <div className="app-main">
+        <header className="app-topbar">
+          <nav className="breadcrumbs"><Link href="/admin">Admin</Link><span>/</span><strong>Runner performance</strong></nav>
+          <div className="topbar-actions">
+            <span className="account-pill"><i />Admin session</span>
+            <button className="button ghost" type="button" onClick={logout}>Sign out</button>
+          </div>
+        </header>
+
+        <main id="main-content" className="page-content">
+          <div className="page-heading">
+            <div>
+              <div className="section-kicker">RUNNER QUALITY</div>
+              <h1>Performance settings</h1>
+              <p>Configure point awards and the points required for each tier. Tier progression is evaluated after each three-month period and requires cancellation of 4% or below.</p>
+            </div>
+            <div className="page-heading-actions">
+              <button type="button" className="button ghost" onClick={() => void load()} disabled={loading}>Refresh</button>
+              <button type="button" className="button" onClick={() => void save()} disabled={loading || saving}>{saving ? "Saving…" : "Save settings"}</button>
+            </div>
+          </div>
+
+          {error ? <div className="alert error" role="alert">{error}</div> : null}
+          {notice ? <div className="alert" role="status">{notice}</div> : null}
+
+          <div className="view-stack">
+            <section className="surface-card">
+              <div className="surface-heading">
+                <div><h2>Tier thresholds</h2><p>Points are accumulated within each three-month qualification period. Leave a threshold blank to keep that tier unavailable until configured.</p></div>
+              </div>
+              {loading ? <p className="muted">Loading tiers…</p> : (
+                <div style={{ display: "grid", gap: 12 }}>
+                  {tiers.map((tier) => (
+                    <div key={tier.tier_key} style={{ display: "grid", gridTemplateColumns: "minmax(130px,1fr) minmax(160px,220px) minmax(140px,180px)", gap: 12, alignItems: "center", padding: 12, border: "1px solid #E2E8F0", borderRadius: 10 }}>
+                      <div><strong>{tier.label}</strong><div style={{ color: "#64748B", fontSize: 12 }}>Rank {tier.sort_order + 1}</div></div>
+                      <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
+                        Required points
+                        <input type="number" min={0} step={1} value={tier.points_required ?? ""} disabled={tier.sort_order === 0} onChange={(event) => updateTier(tier.tier_key, event.target.value)} style={fieldStyle} />
+                      </label>
+                      <div style={{ fontSize: 12, color: "#64748B" }}>Cancellation requirement: {Number(tier.maximum_cancellation_rate).toFixed(1)}% or below</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="surface-card">
+              <div className="surface-heading"><div><h2>Point awards</h2><p>Set the points awarded or deducted for each supported Runner performance event. No value is applied until an active rule is saved.</p></div></div>
+              {!rules.length ? <p className="muted">No point rules configured yet. Add the first rule below.</p> : (
+                <div style={{ display: "grid", gap: 10 }}>
+                  {rules.map((rule) => (
+                    <div key={rule.event_type} style={{ display: "grid", gridTemplateColumns: "minmax(160px,1fr) minmax(150px,200px) minmax(110px,130px) 100px", gap: 12, alignItems: "center", padding: 12, border: "1px solid #E2E8F0", borderRadius: 10 }}>
+                      <div><strong>{rule.label}</strong><div style={{ color: "#64748B", fontSize: 12 }}>{rule.event_type}</div></div>
+                      <input aria-label={`Label for ${rule.event_type}`} value={rule.label} onChange={(event) => updateRule(rule.event_type, { label: event.target.value })} style={fieldStyle} />
+                      <input aria-label={`Points for ${rule.event_type}`} type="number" step={1} value={rule.points} onChange={(event) => updateRule(rule.event_type, { points: Number(event.target.value) })} style={fieldStyle} />
+                      <label style={{ display: "flex", gap: 7, alignItems: "center", color: "#142B3A", fontSize: 13 }}><input type="checkbox" checked={rule.is_active} onChange={(event) => updateRule(rule.event_type, { is_active: event.target.checked })} /> Active</label>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div style={{ display: "grid", gridTemplateColumns: "minmax(150px,1fr) minmax(150px,1fr) 120px 100px auto", gap: 10, marginTop: 20, alignItems: "end" }}>
+                <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>Event
+                  <select value={newRule.eventType} onChange={(event) => {
+                    const item = ALLOWED_EVENTS.find((entry) => entry.value === event.target.value);
+                    setNewRule((current) => ({ ...current, eventType: event.target.value, label: item?.label ?? current.label }));
+                  }} style={fieldStyle}>
+                    {ALLOWED_EVENTS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+                  </select>
+                </label>
+                <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>Rule label
+                  <input value={newRule.label} onChange={(event) => setNewRule((current) => ({ ...current, label: event.target.value }))} style={fieldStyle} />
+                </label>
+                <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>Points (+ / −)
+                  <input type="number" step={1} value={newRule.points} onChange={(event) => setNewRule((current) => ({ ...current, points: event.target.value }))} style={fieldStyle} />
+                </label>
+                <label style={{ display: "flex", gap: 7, alignItems: "center", minHeight: 42, color: "#142B3A", fontSize: 13 }}><input type="checkbox" checked={newRule.isActive} onChange={(event) => setNewRule((current) => ({ ...current, isActive: event.target.checked }))} /> Active</label>
+                <button type="button" className="button" onClick={addRule}>Add rule</button>
+              </div>
+            </section>
+          </div>
+
+          <footer className="app-footer"><span>SaMi Administration</span><span>Runner performance management</span></footer>
+        </main>
+      </div>
+    </div>
+  );
+}
