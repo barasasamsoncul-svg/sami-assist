@@ -385,6 +385,14 @@ test("Admin performance configuration rejects unordered thresholds and duplicate
   assert.equal(
     validateTierThresholdProgression(current, [
       { tierKey: "silver", pointsRequired: 0 },
+      { tierKey: "gold", pointsRequired: null },
+      { tierKey: "platinum", pointsRequired: 3000 },
+    ]),
+    "platinum cannot be configured while a lower tier has no points threshold.",
+  );
+  assert.equal(
+    validateTierThresholdProgression(current, [
+      { tierKey: "silver", pointsRequired: 0 },
       { tierKey: "silver", pointsRequired: 100 },
     ]),
     "Tier silver was submitted more than once.",
