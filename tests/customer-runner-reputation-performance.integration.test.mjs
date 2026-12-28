@@ -6,6 +6,7 @@ import { Client } from "pg";
 
 import { isRunnerCancellationRetry } from "../apps/runner/server/reputation-performance-metrics.mjs";
 import { sortRunnerMigrationFiles } from "../scripts/runner-migration-order.mjs";
+import { createDeclinePostHandler } from "../app/api/runner/jobs/[id]/decline/route.ts";
 
 const databaseUrl = process.env.TEST_RUNNER_DATABASE_URL;
 
@@ -261,48 +262,29 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       [declineOfferOldId, declineOfferCurrentId, declineHistoryJobId, runnerA],
     );
 
-    const currentDispatchState = await runner.query(
-      `SELECT dispatch_cycle, current_runner_id::text
-       FROM public.runner_dispatch_state
-       WHERE job_id = $1::uuid
-       FOR UPDATE`,
-      [declineHistoryJobId],
+    const routeRunnerClient = runner;
+    const declineHandler = createDeclinePostHandler({
+      authenticate: async () => ({
+        runner: { id: runnerA },
+        response: null,
+      }),
+      connect: () => ({
+        connect: async () => routeRunnerClient,
+      }) as never,
+      offerNext: async () => ({
+        status: "waiting_for_runner",
+        nextAttemptAt: new Date(Date.now() + 30000).toISOString(),
+      }) as never,
+      scheduleWake: async () => undefined,
+    });
+    const declineResponse = await declineHandler(
+      new Request("https://sami.test/api/runner/jobs/" + declineHistoryJobId + "/decline", {
+        method: "POST",
+        headers: { "x-sami-client": "runner" },
+      }),
+      { params: { id: declineHistoryJobId } },
     );
-    assert.equal(currentDispatchState.rows[0].dispatch_cycle, 2);
-    assert.equal(currentDispatchState.rows[0].current_runner_id, runnerA);
-
-    const activeDeclineOffer = await runner.query(
-      `SELECT o.id::text, o.dispatch_cycle, o.offer_status
-       FROM public.runner_jobs AS j
-       JOIN public.runner_job_offers AS o ON o.job_id = j.id
-       WHERE j.id = $1::uuid
-         AND o.runner_id = $2::uuid
-         AND o.dispatch_cycle = $3
-         AND o.offer_status = 'offered'
-       FOR UPDATE OF o`,
-      [declineHistoryJobId, runnerA, currentDispatchState.rows[0].dispatch_cycle],
-    );
-    assert.equal(activeDeclineOffer.rows.length, 1);
-    assert.equal(activeDeclineOffer.rows[0].id, declineOfferCurrentId);
-
-    const changedCurrentOffer = await runner.query(
-      `UPDATE public.runner_job_offers
-       SET offer_status = 'declined', responded_at = now()
-       WHERE id = $1::uuid
-         AND job_id = $2::uuid
-         AND runner_id = $3::uuid
-         AND dispatch_cycle = $4
-         AND offer_status = 'offered'
-       RETURNING id::text`,
-      [
-        activeDeclineOffer.rows[0].id,
-        declineHistoryJobId,
-        runnerA,
-        activeDeclineOffer.rows[0].dispatch_cycle,
-      ],
-    );
-    assert.equal(changedCurrentOffer.rows[0].id, declineOfferCurrentId);
-
+    assert.equal(declineResponse.status, 200);
     const postDeclineHistory = await runner.query(
       `SELECT id::text, dispatch_cycle, offer_status
        FROM public.runner_job_offers
