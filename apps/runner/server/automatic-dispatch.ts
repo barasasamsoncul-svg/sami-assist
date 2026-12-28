@@ -276,18 +276,24 @@ async function findNearestEligibleRunner(
            0,
            LEAST(
              5,
-             COALESCE(AVG(r.score), 5) + COALESCE(reputation.rating_delta, 0)
+             COALESCE(rating_feedback.average_rating, 5)
+             + COALESCE(reputation.rating_delta, 0)
            )
          )::numeric(4, 2) AS average_rating,
-         COUNT(*)::integer AS rating_count
-       FROM public.runner_service_ratings AS r
-       LEFT JOIN LATERAL (
+         COALESCE(rating_feedback.rating_count, 0)::integer AS rating_count
+       FROM (
+         SELECT
+           AVG(r.score)::numeric(4, 2) AS average_rating,
+           COUNT(*)::integer AS rating_count
+         FROM public.runner_service_ratings AS r
+         WHERE r.runner_id = a.id
+       ) AS rating_feedback
+       CROSS JOIN LATERAL (
          SELECT COALESCE(SUM(e.delta), 0)::numeric(8,2) AS rating_delta
          FROM public.runner_reputation_events AS e
          WHERE e.subject_type = 'runner'
            AND e.subject_ref = a.id::text
-       ) AS reputation ON true
-       WHERE r.runner_id = a.id
+       ) AS reputation
      ) AS ratings ON true
 
      LEFT JOIN LATERAL (
