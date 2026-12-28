@@ -94,7 +94,10 @@ export async function PATCH(request: Request) {
     }
   }
   const duplicatePointRule = findDuplicatePointRuleKey(
-    pointRules as Array<Record<string, unknown>>,
+    (pointRules as Array<Record<string, unknown>>).map((rule) => ({
+      eventType: rule.eventType,
+      severity: rule.severity,
+    })),
   );
   if (duplicatePointRule) {
     return response({
