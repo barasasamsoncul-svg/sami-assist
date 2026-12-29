@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { databasePool } from "@/apps/runner/server/db";
-import { isQuarterlyPromotionEligible, percentageRate } from "@/apps/runner/server/reputation-performance-metrics.mjs";
+import { percentageRate, selectQuarterlyPerformanceTier } from "@/apps/runner/server/reputation-performance-metrics.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -260,14 +260,8 @@ export async function POST(request: Request) {
       const currentResult = await client.query<{
         tier_key: string;
         sort_order: number;
-        points_required: number | null;
-        maximum_cancellation_rate: number | string;
-        minimum_acceptance_score: number | string | null;
-        minimum_rating: number | string | null;
-        minimum_completed_errands: number | null;
       }>(
-        `SELECT tier_key, sort_order, points_required, maximum_cancellation_rate,
-                minimum_acceptance_score, minimum_rating, minimum_completed_errands
+        `SELECT tier_key, sort_order
          FROM public.runner_performance_tiers
          WHERE tier_key = COALESCE(
            (
@@ -290,110 +284,71 @@ export async function POST(request: Request) {
         continue;
       }
 
-      const nextResult = await client.query<{
+      // The new tier is based on the highest active threshold reached in
+      // THIS period. Prior tier is only the comparison baseline; it does not
+      // change the points needed to retain or reach any tier.
+      const tiersResult = await client.query<{
         tier_key: string;
+        label: string;
+        sort_order: number;
         points_required: number | null;
         maximum_cancellation_rate: number | string;
+        is_active: boolean;
         minimum_acceptance_score: number | string | null;
         minimum_rating: number | string | null;
         minimum_completed_errands: number | null;
       }>(
-        `SELECT tier_key, points_required, maximum_cancellation_rate,
-                minimum_acceptance_score, minimum_rating, minimum_completed_errands
+        `SELECT tier_key, label, sort_order, points_required,
+                maximum_cancellation_rate, is_active,
+                minimum_acceptance_score, minimum_rating,
+                minimum_completed_errands
          FROM public.runner_performance_tiers
-         WHERE is_active = true
-           AND sort_order = $1 + 1
-         LIMIT 1`,
-        [currentTier.sort_order],
+         ORDER BY sort_order ASC`,
       );
-      const nextTier = nextResult.rows[0] ?? null;
 
-      const tierGateFailures = (tier: {
-        points_required: number | null;
-        maximum_cancellation_rate: number | string;
-        minimum_acceptance_score: number | string | null;
-        minimum_rating: number | string | null;
-        minimum_completed_errands: number | null;
-      }) => {
-        const failures: string[] = [];
-        if (tier.points_required !== null && points < Number(tier.points_required)) {
-          failures.push(`Requires ${Number(tier.points_required)} quarterly points; earned ${points}.`);
-        }
-        if (
-          tier.minimum_acceptance_score !== null &&
-          (acceptanceSampleSize === 0 || acceptanceRate < Number(tier.minimum_acceptance_score))
-        ) {
-          failures.push(`Requires acceptance score ${Number(tier.minimum_acceptance_score)}/100.`);
-        }
-        if (
-          tier.minimum_rating !== null &&
-          (ratingCount === 0 || ratingAverage < Number(tier.minimum_rating))
-        ) {
-          failures.push(`Requires customer rating ${Number(tier.minimum_rating).toFixed(2)}/5.`);
-        }
-        if (
-          sampleSize > 0 &&
-          cancellationRate > Number(tier.maximum_cancellation_rate)
-        ) {
-          failures.push(`Runner cancellation rate ${cancellationRate}% exceeds ${Number(tier.maximum_cancellation_rate)}%.`);
-        }
-        if (
-          tier.minimum_completed_errands !== null &&
-          completedErrands < Number(tier.minimum_completed_errands)
-        ) {
-          failures.push(`Requires ${Number(tier.minimum_completed_errands)} completed trips; completed ${completedErrands}.`);
-        }
-        return failures;
-      };
-
-      const currentTierFailures = currentTier.sort_order > 0
-        ? tierGateFailures(currentTier)
-        : [];
-      const demoted = currentTier.sort_order > 0 && currentTierFailures.length > 0;
-      const previousResult = demoted
-        ? await client.query<{ tier_key: string }>(
-            `SELECT tier_key
-             FROM public.runner_performance_tiers
-             WHERE is_active = true AND sort_order = $1 - 1
-             LIMIT 1`,
-            [currentTier.sort_order],
-          )
-        : { rows: [] as Array<{ tier_key: string }> };
-      const demotionTier = previousResult.rows[0] ?? null;
-
-      const nextTierFailures = nextTier
-        ? tierGateFailures(nextTier)
-        : ["No higher active tier is configured."];
-      const promotionChecksPassed = Boolean(
-        nextTier &&
-        nextTier.points_required !== null &&
-        isQuarterlyPromotionEligible(
+      const selection = selectQuarterlyPerformanceTier(
+        tiersResult.rows.map((tier) => ({
+          tierKey: tier.tier_key,
+          label: tier.label,
+          sortOrder: Number(tier.sort_order),
+          pointsRequired: tier.points_required === null ? null : Number(tier.points_required),
+          maximumCancellationRate: Number(tier.maximum_cancellation_rate),
+          isActive: tier.is_active,
+          isCurrent: tier.tier_key === currentTier.tier_key,
+          minimumAcceptanceScore: tier.minimum_acceptance_score === null ? null : Number(tier.minimum_acceptance_score),
+          minimumRating: tier.minimum_rating === null ? null : Number(tier.minimum_rating),
+          minimumCompletedErrands: tier.minimum_completed_errands === null ? null : Number(tier.minimum_completed_errands),
+        })),
+        {
           points,
-          Number(nextTier.points_required),
-          cancellationRate,
-          Number(nextTier.maximum_cancellation_rate),
-          sampleSize,
-        ) &&
-        nextTierFailures.length === 0
+          acceptanceScore: acceptanceRate,
+          ratingAverage,
+          ratingCount,
+          cancellationRate: sampleSize > 0 ? cancellationRate : null,
+          cancellationSampleSize: sampleSize,
+          completedErrands,
+        },
       );
-      const promoted = !demoted && promotionChecksPassed;
-      const tierAfter = demoted && demotionTier
-        ? demotionTier.tier_key
-        : promoted && nextTier
-          ? nextTier.tier_key
-          : currentTier.tier_key;
-      const changeType = promoted ? "promoted" : demoted && demotionTier ? "demoted" : "unchanged";
+
+      const tierAfter = selection.tier.tierKey;
+      const tierAfterOrder = Number(selection.tier.sortOrder);
+      const promoted = tierAfterOrder > Number(currentTier.sort_order);
+      const demoted = tierAfterOrder < Number(currentTier.sort_order);
+      const changeType = promoted ? "promoted" : demoted ? "demoted" : "unchanged";
       const qualificationDetails = {
-        completedTrips: completedErrands,
+        periodStart,
+        periodEnd,
+        pointsEarned: points,
+        requiredPointsForSelectedTier: selection.tier.pointsRequired,
         acceptanceScore: acceptanceRate,
         acceptanceSampleSize,
         ratingAverage,
         ratingCount,
-        cancellationRate,
+        cancellationRate: sampleSize > 0 ? cancellationRate : null,
         cancellationSampleSize: sampleSize,
-        pointsEarned: points,
-        promotionFailures: nextTierFailures,
-        currentTierRetentionFailures: currentTierFailures,
+        completedTrips: completedErrands,
+        selectedTier: selection.tier.tierKey,
+        tierEvaluations: selection.evaluations,
       };
 
       const inserted = await client.query(
@@ -430,7 +385,7 @@ export async function POST(request: Request) {
       if (inserted.rows[0]) {
         totals.assessed += 1;
         if (promoted) totals.promoted += 1;
-        else if (changeType === "demoted") totals.demoted += 1;
+        else if (demoted) totals.demoted += 1;
         else totals.unchanged += 1;
       }
     } catch (cause) {

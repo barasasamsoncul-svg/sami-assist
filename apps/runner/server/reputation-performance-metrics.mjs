@@ -75,6 +75,88 @@ export function isQuarterlyPromotionEligible(
   }).eligible;
 }
 
+export function selectQuarterlyPerformanceTier(tiers, metrics) {
+  if (!Array.isArray(tiers) || tiers.length === 0) {
+    throw new TypeError("At least one performance tier is required.");
+  }
+  const ordered = [...tiers].sort((a, b) => Number(a.sortOrder) - Number(b.sortOrder));
+  const evaluations = ordered.map((tier) => {
+    const failures = [];
+    const threshold = tier.pointsRequired === null || tier.pointsRequired === undefined
+      ? (Number(tier.sortOrder) === 0 ? 0 : null)
+      : Number(tier.pointsRequired);
+
+    if (threshold === null || !Number.isFinite(threshold)) {
+      failures.push("This tier has no configured quarterly points threshold.");
+    } else if (!Number.isFinite(metrics.points) || metrics.points < threshold) {
+      failures.push(`Requires ${threshold} quarterly points; earned ${metrics.points}.`);
+    }
+
+    if (Number(tier.sortOrder) > 0) {
+      if (
+        !Number.isFinite(metrics.cancellationRate) ||
+        !Number.isFinite(Number(tier.maximumCancellationRate)) ||
+        !Number.isInteger(metrics.cancellationSampleSize) ||
+        metrics.cancellationSampleSize <= 0 ||
+        metrics.cancellationRate > Number(tier.maximumCancellationRate)
+      ) {
+        failures.push(
+          `Runner cancellation rate must be available and no higher than ${Number(tier.maximumCancellationRate).toFixed(2)}%.`,
+        );
+      }
+    }
+
+    if (
+      tier.minimumAcceptanceScore !== null &&
+      tier.minimumAcceptanceScore !== undefined &&
+      (!Number.isFinite(metrics.acceptanceScore) ||
+        metrics.acceptanceScore < Number(tier.minimumAcceptanceScore))
+    ) {
+      failures.push(`Acceptance score must be at least ${Number(tier.minimumAcceptanceScore)}/100.`);
+    }
+    if (
+      tier.minimumRating !== null &&
+      tier.minimumRating !== undefined &&
+      (!Number.isFinite(metrics.ratingAverage) ||
+        (Number.isFinite(metrics.ratingCount) && metrics.ratingCount <= 0) ||
+        metrics.ratingAverage < Number(tier.minimumRating))
+    ) {
+      failures.push(`Customer rating must be at least ${Number(tier.minimumRating).toFixed(2)}/5.`);
+    }
+    if (
+      tier.minimumCompletedErrands !== null &&
+      tier.minimumCompletedErrands !== undefined &&
+      (!Number.isFinite(metrics.completedErrands) ||
+        metrics.completedErrands < Number(tier.minimumCompletedErrands))
+    ) {
+      failures.push(`At least ${Number(tier.minimumCompletedErrands)} completed trips are required.`);
+    }
+
+    return {
+      tierKey: tier.tierKey,
+      sortOrder: Number(tier.sortOrder),
+      eligible: failures.length === 0,
+      failures,
+    };
+  });
+
+  const eligibleTierKeys = new Set(evaluations.filter((item) => item.eligible).map((item) => item.tierKey));
+  const eligibleTiers = ordered.filter((tier) =>
+    (tier.isActive === true || tier.isCurrent === true) &&
+    eligibleTierKeys.has(tier.tierKey)
+  );
+  const selected = eligibleTiers.at(-1);
+  if (!selected) {
+    throw new Error("No active base performance tier is eligible for this period.");
+  }
+
+  return {
+    tier: selected,
+    evaluations,
+    selectedTierKey: selected.tierKey,
+  };
+}
+
 export function applyRatingDelta(baseRating, delta) {
   if (!Number.isFinite(baseRating) || !Number.isFinite(delta)) throw new TypeError("Rating values must be finite numbers.");
   return Number(Math.max(0, Math.min(5, baseRating + delta)).toFixed(2));

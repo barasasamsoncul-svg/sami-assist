@@ -562,3 +562,42 @@ test("Runner performance tiers are Admin-configurable, visible and evaluated qua
   const platformRecovery = read("../app/api/internal/platform-recovery/route.ts");
   assert.match(platformRecovery, /name: "runner-performance-quarterly-close"/);
 });
+
+test("period-wide tier thresholds recalculate from zero each period", async () => {
+  const { selectQuarterlyPerformanceTier } = await import("../apps/runner/server/reputation-performance-metrics.mjs");
+  const tiers = [
+    { tierKey: "silver", sortOrder: 0, pointsRequired: 0, maximumCancellationRate: 4, isActive: true, isCurrent: false },
+    { tierKey: "gold", sortOrder: 1, pointsRequired: 3000, maximumCancellationRate: 4, isActive: true, isCurrent: false },
+    { tierKey: "platinum", sortOrder: 2, pointsRequired: 5000, maximumCancellationRate: 4, isActive: true, isCurrent: false },
+    { tierKey: "diamond", sortOrder: 3, pointsRequired: 7000, maximumCancellationRate: 4, isActive: true, isCurrent: false },
+  ];
+  const make = (points, currentKey) => selectQuarterlyPerformanceTier(
+    tiers.map((tier) => ({ ...tier, isCurrent: tier.tierKey === currentKey })),
+    { points, acceptanceScore: 100, ratingAverage: 5, ratingCount: 10,
+      cancellationRate: 0, cancellationSampleSize: 50, completedErrands: Math.floor(points / 100) },
+  ).selectedTierKey;
+
+  assert.equal(make(2999, "gold"), "silver");
+  assert.equal(make(3000, "silver"), "gold");
+  assert.equal(make(4999, "platinum"), "gold");
+  assert.equal(make(5000, "gold"), "platinum");
+  assert.equal(make(6999, "diamond"), "platinum");
+  assert.equal(make(7000, "platinum"), "diamond");
+  assert.equal(make(3000, "diamond"), "gold");
+  assert.equal(make(0, "diamond"), "silver");
+});
+
+test("optional tier quality gates apply only when explicitly configured", async () => {
+  const { selectQuarterlyPerformanceTier } = await import("../apps/runner/server/reputation-performance-metrics.mjs");
+  const tiers = [
+    { tierKey: "silver", sortOrder: 0, pointsRequired: 0, maximumCancellationRate: 4, isActive: true },
+    { tierKey: "gold", sortOrder: 1, pointsRequired: 3000, maximumCancellationRate: 4, isActive: true, minimumAcceptanceScore: 90 },
+    { tierKey: "platinum", sortOrder: 2, pointsRequired: 5000, maximumCancellationRate: 4, isActive: true },
+  ];
+  const result = selectQuarterlyPerformanceTier(tiers, {
+    points: 5000, acceptanceScore: 80, ratingAverage: 5, ratingCount: 20,
+    cancellationRate: 0, cancellationSampleSize: 50, completedErrands: 50,
+  });
+  assert.equal(result.selectedTierKey, "platinum");
+  assert.equal(result.evaluations.find((item) => item.tierKey === "gold").eligible, false);
+});

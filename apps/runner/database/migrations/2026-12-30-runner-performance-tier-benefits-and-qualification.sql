@@ -38,6 +38,13 @@ ALTER TABLE public.runner_performance_tiers
 
 UPDATE public.runner_performance_tiers
 SET
+  points_required = CASE tier_key
+    WHEN 'silver' THEN 0
+    WHEN 'gold' THEN 3000
+    WHEN 'platinum' THEN 5000
+    WHEN 'diamond' THEN 7000
+    ELSE points_required
+  END,
   purpose = CASE tier_key
     WHEN 'silver' THEN 'Foundation tier: establish a dependable service history while learning SaMi operating standards.'
     WHEN 'gold' THEN 'Reliable Runner tier: reward consistent completion, strong customer service and responsible offer decisions.'
