@@ -559,5 +559,6 @@ test("Runner performance tiers are Admin-configurable, visible and evaluated qua
   assert.doesNotMatch(dashboard, /PERFORMANCE_TIERS/);
   assert.match(dashboard, /progression threshold has not been configured/);
   assert.match(quarterlyClose, /isQuarterlyPromotionEligible/);
-  assert.match(vercel, /runner-performance-quarterly-close/);
+  const platformRecovery = read("../app/api/internal/platform-recovery/route.ts");
+  assert.match(platformRecovery, /name: "runner-performance-quarterly-close"/);
 });
