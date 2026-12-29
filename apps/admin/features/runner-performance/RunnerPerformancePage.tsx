@@ -310,7 +310,7 @@ export default function RunnerPerformancePage() {
             <div>
               <div className="section-kicker">RUNNER QUALITY</div>
               <h1>Performance settings</h1>
-              <p>Configure point awards and tier thresholds. The cancellation ceiling is capped at 4%. Verified incidents can use separate point deductions by severity; an All-severity rule is the fallback.</p>
+              <p>Configure point awards, tier thresholds, qualification limits and benefits. Each tier's limits and operational advantages are set here by Admin. Verified incidents can use separate point deductions by severity; an All-severity rule is the fallback.</p>
             </div>
             <div className="page-heading-actions">
               <button type="button" className="button ghost" onClick={() => void load()} disabled={loading}>Refresh</button>
@@ -417,7 +417,7 @@ export default function RunnerPerformancePage() {
                         </label>
                         <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
                           Maximum cancellation rate (%)
-                          <input type="number" min={0} max={4} step={0.1} value={tier.maximum_cancellation_rate} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, maximum_cancellation_rate: event.target.value } : item))} style={fieldStyle} />
+                          <input type="number" min={0} max={100} step={0.1} value={tier.maximum_cancellation_rate} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, maximum_cancellation_rate: event.target.value } : item))} style={fieldStyle} />
                         </label>
                         <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
                           Minimum acceptance score /100
@@ -433,15 +433,15 @@ export default function RunnerPerformancePage() {
                         </label>
                         <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
                           Dispatch distance credit (metres)
-                          <input type="number" min={0} max={500} step={1} value={tier.dispatch_distance_credit_meters} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, dispatch_distance_credit_meters: Number(event.target.value) } : item))} style={fieldStyle} />
+                          <input type="number" min={0} max={2147483647} step={1} value={tier.dispatch_distance_credit_meters} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, dispatch_distance_credit_meters: Number(event.target.value) } : item))} style={fieldStyle} />
                         </label>
                         <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
-                          Support priority (0–3)
-                          <input type="number" min={0} max={3} step={1} value={tier.support_priority} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, support_priority: Number(event.target.value) } : item))} style={fieldStyle} />
+                          Support priority (higher value = higher priority)
+                          <input type="number" min={0} max={32767} step={1} value={tier.support_priority} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, support_priority: Number(event.target.value) } : item))} style={fieldStyle} />
                         </label>
                         <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
                           First-response target (minutes)
-                          <input type="number" min={15} max={1440} step={5} value={tier.support_response_target_minutes ?? ""} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, support_response_target_minutes: event.target.value === "" ? null : Number(event.target.value) } : item))} style={fieldStyle} placeholder="Not configured" />
+                          <input type="number" min={1} max={2147483647} step={1} value={tier.support_response_target_minutes ?? ""} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, support_response_target_minutes: event.target.value === "" ? null : Number(event.target.value) } : item))} style={fieldStyle} placeholder="Not configured" />
                         </label>
                       </div>
                     </div>
