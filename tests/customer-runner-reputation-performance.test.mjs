@@ -571,6 +571,12 @@ test("Runner performance tiers are Admin-configurable, visible and evaluated qua
   const supportMigration = read("../database/migrations/2026-12-30-runner-priority-support-tickets.sql");
   assert.match(supportMigration, /support_priority BETWEEN 0 AND 32767/);
   assert.match(supportMigration, /support_response_target_minutes IS NULL[\s\S]*OR support_response_target_minutes >= 1/);
+  const runnerSupportRoute = read("../app/api/runner/support/tickets/route.ts");
+  assert.match(runnerSupportRoute, /const priority = Number\(tier\.support_priority\) \|\| 0/);
+  assert.match(runnerSupportRoute, /Number\(tier\.support_response_target_minutes\)/);
+  assert.doesNotMatch(runnerSupportRoute, /Math\.min\(3,/);
+  assert.doesNotMatch(runnerSupportRoute, /Math\.min\(1440,/);
+  assert.doesNotMatch(runnerSupportRoute, /Math\.max\(15,/);
   assert.match(profileApi, /current_tier_points_required/);
   const platformRecovery = read("../app/api/internal/platform-recovery/route.ts");
   assert.match(platformRecovery, /name: "runner-performance-quarterly-close"/);
