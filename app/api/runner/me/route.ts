@@ -383,8 +383,7 @@ export async function GET(request: Request) {
            ),
            'silver'
          )
-           AND t.is_active = true
-         LIMIT 1
+                    LIMIT 1
        ) AS current_tier ON true
        LEFT JOIN LATERAL (
          SELECT t.tier_key, t.label, t.points_required,

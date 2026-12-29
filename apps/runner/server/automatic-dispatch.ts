@@ -374,8 +374,7 @@ async function findNearestEligibleRunner(
          tiers.tier_key,
          tiers.sort_order
        FROM public.runner_performance_tiers AS tiers
-       WHERE tiers.is_active = true
-         AND tiers.tier_key = COALESCE(
+       WHERE          AND tiers.tier_key = COALESCE(
            (
              SELECT history.tier_after_key
              FROM public.runner_performance_tier_history AS history

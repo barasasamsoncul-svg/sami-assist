@@ -540,3 +540,24 @@ test("verified-issue reputation deductions are bounded, editable policy values",
   assert.match(policyApi, /authenticateAdmin/);
   assert.match(policyApi, /isSameOrigin/);
 });
+
+test("Runner performance tiers are Admin-configurable, visible and evaluated quarterly", () => {
+  const adminApi = read("../app/api/admin/runner-performance/route.ts");
+  const adminPage = read("../apps/admin/features/runner-performance/RunnerPerformancePage.tsx");
+  const profileApi = read("../app/api/runner/me/route.ts");
+  const dispatch = read("../apps/runner/server/automatic-dispatch.ts");
+  const dashboard = read("../apps/runner/src/components/RunnerDashboardChrome.tsx");
+  const vercel = read("../vercel.json");
+  const quarterlyClose = read("../app/api/internal/runner-performance/quarterly-close/route.ts");
+  assert.match(adminApi, /is_active = COALESCE\(\$4::boolean, is_active\)/);
+  assert.match(adminApi, /performance_points/);
+  assert.match(adminApi, /current_tier_label/);
+  assert.match(adminPage, /Available for promotion/);
+  assert.match(adminPage, /Current tier/);
+  assert.match(profileApi, /current_tier/);
+  assert.match(dispatch, /performance_tier_sort_order DESC/);
+  assert.doesNotMatch(dashboard, /PERFORMANCE_TIERS/);
+  assert.match(dashboard, /progression threshold has not been configured/);
+  assert.match(quarterlyClose, /isQuarterlyPromotionEligible/);
+  assert.match(vercel, /runner-performance-quarterly-close/);
+});

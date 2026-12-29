@@ -101,13 +101,6 @@ const AVAILABILITY_MAX_DRAG =
   AVAILABILITY_THUMB_SIZE -
   AVAILABILITY_THUMB_INSET * 2;
 
-const PERFORMANCE_TIERS = [
-  "Silver",
-  "Gold",
-  "Platinum",
-  "Diamond",
-] as const;
-
 /*
 |--------------------------------------------------------------------------
 | 4. MAIN DASHBOARD COMPONENT
@@ -1057,9 +1050,11 @@ export function SaMiRunnerDashboardChrome({
                       },
                     ]}
                   >
-                    {pointsToNextTier === null
-                      ? "Tier progress is unavailable until performance data is loaded"
-                      : `${pointsToNextTier.toLocaleString()} points to ${nextPerformanceTier ?? "next tier"}`}
+                    {nextPerformanceTier === null
+                      ? "You are at the highest active tier"
+                      : nextPerformanceTierPoints === null
+                        ? `${nextPerformanceTier} progression threshold has not been configured`
+                        : `${pointsToNextTier?.toLocaleString() ?? "—"} points to ${nextPerformanceTier}`}
                   </Text>
 
                   <Text
@@ -1070,7 +1065,11 @@ export function SaMiRunnerDashboardChrome({
                       },
                     ]}
                   >
-                    {nextPerformanceTierPoints === null ? "Quarterly progress" : `${Math.round(tierProgressPercent)}% complete`}
+                    {nextPerformanceTier === null
+                      ? "Highest active tier"
+                      : nextPerformanceTierPoints === null
+                        ? "Awaiting Admin setup"
+                        : `${Math.round(tierProgressPercent)}% complete`}
                   </Text>
                 </View>
 
@@ -1081,33 +1080,21 @@ export function SaMiRunnerDashboardChrome({
                 */}
 
                 <View style={styles.tierStepsRow}>
-                  {PERFORMANCE_TIERS.map((tier, index) => (
-                    <View
-                      key={tier}
-                      style={styles.tierStepItem}
-                    >
-                      <Text
-                        style={[
-                          styles.tierStep,
-                          {
-                            color: index === 0
-                              ? colors.text
-                              : colors.textMuted,
-                          },
-                        ]}
-                      >
-                        {tier}
-                      </Text>
-
-                      {index < PERFORMANCE_TIERS.length - 1 ? (
-                        <Ionicons
-                          name="arrow-forward"
-                          size={11}
-                          color={colors.textMuted}
-                        />
-                      ) : null}
-                    </View>
-                  ))}
+                  <View style={styles.tierStepItem}>
+                    <Text style={[styles.tierStep, { color: colors.text }]}>
+                      {performanceTier ?? "Tier unavailable"}
+                    </Text>
+                  </View>
+                  {nextPerformanceTier ? (
+                    <>
+                      <Ionicons name="arrow-forward" size={11} color={colors.textMuted} />
+                      <View style={styles.tierStepItem}>
+                        <Text style={[styles.tierStep, { color: colors.textMuted }]}>
+                          {nextPerformanceTier}
+                        </Text>
+                      </View>
+                    </>
+                  ) : null}
                 </View>
               </Pressable>
 
