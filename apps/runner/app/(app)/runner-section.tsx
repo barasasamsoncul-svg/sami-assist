@@ -363,7 +363,7 @@ function PerformanceOverview({
 
   const metrics = [
     { label: "General rating", value: runner.ratingAverage === null ? "—" : `${runner.ratingAverage.toFixed(2)} / 5`, detail: `${runner.ratingCount} Customer ratings` },
-    { label: "Acceptance rate", value: runner.acceptanceRate === null ? "—" : `${runner.acceptanceRate.toFixed(1)}%`, detail: runner.acceptanceSampleSize > 0 ? `Last ${runner.acceptanceSampleSize} incoming errands decided` : "No completed offer decisions yet" },
+    { label: "Acceptance score", value: `${runner.acceptanceScore.toFixed(0)} / 100`, detail: runner.acceptanceSampleSize > 0 ? `Latest ${runner.acceptanceSampleSize} offer decisions` : "No completed offer decisions yet" },
     { label: "Cancellation rate", value: runner.cancellationSampleSize > 0 && runner.cancellationRate !== null ? `${runner.cancellationRate.toFixed(1)}%` : "—", detail: runner.cancellationSampleSize > 0 ? `${runner.cancellationCount} Runner cancellations in last ${runner.cancellationSampleSize} eligible outcomes` : "No eligible errand outcomes yet" },
   ];
 
@@ -375,6 +375,17 @@ function PerformanceOverview({
         <Text style={[styles.bodyText, { color: colors.textMuted }]}>
           {runner.performancePoints.toLocaleString()} points earned this three-month period.
         </Text>
+        {runner.performanceTierPurpose ? (
+          <Text style={[styles.bodyText, { color: colors.textMuted }]}>{runner.performanceTierPurpose}</Text>
+        ) : null}
+        {runner.performanceTierBenefits.length ? (
+          <View style={{ gap: 6 }}>
+            <Text style={[styles.metricLabel, { color: colors.text }]}>Your tier benefits</Text>
+            {runner.performanceTierBenefits.map((benefit) => (
+              <Text key={benefit} style={[styles.bodyText, { color: colors.textMuted }]}>• {benefit}</Text>
+            ))}
+          </View>
+        ) : null}
         {runner.nextPerformanceTier ? (
           <>
             <Text style={[styles.bodyText, { color: colors.textMuted }]}>
@@ -387,6 +398,18 @@ function PerformanceOverview({
         ) : (
           <Text style={[styles.bodyText, { color: colors.textMuted }]}>You are currently at the highest configured tier.</Text>
         )}
+        {runner.nextPerformanceTierPurpose ? (
+          <Text style={[styles.bodyText, { color: colors.textMuted }]}>{runner.nextPerformanceTierPurpose}</Text>
+        ) : null}
+        {runner.nextPerformanceTierMinimumAcceptanceScore !== null ? (
+          <Text style={[styles.bodyText, { color: colors.textMuted }]}>Next tier acceptance score: {runner.nextPerformanceTierMinimumAcceptanceScore}/100.</Text>
+        ) : null}
+        {runner.nextPerformanceTierMinimumRating !== null ? (
+          <Text style={[styles.bodyText, { color: colors.textMuted }]}>Next tier minimum rating: {runner.nextPerformanceTierMinimumRating.toFixed(2)}/5.</Text>
+        ) : null}
+        {runner.nextPerformanceTierMinimumCompletedErrands !== null ? (
+          <Text style={[styles.bodyText, { color: colors.textMuted }]}>Next tier completed trips: {runner.nextPerformanceTierMinimumCompletedErrands}.</Text>
+        ) : null}
         <View style={[styles.informationRow, { borderBottomColor: colors.divider }]}>
           <Ionicons name={cancellationEligible ? "checkmark-circle" : "alert-circle"} size={18} color={cancellationEligible ? colors.success : colors.red} />
           <Text style={[styles.secondaryText, { color: colors.textMuted }]}>
