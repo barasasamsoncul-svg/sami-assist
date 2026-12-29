@@ -136,18 +136,26 @@ export async function GET(request: Request) {
            t.public_code,
            t.customer_id,
            t.related_errand_id,
+           t.requester_type,
+           t.requester_name,
+           t.runner_ref,
+           t.runner_tier_snapshot,
+           t.support_priority,
+           t.support_response_target_minutes,
+           t.response_due_at,
+           t.first_response_at,
            t.category,
            t.subject,
            t.status,
            t.created_at,
            t.updated_at,
            t.resolved_at,
-           customer.full_name AS customer_name,
+           COALESCE(customer.full_name, t.requester_name, 'Runner') AS customer_name,
            customer.email AS customer_email,
            latest.message AS latest_message,
            latest.created_at AS latest_message_at
          FROM public.support_tickets AS t
-         JOIN public.users AS customer
+         LEFT JOIN public.users AS customer
            ON customer.id = t.customer_id
          LEFT JOIN LATERAL (
            SELECT message, created_at
@@ -160,6 +168,16 @@ export async function GET(request: Request) {
          WHERE ($1 = '' OR t.status = $1)
            AND ($2 = '' OR t.category = $2)
          ORDER BY
+           t.support_priority DESC,
+           CASE
+             WHEN t.first_response_at IS NULL
+               AND t.response_due_at IS NOT NULL
+               AND t.response_due_at <= now() THEN 0
+             WHEN t.first_response_at IS NULL
+               AND t.response_due_at IS NOT NULL THEN 1
+             ELSE 2
+           END,
+           t.response_due_at ASC NULLS LAST,
            CASE t.status
              WHEN 'open' THEN 0
              WHEN 'in_progress' THEN 1

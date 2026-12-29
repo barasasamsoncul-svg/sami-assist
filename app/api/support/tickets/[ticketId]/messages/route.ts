@@ -246,6 +246,11 @@ export async function POST(
          resolved_at = CASE
            WHEN $2 = 'resolved' THEN COALESCE(resolved_at, now())
            ELSE NULL
+         END,
+         first_response_at = CASE
+           WHEN $3::text = 'admin' AND $4::boolean = false
+             THEN COALESCE(first_response_at, now())
+           ELSE first_response_at
          END
        WHERE id = $1
        RETURNING
@@ -257,7 +262,7 @@ export async function POST(
          created_at,
          updated_at,
          resolved_at`,
-      [ticketId, nextStatus],
+      [ticketId, nextStatus, senderRole, isInternal],
     );
 
     await client.query("COMMIT");

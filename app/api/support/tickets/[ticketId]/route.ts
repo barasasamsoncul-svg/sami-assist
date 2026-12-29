@@ -81,19 +81,27 @@ export async function GET(
            t.public_code,
            t.customer_id,
            t.related_errand_id,
+           t.requester_type,
+           t.requester_name,
+           t.runner_ref,
+           t.runner_tier_snapshot,
+           t.support_priority,
+           t.support_response_target_minutes,
+           t.response_due_at,
+           t.first_response_at,
            t.category,
            t.subject,
            t.status,
            t.created_at,
            t.updated_at,
            t.resolved_at,
-           customer.full_name AS customer_name,
+           COALESCE(customer.full_name, t.requester_name, 'Runner') AS customer_name,
            customer.email AS customer_email,
            customer.phone AS customer_phone,
            e.public_code AS errand_public_code,
            e.title AS errand_title
          FROM public.support_tickets AS t
-         JOIN public.users AS customer
+         LEFT JOIN public.users AS customer
            ON customer.id = t.customer_id
          LEFT JOIN public.errands AS e
            ON e.id = t.related_errand_id
@@ -141,6 +149,7 @@ export async function GET(
                m.sender_role,
                CASE
                  WHEN m.sender_role = 'admin' THEN 'SaMi Support'
+                 WHEN m.sender_role = 'runner' THEN COALESCE(ticket.requester_name, 'Runner')
                  ELSE COALESCE(sender.full_name, 'Customer')
                END AS sender_name,
                m.message,
@@ -149,6 +158,8 @@ export async function GET(
              FROM public.support_ticket_messages AS m
              LEFT JOIN public.users AS sender
                ON sender.id = m.sender_id
+             LEFT JOIN public.support_tickets AS ticket
+               ON ticket.id = m.ticket_id
              WHERE m.ticket_id = $1
              ORDER BY m.created_at ASC, m.id ASC`,
             [ticketId],
