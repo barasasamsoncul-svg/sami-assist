@@ -31,6 +31,13 @@ type RunnerAcceptanceMetric = {
   declined_count: number;
   expired_count: number;
   acceptance_score: number;
+  current_tier_key: string;
+  current_tier_label: string;
+  performance_points: number;
+  next_tier_label: string | null;
+  next_tier_points: number | string | null;
+  cancellation_sample_size: number;
+  cancellation_rate: number | string | null;
 };
 
 type ConfigResponse = {
@@ -126,6 +133,12 @@ export default function RunnerPerformancePage() {
     ));
   }
 
+  function updateTierActive(tierKey: string, isActive: boolean) {
+    setTiers((current) => current.map((tier) =>
+      tier.tier_key === tierKey ? { ...tier, is_active: isActive } : tier,
+    ));
+  }
+
   function updateRule(eventType: string, severity: PointRule["severity"], changes: Partial<PointRule>) {
     setRules((current) => current.map((rule) =>
       rule.event_type === eventType && rule.severity === severity
@@ -189,6 +202,7 @@ export default function RunnerPerformancePage() {
             tierKey: tier.tier_key,
             pointsRequired: tier.points_required,
             maximumCancellationRate: Number(tier.maximum_cancellation_rate),
+            isActive: tier.is_active,
           })),
           pointRules: rules.map((rule) => ({
             eventType: rule.event_type,
@@ -291,7 +305,7 @@ export default function RunnerPerformancePage() {
               <div className="surface-heading">
                 <div>
                   <h2>Runner acceptance scores</h2>
-                  <p>Acceptance is a 100-point balance: each accepted offer adds one point, each declined or expired offer subtracts one, and system-withdrawn offers do not change the score. New Runners start at 100.</p>
+                  <p>Acceptance is a 100-point balance: each accepted offer adds one point, each declined or expired offer subtracts one, and system-withdrawn offers do not change the score. This table also shows earned tiers and current-quarter progression.</p>
                 </div>
                 <span className="soft-count">{runnerMetrics.length} Runners</span>
               </div>
@@ -304,6 +318,9 @@ export default function RunnerPerformancePage() {
                       <tr>
                         <th align="left">Runner</th>
                         <th align="left">Status</th>
+                        <th align="left">Current tier</th>
+                        <th align="right">Quarter points / next tier</th>
+                        <th align="right">Cancellation</th>
                         <th align="right">Accepted</th>
                         <th align="right">Declined</th>
                         <th align="right">Expired</th>
@@ -316,6 +333,21 @@ export default function RunnerPerformancePage() {
                         <tr key={metric.runner_id}>
                           <td style={{ padding: "10px 8px" }}>{metric.runner_name}</td>
                           <td style={{ padding: "10px 8px", textTransform: "capitalize" }}>{metric.account_status.replaceAll("_", " ")}</td>
+                          <td style={{ padding: "10px 8px", fontWeight: 700 }}>{metric.current_tier_label}</td>
+                          <td align="right" style={{ padding: "10px 8px" }}>
+                            {metric.performance_points.toLocaleString()} pts
+                            <div style={{ color: "#64748B", fontSize: 11 }}>
+                              {metric.next_tier_label
+                                ? metric.next_tier_points === null
+                                  ? `${metric.next_tier_label}: threshold not configured`
+                                  : `Target: ${Number(metric.next_tier_points).toLocaleString()} pts`
+                                : "Highest active tier"}
+                            </div>
+                          </td>
+                          <td align="right" style={{ padding: "10px 8px" }}>
+                            {metric.cancellation_rate === null ? "—" : `${Number(metric.cancellation_rate).toFixed(1)}%`}
+                            <div style={{ color: "#64748B", fontSize: 11 }}>{metric.cancellation_sample_size} outcomes</div>
+                          </td>
                           <td align="right" style={{ padding: "10px 8px" }}>{metric.accepted_count}</td>
                           <td align="right" style={{ padding: "10px 8px" }}>{metric.declined_count}</td>
                           <td align="right" style={{ padding: "10px 8px" }}>{metric.expired_count}</td>
@@ -331,12 +363,12 @@ export default function RunnerPerformancePage() {
 
             <section className="surface-card">
               <div className="surface-heading">
-                <div><h2>Tier thresholds</h2><p>Points are accumulated within each three-month qualification period. Leave a threshold blank to keep that tier unavailable until configured.</p></div>
+                <div><h2>Tier thresholds</h2><p>Points are accumulated within each three-month qualification period. Leave a threshold blank to keep that tier unavailable. Silver must remain active; other tiers can be paused by Admin.</p></div>
               </div>
               {loading ? <p className="muted">Loading tiers…</p> : (
                 <div style={{ display: "grid", gap: 12 }}>
                   {tiers.map((tier) => (
-                    <div key={tier.tier_key} style={{ display: "grid", gridTemplateColumns: "minmax(130px,1fr) minmax(160px,220px) minmax(140px,180px)", gap: 12, alignItems: "center", padding: 12, border: "1px solid #E2E8F0", borderRadius: 10 }}>
+                    <div key={tier.tier_key} style={{ display: "grid", gridTemplateColumns: "minmax(130px,1fr) minmax(150px,190px) minmax(140px,180px) minmax(150px,190px)", gap: 12, alignItems: "center", padding: 12, border: "1px solid #E2E8F0", borderRadius: 10 }}>
                       <div><strong>{tier.label}</strong><div style={{ color: "#64748B", fontSize: 12 }}>Rank {tier.sort_order + 1}</div></div>
                       <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
                         Required points
@@ -357,6 +389,15 @@ export default function RunnerPerformancePage() {
                           ))}
                           style={fieldStyle}
                         />
+                      </label>
+                      <label style={{ display: "flex", gap: 7, alignItems: "center", color: "#142B3A", fontSize: 13 }}>
+                        <input
+                          type="checkbox"
+                          checked={tier.is_active}
+                          disabled={tier.sort_order === 0}
+                          onChange={(event) => updateTierActive(tier.tier_key, event.target.checked)}
+                        />
+                        Available for promotion
                       </label>
                     </div>
                   ))}
