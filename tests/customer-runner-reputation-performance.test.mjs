@@ -542,6 +542,23 @@ test("verified-issue reputation deductions are bounded, editable policy values",
   assert.match(policyApi, /isSameOrigin/);
 });
 
+test("Admin dashboard exposes Customer and Runner reputation deduction controls", () => {
+  const adminDashboard = read("../apps/admin/features/dashboard/AdminDashboard.tsx");
+  const customerRatingPage = read("../apps/admin/features/customer-rating-reasons/CustomerRatingReasonsPage.tsx");
+  const reputationPage = read("../apps/admin/features/reputation/ReputationEventsPage.tsx");
+  const runnerPerformancePage = read("../apps/admin/features/runner-performance/RunnerPerformancePage.tsx");
+
+  assert.ok(adminDashboard.includes('href="/admin/runner-performance"'));
+  assert.ok(adminDashboard.includes('href="/admin/reputation"'));
+  assert.match(adminDashboard, /Reputation and deductions/);
+  assert.match(adminDashboard, /Runner performance/);
+  assert.match(customerRatingPage, /Customer reputation policy/);
+  assert.match(customerRatingPage, /Save reputation policy/);
+  assert.match(reputationPage, /Verified-issue deduction policy/);
+  assert.match(runnerPerformancePage, /Point awards/);
+  assert.ok(runnerPerformancePage.includes("Points (+ / −)"));
+});
+
 test("Runner performance tiers are Admin-configurable, visible and evaluated quarterly", () => {
   const adminApi = read("../app/api/admin/runner-performance/route.ts");
   const adminPage = read("../apps/admin/features/runner-performance/RunnerPerformancePage.tsx");
