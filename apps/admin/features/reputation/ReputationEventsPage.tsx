@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import Brand from "@/components/Brand";
+import CustomerReputationPolicyPanel from "@/apps/admin/features/reputation/CustomerReputationPolicyPanel";
 import { isReversibleReputationEvent } from "@/apps/runner/server/reputation-performance-metrics.mjs";
 
 type EventResponse = {
@@ -878,6 +879,8 @@ export default function ReputationEventsPage() {
               ) : null}
               <p style={{ color: "#64748B", fontSize: 13, marginTop: 14 }}>Customer-initiated errand cancellations use their separate automatic policy. Runner-initiated accepted-errand cancellations affect cancellation rate and dispatch priority, not the Runner's star rating.</p>
             </section>
+
+            <CustomerReputationPolicyPanel />
           </div>
 
           <footer className="app-footer"><span>SaMi Administration</span><span>Reputation audit management</span></footer>
