@@ -275,14 +275,18 @@ export async function POST(request: Request) {
         id: string;
         customer_id: string;
         related_errand_id: string | null;
+        errand_customer_id: string | null;
         status: string;
       }>(
-        `SELECT id::text AS id,
-                customer_id::text AS customer_id,
-                related_errand_id::text AS related_errand_id,
-                status
-         FROM public.support_tickets
-         WHERE id = $1::uuid
+        `SELECT t.id::text AS id,
+                t.customer_id::text AS customer_id,
+                t.related_errand_id::text AS related_errand_id,
+                e.customer_id::text AS errand_customer_id,
+                t.status
+         FROM public.support_tickets AS t
+         LEFT JOIN public.errands AS e
+           ON e.id = t.related_errand_id
+         WHERE t.id = $1::uuid
          LIMIT 1`,
         [sourceRef],
       );
@@ -296,6 +300,12 @@ export async function POST(request: Request) {
 
       if (subjectType === "customer" && row.customer_id !== subjectRef) {
         return respond({ ok: false, error: "The support ticket does not belong to this Customer." }, 409);
+      }
+      if (
+        subjectType === "customer" &&
+        (!row.related_errand_id || row.errand_customer_id !== subjectRef)
+      ) {
+        return respond({ ok: false, error: "The support ticket is not linked to an errand belonging to this Customer." }, 409);
       }
       if (subjectType === "customer" && !isReversal) {
         return respond({ ok: false, error: "A Customer support ticket can only be used to reverse an incorrect automatic reputation adjustment." }, 409);
@@ -341,15 +351,23 @@ export async function POST(request: Request) {
     const deduction = isReversal || isPositiveBehaviour ? 0 : DEDUCTIONS[severity as keyof typeof DEDUCTIONS];
     const incidentKey = reputationIncidentKey(subjectType, sourceType, ledgerSourceRef);
 
-    let reversalOriginal: { id: string; delta: number | string; severity: string | null; event_type: string } | null = null;
+    let reversalOriginal: {
+      id: string;
+      delta: number | string;
+      severity: string | null;
+      event_type: string;
+      errand_id: string | null;
+    } | null = null;
     if (isReversal) {
       const originalResult = await runnerQuery<{
         id: string;
         delta: number | string;
         severity: string | null;
         event_type: string;
+        errand_id: string | null;
       }>(
-        `SELECT id::text AS id, delta, severity, event_type
+        `SELECT id::text AS id, delta, severity, event_type,
+                metadata->>'errandId' AS errand_id
          FROM public.runner_reputation_events
          WHERE id = $1::uuid
            AND subject_type = $2
@@ -368,6 +386,13 @@ export async function POST(request: Request) {
       reversalOriginal = originalResult.rows[0] ?? null;
       if (!reversalOriginal) {
         return respond({ ok: false, error: "The original verified deduction was not found for this account." }, 404);
+      }
+      if (
+        subjectType === "customer" &&
+        sourceType === "support_ticket" &&
+        ticketMetadata.relatedErrandId !== reversalOriginal.errand_id
+      ) {
+        return respond({ ok: false, error: "The complaint ticket must be linked to the same errand as the original reputation deduction." }, 409);
       }
     }
 
