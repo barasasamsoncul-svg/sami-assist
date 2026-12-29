@@ -77,6 +77,7 @@ export async function POST(request: Request) {
     periodEnd,
     assessed: 0,
     promoted: 0,
+    demoted: 0,
     unchanged: 0,
     failed: 0,
   };
@@ -149,13 +150,55 @@ export async function POST(request: Request) {
                  - COUNT(*) FILTER (WHERE offer_status = 'expired')
              )
            )::numeric(5,2) AS acceptance_score
-         FROM public.runner_job_offers
-         WHERE runner_id = $1::uuid
-           AND offer_status IN ('accepted', 'declined', 'expired')`,
+         FROM (
+           SELECT offer_status
+           FROM public.runner_job_offers
+           WHERE runner_id = $1::uuid
+             AND offer_status IN ('accepted', 'declined', 'expired')
+           ORDER BY COALESCE(responded_at, expires_at, created_at) DESC,
+                    created_at DESC, id DESC
+           LIMIT 100
+         ) AS recent_offers`,
         [runner.id],
       );
       const acceptanceSampleSize = Number(acceptanceResult.rows[0]?.sample_size ?? 0);
       const acceptanceRate = Number(acceptanceResult.rows[0]?.acceptance_score ?? 100);
+
+      const ratingResult = await client.query<{
+        rating_average: number | string;
+        rating_count: number | string;
+      }>(
+        `SELECT
+           GREATEST(
+             0,
+             LEAST(5, COALESCE(ratings.average_rating, 5.00) + COALESCE(reputation.rating_delta, 0))
+           )::numeric(4,2) AS rating_average,
+           COALESCE(ratings.rating_count, 0)::int AS rating_count
+         FROM (
+           SELECT AVG(score)::numeric(4,2) AS average_rating, COUNT(*)::int AS rating_count
+           FROM public.runner_service_ratings
+           WHERE runner_id = $1::uuid
+         ) AS ratings
+         CROSS JOIN (
+           SELECT COALESCE(SUM(delta), 0)::numeric(8,2) AS rating_delta
+           FROM public.runner_reputation_events
+           WHERE subject_type = 'runner' AND subject_ref = $1::text
+         ) AS reputation`,
+        [runner.id],
+      );
+      const ratingAverage = Number(ratingResult.rows[0]?.rating_average ?? 5);
+      const ratingCount = Number(ratingResult.rows[0]?.rating_count ?? 0);
+
+      const completedResult = await client.query<{ completed_count: number | string }>(
+        `SELECT COUNT(*)::int AS completed_count
+         FROM public.runner_jobs
+         WHERE accepted_runner_id = $1::uuid
+           AND status = 'completed'
+           AND completed_at >= $2::date
+           AND completed_at < $3::date`,
+        [runner.id, periodStart, periodEnd],
+      );
+      const completedErrands = Number(completedResult.rows[0]?.completed_count ?? 0);
 
       if (sampleSize > 0 || acceptanceSampleSize > 0) {
         const qualificationRules = await client.query<{
@@ -217,8 +260,14 @@ export async function POST(request: Request) {
       const currentResult = await client.query<{
         tier_key: string;
         sort_order: number;
+        points_required: number | null;
+        maximum_cancellation_rate: number | string;
+        minimum_acceptance_score: number | string | null;
+        minimum_rating: number | string | null;
+        minimum_completed_errands: number | null;
       }>(
-        `SELECT tier_key, sort_order
+        `SELECT tier_key, sort_order, points_required, maximum_cancellation_rate,
+                minimum_acceptance_score, minimum_rating, minimum_completed_errands
          FROM public.runner_performance_tiers
          WHERE tier_key = COALESCE(
            (
@@ -245,8 +294,12 @@ export async function POST(request: Request) {
         tier_key: string;
         points_required: number | null;
         maximum_cancellation_rate: number | string;
+        minimum_acceptance_score: number | string | null;
+        minimum_rating: number | string | null;
+        minimum_completed_errands: number | null;
       }>(
-        `SELECT tier_key, points_required, maximum_cancellation_rate
+        `SELECT tier_key, points_required, maximum_cancellation_rate,
+                minimum_acceptance_score, minimum_rating, minimum_completed_errands
          FROM public.runner_performance_tiers
          WHERE is_active = true
            AND sort_order = $1 + 1
@@ -254,18 +307,94 @@ export async function POST(request: Request) {
         [currentTier.sort_order],
       );
       const nextTier = nextResult.rows[0] ?? null;
-      const promoted = Boolean(
+
+      const tierGateFailures = (tier: {
+        points_required: number | null;
+        maximum_cancellation_rate: number | string;
+        minimum_acceptance_score: number | string | null;
+        minimum_rating: number | string | null;
+        minimum_completed_errands: number | null;
+      }) => {
+        const failures: string[] = [];
+        if (tier.points_required !== null && points < Number(tier.points_required)) {
+          failures.push(`Requires ${Number(tier.points_required)} quarterly points; earned ${points}.`);
+        }
+        if (
+          tier.minimum_acceptance_score !== null &&
+          (acceptanceSampleSize === 0 || acceptanceRate < Number(tier.minimum_acceptance_score))
+        ) {
+          failures.push(`Requires acceptance score ${Number(tier.minimum_acceptance_score)}/100.`);
+        }
+        if (
+          tier.minimum_rating !== null &&
+          (ratingCount === 0 || ratingAverage < Number(tier.minimum_rating))
+        ) {
+          failures.push(`Requires customer rating ${Number(tier.minimum_rating).toFixed(2)}/5.`);
+        }
+        if (
+          sampleSize > 0 &&
+          cancellationRate > Number(tier.maximum_cancellation_rate)
+        ) {
+          failures.push(`Runner cancellation rate ${cancellationRate}% exceeds ${Number(tier.maximum_cancellation_rate)}%.`);
+        }
+        if (
+          tier.minimum_completed_errands !== null &&
+          completedErrands < Number(tier.minimum_completed_errands)
+        ) {
+          failures.push(`Requires ${Number(tier.minimum_completed_errands)} completed trips; completed ${completedErrands}.`);
+        }
+        return failures;
+      };
+
+      const currentTierFailures = currentTier.sort_order > 0
+        ? tierGateFailures(currentTier)
+        : [];
+      const demoted = currentTier.sort_order > 0 && currentTierFailures.length > 0;
+      const previousResult = demoted
+        ? await client.query<{ tier_key: string }>(
+            `SELECT tier_key
+             FROM public.runner_performance_tiers
+             WHERE is_active = true AND sort_order = $1 - 1
+             LIMIT 1`,
+            [currentTier.sort_order],
+          )
+        : { rows: [] as Array<{ tier_key: string }> };
+      const demotionTier = previousResult.rows[0] ?? null;
+
+      const nextTierFailures = nextTier
+        ? tierGateFailures(nextTier)
+        : ["No higher active tier is configured."];
+      const promotionChecksPassed = Boolean(
         nextTier &&
         nextTier.points_required !== null &&
         isQuarterlyPromotionEligible(
           points,
-          nextTier.points_required,
+          Number(nextTier.points_required),
           cancellationRate,
           Number(nextTier.maximum_cancellation_rate),
           sampleSize,
-        ),
+        ) &&
+        nextTierFailures.length === 0
       );
-      const tierAfter = promoted ? nextTier!.tier_key : currentTier.tier_key;
+      const promoted = !demoted && promotionChecksPassed;
+      const tierAfter = demoted && demotionTier
+        ? demotionTier.tier_key
+        : promoted && nextTier
+          ? nextTier.tier_key
+          : currentTier.tier_key;
+      const changeType = promoted ? "promoted" : demoted && demotionTier ? "demoted" : "unchanged";
+      const qualificationDetails = {
+        completedTrips: completedErrands,
+        acceptanceScore: acceptanceRate,
+        acceptanceSampleSize,
+        ratingAverage,
+        ratingCount,
+        cancellationRate,
+        cancellationSampleSize: sampleSize,
+        pointsEarned: points,
+        promotionFailures: nextTierFailures,
+        currentTierRetentionFailures: currentTierFailures,
+      };
 
       const inserted = await client.query(
         `INSERT INTO public.runner_performance_tier_history (
@@ -276,9 +405,11 @@ export async function POST(request: Request) {
            cancellation_rate,
            tier_before_key,
            tier_after_key,
-           promoted
+           promoted,
+           change_type,
+           qualification_details
          )
-         VALUES ($1::uuid, $2::date, $3::date, $4, $5, $6, $7, $8)
+         VALUES ($1::uuid, $2::date, $3::date, $4, $5, $6, $7, $8, $9, $10::jsonb)
          ON CONFLICT (runner_id, period_start) DO NOTHING
          RETURNING id`,
         [
@@ -290,6 +421,8 @@ export async function POST(request: Request) {
           currentTier.tier_key,
           tierAfter,
           promoted,
+          changeType,
+          JSON.stringify(qualificationDetails),
         ],
       );
 
@@ -297,6 +430,7 @@ export async function POST(request: Request) {
       if (inserted.rows[0]) {
         totals.assessed += 1;
         if (promoted) totals.promoted += 1;
+        else if (changeType === "demoted") totals.demoted += 1;
         else totals.unchanged += 1;
       }
     } catch (cause) {
