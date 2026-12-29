@@ -72,6 +72,8 @@ type Props = {
   acceptanceRate?: number;
   cancellationRate?: number | null;
   performanceTier?: string | null;
+  performanceTierPurpose?: string;
+  performanceTierBenefits?: string[];
   performancePoints?: number | null;
   nextPerformanceTier?: string | null;
   nextPerformanceTierPoints?: number | null;
@@ -126,6 +128,8 @@ export function SaMiRunnerDashboardChrome({
   acceptanceRate = 100,
   cancellationRate = null,
   performanceTier = null,
+  performanceTierPurpose = "",
+  performanceTierBenefits = [],
   performancePoints = null,
   nextPerformanceTier = null,
   nextPerformanceTierPoints = null,
@@ -996,6 +1000,16 @@ export function SaMiRunnerDashboardChrome({
                   />
                 </View>
 
+                {performanceTierPurpose ? (
+                  <Text style={[styles.tierProgressCaption, { color: colors.textMuted }]}>{performanceTierPurpose}</Text>
+                ) : null}
+                {performanceTierBenefits.length ? (
+                  <View style={{ gap: 4, marginTop: 8 }}>
+                    {performanceTierBenefits.slice(0, 3).map((benefit) => (
+                      <Text key={benefit} style={[styles.tierProgressCaption, { color: colors.textMuted }]}>• {benefit}</Text>
+                    ))}
+                  </View>
+                ) : null}
                 <View style={styles.tierPointsRow}>
                   <Text
                     style={[
