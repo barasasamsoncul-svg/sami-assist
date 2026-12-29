@@ -574,7 +574,7 @@ test("period-wide tier thresholds recalculate from zero each period", async () =
   ];
   const make = (points, currentKey) => selectQuarterlyPerformanceTier(
     tiers.map((tier) => ({ ...tier, isCurrent: tier.tierKey === currentKey })),
-    { points, acceptanceScore: 100, ratingAverage: 5, ratingCount: 10,
+    { points, acceptanceScore: 100, acceptanceSampleSize: 100, ratingAverage: 5, ratingCount: 10,
       cancellationRate: 0, cancellationSampleSize: 50, completedErrands: Math.floor(points / 100) },
   ).selectedTierKey;
 
@@ -596,9 +596,17 @@ test("optional tier quality gates apply only when explicitly configured", async 
     { tierKey: "platinum", sortOrder: 2, pointsRequired: 5000, maximumCancellationRate: 4, isActive: true },
   ];
   const result = selectQuarterlyPerformanceTier(tiers, {
-    points: 5000, acceptanceScore: 80, ratingAverage: 5, ratingCount: 20,
+    points: 5000, acceptanceScore: 80, acceptanceSampleSize: 100, ratingAverage: 5, ratingCount: 20,
     cancellationRate: 0, cancellationSampleSize: 50, completedErrands: 50,
   });
   assert.equal(result.selectedTierKey, "platinum");
   assert.equal(result.evaluations.find((item) => item.tierKey === "gold").eligible, false);
+
+  const noOfferHistory = selectQuarterlyPerformanceTier(tiers, {
+    points: 5000, acceptanceScore: 100, acceptanceSampleSize: 0,
+    ratingAverage: 5, ratingCount: 20,
+    cancellationRate: 0, cancellationSampleSize: 50, completedErrands: 50,
+  });
+  assert.equal(noOfferHistory.selectedTierKey, "platinum");
+  assert.equal(noOfferHistory.evaluations.find((item) => item.tierKey === "gold").eligible, false);
 });

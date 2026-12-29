@@ -151,8 +151,9 @@ export function SaMiRunnerDashboardChrome({
 
   const safeTop = Math.max(topInset, insets.top, 0);
   const safeBottom = Math.max(bottomInset, insets.bottom, 0);
-  const tierProgressPercent = performancePoints !== null && nextPerformanceTierPoints !== null && nextPerformanceTierPoints > 0
-    ? Math.max(0, Math.min(100, (performancePoints / nextPerformanceTierPoints) * 100))
+  const tierProgressTarget = nextPerformanceTierPoints ?? performanceTierPointsRequired;
+  const tierProgressPercent = performancePoints !== null && tierProgressTarget !== null && tierProgressTarget > 0
+    ? Math.max(0, Math.min(100, (performancePoints / tierProgressTarget) * 100))
     : 0;
   const pointsToNextTier = nextPerformanceTierPoints === null || performancePoints === null
     ? null

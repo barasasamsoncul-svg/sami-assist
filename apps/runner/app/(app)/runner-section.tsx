@@ -361,8 +361,9 @@ function PerformanceOverview({
   const pointsToMaintainTier = runner.performanceTierPointsRequired === null
     ? null
     : Math.max(0, runner.performanceTierPointsRequired - runner.performancePoints);
-  const progress = runner.nextPerformanceTierPoints && runner.nextPerformanceTierPoints > 0
-    ? Math.max(0, Math.min(100, runner.performancePoints / runner.nextPerformanceTierPoints * 100))
+  const progressTarget = runner.nextPerformanceTierPoints ?? runner.performanceTierPointsRequired;
+  const progress = progressTarget !== null && progressTarget > 0
+    ? Math.max(0, Math.min(100, runner.performancePoints / progressTarget * 100))
     : 0;
   const cancellationThreshold = runner.nextPerformanceTierMaximumCancellationRate;
   const cancellationEligible =

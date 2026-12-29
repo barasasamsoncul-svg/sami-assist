@@ -25,6 +25,7 @@ export type QuarterlyPerformanceTier = {
 export type QuarterlyPerformanceMetrics = {
   points: number;
   acceptanceScore: number;
+  acceptanceSampleSize: number;
   ratingAverage: number;
   ratingCount?: number;
   cancellationRate: number | null;

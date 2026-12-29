@@ -322,6 +322,7 @@ export async function POST(request: Request) {
         {
           points,
           acceptanceScore: acceptanceRate,
+          acceptanceSampleSize,
           ratingAverage,
           ratingCount,
           cancellationRate: sampleSize > 0 ? cancellationRate : null,

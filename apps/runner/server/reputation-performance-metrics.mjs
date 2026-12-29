@@ -109,8 +109,12 @@ export function selectQuarterlyPerformanceTier(tiers, metrics) {
     if (
       tier.minimumAcceptanceScore !== null &&
       tier.minimumAcceptanceScore !== undefined &&
-      (!Number.isFinite(metrics.acceptanceScore) ||
-        metrics.acceptanceScore < Number(tier.minimumAcceptanceScore))
+      (
+        !Number.isInteger(metrics.acceptanceSampleSize) ||
+        metrics.acceptanceSampleSize <= 0 ||
+        !Number.isFinite(metrics.acceptanceScore) ||
+        metrics.acceptanceScore < Number(tier.minimumAcceptanceScore)
+      )
     ) {
       failures.push(`Acceptance score must be at least ${Number(tier.minimumAcceptanceScore)}/100.`);
     }
