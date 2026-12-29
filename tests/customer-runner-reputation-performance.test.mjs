@@ -199,7 +199,7 @@ test("Quarterly promotion accepts exactly 4%, rejects above 4%, and requires eno
   assert.doesNotMatch(close, /COALESCE\(j\.completed_at, runner_cancellation\.created_at, j\.updated_at\) >= \$2::date/);
   assert.doesNotMatch(close, /COALESCE\(o\.responded_at, o\.created_at\) >= \$2::date/);
   assert.match(close, /LIMIT 100/);
-  assert.match(close, /isQuarterlyPromotionEligible\(/);
+  assert.match(close, /selectQuarterlyPerformanceTier\(/);
   assert.equal(acceptanceMetrics([]).rate, 100);
 });
 
@@ -284,7 +284,7 @@ test("Three-star Runner ratings do not require a reason and cannot block complet
 test("Errand completion points are recorded at Runner completion, not gated by Customer rating", () => {
   const status = read("../app/api/runner/jobs/[id]/status/route.ts");
   const customerRating = read("../app/api/customer/errands/[id]/rating/route.ts");
-  assert.match(status, /transition\.toStatus === "completed"[\s\S]*?rule\.event_type = 'errand_completed'/);
+  assert.match(status, /transition\.toStatus === "completed"[\s\S]*?'errand_completed', 100/);
   assert.match(status, /ON CONFLICT \(runner_id, source_type, source_ref\) DO NOTHING/);
   assert.doesNotMatch(customerRating, /rule\.event_type = 'errand_completed'/);
   assert.match(customerRating, /rule\.event_type = 'positive_customer_rating'/);
