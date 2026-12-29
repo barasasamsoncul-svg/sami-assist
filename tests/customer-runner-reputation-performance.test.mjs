@@ -190,11 +190,11 @@ test("Rating deductions and reversals are clamped at the 0-to-5 boundaries", () 
   assert.match(auditMigration, /runner_reputation_events_single_reversal_idx/);
 });
 
-test("Quarterly promotion accepts exactly 4%, rejects above 4%, and requires enough points", () => {
-  assert.equal(isQuarterlyPromotionEligible(1000, 1000, 4, 4, 100), true);
-  assert.equal(isQuarterlyPromotionEligible(1000, 1000, 4.01, 4, 100), false);
-  assert.equal(isQuarterlyPromotionEligible(999, 1000, 3.99, 4, 100), false);
-  assert.equal(isQuarterlyPromotionEligible(1000, 1000, 0, 4, 0), false);
+test("Quarterly promotion uses the Admin-configured cancellation ceiling and requires enough points", () => {
+  assert.equal(isQuarterlyPromotionEligible(1000, 1000, 5, 5, 100), true);
+  assert.equal(isQuarterlyPromotionEligible(1000, 1000, 5.01, 5, 100), false);
+  assert.equal(isQuarterlyPromotionEligible(999, 1000, 4.99, 5, 100), false);
+  assert.equal(isQuarterlyPromotionEligible(1000, 1000, 0, 5, 0), false);
   const close = read("../app/api/internal/runner-performance/quarterly-close/route.ts");
   assert.doesNotMatch(close, /COALESCE\(j\.completed_at, runner_cancellation\.created_at, j\.updated_at\) >= \$2::date/);
   assert.doesNotMatch(close, /COALESCE\(o\.responded_at, o\.created_at\) >= \$2::date/);
@@ -244,10 +244,12 @@ test("Admin point rules cover completion, ratings, reliability, acceptance and v
   assert.match(policyMigration, /PRIMARY KEY \(event_type, severity\)/);
   assert.match(policyMigration, /ADD COLUMN IF NOT EXISTS severity text/);
   assert.match(policyMigration, /SET points_required = NULL[\s\S]*WHERE tier_key = 'gold'/);
+  assert.doesNotMatch(policyMigration, /maximum_cancellation_rate = 4\.00/);
+  assert.match(policyMigration, /maximum_cancellation_rate BETWEEN 0 AND 100/);
   assert.doesNotMatch(read("../apps/runner/database/migrations/2026-12-28-runner-reputation-performance.sql"), /\('gold', 'Gold', 1, 1000,/);
   assert.match(read("../app/api/admin/reputation-events/route.ts"), /rule\.severity IN \(COALESCE\(\$4::text, 'all'\), 'all'\)/);
-  assert.match(api, /tier\.maximumCancellationRate > 4/);
-  assert.match(page, /max=\{4\}/);
+  assert.match(api, /tier\.maximumCancellationRate > 100/);
+  assert.match(page, /max=\{100\}/);
   assert.match(api, /qualification_threshold_percent/);
   assert.match(migration, /qualification_threshold_percent numeric/);
   assert.match(read("../apps/admin/features/reputation/ReputationEventsPage.tsx"), /option value="good_behaviour"/);
@@ -554,15 +556,21 @@ test("Runner performance tiers are Admin-configurable, visible and evaluated qua
   assert.match(adminPage, /Available for promotion/);
   assert.match(adminPage, /Current tier/);
   const tierMigration = read("../apps/runner/database/migrations/2026-12-30-runner-performance-tier-benefits-and-qualification.sql");
-  assert.match(tierMigration, /support_priority = CASE tier_key[\s\S]*WHEN 'gold' THEN 1[\s\S]*WHEN 'platinum' THEN 2[\s\S]*WHEN 'diamond' THEN 3[\s\S]*END/);
-  assert.match(tierMigration, /Priority SaMi support queue/);
-  assert.match(tierMigration, /Highest-priority SaMi support queue/);
+  assert.doesNotMatch(tierMigration, /points_required = CASE tier_key/);
+  assert.doesNotMatch(tierMigration, /WHEN 'gold' THEN 3000|WHEN 'platinum' THEN 5000|WHEN 'diamond' THEN 7000/);
+  assert.doesNotMatch(tierMigration, /Priority SaMi support queue|Highest-priority SaMi support queue/);
+  assert.match(tierMigration, /maximum_cancellation_rate BETWEEN 0 AND 100/);
+  assert.match(tierMigration, /support_priority BETWEEN 0 AND 32767/);
+  assert.match(tierMigration, /support_response_target_minutes IS NULL[\s\S]*OR support_response_target_minutes >= 1/);
   assert.match(profileApi, /current_tier/);
   assert.match(dispatch, /tier_distance_credit_meters/);
   assert.doesNotMatch(dashboard, /PERFORMANCE_TIERS/);
   assert.match(dashboard, /progression threshold has not been configured/);
   assert.match(dashboard, /pointsToMaintainCurrentTier/);
   assert.match(quarterlyClose, /selectQuarterlyPerformanceTier/);
+  const supportMigration = read("../database/migrations/2026-12-30-runner-priority-support-tickets.sql");
+  assert.match(supportMigration, /support_priority BETWEEN 0 AND 32767/);
+  assert.match(supportMigration, /support_response_target_minutes IS NULL[\s\S]*OR support_response_target_minutes >= 1/);
   assert.match(profileApi, /current_tier_points_required/);
   const platformRecovery = read("../app/api/internal/platform-recovery/route.ts");
   assert.match(platformRecovery, /name: "runner-performance-quarterly-close"/);
