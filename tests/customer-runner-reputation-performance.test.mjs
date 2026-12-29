@@ -15,6 +15,7 @@ import {
   runnerCancellationMetrics,
 } from "../apps/runner/server/reputation-performance-metrics.mjs";
 import { sortRunnerMigrationFiles } from "../scripts/runner-migration-order.mjs";
+import { validateVerifiedIssueReputationPolicies } from "../apps/runner/server/verified-issue-reputation-policy.mjs";
 import { CUSTOMER_RATING_DELTAS, customerRatingDelta, getCustomerReputationPolicy, calculateCustomerReputationAdjustment } from "../apps/runner/server/customer-reputation.mjs";
 import {
   findDuplicatePointRuleKey,
@@ -32,6 +33,7 @@ test("Runner migration ordering applies reputation schema before audit fixes", (
     "2026-12-28-runner-reputation-performance-policy-enforcement.sql",
     "2026-12-28-runner-reputation-performance.sql",
     "2026-12-29-runner-customer-reputation-policy.sql",
+    "2026-12-29-runner-verified-issue-reputation-policy.sql",
     "2026-12-19-runner-dispatch-cycles.sql",
     "2026-12-13-runner-automatic-dispatch-foundation.sql",
     "2026-11-27-runner-document-expiry-capture.sql",
@@ -48,6 +50,7 @@ test("Runner migration ordering applies reputation schema before audit fixes", (
     "2026-12-28-runner-dispatch-offer-attempt-history.sql",
     "2026-12-28-runner-dispatch-cancellation-snapshot-precision.sql",
     "2026-12-29-runner-customer-reputation-policy.sql",
+    "2026-12-29-runner-verified-issue-reputation-policy.sql",
   ]);
   const migrationRunner = read("../scripts/migrate-runner-database.mjs");
   assert.match(migrationRunner, /sortRunnerMigrationFiles/);
@@ -513,4 +516,27 @@ test("Admin-configured Customer reputation policy is applied to future rating an
 
   const cancellation = read("../app/api/customer/errands/[id]/cancel/route.ts");
   assert.match(cancellation, /requestedDelta: reputationPolicy\.cancellationDelta/);
+});
+
+test("verified-issue reputation deductions are bounded, editable policy values", () => {
+  const valid = [
+    { severity: "minor", deductionAmount: 0.10, isActive: true },
+    { severity: "moderate", deductionAmount: 0.25, isActive: true },
+    { severity: "serious", deductionAmount: 0.50, isActive: true },
+    { severity: "critical", deductionAmount: 1.00, isActive: true },
+  ];
+  assert.equal(validateVerifiedIssueReputationPolicies(valid), null);
+  assert.match(validateVerifiedIssueReputationPolicies(valid.slice(0, 3)), /All four/);
+  assert.match(validateVerifiedIssueReputationPolicies([
+    ...valid.slice(0, 3), { ...valid[3], deductionAmount: 5.01 },
+  ]), /between 0.00 and 5.00/);
+  assert.match(validateVerifiedIssueReputationPolicies([
+    ...valid.slice(0, 3), { ...valid[3], deductionAmount: 0.001 },
+  ]), /two decimal places/);
+  const route = read("../app/api/admin/reputation-events/route.ts");
+  const policyApi = read("../app/api/admin/reputation-severity-policy/route.ts");
+  assert.match(route, /runner_verified_issue_reputation_policy/);
+  assert.doesNotMatch(route, /const DEDUCTIONS/);
+  assert.match(policyApi, /authenticateAdmin/);
+  assert.match(policyApi, /isSameOrigin/);
 });

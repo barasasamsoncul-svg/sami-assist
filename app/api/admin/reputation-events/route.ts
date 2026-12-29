@@ -14,12 +14,7 @@ export const dynamic = "force-dynamic";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-const DEDUCTIONS = {
-  minor: 0.10,
-  moderate: 0.25,
-  serious: 0.50,
-  critical: 1.00,
-} as const;
+const ISSUE_SEVERITIES = new Set(["minor", "moderate", "serious", "critical"]);
 
 function respond(body: object, status = 200) {
   return NextResponse.json(body, {
@@ -221,7 +216,7 @@ export async function POST(request: Request) {
   if (!UUID.test(subjectRef)) {
     return respond({ ok: false, error: "The account reference is invalid." }, 400);
   }
-  if (!isReversal && !isPositiveBehaviour && (typeof severity !== "string" || !Object.hasOwn(DEDUCTIONS, severity))) {
+  if (!isReversal && !isPositiveBehaviour && (typeof severity !== "string" || !ISSUE_SEVERITIES.has(severity))) {
     return respond({ ok: false, error: "Choose a valid issue severity." }, 400);
   }
   if (!["complaint", "general_issue", "behaviour", "reversal", "good_behaviour"].includes(String(eventKind))) {
@@ -353,8 +348,45 @@ export async function POST(request: Request) {
           : eventKind === "behaviour"
             ? "verified_behaviour"
             : "verified_general_issue";
-    const deduction = isReversal || isPositiveBehaviour ? 0 : DEDUCTIONS[severity as keyof typeof DEDUCTIONS];
     const incidentKey = reputationIncidentKey(subjectType, sourceType, ledgerSourceRef);
+    let deduction = 0;
+    if (!isReversal && !isPositiveBehaviour) {
+      const policyResult = await runnerQuery<{ deduction_amount: number | string }>(
+        `SELECT deduction_amount
+         FROM public.runner_verified_issue_reputation_policy
+         WHERE severity = $1 AND is_active = true
+         LIMIT 1`,
+        [severity],
+      );
+      const activePolicy = policyResult.rows[0];
+      if (!activePolicy) {
+        const existing = await runnerQuery<{
+          id: string; event_type: string; severity: string | null;
+          delta: number | string; description: string;
+          source_type: string; source_ref: string; created_at: string;
+        }>(
+          `SELECT id::text AS id, event_type, severity, delta, description,
+                  source_type, source_ref, created_at::text AS created_at
+           FROM public.runner_reputation_events
+           WHERE subject_type = $1 AND subject_ref = $2
+             AND source_type = $3 AND source_ref = $4
+             AND event_type = $5 AND severity = $6
+           LIMIT 1`,
+          [subjectType, subjectRef, sourceType, ledgerSourceRef, normalizedEventType, severity],
+        );
+        if (existing.rows[0]) {
+          return respond({ ok: true, alreadyRecorded: true, event: existing.rows[0] });
+        }
+        return respond({
+          ok: false,
+          error: "This severity is inactive or has no configured deduction. Update the Admin severity policy before recording this incident.",
+        }, 409);
+      }
+      deduction = Number(activePolicy.deduction_amount);
+      if (!Number.isFinite(deduction) || deduction < 0 || deduction > 5) {
+        return respond({ ok: false, error: "The active severity deduction is invalid. Review the Admin policy settings." }, 503);
+      }
+    }
 
     let reversalOriginal: {
       id: string;

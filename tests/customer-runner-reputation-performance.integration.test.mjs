@@ -85,6 +85,7 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       "2026-12-28-runner-dispatch-cancellation-snapshot-precision.sql",
       "2026-12-28-runner-reputation-performance.sql",
       "2026-12-29-runner-customer-reputation-policy.sql",
+      "2026-12-29-runner-verified-issue-reputation-policy.sql",
     ]);
     for (const file of migrations) {
       const sql = await readFile(
@@ -93,6 +94,27 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       );
       await runner.query(sql);
     }
+
+    const severityPolicy = await runner.query(
+      `SELECT severity, deduction_amount::text AS deduction, is_active
+       FROM public.runner_verified_issue_reputation_policy
+       ORDER BY CASE severity WHEN 'minor' THEN 1 WHEN 'moderate' THEN 2
+         WHEN 'serious' THEN 3 WHEN 'critical' THEN 4 END`,
+    );
+    assert.deepEqual(
+      severityPolicy.rows.map((row) => [row.severity, row.deduction, row.is_active]),
+      [["minor", "0.10", true], ["moderate", "0.25", true],
+       ["serious", "0.50", true], ["critical", "1.00", true]],
+    );
+    await assert.rejects(
+      runner.query(
+        `INSERT INTO public.runner_verified_issue_reputation_policy
+           (severity, deduction_amount, is_active)
+         VALUES ('critical', 5.01, true)
+         ON CONFLICT (severity) DO UPDATE SET deduction_amount = EXCLUDED.deduction_amount`,
+      ),
+      (error) => error?.code === "23514",
+    );
 
     const defaultReputationPolicy = await getCustomerReputationPolicy(runner);
     assert.deepEqual(defaultReputationPolicy, {
