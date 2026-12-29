@@ -72,9 +72,15 @@ export async function GET(request: Request) {
              COUNT(*) FILTER (WHERE offer.offer_status = 'accepted')::int AS accepted_count,
              COUNT(*) FILTER (WHERE offer.offer_status = 'declined')::int AS declined_count,
              COUNT(*) FILTER (WHERE offer.offer_status = 'expired')::int AS expired_count
-           FROM public.runner_job_offers AS offer
-           WHERE offer.runner_id = account.id
-             AND offer.offer_status IN ('accepted', 'declined', 'expired')
+           FROM (
+             SELECT offer.offer_status
+             FROM public.runner_job_offers AS offer
+             WHERE offer.runner_id = account.id
+               AND offer.offer_status IN ('accepted', 'declined', 'expired')
+             ORDER BY COALESCE(offer.responded_at, offer.expires_at, offer.created_at) DESC,
+                      offer.created_at DESC, offer.id DESC
+             LIMIT 100
+           ) AS offer
          ) AS decisions ON true
          LEFT JOIN LATERAL (
            SELECT history.tier_after_key

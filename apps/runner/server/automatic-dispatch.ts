@@ -315,9 +315,15 @@ async function findNearestEligibleRunner(
                - COUNT(*) FILTER (WHERE offer.offer_status = 'expired')
            )
          )::numeric(5,2) AS acceptance_rate
-       FROM public.runner_job_offers AS offer
-       WHERE offer.runner_id = a.id
-         AND offer.offer_status IN ('accepted', 'declined', 'expired')
+       FROM (
+         SELECT offer.offer_status
+         FROM public.runner_job_offers AS offer
+         WHERE offer.runner_id = a.id
+           AND offer.offer_status IN ('accepted', 'declined', 'expired')
+         ORDER BY COALESCE(offer.responded_at, offer.expires_at, offer.created_at) DESC,
+                  offer.created_at DESC, offer.id DESC
+         LIMIT 100
+       ) AS offer
      ) AS acceptance ON true
 
      LEFT JOIN LATERAL (
