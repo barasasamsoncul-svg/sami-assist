@@ -268,14 +268,7 @@ export async function GET(request: Request) {
          GREATEST(0, -COALESCE(reputation.rating_delta, 0))::numeric(8,2) AS rating_deduction,
          acceptance.acceptance_sample_size,
          acceptance.accepted_offer_count,
-         CASE
-           WHEN acceptance.acceptance_sample_size = 0 THEN 100.0
-           ELSE ROUND(
-             acceptance.accepted_offer_count::numeric
-             / acceptance.acceptance_sample_size * 100,
-             1
-           )
-         END AS acceptance_rate,
+         acceptance.acceptance_rate,
          cancellation.cancellation_sample_size,
          cancellation.cancellation_count,
          CASE
@@ -327,16 +320,21 @@ export async function GET(request: Request) {
        LEFT JOIN LATERAL (
          SELECT
            COUNT(*)::int AS acceptance_sample_size,
-           COUNT(*) FILTER (WHERE recent.offer_status = 'accepted')::int
-             AS accepted_offer_count
-         FROM (
-           SELECT o.offer_status
-           FROM public.runner_job_offers AS o
-           WHERE o.runner_id = a.id
-             AND o.offer_status IN ('accepted', 'declined', 'expired')
-           ORDER BY COALESCE(o.responded_at, o.created_at) DESC, o.id DESC
-           LIMIT 100
-         ) AS recent
+           COUNT(*) FILTER (WHERE offer.offer_status = 'accepted')::int
+             AS accepted_offer_count,
+           GREATEST(
+             0,
+             LEAST(
+               100,
+               100
+                 + COUNT(*) FILTER (WHERE offer.offer_status = 'accepted')
+                 - COUNT(*) FILTER (WHERE offer.offer_status = 'declined')
+                 - COUNT(*) FILTER (WHERE offer.offer_status = 'expired')
+             )
+           )::numeric(5,1) AS acceptance_rate
+         FROM public.runner_job_offers AS offer
+         WHERE offer.runner_id = a.id
+           AND offer.offer_status IN ('accepted', 'declined', 'expired')
        ) AS acceptance ON true
        LEFT JOIN LATERAL (
          SELECT

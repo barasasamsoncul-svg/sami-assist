@@ -301,24 +301,21 @@ async function findNearestEligibleRunner(
        SELECT
          COUNT(*)::integer AS acceptance_sample_size,
          COUNT(*) FILTER (
-           WHERE recent.offer_status = 'accepted'
+           WHERE offer.offer_status = 'accepted'
          )::integer AS accepted_offer_count,
-         CASE
-           WHEN COUNT(*) = 0 THEN 100.00
-           ELSE ROUND(
-             COUNT(*) FILTER (WHERE recent.offer_status = 'accepted')::numeric
-             / COUNT(*)::numeric * 100,
-             2
+         GREATEST(
+           0,
+           LEAST(
+             100,
+             100
+               + COUNT(*) FILTER (WHERE offer.offer_status = 'accepted')
+               - COUNT(*) FILTER (WHERE offer.offer_status = 'declined')
+               - COUNT(*) FILTER (WHERE offer.offer_status = 'expired')
            )
-         END AS acceptance_rate
-       FROM (
-         SELECT o.offer_status
-         FROM public.runner_job_offers AS o
-         WHERE o.runner_id = a.id
-           AND o.offer_status IN ('accepted', 'declined', 'expired')
-         ORDER BY COALESCE(o.responded_at, o.created_at) DESC, o.id DESC
-         LIMIT 100
-       ) AS recent
+         )::numeric(5,2) AS acceptance_rate
+       FROM public.runner_job_offers AS offer
+       WHERE offer.runner_id = a.id
+         AND offer.offer_status IN ('accepted', 'declined', 'expired')
      ) AS acceptance ON true
 
      LEFT JOIN LATERAL (

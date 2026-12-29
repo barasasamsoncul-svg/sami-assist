@@ -26,15 +26,22 @@ export function applyRatingDelta(baseRating, delta) {
 }
 
 export function acceptanceMetrics(offers) {
-  const decided = offers
-    .filter((offer) => ["accepted", "declined", "expired"].includes(offer.status))
-    .sort((a, b) => new Date(b.decidedAt).getTime() - new Date(a.decidedAt).getTime())
-    .slice(0, 100);
-  const accepted = decided.filter((offer) => offer.status === "accepted").length;
+  const decisions = offers.filter((offer) =>
+    ["accepted", "declined", "expired"].includes(offer.status)
+  );
+  const acceptedCount = decisions.filter((offer) => offer.status === "accepted").length;
+  const declinedCount = decisions.filter((offer) => offer.status === "declined").length;
+  const expiredCount = decisions.filter((offer) => offer.status === "expired").length;
+
+  // Acceptance is a capped 100-point balance, not an accepted/decided ratio.
+  // Every acceptance restores one point; a decline or expiry removes one.
+  const rate = Math.max(0, Math.min(100, 100 + acceptedCount - declinedCount - expiredCount));
   return {
-    sampleSize: decided.length,
-    acceptedCount: accepted,
-    rate: decided.length === 0 ? 100 : percentageRate(accepted, decided.length),
+    sampleSize: decisions.length,
+    acceptedCount,
+    declinedCount,
+    expiredCount,
+    rate,
   };
 }
 

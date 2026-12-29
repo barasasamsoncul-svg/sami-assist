@@ -131,28 +131,31 @@ export async function POST(request: Request) {
       const cancellationCount = Number(cancellationResult.rows[0]?.cancellation_count ?? 0);
       const cancellationRate = percentageRate(cancellationCount, sampleSize) ?? 0;
 
-      // Quarterly qualification uses the same canonical rolling last-100
-      // accepted/declined/expired decisions shown by profile and dispatch.
+      // Quarterly qualification uses the same lifetime 100-point score
+      // consumed by Runner profile and automatic dispatch.
       const acceptanceResult = await client.query<{
         sample_size: number | string;
-        accepted_count: number | string;
+        acceptance_score: number | string;
       }>(
         `SELECT
            COUNT(*)::int AS sample_size,
-           COUNT(*) FILTER (WHERE recent.offer_status = 'accepted')::int AS accepted_count
-         FROM (
-           SELECT o.offer_status
-           FROM public.runner_job_offers AS o
-           WHERE o.runner_id = $1::uuid
-             AND o.offer_status IN ('accepted', 'declined', 'expired')
-           ORDER BY COALESCE(o.responded_at, o.created_at) DESC, o.id DESC
-           LIMIT 100
-         ) AS recent`,
+           GREATEST(
+             0,
+             LEAST(
+               100,
+               100
+                 + COUNT(*) FILTER (WHERE offer_status = 'accepted')
+                 - COUNT(*) FILTER (WHERE offer_status = 'declined')
+                 - COUNT(*) FILTER (WHERE offer_status = 'expired')
+             )
+           )::numeric(5,2) AS acceptance_score
+         FROM public.runner_job_offers
+         WHERE runner_id = $1::uuid
+           AND offer_status IN ('accepted', 'declined', 'expired')`,
         [runner.id],
       );
       const acceptanceSampleSize = Number(acceptanceResult.rows[0]?.sample_size ?? 0);
-      const acceptedCount = Number(acceptanceResult.rows[0]?.accepted_count ?? 0);
-      const acceptanceRate = percentageRate(acceptedCount, acceptanceSampleSize);
+      const acceptanceRate = Number(acceptanceResult.rows[0]?.acceptance_score ?? 100);
 
       if (sampleSize > 0 || acceptanceSampleSize > 0) {
         const qualificationRules = await client.query<{

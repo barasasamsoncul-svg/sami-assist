@@ -75,17 +75,33 @@ test("Only verified Admin deduction types can be reversed from the ledger", () =
   assert.match(page, /isReversibleReputationEvent\(item\.event_type\)/);
 });
 
-test("acceptance uses only the latest 100 accepted, declined and expired decisions", () => {
-  const now = Date.parse("2026-12-28T12:00:00.000Z");
-  const offers = Array.from({ length: 100 }, (_, index) => ({
-    status: index < 40 ? "accepted" : index % 2 ? "declined" : "expired",
-    decidedAt: new Date(now - index * 1000).toISOString(),
-  }));
-  offers.push({ status: "accepted", decidedAt: new Date(now - 101000).toISOString() });
-  offers.push({ status: "offered", decidedAt: new Date(now + 1000).toISOString() });
-  offers.push({ status: "withdrawn", decidedAt: new Date(now + 2000).toISOString() });
-  const metrics = acceptanceMetrics(offers);
-  assert.deepEqual(metrics, { sampleSize: 100, acceptedCount: 40, rate: 40 });
+test("acceptance is a 100-point net score: declines reduce it and acceptances restore it", () => {
+  const decline = acceptanceMetrics([{ status: "declined" }]);
+  assert.deepEqual(decline, {
+    sampleSize: 1, acceptedCount: 0, declinedCount: 1, expiredCount: 0, rate: 99,
+  });
+
+  const recovered = acceptanceMetrics([
+    { status: "declined" }, { status: "accepted" },
+    { status: "withdrawn" }, { status: "offered" },
+  ]);
+  assert.deepEqual(recovered, {
+    sampleSize: 2, acceptedCount: 1, declinedCount: 1, expiredCount: 0, rate: 100,
+  });
+
+  const repeatedDecisions = acceptanceMetrics([
+    { status: "declined" }, { status: "declined" },
+    { status: "accepted" }, { status: "expired" },
+  ]);
+  assert.deepEqual(repeatedDecisions, {
+    sampleSize: 4, acceptedCount: 1, declinedCount: 2, expiredCount: 1, rate: 98,
+  });
+
+  assert.equal(acceptanceMetrics([]).rate, 100);
+  assert.equal(
+    acceptanceMetrics(Array.from({ length: 110 }, () => ({ status: "declined" }))).rate,
+    0,
+  );
 });
 
 test("Runner cancellation rate uses the latest 100 completed or Runner-cancelled outcomes", () => {
@@ -277,7 +293,8 @@ test("New Runner profile defaults to 5.00 rating and 100% acceptance", () => {
   const chrome = read("../apps/runner/src/components/RunnerDashboardChrome.tsx");
   assert.match(profile, /next_tier\.maximum_cancellation_rate AS next_tier_maximum_cancellation_rate/);
   assert.match(profile, /COALESCE\(ratings\.rating_average, 5\.00\)/);
-  assert.match(profile, /WHEN acceptance\.acceptance_sample_size = 0 THEN 100\.0/);
+  assert.match(profile, /acceptance\.acceptance_rate,/);
+  assert.match(profile, /100\s*\+ COUNT\(\*\) FILTER \(WHERE offer\.offer_status = 'accepted'\)/);
   assert.match(profile, /WHEN cancellation\.cancellation_sample_size = 0 THEN NULL/);
   assert.match(profile, /acceptanceRate: Number\(row\.acceptance_rate\)/);
   assert.match(profile, /cancellationRate: row\.cancellation_rate === null \? null/);
@@ -300,11 +317,12 @@ test("Dispatch attempts are append-only across Customer retry cycles", () => {
   assert.match(history, /DROP CONSTRAINT IF EXISTS runner_job_offers_job_id_runner_id_key/);
   assert.match(history, /runner_job_offers_cycle_identity_idx/);
 });
-test("Dispatch uses the new Runner defaults and consistent percentage cancellation units", () => {
+test("Dispatch uses the new Runner defaults and the shared acceptance-score formula", () => {
   const dispatch = read("../apps/runner/server/automatic-dispatch.ts");
   assert.match(dispatch, /COALESCE\(rating_feedback\.average_rating, 5\.00\)/);
-  assert.match(dispatch, /WHEN COUNT\(\*\) = 0 THEN 100\.00/);
-  assert.match(dispatch, /COUNT\(\*\)::numeric \* 100/);
+  assert.match(dispatch, /100\s*\+ COUNT\(\*\) FILTER \(WHERE offer\.offer_status = 'accepted'\)/);
+  assert.match(dispatch, /offer\.offer_status = 'declined'/);
+  assert.match(dispatch, /offer\.offer_status = 'expired'/);
   const snapshotMigration = read("../apps/runner/database/migrations/2026-12-28-runner-dispatch-cancellation-snapshot-precision.sql");
   assert.match(snapshotMigration, /TYPE numeric\(7,4\)/);
   assert.match(snapshotMigration, /runner_cancellation_rate_snapshot/);
