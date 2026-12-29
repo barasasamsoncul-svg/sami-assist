@@ -10,6 +10,7 @@ import {
   errorResponse,
   isRecord,
 } from "@/apps/runner/server/http";
+import { applyCustomerReputationEvent, customerRatingDelta } from "@/apps/runner/server/customer-reputation.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -646,23 +647,45 @@ export async function POST(
     if (action === "submit_completion") {
       await client.query(
         `INSERT INTO public.runner_customer_ratings (
-           job_id,
-           customer_errand_ref,
-           runner_id,
-           score,
-           reason
+           job_id, customer_errand_ref, runner_id, score, reason
          )
          VALUES ($1, $2, $3, $4, $5)`,
         [
-          id,
-          job.customer_errand_ref,
-          auth.runner.id,
-          ratingScore,
-          ratingScore !== null && ratingScore < 3
-            ? ratingReasonLabel
-            : null,
+          id, job.customer_errand_ref, auth.runner.id, ratingScore,
+          ratingScore !== null && ratingScore < 3 ? ratingReasonLabel : null,
         ],
       );
+
+      const customerOwner = await customerQuery<{ customer_id: string }>(
+        `SELECT customer_id::text AS customer_id
+         FROM public.errands
+         WHERE id = $1::uuid
+         LIMIT 1`,
+        [job.customer_errand_ref],
+      );
+      const customerRef = customerOwner.rows[0]?.customer_id;
+      if (!customerRef) {
+        await client.query("ROLLBACK");
+        return errorResponse("The Customer account for this errand could not be verified.", 409);
+      }
+
+      const score = ratingScore as number;
+      await applyCustomerReputationEvent(client, {
+        customerRef,
+        eventType: "runner_customer_rating",
+        requestedDelta: customerRatingDelta(score),
+        description: `Runner rated Customer ${score}/5 after completing errand ${job.public_code}.`,
+        sourceType: "runner_customer_rating",
+        sourceRef: id,
+        createdBy: auth.runner.id,
+        metadata: {
+          errandId: job.customer_errand_ref,
+          runnerJobId: id,
+          runnerId: auth.runner.id,
+          ratingScore: score,
+          ratingReason: ratingScore < 3 ? ratingReasonLabel : null,
+        },
+      });
     }
 
     const updated = await client.query<{

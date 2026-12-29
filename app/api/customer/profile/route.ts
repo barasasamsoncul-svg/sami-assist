@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { applyRatingDelta, percentageRate } from "@/apps/runner/server/reputation-performance-metrics.mjs";
+import { percentageRate } from "@/apps/runner/server/reputation-performance-metrics.mjs";
 import { getCurrentUser } from "@/lib/auth";
 import { query } from "@/lib/db";
 import { createR2ReadUrl } from "@/lib/storage/r2";
@@ -73,7 +73,7 @@ export async function GET(request: Request) {
     }
     
     let rating = {
-      average: 5,
+      score: 5,
       count: 0,
       deduction: 0,
       available: true,
@@ -116,19 +116,17 @@ export async function GET(request: Request) {
 
       const [feedbackResult, reputationResult, cancellationResult] =
         await Promise.all([
-          runnerQuery<{ average: number | string; count: number | string }>(
-            `SELECT
-               COALESCE(ROUND(AVG(score)::numeric, 2), 5.00) AS average,
-               COUNT(*)::int AS count
+          runnerQuery<{ count: number | string }>(
+            `SELECT COUNT(*)::int AS count
              FROM public.runner_customer_ratings
              WHERE customer_errand_ref = ANY($1::text[])`,
             [errandRefs],
           ),
-          runnerQuery<{ delta: number | string }>(
-            `SELECT COALESCE(SUM(delta), 0)::numeric(8,2) AS delta
-             FROM public.runner_reputation_events
-             WHERE subject_type = 'customer'
-               AND subject_ref = $1`,
+          runnerQuery<{ current_score: number | string }>(
+            `SELECT current_score
+             FROM public.runner_customer_reputation_balances
+             WHERE customer_ref = $1
+             LIMIT 1`,
             [profile.id],
           ),
           runnerQuery<{ cancelled_count: number | string }>(
@@ -137,21 +135,19 @@ export async function GET(request: Request) {
              WHERE subject_type = 'customer'
                AND subject_ref = $1
                AND event_type = 'customer_cancellation'
-               AND delta = -0.10
                AND source_ref = ANY($2::text[])`,
             [profile.id, finalizedErrandRefs],
           ),
         ]);
 
       const feedback = feedbackResult.rows[0];
-      const reputationDelta = Number(reputationResult.rows[0]?.delta ?? 0);
-      const deduction = Math.max(0, -reputationDelta);
-      const baseRating = Number(feedback?.average ?? 5);
+      const currentScore = Number(reputationResult.rows[0]?.current_score ?? 5);
+      const deduction = Math.max(0, 5 - currentScore);
       const errandCount = finalizedErrandRefs.length;
       const cancelledCount = Number(cancellationResult.rows[0]?.cancelled_count ?? 0);
 
       rating = {
-        average: applyRatingDelta(baseRating, reputationDelta),
+        score: Number(currentScore.toFixed(2)),
         count: Number(feedback?.count ?? 0),
         deduction: Number(deduction.toFixed(2)),
         available: true,

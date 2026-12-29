@@ -7,6 +7,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { databasePool as customerDatabasePool } from "@/lib/db";
 import { databasePool as runnerDatabasePool } from "@/apps/runner/server/db";
 import { enqueueVoiceCallState } from "@/lib/notifications/voice-call-state-queue";
+import { applyCustomerReputationEvent } from "@/apps/runner/server/customer-reputation.mjs";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -346,42 +347,21 @@ export async function POST(request: Request, context: RouteContext) {
       return respond("The delivery could not be cancelled because its status changed.", 409);
     }
 
-    await runnerClient.query(
-      `INSERT INTO public.runner_reputation_events (
-         subject_type,
-         subject_ref,
-         event_type,
-         delta,
-         description,
-         source_type,
-         source_ref,
-         created_by,
-         metadata
-       )
-       VALUES (
-         'customer',
-         $1,
-         'customer_cancellation',
-         -0.10,
-         $2,
-         'customer_errand_cancellation',
-         $3,
-         $1,
-         $4::jsonb
-       )
-       ON CONFLICT (subject_type, source_type, source_ref) DO NOTHING`,
-      [
-        user.id,
-        `Customer cancelled errand ${errand.public_code}.`,
-        errand.id,
-        JSON.stringify({
-          errandId: errand.id,
-          runnerJobId: runnerJob?.id ?? null,
-          cancellationStage,
-          reason: cancellationReason,
-        }),
-      ],
-    );
+    await applyCustomerReputationEvent(runnerClient, {
+      customerRef: user.id,
+      eventType: "customer_cancellation",
+      requestedDelta: -0.10,
+      description: `Customer cancelled errand ${errand.public_code}.`,
+      sourceType: "customer_errand_cancellation",
+      sourceRef: errand.id,
+      createdBy: user.id,
+      metadata: {
+        errandId: errand.id,
+        runnerJobId: runnerJob?.id ?? null,
+        cancellationStage,
+        reason: cancellationReason,
+      },
+    });
 
     let refundQueued = false;
     let refundUnallocatedAmount = 0;
