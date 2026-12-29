@@ -15,6 +15,11 @@ type ErrandAssignment = {
   offerExpiresAt: string | null;
   completionSubmittedAt: string | null;
   completedAt: string | null;
+  runnerJobId: string;
+  customerRatingScore: number | null;
+  customerRatingReason: string | null;
+  customerRatingCreatedAt: string | null;
+  customerReputationDelta: number | null;
 } | null;
 
 type AdminErrand = {
@@ -47,6 +52,8 @@ type AdminErrand = {
     name: string;
     email: string | null;
     phone: string | null;
+    reputationScore: number | null;
+    cancellationDelta: number | null;
   };
   assignment: ErrandAssignment;
 };
@@ -71,6 +78,7 @@ type ErrandsResponse = {
   error?: string;
   errands?: AdminErrand[];
   paymentReviews?: PaymentReview[];
+  runnerError?: string | null;
 };
 
 type Props = {
@@ -284,6 +292,7 @@ export default function AdminErrandsPage({
       setErrands(
         Array.isArray(data.errands) ? data.errands : [],
       );
+      setError(data.runnerError || "");
       const reviews = Array.isArray(data.paymentReviews) ? data.paymentReviews : [];
       setPaymentReviews(reviews);
       setReviewInputs((current) => {
@@ -727,6 +736,16 @@ export default function AdminErrandsPage({
                                   errand.customer.email ||
                                   "No contact"}
                               </small>
+                              <small className="date-cell">
+                                Reputation: {errand.customer.reputationScore === null
+                                  ? "Unavailable"
+                                  : `${errand.customer.reputationScore.toFixed(2)} / 5.00`}
+                              </small>
+                              {errand.customer.cancellationDelta !== null ? (
+                                <small className="date-cell">
+                                  Cancellation adjustment: {errand.customer.cancellationDelta > 0 ? "+" : ""}{errand.customer.cancellationDelta.toFixed(2)} reputation
+                                </small>
+                              ) : null}
                             </td>
 
                             <td>
@@ -797,6 +816,19 @@ export default function AdminErrandsPage({
                                                 ? "Legacy provider assignment"
                                                 : "Awaiting Runner offer"}
                                 </small>
+                                {errand.assignment?.customerRatingScore !== null &&
+                                errand.assignment?.customerRatingScore !== undefined ? (
+                                  <small className="date-cell">
+                                    Customer rating: {errand.assignment.customerRatingScore}/5
+                                    {errand.assignment.customerReputationDelta !== null &&
+                                    errand.assignment.customerReputationDelta !== undefined
+                                      ? ` · ${errand.assignment.customerReputationDelta > 0 ? "+" : ""}${errand.assignment.customerReputationDelta.toFixed(2)} reputation`
+                                      : ""}
+                                    {errand.assignment.customerRatingReason
+                                      ? ` · ${errand.assignment.customerRatingReason}`
+                                      : ""}
+                                  </small>
+                                ) : null}
                               </div>
                             </td>
 

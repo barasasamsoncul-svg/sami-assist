@@ -243,6 +243,13 @@ void (async () => {
 
             <MenuRow
               colors={colors}
+              icon="headset-outline"
+              label="Help & support"
+              onPress={() => router.push("/(app)/runner-support" as never)}
+            />
+
+            <MenuRow
+              colors={colors}
               icon="log-out-outline"
               label={signingOut ? "Signing out…" : "Sign out"}
               danger
@@ -351,8 +358,12 @@ function PerformanceOverview({
   const pointsRemaining = runner.nextPerformanceTierPoints === null
     ? null
     : Math.max(0, runner.nextPerformanceTierPoints - runner.performancePoints);
-  const progress = runner.nextPerformanceTierPoints && runner.nextPerformanceTierPoints > 0
-    ? Math.max(0, Math.min(100, runner.performancePoints / runner.nextPerformanceTierPoints * 100))
+  const pointsToMaintainTier = runner.performanceTierPointsRequired === null
+    ? null
+    : Math.max(0, runner.performanceTierPointsRequired - runner.performancePoints);
+  const progressTarget = runner.nextPerformanceTierPoints ?? runner.performanceTierPointsRequired;
+  const progress = progressTarget !== null && progressTarget > 0
+    ? Math.max(0, Math.min(100, runner.performancePoints / progressTarget * 100))
     : 0;
   const cancellationThreshold = runner.nextPerformanceTierMaximumCancellationRate;
   const cancellationEligible =
@@ -363,7 +374,7 @@ function PerformanceOverview({
 
   const metrics = [
     { label: "General rating", value: runner.ratingAverage === null ? "—" : `${runner.ratingAverage.toFixed(2)} / 5`, detail: `${runner.ratingCount} Customer ratings` },
-    { label: "Acceptance rate", value: runner.acceptanceRate === null ? "—" : `${runner.acceptanceRate.toFixed(1)}%`, detail: runner.acceptanceSampleSize > 0 ? `Last ${runner.acceptanceSampleSize} incoming errands decided` : "No completed offer decisions yet" },
+    { label: "Acceptance score", value: `${runner.acceptanceScore.toFixed(0)} / 100`, detail: runner.acceptanceSampleSize > 0 ? `Latest ${runner.acceptanceSampleSize} offer decisions` : "No completed offer decisions yet" },
     { label: "Cancellation rate", value: runner.cancellationSampleSize > 0 && runner.cancellationRate !== null ? `${runner.cancellationRate.toFixed(1)}%` : "—", detail: runner.cancellationSampleSize > 0 ? `${runner.cancellationCount} Runner cancellations in last ${runner.cancellationSampleSize} eligible outcomes` : "No eligible errand outcomes yet" },
   ];
 
@@ -373,12 +384,30 @@ function PerformanceOverview({
         <Text style={[styles.subsectionTitle, { color: colors.text }]}>Current performance tier</Text>
         <Text style={[styles.earningsValue, { color: colors.text }]}>{runner.performanceTier}</Text>
         <Text style={[styles.bodyText, { color: colors.textMuted }]}>
-          {runner.performancePoints.toLocaleString()} points earned this three-month period.
+          {runner.performancePoints.toLocaleString()} points earned this three-month period. The balance resets at the next period; the tier is retained only when its points threshold is reached again.
         </Text>
+        {runner.performanceTierPointsRequired !== null && runner.performanceTierPointsRequired > 0 ? (
+          <Text style={[styles.bodyText, { color: colors.textMuted }]}>
+            {pointsToMaintainTier === 0
+              ? `You have reached the ${runner.performanceTier} retention threshold.`
+              : `${pointsToMaintainTier?.toLocaleString() ?? "—"} more points to retain ${runner.performanceTier}.`}
+          </Text>
+        ) : null}
+        {runner.performanceTierPurpose ? (
+          <Text style={[styles.bodyText, { color: colors.textMuted }]}>{runner.performanceTierPurpose}</Text>
+        ) : null}
+        {runner.performanceTierBenefits.length ? (
+          <View style={{ gap: 6 }}>
+            <Text style={[styles.metricLabel, { color: colors.text }]}>Your tier benefits</Text>
+            {runner.performanceTierBenefits.map((benefit) => (
+              <Text key={benefit} style={[styles.bodyText, { color: colors.textMuted }]}>• {benefit}</Text>
+            ))}
+          </View>
+        ) : null}
         {runner.nextPerformanceTier ? (
           <>
             <Text style={[styles.bodyText, { color: colors.textMuted }]}>
-              {pointsRemaining === null ? "The next tier threshold is not configured." : `${pointsRemaining.toLocaleString()} points to ${runner.nextPerformanceTier}.`}
+              {pointsRemaining === null ? "The next tier threshold is not configured." : `${pointsRemaining.toLocaleString()} points to reach ${runner.nextPerformanceTier}.`}
             </Text>
             <View style={[styles.progressTrack, { backgroundColor: colors.border }]}>
               <View style={[styles.progressFill, { backgroundColor: colors.amber, width: `${progress}%` }]} />
@@ -387,6 +416,18 @@ function PerformanceOverview({
         ) : (
           <Text style={[styles.bodyText, { color: colors.textMuted }]}>You are currently at the highest configured tier.</Text>
         )}
+        {runner.nextPerformanceTierPurpose ? (
+          <Text style={[styles.bodyText, { color: colors.textMuted }]}>{runner.nextPerformanceTierPurpose}</Text>
+        ) : null}
+        {runner.nextPerformanceTierMinimumAcceptanceScore !== null ? (
+          <Text style={[styles.bodyText, { color: colors.textMuted }]}>Next tier acceptance score: {runner.nextPerformanceTierMinimumAcceptanceScore}/100.</Text>
+        ) : null}
+        {runner.nextPerformanceTierMinimumRating !== null ? (
+          <Text style={[styles.bodyText, { color: colors.textMuted }]}>Next tier minimum rating: {runner.nextPerformanceTierMinimumRating.toFixed(2)}/5.</Text>
+        ) : null}
+        {runner.nextPerformanceTierMinimumCompletedErrands !== null ? (
+          <Text style={[styles.bodyText, { color: colors.textMuted }]}>Next tier completed trips: {runner.nextPerformanceTierMinimumCompletedErrands}.</Text>
+        ) : null}
         <View style={[styles.informationRow, { borderBottomColor: colors.divider }]}>
           <Ionicons name={cancellationEligible ? "checkmark-circle" : "alert-circle"} size={18} color={cancellationEligible ? colors.success : colors.red} />
           <Text style={[styles.secondaryText, { color: colors.textMuted }]}>

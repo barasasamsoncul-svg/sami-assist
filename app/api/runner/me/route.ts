@@ -38,10 +38,24 @@ type RunnerProfileRow = {
   performance_points: number | string;
   current_tier_key: string;
   current_tier_label: string;
+  current_tier_points_required: number | string | null;
+  current_tier_purpose: string;
+  current_tier_benefits: unknown;
+  current_tier_support_priority: number | string;
+  current_tier_support_target_minutes: number | string | null;
+  current_tier_distance_credit_meters: number | string;
   next_tier_key: string | null;
   next_tier_label: string | null;
   next_tier_points: number | string | null;
   next_tier_maximum_cancellation_rate: number | string | null;
+  next_tier_minimum_acceptance_score: number | string | null;
+  next_tier_minimum_rating: number | string | null;
+  next_tier_minimum_completed_errands: number | string | null;
+  next_tier_purpose: string | null;
+  next_tier_benefits: unknown;
+  next_tier_support_priority: number | string | null;
+  next_tier_support_target_minutes: number | string | null;
+  next_tier_distance_credit_meters: number | string | null;
   period_start: string;
   period_end: string;
 };
@@ -216,6 +230,7 @@ function shapeRunner(row: RunnerProfileRow) {
     ratingDeduction: Number(row.rating_deduction ?? 0),
 
     acceptanceRate: Number(row.acceptance_rate),
+    acceptanceScore: Number(row.acceptance_rate),
     acceptanceSampleSize,
     acceptedOfferCount: Number(row.accepted_offer_count ?? 0),
 
@@ -226,6 +241,12 @@ function shapeRunner(row: RunnerProfileRow) {
     performancePoints: Number(row.performance_points ?? 0),
     performanceTierKey: row.current_tier_key || "silver",
     performanceTier: row.current_tier_label || "Silver",
+    performanceTierPointsRequired: row.current_tier_points_required === null ? null : Number(row.current_tier_points_required),
+    performanceTierPurpose: row.current_tier_purpose || "",
+    performanceTierBenefits: Array.isArray(row.current_tier_benefits) ? row.current_tier_benefits : [],
+    performanceTierSupportPriority: Number(row.current_tier_support_priority ?? 0),
+    performanceTierSupportTargetMinutes: row.current_tier_support_target_minutes === null ? null : Number(row.current_tier_support_target_minutes),
+    performanceTierDistanceCreditMeters: Number(row.current_tier_distance_credit_meters ?? 0),
     nextPerformanceTierKey: row.next_tier_key,
     nextPerformanceTier: row.next_tier_label,
     nextPerformanceTierPoints: row.next_tier_points === null
@@ -234,6 +255,14 @@ function shapeRunner(row: RunnerProfileRow) {
     nextPerformanceTierMaximumCancellationRate: row.next_tier_maximum_cancellation_rate === null
       ? null
       : Number(row.next_tier_maximum_cancellation_rate),
+    nextPerformanceTierMinimumAcceptanceScore: row.next_tier_minimum_acceptance_score === null ? null : Number(row.next_tier_minimum_acceptance_score),
+    nextPerformanceTierMinimumRating: row.next_tier_minimum_rating === null ? null : Number(row.next_tier_minimum_rating),
+    nextPerformanceTierMinimumCompletedErrands: row.next_tier_minimum_completed_errands === null ? null : Number(row.next_tier_minimum_completed_errands),
+    nextPerformanceTierPurpose: row.next_tier_purpose || null,
+    nextPerformanceTierBenefits: Array.isArray(row.next_tier_benefits) ? row.next_tier_benefits : [],
+    nextPerformanceTierSupportPriority: row.next_tier_support_priority === null ? null : Number(row.next_tier_support_priority),
+    nextPerformanceTierSupportTargetMinutes: row.next_tier_support_target_minutes === null ? null : Number(row.next_tier_support_target_minutes),
+    nextPerformanceTierDistanceCreditMeters: row.next_tier_distance_credit_meters === null ? null : Number(row.next_tier_distance_credit_meters),
     performancePeriodStart: row.period_start,
     performancePeriodEnd: row.period_end,
 
@@ -268,14 +297,7 @@ export async function GET(request: Request) {
          GREATEST(0, -COALESCE(reputation.rating_delta, 0))::numeric(8,2) AS rating_deduction,
          acceptance.acceptance_sample_size,
          acceptance.accepted_offer_count,
-         CASE
-           WHEN acceptance.acceptance_sample_size = 0 THEN 100.0
-           ELSE ROUND(
-             acceptance.accepted_offer_count::numeric
-             / acceptance.acceptance_sample_size * 100,
-             1
-           )
-         END AS acceptance_rate,
+         acceptance.acceptance_rate,
          cancellation.cancellation_sample_size,
          cancellation.cancellation_count,
          CASE
@@ -289,6 +311,7 @@ export async function GET(request: Request) {
          points.performance_points,
          current_tier.tier_key AS current_tier_key,
          current_tier.label AS current_tier_label,
+         current_tier.points_required AS current_tier_points_required,
          next_tier.tier_key AS next_tier_key,
          next_tier.label AS next_tier_label,
          next_tier.points_required AS next_tier_points,
@@ -327,16 +350,26 @@ export async function GET(request: Request) {
        LEFT JOIN LATERAL (
          SELECT
            COUNT(*)::int AS acceptance_sample_size,
-           COUNT(*) FILTER (WHERE recent.offer_status = 'accepted')::int
-             AS accepted_offer_count
+           COUNT(*) FILTER (WHERE offer.offer_status = 'accepted')::int AS accepted_offer_count,
+           GREATEST(
+             0,
+             LEAST(
+               100,
+               100
+                 + COUNT(*) FILTER (WHERE offer.offer_status = 'accepted')
+                 - COUNT(*) FILTER (WHERE offer.offer_status = 'declined')
+                 - COUNT(*) FILTER (WHERE offer.offer_status = 'expired')
+             )
+           )::numeric(5,1) AS acceptance_rate
          FROM (
-           SELECT o.offer_status
-           FROM public.runner_job_offers AS o
-           WHERE o.runner_id = a.id
-             AND o.offer_status IN ('accepted', 'declined', 'expired')
-           ORDER BY COALESCE(o.responded_at, o.created_at) DESC, o.id DESC
+           SELECT offer.offer_status
+           FROM public.runner_job_offers AS offer
+           WHERE offer.runner_id = a.id
+             AND offer.offer_status IN ('accepted', 'declined', 'expired')
+           ORDER BY COALESCE(offer.responded_at, offer.expires_at, offer.created_at) DESC,
+                    offer.created_at DESC, offer.id DESC
            LIMIT 100
-         ) AS recent
+         ) AS offer
        ) AS acceptance ON true
        LEFT JOIN LATERAL (
          SELECT
@@ -373,7 +406,9 @@ export async function GET(request: Request) {
            AND e.period_start = date_trunc('quarter', now())::date
        ) AS points ON true
        LEFT JOIN LATERAL (
-         SELECT t.tier_key, t.label, t.sort_order
+         SELECT t.tier_key, t.label, t.sort_order, t.points_required, t.purpose, t.benefits,
+                t.support_priority, t.support_response_target_minutes,
+                t.dispatch_distance_credit_meters
          FROM public.runner_performance_tiers AS t
          WHERE t.tier_key = COALESCE(
            (
@@ -385,15 +420,19 @@ export async function GET(request: Request) {
            ),
            'silver'
          )
-           AND t.is_active = true
-         LIMIT 1
+                    LIMIT 1
        ) AS current_tier ON true
        LEFT JOIN LATERAL (
          SELECT t.tier_key, t.label, t.points_required,
-                 t.maximum_cancellation_rate
+                t.maximum_cancellation_rate, t.minimum_acceptance_score,
+                t.minimum_rating, t.minimum_completed_errands,
+                t.purpose, t.benefits, t.support_priority,
+                t.support_response_target_minutes,
+                t.dispatch_distance_credit_meters
          FROM public.runner_performance_tiers AS t
          WHERE t.is_active = true
-           AND t.sort_order = current_tier.sort_order + 1
+           AND t.sort_order > current_tier.sort_order
+         ORDER BY t.sort_order ASC
          LIMIT 1
        ) AS next_tier ON true
        WHERE a.id = $1

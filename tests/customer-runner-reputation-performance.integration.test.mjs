@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { Client, Pool } from "pg";
 
 import { isRunnerCancellationRetry } from "../apps/runner/server/reputation-performance-metrics.mjs";
+import { applyCustomerReputationEvent, customerRatingDelta, getCustomerReputationPolicy } from "../apps/runner/server/customer-reputation.mjs";
 import { sortRunnerMigrationFiles } from "../scripts/runner-migration-order.mjs";
 import { createDeclinePostHandler } from "../apps/runner/server/runner-decline-handler.ts";
 
@@ -83,6 +84,8 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       "2026-12-28-runner-dispatch-offer-attempt-history.sql",
       "2026-12-28-runner-dispatch-cancellation-snapshot-precision.sql",
       "2026-12-28-runner-reputation-performance.sql",
+      "2026-12-29-runner-customer-reputation-policy.sql",
+      "2026-12-29-runner-verified-issue-reputation-policy.sql",
     ]);
     for (const file of migrations) {
       const sql = await readFile(
@@ -92,12 +95,98 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       await runner.query(sql);
     }
 
+    const severityPolicy = await runner.query(
+      `SELECT severity, deduction_amount::text AS deduction, is_active
+       FROM public.runner_verified_issue_reputation_policy
+       ORDER BY CASE severity WHEN 'minor' THEN 1 WHEN 'moderate' THEN 2
+         WHEN 'serious' THEN 3 WHEN 'critical' THEN 4 END`,
+    );
+    assert.deepEqual(
+      severityPolicy.rows.map((row) => [row.severity, row.deduction, row.is_active]),
+      [["minor", "0.10", true], ["moderate", "0.25", true],
+       ["serious", "0.50", true], ["critical", "1.00", true]],
+    );
+    await assert.rejects(
+      runner.query(
+        `INSERT INTO public.runner_verified_issue_reputation_policy
+           (severity, deduction_amount, is_active)
+         VALUES ('critical', 5.01, true)
+         ON CONFLICT (severity) DO UPDATE SET deduction_amount = EXCLUDED.deduction_amount`,
+      ),
+      (error) => error?.code === "23514",
+    );
+
+    const defaultReputationPolicy = await getCustomerReputationPolicy(runner);
+    assert.deepEqual(defaultReputationPolicy, {
+      ratingDeltas: { 1: -0.2, 2: -0.1, 3: 0, 4: 0.1, 5: 0.2 },
+      cancellationDelta: -0.1,
+    });
+    await runner.query(
+      `UPDATE public.runner_customer_reputation_policy
+       SET adjustment = -0.35
+       WHERE policy_key = 'rating_1'`,
+    );
+    const configuredReputationPolicy = await getCustomerReputationPolicy(runner);
+    assert.equal(customerRatingDelta(1, configuredReputationPolicy.ratingDeltas), -0.35);
+
     await assert.rejects(
       runner.query(
         "UPDATE public.runner_performance_tiers SET maximum_cancellation_rate = 4.01 WHERE tier_key = 'silver'",
       ),
       (error) => error?.code === "23514",
     );
+
+    const customerRef = randomUUID();
+    const firstErrand = randomUUID();
+    await runner.query("BEGIN");
+    const lowRating = await applyCustomerReputationEvent(runner, {
+      customerRef,
+      eventType: "runner_customer_rating",
+      requestedDelta: customerRatingDelta(1),
+      description: "Runner rated Customer one star in policy integration test.",
+      sourceType: "runner_customer_rating",
+      sourceRef: firstErrand,
+      createdBy: randomUUID(),
+      metadata: { ratingScore: 1 },
+    });
+    await runner.query("COMMIT");
+    assert.equal(lowRating.currentScore, 4.80);
+    assert.equal(Number(lowRating.event.delta), -0.20);
+
+    await runner.query("BEGIN");
+    const positiveRating = await applyCustomerReputationEvent(runner, {
+      customerRef,
+      eventType: "runner_customer_rating",
+      requestedDelta: customerRatingDelta(5),
+      description: "Runner rated Customer five stars in policy integration test.",
+      sourceType: "runner_customer_rating",
+      sourceRef: randomUUID(),
+      createdBy: randomUUID(),
+      metadata: { ratingScore: 5 },
+    });
+    await runner.query("COMMIT");
+    assert.equal(positiveRating.currentScore, 5.00);
+
+    await runner.query("BEGIN");
+    const duplicateRating = await applyCustomerReputationEvent(runner, {
+      customerRef,
+      eventType: "runner_customer_rating",
+      requestedDelta: customerRatingDelta(1),
+      description: "Duplicate rating submission.",
+      sourceType: "runner_customer_rating",
+      sourceRef: firstErrand,
+      createdBy: randomUUID(),
+      metadata: { ratingScore: 1 },
+    });
+    await runner.query("COMMIT");
+    assert.equal(duplicateRating.alreadyRecorded, true);
+    assert.equal(duplicateRating.currentScore, 5.00);
+
+    const storedBalance = await runner.query(
+      "SELECT current_score::text AS score FROM public.runner_customer_reputation_balances WHERE customer_ref = $1",
+      [customerRef],
+    );
+    assert.equal(storedBalance.rows[0].score, "5.00");
     const goldTier = await runner.query(
       "SELECT points_required FROM public.runner_performance_tiers WHERE tier_key = 'gold'",
     );
@@ -212,23 +301,32 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       [[1, "declined"], [2, "declined"], [3, "accepted"]],
     );
 
-    const recentDecisionMetrics = await runner.query(
+    const lifetimeDecisionMetrics = await runner.query(
       `SELECT
          COUNT(*)::int AS sample_size,
-         COUNT(*) FILTER (WHERE offer_status = 'accepted')::int AS accepted_count
-       FROM (
-         SELECT offer_status
-         FROM public.runner_job_offers
-         WHERE job_id = $1::uuid
-           AND runner_id = $2::uuid
-           AND offer_status IN ('accepted', 'declined', 'expired')
-         ORDER BY COALESCE(responded_at, created_at) DESC, id DESC
-         LIMIT 100
-       ) AS latest_attempts`,
-      [repeatedJobId, runnerA],
+         COUNT(*) FILTER (WHERE offer_status = 'accepted')::int AS accepted_count,
+         COUNT(*) FILTER (WHERE offer_status = 'declined')::int AS declined_count,
+         COUNT(*) FILTER (WHERE offer_status = 'expired')::int AS expired_count,
+         GREATEST(
+           0,
+           LEAST(
+             100,
+             100
+               + COUNT(*) FILTER (WHERE offer_status = 'accepted')
+               - COUNT(*) FILTER (WHERE offer_status = 'declined')
+               - COUNT(*) FILTER (WHERE offer_status = 'expired')
+           )
+         )::int AS acceptance_score
+       FROM public.runner_job_offers
+       WHERE runner_id = $1::uuid
+         AND offer_status IN ('accepted', 'declined', 'expired')`,
+      [runnerA],
     );
-    assert.equal(recentDecisionMetrics.rows[0].sample_size, 3);
-    assert.equal(recentDecisionMetrics.rows[0].accepted_count, 1);
+    assert.equal(lifetimeDecisionMetrics.rows[0].sample_size, 3);
+    assert.equal(lifetimeDecisionMetrics.rows[0].accepted_count, 1);
+    assert.equal(lifetimeDecisionMetrics.rows[0].declined_count, 2);
+    assert.equal(lifetimeDecisionMetrics.rows[0].expired_count, 0);
+    assert.equal(lifetimeDecisionMetrics.rows[0].acceptance_score, 99);
 
     // The same cycle cannot append a second decision row for this job/Runner.
     const duplicateAttempt = await runner.query(

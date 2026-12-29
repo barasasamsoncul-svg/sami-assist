@@ -4,12 +4,47 @@ export type RunnerOutcome = { status: string; outcomeAt: string | number | Date 
 export type CustomerOutcome = { status: string; cancelledBy?: string };
 export type DispatchCandidate = {
   id: string;
-  tierOrder: number;
-  performancePoints: number;
-  acceptanceRate: number;
+  distanceMeters: number;
+  tierDistanceCreditMeters?: number;
+  acceptanceScore: number;
   cancellationRate: number;
   ratingAverage: number;
-  distanceMeters: number;
+};
+export type QuarterlyPerformanceTier = {
+  tierKey: string;
+  label?: string;
+  sortOrder: number;
+  pointsRequired: number | null;
+  maximumCancellationRate: number;
+  isActive: boolean;
+  isCurrent?: boolean;
+  minimumAcceptanceScore?: number | null;
+  minimumRating?: number | null;
+  minimumCompletedErrands?: number | null;
+};
+export type QuarterlyPerformanceMetrics = {
+  points: number;
+  acceptanceScore: number;
+  acceptanceSampleSize: number;
+  ratingAverage: number;
+  ratingCount?: number;
+  cancellationRate: number | null;
+  cancellationSampleSize: number;
+  completedErrands: number;
+};
+export type QuarterlyTierEvaluation = {
+  tierKey: string;
+  sortOrder: number;
+  eligible: boolean;
+  failures: string[];
+};
+export function selectQuarterlyPerformanceTier(
+  tiers: QuarterlyPerformanceTier[],
+  metrics: QuarterlyPerformanceMetrics,
+): {
+  tier: QuarterlyPerformanceTier;
+  evaluations: QuarterlyTierEvaluation[];
+  selectedTierKey: string;
 };
 export function percentageRate(numerator: number, denominator: number): number | null;
 export function isQuarterlyPromotionEligible(points: number, pointsRequired: number, cancellationRate: number, maximumCancellationRate: number, sampleSize: number): boolean;

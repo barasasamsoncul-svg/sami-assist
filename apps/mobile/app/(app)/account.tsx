@@ -33,9 +33,13 @@ type Customer = {
   phone?: string | null;
   avatar_url?: string | null;
   rating?: {
-    average: number | null;
+    score: number | null;
     count: number;
     deduction?: number;
+    policy: {
+      ratingDeltas: Record<1 | 2 | 3 | 4 | 5, number>;
+      cancellationDelta: number;
+    };
     available: boolean;
   };
   cancellation?: {
@@ -318,7 +322,7 @@ return (
           </Text>
 
           {customer?.rating?.available &&
-          customer.rating.average !== null ? (
+          customer.rating.score !== null ? (
             <View
               style={{
                 flexDirection: "row",
@@ -339,19 +343,22 @@ return (
                   fontWeight: "800",
                 }}
               >
-                {customer.rating.average.toFixed(2)}
+                {customer.rating.score.toFixed(2)}
               </Text>
 
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="About your customer rating"
                 hitSlop={8}
-                onPress={() =>
+                onPress={() => {
+                  const policy = customer.rating!.policy;
+                  const formatDelta = (value: number) =>
+                    value === 0 ? "no change" : `${value > 0 ? "+" : ""}${value.toFixed(2)}`;
                   Alert.alert(
                     "Your SaMi rating",
-                    `Your general SaMi reputation score combines Runner feedback and confirmed deductions. ${customer.rating!.deduction ? `Confirmed deductions: ${customer.rating!.deduction.toFixed(2)} points. ` : ""}Runner reviews recorded: ${customer.rating!.count}.`,
-                  )
-                }
+                    `Your reputation starts at 5.00 and changes automatically with Runner ratings: 5 stars ${formatDelta(policy.ratingDeltas[5])}, 4 stars ${formatDelta(policy.ratingDeltas[4])}, 3 stars ${formatDelta(policy.ratingDeltas[3])}, 2 stars ${formatDelta(policy.ratingDeltas[2])} and 1 star ${formatDelta(policy.ratingDeltas[1])}. Customer-initiated cancellations change your score by ${formatDelta(policy.cancellationDelta)}. ${customer.rating!.deduction ? `Reputation points lost: ${customer.rating!.deduction.toFixed(2)}. ` : ""}Runner reviews recorded: ${customer.rating!.count}.`,
+                  );
+                }}
               >
                 <Ionicons
                   name="information-circle-outline"

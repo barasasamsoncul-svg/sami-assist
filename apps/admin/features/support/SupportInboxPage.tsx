@@ -9,7 +9,15 @@ type TicketStatus = "open" | "in_progress" | "waiting_customer" | "resolved" | "
 type SupportTicket = {
   id: string;
   public_code: string;
-  customer_id?: string;
+  customer_id?: string | null;
+  requester_type?: "customer" | "runner";
+  requester_name?: string | null;
+  runner_ref?: string | null;
+  runner_tier_snapshot?: string | null;
+  support_priority?: number;
+  support_response_target_minutes?: number | null;
+  response_due_at?: string | null;
+  first_response_at?: string | null;
   related_errand_id: string | null;
   category: string;
   subject: string;
@@ -25,7 +33,7 @@ type SupportTicket = {
 
 type SupportMessage = {
   id: number | string;
-  sender_role: "customer" | "admin";
+  sender_role: "customer" | "runner" | "admin";
   sender_name: string;
   message: string;
   is_internal?: boolean;
@@ -291,7 +299,15 @@ export default function SupportInboxPage() {
                       </div>
                       <div style={{ fontWeight: 700, marginTop: 6 }}>{ticket.subject}</div>
                       <div style={{ fontSize: 12, color: "#64748B", marginTop: 5 }}>
-                        {ticket.customer_name || "Customer"} · {ticket.category}
+                        {ticket.requester_type === "runner" ? `Runner · ${ticket.runner_tier_snapshot || "Silver"}` : ticket.customer_name || "Customer"} · {ticket.category}
+                      </div>
+                      {ticket.requester_type === "runner" && Number(ticket.support_priority ?? 0) > 0 ? (
+                        <div style={{ fontSize: 11, fontWeight: 700, color: "#153A5B", marginTop: 4 }}>
+                          Priority {ticket.support_priority} · {ticket.support_response_target_minutes ? `First response target ${ticket.support_response_target_minutes} min` : "Tier priority"}
+                          {ticket.response_due_at ? ` · Due ${formatDate(ticket.response_due_at)}` : ""}
+                        </div>
+                      ) : null}
+                      <div style={{ fontSize: 11, color: "#64748B", marginTop: 5 }}>{formatDate(ticket.updated_at)}
                       </div>
                       <div style={{ fontSize: 11, color: "#64748B", marginTop: 5 }}>{formatDate(ticket.updated_at)}</div>
                     </button>
@@ -323,14 +339,22 @@ export default function SupportInboxPage() {
                     <div>
                       <div className="section-kicker">{detail.ticket.public_code} · {detail.ticket.category}</div>
                       <h2>{detail.ticket.subject}</h2>
-                      <p>{detail.ticket.customer_name || "Customer"}{detail.ticket.customer_email ? ` · ${detail.ticket.customer_email}` : ""}</p>
+                      <p>{detail.ticket.requester_type === "runner" ? `Runner · ${detail.ticket.runner_tier_snapshot || "Silver"}` : detail.ticket.customer_name || "Customer"}{detail.ticket.customer_email ? ` · ${detail.ticket.customer_email}` : ""}</p>
                     </div>
                     <span className="account-pill">{detail.ticket.status.replaceAll("_", " ")}</span>
                   </div>
 
                   <div style={{ display: "grid", gap: 6, color: "#64748B", fontSize: 12, marginBottom: 16 }}>
                     <div>Related errand: {detail.ticket.errand_public_code || "Not linked"}</div>
-                    <div>Customer ID: {detail.ticket.customer_id || "Unavailable"}</div>
+                    <div>{detail.ticket.requester_type === "runner" ? "Runner reference" : "Customer ID"}: {detail.ticket.requester_type === "runner" ? detail.ticket.runner_ref || "Unavailable" : detail.ticket.customer_id || "Unavailable"}</div>
+                    {detail.ticket.requester_type === "runner" ? (
+                      <>
+                        <div>Support queue priority: {detail.ticket.support_priority ?? 0}</div>
+                        <div>First-response target: {detail.ticket.support_response_target_minutes ? `${detail.ticket.support_response_target_minutes} minutes` : "Standard queue"}</div>
+                        <div>First response: {detail.ticket.first_response_at ? formatDate(detail.ticket.first_response_at) : "Awaiting first response"}</div>
+                        <div>Response due: {detail.ticket.response_due_at ? formatDate(detail.ticket.response_due_at) : "No tier response target"}</div>
+                      </>
+                    ) : null}
                     <div>Ticket ID: {detail.ticket.id}</div>
                     {detail.ticket.resolved_at ? <div>Resolved: {formatDate(detail.ticket.resolved_at)}</div> : null}
                   </div>

@@ -11,6 +11,14 @@ type Tier = {
   points_required: number | null;
   maximum_cancellation_rate: number | string;
   is_active: boolean;
+  purpose: string;
+  benefits: string[];
+  minimum_acceptance_score: number | string | null;
+  minimum_rating: number | string | null;
+  minimum_completed_errands: number | string | null;
+  dispatch_distance_credit_meters: number | string;
+  support_priority: number | string;
+  support_response_target_minutes: number | string | null;
 };
 
 type PointRule = {
@@ -22,11 +30,31 @@ type PointRule = {
   is_active: boolean;
 };
 
+type RunnerAcceptanceMetric = {
+  runner_id: string;
+  runner_name: string;
+  account_status: string;
+  decision_count: number;
+  accepted_count: number;
+  declined_count: number;
+  expired_count: number;
+  acceptance_score: number;
+  current_tier_key: string;
+  current_tier_label: string;
+  current_tier_points: number | string | null;
+  performance_points: number;
+  next_tier_label: string | null;
+  next_tier_points: number | string | null;
+  cancellation_sample_size: number;
+  cancellation_rate: number | string | null;
+};
+
 type ConfigResponse = {
   ok: boolean;
   error?: string;
   tiers?: Tier[];
   pointRules?: PointRule[];
+  runnerMetrics?: RunnerAcceptanceMetric[];
 };
 
 const fieldStyle = {
@@ -62,11 +90,12 @@ const QUALIFICATION_EVENTS = new Set([
 export default function RunnerPerformancePage() {
   const [tiers, setTiers] = useState<Tier[]>([]);
   const [rules, setRules] = useState<PointRule[]>([]);
+  const [runnerMetrics, setRunnerMetrics] = useState<RunnerAcceptanceMetric[]>([]);
   const [newRule, setNewRule] = useState({
     eventType: "errand_completed",
     severity: "all" as PointRule["severity"],
-    label: "Completed errand",
-    points: "",
+    label: "Completed trip",
+    points: "100",
     thresholdPercent: "",
     isActive: true,
   });
@@ -93,6 +122,7 @@ export default function RunnerPerformancePage() {
       }
       setTiers(Array.isArray(data.tiers) ? data.tiers : []);
       setRules(Array.isArray(data.pointRules) ? data.pointRules : []);
+      setRunnerMetrics(Array.isArray(data.runnerMetrics) ? data.runnerMetrics : []);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Performance settings could not be loaded.");
     } finally {
@@ -112,6 +142,12 @@ export default function RunnerPerformancePage() {
     ));
   }
 
+  function updateTierActive(tierKey: string, isActive: boolean) {
+    setTiers((current) => current.map((tier) =>
+      tier.tier_key === tierKey ? { ...tier, is_active: isActive } : tier,
+    ));
+  }
+
   function updateRule(eventType: string, severity: PointRule["severity"], changes: Partial<PointRule>) {
     setRules((current) => current.map((rule) =>
       rule.event_type === eventType && rule.severity === severity
@@ -121,8 +157,8 @@ export default function RunnerPerformancePage() {
   }
 
   function addRule() {
-    const points = Number(newRule.points);
-    if (!newRule.points.trim() || !newRule.label.trim() || !Number.isInteger(points) || points < -100000 || points > 100000) {
+    const points = Number(newRule.eventType === "errand_completed" ? 100 : newRule.points);
+    if ((!newRule.points.trim() && newRule.eventType !== "errand_completed") || !newRule.label.trim() || !Number.isInteger(points) || points < -100000 || points > 100000) {
       setError("Enter a valid point-rule label and whole-number value.");
       return;
     }
@@ -133,6 +169,10 @@ export default function RunnerPerformancePage() {
       (threshold === null || !Number.isFinite(threshold) || threshold < 0 || threshold > 100)
     ) {
       setError("Enter the qualification threshold as a percentage from 0 to 100.");
+      return;
+    }
+    if (newRule.eventType === "errand_completed" && (points !== 100 || !newRule.isActive || severity !== "all")) {
+      setError("A completed trip always awards exactly 100 points.");
       return;
     }
     if (
@@ -175,6 +215,15 @@ export default function RunnerPerformancePage() {
             tierKey: tier.tier_key,
             pointsRequired: tier.points_required,
             maximumCancellationRate: Number(tier.maximum_cancellation_rate),
+            isActive: tier.is_active,
+            purpose: tier.purpose,
+            benefits: tier.benefits,
+            minimumAcceptanceScore: tier.minimum_acceptance_score === "" ? null : tier.minimum_acceptance_score === null ? null : Number(tier.minimum_acceptance_score),
+            minimumRating: tier.minimum_rating === "" ? null : tier.minimum_rating === null ? null : Number(tier.minimum_rating),
+            minimumCompletedErrands: tier.minimum_completed_errands === "" ? null : tier.minimum_completed_errands === null ? null : Number(tier.minimum_completed_errands),
+            dispatchDistanceCreditMeters: Number(tier.dispatch_distance_credit_meters),
+            supportPriority: Number(tier.support_priority),
+            supportResponseTargetMinutes: tier.support_response_target_minutes === "" || tier.support_response_target_minutes === null ? null : Number(tier.support_response_target_minutes),
           })),
           pointRules: rules.map((rule) => ({
             eventType: rule.event_type,
@@ -261,7 +310,7 @@ export default function RunnerPerformancePage() {
             <div>
               <div className="section-kicker">RUNNER QUALITY</div>
               <h1>Performance settings</h1>
-              <p>Configure point awards and tier thresholds. The cancellation ceiling is capped at 4%. Verified incidents can use separate point deductions by severity; an All-severity rule is the fallback.</p>
+              <p>Configure point awards, tier thresholds, qualification limits and benefits. Each tier's limits and operational advantages are set here by Admin. Verified incidents can use separate point deductions by severity; an All-severity rule is the fallback.</p>
             </div>
             <div className="page-heading-actions">
               <button type="button" className="button ghost" onClick={() => void load()} disabled={loading}>Refresh</button>
@@ -275,33 +324,126 @@ export default function RunnerPerformancePage() {
           <div className="view-stack">
             <section className="surface-card">
               <div className="surface-heading">
-                <div><h2>Tier thresholds</h2><p>Points are accumulated within each three-month qualification period. Leave a threshold blank to keep that tier unavailable until configured.</p></div>
+                <div>
+                  <h2>Runner acceptance scores</h2>
+                  <p>Acceptance is a separate 100-point score. Only the latest 100 offer decisions count; system-withdrawn offers are excluded. This table also shows earned tiers and current-quarter progression.</p>
+                </div>
+                <span className="soft-count">{runnerMetrics.length} Runners</span>
+              </div>
+              {loading ? <p className="muted">Loading Runner acceptance scores…</p> : runnerMetrics.length === 0 ? (
+                <p className="muted">No Runner accounts are available.</p>
+              ) : (
+                <div style={{ overflowX: "auto" }}>
+                  <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                    <thead>
+                      <tr>
+                        <th align="left">Runner</th>
+                        <th align="left">Status</th>
+                        <th align="left">Current tier</th>
+                        <th align="right">Quarter points / next tier</th>
+                        <th align="right">Cancellation</th>
+                        <th align="right">Accepted</th>
+                        <th align="right">Declined</th>
+                        <th align="right">Expired</th>
+                        <th align="right">Decisions</th>
+                        <th align="right">Acceptance score</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {runnerMetrics.map((metric) => (
+                        <tr key={metric.runner_id}>
+                          <td style={{ padding: "10px 8px" }}>{metric.runner_name}</td>
+                          <td style={{ padding: "10px 8px", textTransform: "capitalize" }}>{metric.account_status.replaceAll("_", " ")}</td>
+                          <td style={{ padding: "10px 8px", fontWeight: 700 }}>{metric.current_tier_label}</td>
+                          <td align="right" style={{ padding: "10px 8px" }}>
+                            {metric.performance_points.toLocaleString()} pts
+                            <div style={{ color: "#64748B", fontSize: 11 }}>
+                              {metric.current_tier_points !== null && Number(metric.current_tier_points) > 0
+                                ? `Retain ${metric.current_tier_label}: ${Number(metric.current_tier_points).toLocaleString()} pts`
+                                : `Current tier: ${metric.current_tier_label}`}
+                            </div>
+                            <div style={{ color: "#64748B", fontSize: 11 }}>
+                              {metric.next_tier_label
+                                ? metric.next_tier_points === null
+                                  ? `${metric.next_tier_label}: threshold not configured`
+                                  : `Target: ${Number(metric.next_tier_points).toLocaleString()} pts`
+                                : "Highest active tier"}
+                            </div>
+                          </td>
+                          <td align="right" style={{ padding: "10px 8px" }}>
+                            {metric.cancellation_rate === null ? "—" : `${Number(metric.cancellation_rate).toFixed(1)}%`}
+                            <div style={{ color: "#64748B", fontSize: 11 }}>{metric.cancellation_sample_size} outcomes</div>
+                          </td>
+                          <td align="right" style={{ padding: "10px 8px" }}>{metric.accepted_count}</td>
+                          <td align="right" style={{ padding: "10px 8px" }}>{metric.declined_count}</td>
+                          <td align="right" style={{ padding: "10px 8px" }}>{metric.expired_count}</td>
+                          <td align="right" style={{ padding: "10px 8px" }}>{metric.decision_count}</td>
+                          <td align="right" style={{ padding: "10px 8px", fontWeight: 700 }}>{metric.acceptance_score}/100</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            <section className="surface-card">
+              <div className="surface-heading">
+                <div><h2>Tier thresholds and benefits</h2><p>One completed trip earns 100 points. Points accumulate during the three-month qualification period. Leave optional quality gates and benefits unset until SaMi defines them. Silver is the foundation tier; other tiers can be paused by Admin.</p></div>
               </div>
               {loading ? <p className="muted">Loading tiers…</p> : (
                 <div style={{ display: "grid", gap: 12 }}>
                   {tiers.map((tier) => (
-                    <div key={tier.tier_key} style={{ display: "grid", gridTemplateColumns: "minmax(130px,1fr) minmax(160px,220px) minmax(140px,180px)", gap: 12, alignItems: "center", padding: 12, border: "1px solid #E2E8F0", borderRadius: 10 }}>
-                      <div><strong>{tier.label}</strong><div style={{ color: "#64748B", fontSize: 12 }}>Rank {tier.sort_order + 1}</div></div>
+                    <div key={tier.tier_key} style={{ display: "grid", gap: 12, padding: 14, border: "1px solid #E2E8F0", borderRadius: 10 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                        <div><strong>{tier.label}</strong><div style={{ color: "#64748B", fontSize: 12 }}>Rank {tier.sort_order + 1}</div></div>
+                        <label style={{ display: "flex", gap: 7, alignItems: "center", color: "#142B3A", fontSize: 13 }}>
+                          <input type="checkbox" checked={tier.is_active} disabled={tier.sort_order === 0} onChange={(event) => updateTierActive(tier.tier_key, event.target.checked)} />
+                          Available for promotion
+                        </label>
+                      </div>
                       <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
-                        Required points
-                        <input type="number" min={0} step={1} value={tier.points_required ?? ""} disabled={tier.sort_order === 0} onChange={(event) => updateTier(tier.tier_key, event.target.value)} style={fieldStyle} />
+                        Why this tier exists
+                        <textarea value={tier.purpose || ""} maxLength={500} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, purpose: event.target.value } : item))} rows={2} style={{ ...fieldStyle, minHeight: 72 }} />
                       </label>
                       <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
-                        Maximum cancellation rate (%)
-                        <input
-                          type="number"
-                          min={0}
-                          max={4}
-                          step={0.1}
-                          value={tier.maximum_cancellation_rate}
-                          onChange={(event) => setTiers((current) => current.map((item) =>
-                            item.tier_key === tier.tier_key
-                              ? { ...item, maximum_cancellation_rate: event.target.value }
-                              : item
-                          ))}
-                          style={fieldStyle}
-                        />
+                        Benefits (one per line)
+                        <textarea value={(tier.benefits || []).join("\n")} maxLength={1800} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, benefits: event.target.value.split("\n").map((value) => value.trim()).filter(Boolean) } : item))} rows={3} style={{ ...fieldStyle, minHeight: 88 }} placeholder="Only list benefits SaMi is ready to deliver." />
                       </label>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(170px,1fr))", gap: 10 }}>
+                        <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
+                          Required quarterly points
+                          <input type="number" min={0} step={1} value={tier.points_required ?? ""} disabled={tier.sort_order === 0} onChange={(event) => updateTier(tier.tier_key, event.target.value)} style={fieldStyle} placeholder="Not configured" />
+                        </label>
+                        <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
+                          Maximum cancellation rate (%)
+                          <input type="number" min={0} max={100} step={0.1} value={tier.maximum_cancellation_rate} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, maximum_cancellation_rate: event.target.value } : item))} style={fieldStyle} />
+                        </label>
+                        <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
+                          Minimum acceptance score /100
+                          <input type="number" min={0} max={100} step={1} value={tier.minimum_acceptance_score ?? ""} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, minimum_acceptance_score: event.target.value === "" ? null : Number(event.target.value) } : item))} style={fieldStyle} placeholder="Not configured" />
+                        </label>
+                        <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
+                          Minimum Runner rating /5
+                          <input type="number" min={0} max={5} step={0.01} value={tier.minimum_rating ?? ""} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, minimum_rating: event.target.value === "" ? null : Number(event.target.value) } : item))} style={fieldStyle} placeholder="Not configured" />
+                        </label>
+                        <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
+                          Minimum completed trips in period
+                          <input type="number" min={0} step={1} value={tier.minimum_completed_errands ?? ""} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, minimum_completed_errands: event.target.value === "" ? null : Number(event.target.value) } : item))} style={fieldStyle} placeholder="Not configured" />
+                        </label>
+                        <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
+                          Dispatch distance credit (metres)
+                          <input type="number" min={0} max={2147483647} step={1} value={tier.dispatch_distance_credit_meters} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, dispatch_distance_credit_meters: Number(event.target.value) } : item))} style={fieldStyle} />
+                        </label>
+                        <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
+                          Support priority (higher value = higher priority)
+                          <input type="number" min={0} max={32767} step={1} value={tier.support_priority} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, support_priority: Number(event.target.value) } : item))} style={fieldStyle} />
+                        </label>
+                        <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
+                          First-response target (minutes)
+                          <input type="number" min={1} max={2147483647} step={1} value={tier.support_response_target_minutes ?? ""} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, support_response_target_minutes: event.target.value === "" ? null : Number(event.target.value) } : item))} style={fieldStyle} placeholder="Not configured" />
+                        </label>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -329,7 +471,7 @@ export default function RunnerPerformancePage() {
                         <option value="critical">Critical</option>
                       </select>
                       <input aria-label={"Label for " + rule.event_type + " " + rule.severity} value={rule.label} onChange={(event) => updateRule(rule.event_type, rule.severity, { label: event.target.value })} style={fieldStyle} />
-                      <input aria-label={"Points for " + rule.event_type + " " + rule.severity} type="number" step={1} value={rule.points} onChange={(event) => updateRule(rule.event_type, rule.severity, { points: Number(event.target.value) })} style={fieldStyle} />
+                      <input aria-label={"Points for " + rule.event_type + " " + rule.severity} type="number" step={1} value={rule.event_type === "errand_completed" ? 100 : rule.points} disabled={rule.event_type === "errand_completed"} onChange={(event) => updateRule(rule.event_type, rule.severity, { points: Number(event.target.value) })} style={fieldStyle} />
                       <input
                         aria-label={`Qualification threshold percentage for ${rule.event_type}`}
                         type="number"
@@ -344,7 +486,7 @@ export default function RunnerPerformancePage() {
                         placeholder="Threshold %"
                         style={fieldStyle}
                       />
-                      <label style={{ display: "flex", gap: 7, alignItems: "center", color: "#142B3A", fontSize: 13 }}><input type="checkbox" checked={rule.is_active} onChange={(event) => updateRule(rule.event_type, rule.severity, { is_active: event.target.checked })} /> Active</label>
+                      <label style={{ display: "flex", gap: 7, alignItems: "center", color: "#142B3A", fontSize: 13 }}><input type="checkbox" checked={rule.event_type === "errand_completed" ? true : rule.is_active} disabled={rule.event_type === "errand_completed"} onChange={(event) => updateRule(rule.event_type, rule.severity, { is_active: event.target.checked })} /> {rule.event_type === "errand_completed" ? "Required" : "Active"}</label>
                     </div>
                   ))}
                 </div>

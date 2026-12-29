@@ -10,6 +10,7 @@ import {
   errorResponse,
   isRecord,
 } from "@/apps/runner/server/http";
+import { applyCustomerReputationEvent, customerRatingDelta, getCustomerReputationPolicy } from "@/apps/runner/server/customer-reputation.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -644,25 +645,53 @@ export async function POST(
      * as the completion update.
      */
     if (action === "submit_completion") {
+      if (ratingScore === null) {
+        await client.query("ROLLBACK");
+        return errorResponse("A valid Customer rating is required before completion.", 409);
+      }
+      const score = ratingScore;
+
       await client.query(
         `INSERT INTO public.runner_customer_ratings (
-           job_id,
-           customer_errand_ref,
-           runner_id,
-           score,
-           reason
+           job_id, customer_errand_ref, runner_id, score, reason
          )
          VALUES ($1, $2, $3, $4, $5)`,
         [
-          id,
-          job.customer_errand_ref,
-          auth.runner.id,
-          ratingScore,
-          ratingScore !== null && ratingScore < 3
-            ? ratingReasonLabel
-            : null,
+          id, job.customer_errand_ref, auth.runner.id, ratingScore,
+          ratingScore !== null && ratingScore < 3 ? ratingReasonLabel : null,
         ],
       );
+
+      const customerOwner = await customerQuery<{ customer_id: string }>(
+        `SELECT customer_id::text AS customer_id
+         FROM public.errands
+         WHERE id = $1::uuid
+         LIMIT 1`,
+        [job.customer_errand_ref],
+      );
+      const customerRef = customerOwner.rows[0]?.customer_id;
+      if (!customerRef) {
+        await client.query("ROLLBACK");
+        return errorResponse("The Customer account for this errand could not be verified.", 409);
+      }
+
+      const reputationPolicy = await getCustomerReputationPolicy(client);
+      await applyCustomerReputationEvent(client, {
+        customerRef,
+        eventType: "runner_customer_rating",
+        requestedDelta: customerRatingDelta(score, reputationPolicy.ratingDeltas),
+        description: `Runner rated Customer ${score}/5 after completing errand ${job.public_code}.`,
+        sourceType: "runner_customer_rating",
+        sourceRef: id,
+        createdBy: auth.runner.id,
+        metadata: {
+          errandId: job.customer_errand_ref,
+          runnerJobId: id,
+          runnerId: auth.runner.id,
+          ratingScore: score,
+          ratingReason: score < 3 ? ratingReasonLabel : null,
+        },
+      });
     }
 
     const updated = await client.query<{
@@ -861,15 +890,12 @@ export async function POST(
            runner_id, job_id, event_type, points, source_type,
            source_ref, period_start, description
          )
-         SELECT $1::uuid, $2::uuid, rule.event_type, rule.points,
-                'runner_job_completed', $2::text,
-                date_trunc('quarter', now())::date,
-                'Runner completed the SaMi errand.'
-         FROM public.runner_performance_point_rules AS rule
-         WHERE rule.event_type = 'errand_completed'
-           AND rule.severity = 'all'
-           AND rule.is_active = true
-           AND rule.points <> 0
+         VALUES (
+           $1::uuid, $2::uuid, 'errand_completed', 100,
+           'runner_job_completed', $2::text,
+           date_trunc('quarter', now())::date,
+           'Completed trip earns 100 performance points.'
+         )
          ON CONFLICT (runner_id, source_type, source_ref) DO NOTHING`,
         [auth.runner.id, id],
       );

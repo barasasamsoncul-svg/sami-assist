@@ -233,7 +233,7 @@ return (
           })}
         </View>
 
-        {/* REASONS: ONLY FOR RATINGS 1, 2 OR 3 */}
+        {/* REASONS: ONLY FOR RATINGS 1 OR 2 */}
         {requiresReason ? (
           <View style={styles.reasonsList}>
             {loadingReasons ? (

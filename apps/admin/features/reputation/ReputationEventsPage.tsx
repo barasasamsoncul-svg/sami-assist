@@ -40,7 +40,21 @@ type ResolvedTicket = {
 type TicketLookupResponse = {
   ok: boolean;
   error?: string;
+  ticket?: { id: string; customerId: string; errandId: string };
   runner?: { id: string; jobId: string };
+};
+
+type SeverityPolicy = {
+  severity: "minor" | "moderate" | "serious" | "critical";
+  deduction_amount: number | string;
+  is_active: boolean;
+};
+
+type SeverityPolicyResponse = {
+  ok: boolean;
+  error?: string;
+  message?: string;
+  policies?: SeverityPolicy[];
 };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -62,7 +76,7 @@ export default function ReputationEventsPage() {
   const [reversesEventId, setReversesEventId] = useState("");
   const [severity, setSeverity] = useState("minor");
   const [description, setDescription] = useState("");
-  const [sourceType, setSourceType] = useState<"admin_review" | "support_ticket">("admin_review");
+  const [sourceType, setSourceType] = useState<"admin_review" | "support_ticket">("support_ticket");
   const [sourceRef, setSourceRef] = useState("");
   const [resolvedTickets, setResolvedTickets] = useState<ResolvedTicket[]>([]);
   const [selectedTicketId, setSelectedTicketId] = useState("");
@@ -87,16 +101,92 @@ export default function ReputationEventsPage() {
   const [ledgerNextOffset, setLedgerNextOffset] = useState(0);
   const [ledgerLoadingMore, setLedgerLoadingMore] = useState(false);
   const [ledgerMoreError, setLedgerMoreError] = useState("");
+  const [severityPolicies, setSeverityPolicies] = useState<SeverityPolicy[]>([]);
+  const [severityPolicyLoading, setSeverityPolicyLoading] = useState(true);
+  const [severityPolicySaving, setSeverityPolicySaving] = useState(false);
+  const [severityPolicyError, setSeverityPolicyError] = useState("");
+  const [severityPolicyNotice, setSeverityPolicyNotice] = useState("");
 
-  const deductions: Record<string, string> = {
-    minor: "0.10",
-    moderate: "0.25",
-    serious: "0.50",
-    critical: "1.00",
-  };
+  const activeSeverityPolicy = severityPolicies.find(
+    (policy) => policy.severity === severity && policy.is_active,
+  );
 
   useEffect(() => {
-    if (subjectType !== "runner" || sourceType !== "support_ticket") {
+    let active = true;
+    setSeverityPolicyLoading(true);
+    setSeverityPolicyError("");
+    fetch("/api/admin/reputation-severity-policy", {
+      credentials: "same-origin",
+      cache: "no-store",
+    })
+      .then(async (response) => {
+        if (response.status === 401) {
+          window.location.assign("/admin/login");
+          throw new Error("Administrator session expired.");
+        }
+        const data = (await response.json()) as SeverityPolicyResponse;
+        if (!response.ok || !data.ok || !Array.isArray(data.policies)) {
+          throw new Error(data.error || "Verified-issue deduction settings could not be loaded.");
+        }
+        if (active) {
+          setSeverityPolicies(data.policies);
+          setSeverity((current) =>
+            data.policies!.some((item) => item.severity === current && item.is_active)
+              ? current
+              : data.policies!.find((item) => item.is_active)?.severity ?? "minor",
+          );
+        }
+      })
+      .catch((cause) => {
+        if (active) {
+          setSeverityPolicyError(
+            cause instanceof Error ? cause.message : "Verified-issue deduction settings could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setSeverityPolicyLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  async function saveSeverityPolicy() {
+    setSeverityPolicySaving(true);
+    setSeverityPolicyError("");
+    setSeverityPolicyNotice("");
+    try {
+      const policies = severityPolicies.map((policy) => ({
+        severity: policy.severity,
+        deductionAmount: Number(policy.deduction_amount),
+        isActive: policy.is_active,
+      }));
+      const response = await fetch("/api/admin/reputation-severity-policy", {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ policies }),
+      });
+      if (response.status === 401) {
+        window.location.assign("/admin/login");
+        return;
+      }
+      const data = (await response.json()) as SeverityPolicyResponse;
+      if (!response.ok || !data.ok || !Array.isArray(data.policies)) {
+        throw new Error(data.error || "Verified-issue deduction settings could not be saved.");
+      }
+      setSeverityPolicies(data.policies);
+      setSeverityPolicyNotice(data.message || "Verified-issue deduction settings saved.");
+    } catch (cause) {
+      setSeverityPolicyError(
+        cause instanceof Error ? cause.message : "Verified-issue deduction settings could not be saved.",
+      );
+    } finally {
+      setSeverityPolicySaving(false);
+    }
+  }
+
+  useEffect(() => {
+    if (sourceType !== "support_ticket") {
       setResolvedTickets([]);
       setTicketPaging({
         resolvedOffset: 0,
@@ -343,7 +433,7 @@ export default function ReputationEventsPage() {
 
     try {
       const response = await fetch(
-        `/api/admin/reputation-events?ticketId=${encodeURIComponent(ticketId)}`,
+        `/api/admin/reputation-events?ticketId=${encodeURIComponent(ticketId)}&subjectType=${subjectType}`,
         { credentials: "same-origin", cache: "no-store" },
       );
       if (response.status === 401) {
@@ -351,10 +441,18 @@ export default function ReputationEventsPage() {
         return;
       }
       const data = (await response.json()) as TicketLookupResponse;
-      if (!response.ok || !data.ok || !data.runner?.id) {
-        throw new Error(data.error || "The Runner assigned to this support ticket could not be identified.");
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || "The selected support ticket could not be verified.");
       }
-      setSubjectRef(data.runner.id);
+      const accountRef = subjectType === "customer"
+        ? data.ticket?.customerId
+        : data.runner?.id;
+      if (!accountRef) {
+        throw new Error(subjectType === "customer"
+          ? "The Customer who owns this support ticket could not be identified."
+          : "The Runner assigned to this support ticket could not be identified.");
+      }
+      setSubjectRef(accountRef);
     } catch (cause) {
       setTicketLookupError(
         cause instanceof Error ? cause.message : "The support ticket could not be verified.",
@@ -377,10 +475,6 @@ export default function ReputationEventsPage() {
     }
     if (eventKind === "reversal" && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(reversesEventId.trim())) {
       setError("Enter the original verified deduction event UUID to reverse.");
-      return;
-    }
-    if (eventKind === "reversal" && sourceType !== "admin_review") {
-      setError("A reversal must use an Admin review record as its evidence source.");
       return;
     }
 
@@ -514,7 +608,7 @@ export default function ReputationEventsPage() {
               <div className="surface-heading">
                 <div>
                   <h2>Record a verified issue</h2>
-                  <p>The account reference must be the Customer UUID or Runner UUID. When using a support ticket, the server checks that the Customer owns it or that the selected Runner was assigned to its linked errand.</p>
+                  <p>Customer deductions and reversals must be supported by a resolved or closed ticket linked to that Customer's errand. Runner decisions may use a verified Admin review or a resolved support ticket linked to the Runner's assignment.</p>
                 </div>
               </div>
 
@@ -524,12 +618,14 @@ export default function ReputationEventsPage() {
                   <select value={subjectType} onChange={(event) => {
                     const next = event.target.value as "customer" | "runner";
                     setSubjectType(next);
-                    if (next === "customer" && sourceType === "support_ticket") {
-                      setSourceType("admin_review");
-                      setSourceRef("");
-                      setSelectedTicketId("");
-                      setTicketLookupError("");
+                    setSourceType(next === "customer" ? "support_ticket" : "admin_review");
+                    if (next === "customer" && eventKind === "good_behaviour") {
+                      setEventKind("complaint");
                     }
+                    setSourceRef("");
+                    setSelectedTicketId("");
+                    setSubjectRef("");
+                    setTicketLookupError("");
                   }} style={fieldStyle}>
                     <option value="customer">Customer</option>
                     <option value="runner">Runner</option>
@@ -546,8 +642,8 @@ export default function ReputationEventsPage() {
                   <select value={eventKind} onChange={(event) => {
                     const next = event.target.value;
                     setEventKind(next);
-                    if (next === "reversal" || next === "good_behaviour") {
-                      setSourceType("admin_review");
+                    if (next === "good_behaviour") {
+                      setSourceType(subjectType === "customer" ? "support_ticket" : "admin_review");
                       setSourceRef("");
                       setSelectedTicketId("");
                       setTicketLookupError("");
@@ -563,17 +659,20 @@ export default function ReputationEventsPage() {
 
                 <label style={{ display: "grid", gap: 6, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
                   Severity
-                  <select value={severity} disabled={eventKind === "reversal" || eventKind === "good_behaviour"} onChange={(event) => setSeverity(event.target.value)} style={fieldStyle}>
-                    <option value="minor">Minor · −0.10</option>
-                    <option value="moderate">Moderate · −0.25</option>
-                    <option value="serious">Serious · −0.50</option>
-                    <option value="critical">Critical · −1.00</option>
+                  <select value={severity} disabled={eventKind === "reversal" || eventKind === "good_behaviour" || severityPolicyLoading || !severityPolicies.length} onChange={(event) => setSeverity(event.target.value)} style={fieldStyle}>
+                    {severityPolicies.map((policy) => (
+                      <option key={policy.severity} value={policy.severity} disabled={!policy.is_active}>
+                        {policy.severity.charAt(0).toUpperCase() + policy.severity.slice(1)}
+                        {" · −"}{Number(policy.deduction_amount).toFixed(2)}
+                        {!policy.is_active ? " · inactive" : ""}
+                      </option>
+                    ))}
                   </select>
                 </label>
 
                 <label style={{ display: "grid", gap: 6, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
                   Evidence source
-                  <select value={sourceType} disabled={eventKind === "reversal"} onChange={(event) => {
+                  <select value={sourceType} onChange={(event) => {
                     const next = event.target.value as "admin_review" | "support_ticket";
                     setSourceType(next);
                     window.sessionStorage.removeItem("sami-admin-reputation-incident-ref");
@@ -582,8 +681,8 @@ export default function ReputationEventsPage() {
                     setSubjectRef("");
                     setTicketLookupError("");
                   }} style={fieldStyle}>
-                    <option value="admin_review">Admin review record</option>
-                    {subjectType === "runner" ? <option value="support_ticket">Resolved support ticket</option> : null}
+                    {subjectType === "runner" ? <option value="admin_review">Admin review record</option> : null}
+                    <option value="support_ticket">Resolved support ticket</option>
                   </select>
                 </label>
 
@@ -599,7 +698,7 @@ export default function ReputationEventsPage() {
                       ))}
                     </select>
                   ) : (
-                    <input value="" disabled placeholder="Use Admin review record for Customer issues" style={fieldStyle} />
+                    <input value="" disabled placeholder="Runner Admin review does not require a support ticket" style={fieldStyle} />
                   )}
                 </label>
                 {sourceType === "support_ticket" && (ticketPaging.resolvedHasMore || ticketPaging.closedHasMore) ? (
@@ -622,7 +721,7 @@ export default function ReputationEventsPage() {
               ) : null}
 
               {sourceType === "support_ticket" && ticketLookupError ? <div className="alert error" role="alert">{ticketLookupError}</div> : null}
-              {sourceType === "support_ticket" && subjectRef ? <div className="alert" role="status">The ticket is verified and linked to Runner {subjectRef}.</div> : null}
+              {sourceType === "support_ticket" && subjectRef ? <div className="alert" role="status">The ticket is verified and linked to {subjectType === "customer" ? "Customer" : "Runner"} {subjectRef}.</div> : null}
               {sourceType === "support_ticket" && !loadingTickets && resolvedTickets.length === 0 && !ticketLookupError ? <div className="alert" role="status">No resolved or closed support tickets are available.</div> : null}
 
               <label style={{ display: "grid", gap: 6, marginTop: 16, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
@@ -642,12 +741,14 @@ export default function ReputationEventsPage() {
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, marginTop: 18, flexWrap: "wrap" }}>
                 <span style={{ color: "#64748B", fontSize: 13 }}>
                   {eventKind === "reversal"
-                    ? "This action restores the original verified deduction once and records the reversal."
+                    ? "This action restores the original automatic or verified deduction once and records the reversal."
                     : eventKind === "good_behaviour"
                       ? "This records verified positive conduct and applies only the configured performance points."
-                      : `This action deducts ${deductions[severity]} points and is retained in the reputation audit ledger.`}
+                      : activeSeverityPolicy
+                      ? `This action deducts ${Number(activeSeverityPolicy.deduction_amount).toFixed(2)} reputation points and is retained in the audit ledger.`
+                      : "No active deduction is configured for this severity. Save an active Admin policy before recording this issue."}
                 </span>
-                <button type="button" className="button" disabled={saving || !verified} onClick={() => void submit()}>
+                <button type="button" className="button" disabled={saving || !verified || severityPolicyLoading || ((eventKind !== "reversal" && eventKind !== "good_behaviour") && !activeSeverityPolicy)} onClick={() => void submit()}>
                   {saving ? "Recording…" : eventKind === "reversal" ? "Reverse deduction" : eventKind === "good_behaviour" ? "Record good behaviour" : "Apply verified deduction"}
                 </button>
               </div>
@@ -696,7 +797,7 @@ export default function ReputationEventsPage() {
                                     className="button ghost"
                                     onClick={() => {
                                       setEventKind("reversal");
-                                      setSourceType("admin_review");
+                                      setSourceType(subjectType === "customer" ? "support_ticket" : "admin_review");
                                       setSourceRef("");
                                       setSelectedTicketId("");
                                       setReversesEventId(item.id);
@@ -724,16 +825,58 @@ export default function ReputationEventsPage() {
             </section>
 
             <section className="surface-card">
-              <div className="surface-heading"><div><h2>Deduction rules</h2><p>These are the current severity weights used by both Customer and Runner general reputation scores.</p></div></div>
-              <div className="metrics-grid four">
-                {Object.entries(deductions).map(([key, amount]) => (
-                  <div className="metric-card" key={key}>
-                    <div className="metric-label">{key}</div>
-                    <div className="metric-value">−{amount}</div>
-                  </div>
-                ))}
+              <div className="surface-heading">
+                <div>
+                  <h2>Verified-issue deduction policy</h2>
+                  <p>Configure reputation deductions independently from Runner performance points. Changes apply to new verified cases; existing ledger entries remain unchanged.</p>
+                </div>
+                <button type="button" className="button" onClick={() => void saveSeverityPolicy()} disabled={severityPolicyLoading || severityPolicySaving || severityPolicies.length !== 4}>
+                  {severityPolicySaving ? "Saving…" : "Save deduction policy"}
+                </button>
               </div>
-              <p style={{ color: "#64748B", fontSize: 13, marginTop: 14 }}>Customer-initiated errand cancellations use their separate automatic −0.10 rule. Runner-initiated accepted-errand cancellations affect cancellation rate and dispatch priority, not the Runner's star rating.</p>
+              {severityPolicyLoading ? <p className="muted">Loading severity policy…</p> : null}
+              {severityPolicyError ? <div className="alert error" role="alert">{severityPolicyError}</div> : null}
+              {severityPolicyNotice ? <div className="alert" role="status">{severityPolicyNotice}</div> : null}
+              {severityPolicies.length ? (
+                <div style={{ display: "grid", gap: 10 }}>
+                  {severityPolicies.map((policy) => (
+                    <div key={policy.severity} style={{ display: "grid", gridTemplateColumns: "minmax(130px,1fr) minmax(150px,220px) minmax(160px,220px)", gap: 12, alignItems: "center", padding: 12, border: "1px solid #E2E8F0", borderRadius: 10 }}>
+                      <strong style={{ textTransform: "capitalize", color: "#142B3A" }}>{policy.severity}</strong>
+                      <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
+                        Reputation deduction (0–5)
+                        <input
+                          type="number"
+                          min={0}
+                          max={5}
+                          step={0.01}
+                          value={policy.deduction_amount}
+                          onChange={(event) => setSeverityPolicies((current) => current.map((item) =>
+                            item.severity === policy.severity
+                              ? { ...item, deduction_amount: event.target.value }
+                              : item
+                          ))}
+                          style={fieldStyle}
+                        />
+                      </label>
+                      <label style={{ display: "flex", gap: 8, alignItems: "center", color: "#142B3A", fontSize: 13 }}>
+                        <input
+                          type="checkbox"
+                          checked={policy.is_active}
+                          onChange={(event) => setSeverityPolicies((current) => current.map((item) =>
+                            item.severity === policy.severity
+                              ? { ...item, is_active: event.target.checked }
+                              : item
+                          ))}
+                        />
+                        Apply to new verified cases
+                      </label>
+                    </div>
+                  ))}
+                </div>
+              ) : !severityPolicyLoading && !severityPolicyError ? (
+                <p className="muted">No severity rules are configured.</p>
+              ) : null}
+              <p style={{ color: "#64748B", fontSize: 13, marginTop: 14 }}>Customer-initiated errand cancellations use their separate automatic policy. Runner-initiated accepted-errand cancellations affect cancellation rate and dispatch priority, not the Runner's star rating.</p>
             </section>
           </div>
 

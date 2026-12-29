@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { applyRatingDelta, percentageRate } from "@/apps/runner/server/reputation-performance-metrics.mjs";
+import { percentageRate } from "@/apps/runner/server/reputation-performance-metrics.mjs";
+import { DEFAULT_CUSTOMER_REPUTATION_POLICY } from "@/apps/runner/server/customer-reputation.mjs";
 import { getCurrentUser } from "@/lib/auth";
 import { query } from "@/lib/db";
 import { createR2ReadUrl } from "@/lib/storage/r2";
@@ -72,10 +73,23 @@ export async function GET(request: Request) {
       return error("Your customer profile could not be found.", 404);
     }
     
-    let rating = {
-      average: 5,
+    let rating: {
+      score: number;
+      count: number;
+      deduction: number;
+      policy: {
+        ratingDeltas: Record<1 | 2 | 3 | 4 | 5, number>;
+        cancellationDelta: number;
+      };
+      available: boolean;
+    } = {
+      score: 5,
       count: 0,
       deduction: 0,
+      policy: {
+        ratingDeltas: { ...DEFAULT_CUSTOMER_REPUTATION_POLICY.ratingDeltas },
+        cancellationDelta: DEFAULT_CUSTOMER_REPUTATION_POLICY.cancellationDelta,
+      },
       available: true,
     };
     let cancellation = {
@@ -114,21 +128,19 @@ export async function GET(request: Request) {
         )
         .map((item) => item.id);
 
-      const [feedbackResult, reputationResult, cancellationResult] =
+      const [feedbackResult, reputationResult, cancellationResult, policyResult] =
         await Promise.all([
-          runnerQuery<{ average: number | string; count: number | string }>(
-            `SELECT
-               COALESCE(ROUND(AVG(score)::numeric, 2), 5.00) AS average,
-               COUNT(*)::int AS count
+          runnerQuery<{ count: number | string }>(
+            `SELECT COUNT(*)::int AS count
              FROM public.runner_customer_ratings
              WHERE customer_errand_ref = ANY($1::text[])`,
             [errandRefs],
           ),
-          runnerQuery<{ delta: number | string }>(
-            `SELECT COALESCE(SUM(delta), 0)::numeric(8,2) AS delta
-             FROM public.runner_reputation_events
-             WHERE subject_type = 'customer'
-               AND subject_ref = $1`,
+          runnerQuery<{ current_score: number | string }>(
+            `SELECT current_score
+             FROM public.runner_customer_reputation_balances
+             WHERE customer_ref = $1
+             LIMIT 1`,
             [profile.id],
           ),
           runnerQuery<{ cancelled_count: number | string }>(
@@ -137,23 +149,43 @@ export async function GET(request: Request) {
              WHERE subject_type = 'customer'
                AND subject_ref = $1
                AND event_type = 'customer_cancellation'
-               AND delta = -0.10
                AND source_ref = ANY($2::text[])`,
             [profile.id, finalizedErrandRefs],
+          ),
+          runnerQuery<{ policy_key: string; adjustment: number | string }>(
+            `SELECT policy_key, adjustment
+             FROM public.runner_customer_reputation_policy`,
           ),
         ]);
 
       const feedback = feedbackResult.rows[0];
-      const reputationDelta = Number(reputationResult.rows[0]?.delta ?? 0);
-      const deduction = Math.max(0, -reputationDelta);
-      const baseRating = Number(feedback?.average ?? 5);
+      const policy: {
+        ratingDeltas: Record<1 | 2 | 3 | 4 | 5, number>;
+        cancellationDelta: number;
+      } = {
+        ratingDeltas: { ...DEFAULT_CUSTOMER_REPUTATION_POLICY.ratingDeltas },
+        cancellationDelta: DEFAULT_CUSTOMER_REPUTATION_POLICY.cancellationDelta,
+      };
+      for (const row of policyResult.rows) {
+        const adjustment = Number(row.adjustment);
+        if (!Number.isFinite(adjustment)) continue;
+        if (/^rating_[1-5]$/.test(row.policy_key)) {
+          const score = Number(row.policy_key.slice(-1)) as 1 | 2 | 3 | 4 | 5;
+          policy.ratingDeltas[score] = adjustment;
+        } else if (row.policy_key === "customer_cancellation") {
+          policy.cancellationDelta = adjustment;
+        }
+      }
+      const currentScore = Number(reputationResult.rows[0]?.current_score ?? 5);
+      const deduction = Math.max(0, 5 - currentScore);
       const errandCount = finalizedErrandRefs.length;
       const cancelledCount = Number(cancellationResult.rows[0]?.cancelled_count ?? 0);
 
       rating = {
-        average: applyRatingDelta(baseRating, reputationDelta),
+        score: Number(currentScore.toFixed(2)),
         count: Number(feedback?.count ?? 0),
         deduction: Number(deduction.toFixed(2)),
+        policy,
         available: true,
       };
 

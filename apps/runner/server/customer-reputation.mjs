@@ -1,0 +1,162 @@
+import { applyRatingDelta } from "./reputation-performance-metrics.mjs";
+
+export const CUSTOMER_RATING_DELTAS = Object.freeze({
+  1: -0.20,
+  2: -0.10,
+  3: 0.00,
+  4: 0.10,
+  5: 0.20,
+});
+
+export const DEFAULT_CUSTOMER_REPUTATION_POLICY = Object.freeze({
+  ratingDeltas: CUSTOMER_RATING_DELTAS,
+  cancellationDelta: -0.10,
+});
+
+export async function getCustomerReputationPolicy(client) {
+  let result;
+  try {
+    result = await client.query(
+      `SELECT policy_key, adjustment
+       FROM public.runner_customer_reputation_policy`,
+    );
+  } catch (cause) {
+    if (cause && typeof cause === "object" && cause.code === "42P01") {
+      return DEFAULT_CUSTOMER_REPUTATION_POLICY;
+    }
+    throw cause;
+  }
+
+  const policy = {
+    ratingDeltas: { ...CUSTOMER_RATING_DELTAS },
+    cancellationDelta: DEFAULT_CUSTOMER_REPUTATION_POLICY.cancellationDelta,
+  };
+  for (const row of result.rows) {
+    const value = Number(row.adjustment);
+    if (!Number.isFinite(value)) continue;
+    if (["rating_1", "rating_2", "rating_3", "rating_4", "rating_5"].includes(row.policy_key)) {
+      const score = Number(row.policy_key.slice(-1));
+      policy.ratingDeltas[score] = value;
+    } else if (row.policy_key === "customer_cancellation") {
+      policy.cancellationDelta = value;
+    }
+  }
+  return policy;
+}
+
+export function customerRatingDelta(score, ratingDeltas = CUSTOMER_RATING_DELTAS) {
+  if (!Number.isInteger(score) || !Object.hasOwn(ratingDeltas, score)) {
+    throw new RangeError("Customer ratings must be whole stars from 1 to 5.");
+  }
+  return Number(ratingDeltas[score]);
+}
+
+export function calculateCustomerReputationAdjustment(currentScore, requestedDelta) {
+  if (!Number.isFinite(Number(currentScore)) || !Number.isFinite(requestedDelta)) {
+    throw new TypeError("Customer reputation values must be finite numbers.");
+  }
+  const before = Number(Math.max(0, Math.min(5, Number(currentScore))).toFixed(2));
+  const after = applyRatingDelta(before, requestedDelta);
+  return {
+    scoreBefore: before,
+    scoreAfter: after,
+    appliedDelta: Number((after - before).toFixed(2)),
+  };
+}
+
+/**
+ * Apply a Customer event inside the caller's existing Runner-database
+ * transaction. A per-Customer row lock serialises ratings, cancellations
+ * and Admin corrections. The unique source key makes retries idempotent.
+ */
+export async function applyCustomerReputationEvent(client, input) {
+  const customerRef = String(input.customerRef || "").trim();
+  const sourceType = String(input.sourceType || "").trim();
+  const sourceRef = String(input.sourceRef || "").trim();
+  const description = String(input.description || "").trim();
+  if (!customerRef || !sourceType || !sourceRef || description.length < 2 || description.length > 1200) {
+    throw new TypeError("A Customer, event source and event description are required.");
+  }
+  if (!Number.isFinite(input.requestedDelta) || input.requestedDelta < -5 || input.requestedDelta > 5) {
+    throw new RangeError("Customer reputation adjustments must be between -5.00 and 5.00.");
+  }
+
+  await client.query(
+    `INSERT INTO public.runner_customer_reputation_balances (customer_ref)
+     VALUES ($1)
+     ON CONFLICT (customer_ref) DO NOTHING`,
+    [customerRef],
+  );
+  const balanceResult = await client.query(
+    `SELECT current_score
+     FROM public.runner_customer_reputation_balances
+     WHERE customer_ref = $1
+     FOR UPDATE`,
+    [customerRef],
+  );
+  const balance = balanceResult.rows[0];
+  if (!balance) throw new Error("The Customer reputation balance could not be locked.");
+
+  const findExisting = () => client.query(
+    `SELECT id::text AS id, subject_type, subject_ref, event_type, severity,
+            delta, description, source_type, source_ref,
+            metadata->>'reversesEventId' AS reverses_event_id,
+            created_at::text AS created_at
+     FROM public.runner_reputation_events
+     WHERE subject_type = 'customer'
+       AND subject_ref = $1
+       AND source_type = $2
+       AND source_ref = $3
+     LIMIT 1`,
+    [customerRef, sourceType, sourceRef],
+  );
+  const existing = await findExisting();
+  if (existing.rows[0]) {
+    return { alreadyRecorded: true, currentScore: Number(balance.current_score), event: existing.rows[0] };
+  }
+
+  const adjustment = calculateCustomerReputationAdjustment(Number(balance.current_score), input.requestedDelta);
+  const metadata = {
+    ...(input.metadata && typeof input.metadata === "object" ? input.metadata : {}),
+    requestedDelta: Number(input.requestedDelta.toFixed(2)),
+    appliedDelta: adjustment.appliedDelta,
+    scoreBefore: adjustment.scoreBefore,
+    scoreAfter: adjustment.scoreAfter,
+  };
+  const inserted = await client.query(
+    `INSERT INTO public.runner_reputation_events (
+       subject_type, subject_ref, event_type, severity, delta, description,
+       source_type, source_ref, created_by, metadata
+     )
+     VALUES ('customer', $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
+     ON CONFLICT (subject_type, source_type, source_ref) DO NOTHING
+     RETURNING id::text AS id, subject_type, subject_ref, event_type, severity,
+               delta, description, source_type, source_ref,
+               metadata->>'reversesEventId' AS reverses_event_id,
+               created_at::text AS created_at`,
+    [
+      customerRef, input.eventType, input.severity ?? null, adjustment.appliedDelta,
+      description, sourceType, sourceRef, input.createdBy ?? null, JSON.stringify(metadata),
+    ],
+  );
+  if (!inserted.rows[0]) {
+    const prior = await findExisting();
+    if (!prior.rows[0]) throw new Error("The Customer reputation event conflicted with another event.");
+    const latestBalance = await client.query(
+      `SELECT current_score FROM public.runner_customer_reputation_balances WHERE customer_ref = $1`,
+      [customerRef],
+    );
+    return {
+      alreadyRecorded: true,
+      currentScore: Number(latestBalance.rows[0]?.current_score ?? balance.current_score),
+      event: prior.rows[0],
+    };
+  }
+  await client.query(
+    `UPDATE public.runner_customer_reputation_balances
+     SET current_score = $2, updated_at = now()
+     WHERE customer_ref = $1`,
+    [customerRef, adjustment.scoreAfter],
+  );
+  return { alreadyRecorded: false, currentScore: adjustment.scoreAfter, event: inserted.rows[0] };
+}
