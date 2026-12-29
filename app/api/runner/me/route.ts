@@ -431,7 +431,8 @@ export async function GET(request: Request) {
                 t.dispatch_distance_credit_meters
          FROM public.runner_performance_tiers AS t
          WHERE t.is_active = true
-           AND t.sort_order = current_tier.sort_order + 1
+           AND t.sort_order > current_tier.sort_order
+         ORDER BY t.sort_order ASC
          LIMIT 1
        ) AS next_tier ON true
        WHERE a.id = $1

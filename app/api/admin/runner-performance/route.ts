@@ -96,7 +96,8 @@ export async function GET(request: Request) {
            SELECT candidate.label, candidate.points_required
            FROM public.runner_performance_tiers AS candidate
            WHERE candidate.is_active = true
-             AND candidate.sort_order = current_tier.sort_order + 1
+             AND candidate.sort_order > current_tier.sort_order
+           ORDER BY candidate.sort_order ASC
            LIMIT 1
          ) AS next_tier ON true
          LEFT JOIN LATERAL (
