@@ -11,6 +11,9 @@ ALTER TABLE public.runner_performance_tiers
   ADD COLUMN IF NOT EXISTS support_response_target_minutes integer;
 
 ALTER TABLE public.runner_performance_tiers
+  DROP CONSTRAINT IF EXISTS runner_performance_tiers_maximum_cancellation_rate_check,
+  ADD CONSTRAINT runner_performance_tiers_maximum_cancellation_rate_check
+    CHECK (maximum_cancellation_rate BETWEEN 0 AND 100),
   DROP CONSTRAINT IF EXISTS runner_performance_tiers_minimum_acceptance_score_check,
   ADD CONSTRAINT runner_performance_tiers_minimum_acceptance_score_check
     CHECK (minimum_acceptance_score IS NULL OR minimum_acceptance_score BETWEEN 0 AND 100),
@@ -22,67 +25,24 @@ ALTER TABLE public.runner_performance_tiers
     CHECK (minimum_completed_errands IS NULL OR minimum_completed_errands >= 0),
   DROP CONSTRAINT IF EXISTS runner_performance_tiers_dispatch_distance_credit_check,
   ADD CONSTRAINT runner_performance_tiers_dispatch_distance_credit_check
-    CHECK (dispatch_distance_credit_meters BETWEEN 0 AND 500),
+    CHECK (dispatch_distance_credit_meters >= 0),
   DROP CONSTRAINT IF EXISTS runner_performance_tiers_support_priority_check,
   ADD CONSTRAINT runner_performance_tiers_support_priority_check
-    CHECK (support_priority BETWEEN 0 AND 3),
+    CHECK (support_priority BETWEEN 0 AND 32767),
   DROP CONSTRAINT IF EXISTS runner_performance_tiers_support_response_target_check,
   ADD CONSTRAINT runner_performance_tiers_support_response_target_check
     CHECK (
       support_response_target_minutes IS NULL
-      OR support_response_target_minutes BETWEEN 15 AND 1440
+      OR support_response_target_minutes >= 1
     ),
   DROP CONSTRAINT IF EXISTS runner_performance_tiers_benefits_array_check,
   ADD CONSTRAINT runner_performance_tiers_benefits_array_check
     CHECK (jsonb_typeof(benefits) = 'array');
 
-UPDATE public.runner_performance_tiers
-SET
-  points_required = CASE tier_key
-    WHEN 'silver' THEN 0
-    WHEN 'gold' THEN 3000
-    WHEN 'platinum' THEN 5000
-    WHEN 'diamond' THEN 7000
-    ELSE points_required
-  END,
-  purpose = CASE tier_key
-    WHEN 'silver' THEN 'Foundation tier: establish a dependable service history while learning SaMi operating standards.'
-    WHEN 'gold' THEN 'Reliable Runner tier: reward consistent completion, strong customer service and responsible offer decisions.'
-    WHEN 'platinum' THEN 'High-performing Runner tier: recognise sustained reliability and make it easier to stay productively assigned.'
-    WHEN 'diamond' THEN 'Elite Runner tier: recognise exceptional, sustained service quality and reliability with the strongest operational support.'
-    ELSE purpose
-  END,
-  benefits = CASE tier_key
-    WHEN 'silver' THEN '[
-      "Standard SaMi support queue",
-      "Standard dispatch matching"
-    ]'::jsonb
-    WHEN 'gold' THEN '[
-      "Priority SaMi support queue"
-    ]'::jsonb
-    WHEN 'platinum' THEN '[
-      "Higher-priority SaMi support queue"
-    ]'::jsonb
-    WHEN 'diamond' THEN '[
-      "Highest-priority SaMi support queue",
-      "Priority escalation for unresolved support requests"
-    ]'::jsonb
-    ELSE benefits
-  END,
-  support_priority = CASE tier_key
-    WHEN 'silver' THEN 0
-    WHEN 'gold' THEN 1
-    WHEN 'platinum' THEN 2
-    WHEN 'diamond' THEN 3
-    ELSE support_priority
-  END,
-  minimum_acceptance_score = NULL,
-  minimum_rating = NULL,
-  minimum_completed_errands = NULL,
-  dispatch_distance_credit_meters = 0,
-  support_priority = 0,
-  support_response_target_minutes = NULL,
-  updated_at = now();
+-- Tier thresholds, purposes, benefits, qualification gates and operational
+-- advantages intentionally remain Admin-managed. Do not seed business values
+-- here or overwrite existing Admin configuration during deployment.
+
 
 ALTER TABLE public.runner_performance_tier_history
   ADD COLUMN IF NOT EXISTS change_type text NOT NULL DEFAULT 'unchanged',
