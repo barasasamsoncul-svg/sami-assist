@@ -98,7 +98,7 @@ export function acceptanceMetrics(offers) {
     acceptedCount,
     declinedCount,
     expiredCount,
-    score,
+    rate: score,
   };
 }
 
