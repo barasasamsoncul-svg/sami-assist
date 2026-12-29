@@ -116,6 +116,7 @@ useEffect(() => {
               performanceTierBenefits={runner?.performanceTierBenefits ?? []}
               cancellationRate={runner?.cancellationRate ?? null}
               performanceTier={runner?.performanceTier ?? null}
+              performanceTierPointsRequired={runner?.performanceTierPointsRequired ?? null}
               performancePoints={runner?.performancePoints ?? null}
               nextPerformanceTier={runner?.nextPerformanceTier ?? null}
               nextPerformanceTierPoints={runner?.nextPerformanceTierPoints ?? null}

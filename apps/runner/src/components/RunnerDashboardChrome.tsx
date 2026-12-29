@@ -72,6 +72,7 @@ type Props = {
   acceptanceRate?: number;
   cancellationRate?: number | null;
   performanceTier?: string | null;
+  performanceTierPointsRequired?: number | null;
   performanceTierPurpose?: string;
   performanceTierBenefits?: string[];
   performancePoints?: number | null;
@@ -128,6 +129,7 @@ export function SaMiRunnerDashboardChrome({
   acceptanceRate = 100,
   cancellationRate = null,
   performanceTier = null,
+  performanceTierPointsRequired = null,
   performanceTierPurpose = "",
   performanceTierBenefits = [],
   performancePoints = null,
@@ -155,6 +157,9 @@ export function SaMiRunnerDashboardChrome({
   const pointsToNextTier = nextPerformanceTierPoints === null || performancePoints === null
     ? null
     : Math.max(0, nextPerformanceTierPoints - performancePoints);
+  const pointsToMaintainCurrentTier = performanceTierPointsRequired === null || performancePoints === null
+    ? null
+    : Math.max(0, performanceTierPointsRequired - performancePoints);
 
   /*
   |--------------------------------------------------------------------------
@@ -1064,11 +1069,15 @@ export function SaMiRunnerDashboardChrome({
                       },
                     ]}
                   >
-                    {nextPerformanceTier === null
-                      ? "You are at the highest active tier"
-                      : nextPerformanceTierPoints === null
-                        ? `${nextPerformanceTier} progression threshold has not been configured`
-                        : `${pointsToNextTier?.toLocaleString() ?? "—"} points to ${nextPerformanceTier}`}
+                    {performanceTierPointsRequired !== null && performanceTierPointsRequired > 0
+                      ? pointsToMaintainCurrentTier === 0
+                        ? `You have enough points to retain ${performanceTier ?? "your current tier"}.`
+                        : `${pointsToMaintainCurrentTier?.toLocaleString() ?? "—"} points to retain ${performanceTier ?? "your current tier"}.`
+                      : nextPerformanceTier === null
+                        ? "You are at the highest active tier"
+                        : nextPerformanceTierPoints === null
+                          ? `${nextPerformanceTier} progression threshold has not been configured`
+                          : `${pointsToNextTier?.toLocaleString() ?? "—"} points to ${nextPerformanceTier}`}
                   </Text>
 
                   <Text
@@ -1080,10 +1089,10 @@ export function SaMiRunnerDashboardChrome({
                     ]}
                   >
                     {nextPerformanceTier === null
-                      ? "Highest active tier"
+                      ? `${performanceTierPointsRequired?.toLocaleString() ?? "—"} points required to retain`
                       : nextPerformanceTierPoints === null
                         ? "Awaiting Admin setup"
-                        : `${Math.round(tierProgressPercent)}% complete`}
+                        : `${Math.round(tierProgressPercent)}% towards ${nextPerformanceTier}`}
                   </Text>
                 </View>
 

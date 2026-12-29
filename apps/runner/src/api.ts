@@ -76,6 +76,7 @@ export type RunnerProfile = {
   performancePoints: number;
   performanceTierKey: string;
   performanceTier: string;
+  performanceTierPointsRequired: number | null;
   performanceTierPurpose: string;
   performanceTierBenefits: string[];
   performanceTierSupportPriority: number;

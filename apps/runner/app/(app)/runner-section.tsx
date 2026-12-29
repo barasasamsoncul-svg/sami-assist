@@ -351,6 +351,9 @@ function PerformanceOverview({
   const pointsRemaining = runner.nextPerformanceTierPoints === null
     ? null
     : Math.max(0, runner.nextPerformanceTierPoints - runner.performancePoints);
+  const pointsToMaintainTier = runner.performanceTierPointsRequired === null
+    ? null
+    : Math.max(0, runner.performanceTierPointsRequired - runner.performancePoints);
   const progress = runner.nextPerformanceTierPoints && runner.nextPerformanceTierPoints > 0
     ? Math.max(0, Math.min(100, runner.performancePoints / runner.nextPerformanceTierPoints * 100))
     : 0;
@@ -373,8 +376,15 @@ function PerformanceOverview({
         <Text style={[styles.subsectionTitle, { color: colors.text }]}>Current performance tier</Text>
         <Text style={[styles.earningsValue, { color: colors.text }]}>{runner.performanceTier}</Text>
         <Text style={[styles.bodyText, { color: colors.textMuted }]}>
-          {runner.performancePoints.toLocaleString()} points earned this three-month period.
+          {runner.performancePoints.toLocaleString()} points earned this three-month period. The balance resets at the next period; the tier is retained only when its points threshold is reached again.
         </Text>
+        {runner.performanceTierPointsRequired !== null && runner.performanceTierPointsRequired > 0 ? (
+          <Text style={[styles.bodyText, { color: colors.textMuted }]}>
+            {pointsToMaintainTier === 0
+              ? `You have reached the ${runner.performanceTier} retention threshold.`
+              : `${pointsToMaintainTier?.toLocaleString() ?? "—"} more points to retain ${runner.performanceTier}.`}
+          </Text>
+        ) : null}
         {runner.performanceTierPurpose ? (
           <Text style={[styles.bodyText, { color: colors.textMuted }]}>{runner.performanceTierPurpose}</Text>
         ) : null}
@@ -389,7 +399,7 @@ function PerformanceOverview({
         {runner.nextPerformanceTier ? (
           <>
             <Text style={[styles.bodyText, { color: colors.textMuted }]}>
-              {pointsRemaining === null ? "The next tier threshold is not configured." : `${pointsRemaining.toLocaleString()} points to ${runner.nextPerformanceTier}.`}
+              {pointsRemaining === null ? "The next tier threshold is not configured." : `${pointsRemaining.toLocaleString()} points to reach ${runner.nextPerformanceTier}.`}
             </Text>
             <View style={[styles.progressTrack, { backgroundColor: colors.border }]}>
               <View style={[styles.progressFill, { backgroundColor: colors.amber, width: `${progress}%` }]} />

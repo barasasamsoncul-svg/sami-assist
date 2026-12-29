@@ -38,6 +38,7 @@ type RunnerProfileRow = {
   performance_points: number | string;
   current_tier_key: string;
   current_tier_label: string;
+  current_tier_points_required: number | string | null;
   current_tier_purpose: string;
   current_tier_benefits: unknown;
   current_tier_support_priority: number | string;
@@ -240,6 +241,7 @@ function shapeRunner(row: RunnerProfileRow) {
     performancePoints: Number(row.performance_points ?? 0),
     performanceTierKey: row.current_tier_key || "silver",
     performanceTier: row.current_tier_label || "Silver",
+    performanceTierPointsRequired: row.current_tier_points_required === null ? null : Number(row.current_tier_points_required),
     performanceTierPurpose: row.current_tier_purpose || "",
     performanceTierBenefits: Array.isArray(row.current_tier_benefits) ? row.current_tier_benefits : [],
     performanceTierSupportPriority: Number(row.current_tier_support_priority ?? 0),
@@ -309,6 +311,7 @@ export async function GET(request: Request) {
          points.performance_points,
          current_tier.tier_key AS current_tier_key,
          current_tier.label AS current_tier_label,
+         current_tier.points_required AS current_tier_points_required,
          next_tier.tier_key AS next_tier_key,
          next_tier.label AS next_tier_label,
          next_tier.points_required AS next_tier_points,
@@ -403,7 +406,7 @@ export async function GET(request: Request) {
            AND e.period_start = date_trunc('quarter', now())::date
        ) AS points ON true
        LEFT JOIN LATERAL (
-         SELECT t.tier_key, t.label, t.sort_order, t.purpose, t.benefits,
+         SELECT t.tier_key, t.label, t.sort_order, t.points_required, t.purpose, t.benefits,
                 t.support_priority, t.support_response_target_minutes,
                 t.dispatch_distance_credit_meters
          FROM public.runner_performance_tiers AS t

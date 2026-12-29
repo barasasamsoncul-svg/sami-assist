@@ -41,6 +41,7 @@ type RunnerAcceptanceMetric = {
   acceptance_score: number;
   current_tier_key: string;
   current_tier_label: string;
+  current_tier_points: number | string | null;
   performance_points: number;
   next_tier_label: string | null;
   next_tier_points: number | string | null;
@@ -356,6 +357,11 @@ export default function RunnerPerformancePage() {
                           <td style={{ padding: "10px 8px", fontWeight: 700 }}>{metric.current_tier_label}</td>
                           <td align="right" style={{ padding: "10px 8px" }}>
                             {metric.performance_points.toLocaleString()} pts
+                            <div style={{ color: "#64748B", fontSize: 11 }}>
+                              {metric.current_tier_points !== null && Number(metric.current_tier_points) > 0
+                                ? `Retain ${metric.current_tier_label}: ${Number(metric.current_tier_points).toLocaleString()} pts`
+                                : `Current tier: ${metric.current_tier_label}`}
+                            </div>
                             <div style={{ color: "#64748B", fontSize: 11 }}>
                               {metric.next_tier_label
                                 ? metric.next_tier_points === null

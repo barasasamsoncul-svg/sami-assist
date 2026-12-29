@@ -57,6 +57,7 @@ export async function GET(request: Request) {
            ))::int AS acceptance_score,
            COALESCE(current_tier.tier_key, 'silver') AS current_tier_key,
            COALESCE(current_tier.label, 'Silver') AS current_tier_label,
+           current_tier.points_required AS current_tier_points,
            COALESCE(performance_points.points, 0)::int AS performance_points,
            next_tier.label AS next_tier_label,
            next_tier.points_required AS next_tier_points,
