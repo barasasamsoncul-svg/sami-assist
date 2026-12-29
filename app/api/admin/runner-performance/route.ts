@@ -191,7 +191,7 @@ export async function PATCH(request: Request) {
       typeof tier.maximumCancellationRate !== "number" ||
       !Number.isFinite(tier.maximumCancellationRate) ||
       tier.maximumCancellationRate < 0 ||
-      tier.maximumCancellationRate > 4 ||
+      tier.maximumCancellationRate > 100 ||
       (tier.purpose !== undefined &&
         (typeof tier.purpose !== "string" || tier.purpose.trim().length > 500)) ||
       (tier.benefits !== undefined &&
@@ -205,11 +205,11 @@ export async function PATCH(request: Request) {
       (tier.minimumCompletedErrands !== undefined && tier.minimumCompletedErrands !== null &&
         (!Number.isInteger(tier.minimumCompletedErrands) || Number(tier.minimumCompletedErrands) < 0)) ||
       (tier.dispatchDistanceCreditMeters !== undefined &&
-        (!Number.isInteger(tier.dispatchDistanceCreditMeters) || Number(tier.dispatchDistanceCreditMeters) < 0 || Number(tier.dispatchDistanceCreditMeters) > 500)) ||
+        (!Number.isInteger(tier.dispatchDistanceCreditMeters) || Number(tier.dispatchDistanceCreditMeters) < 0 || Number(tier.dispatchDistanceCreditMeters) > 2147483647)) ||
       (tier.supportPriority !== undefined &&
-        (!Number.isInteger(tier.supportPriority) || Number(tier.supportPriority) < 0 || Number(tier.supportPriority) > 3)) ||
+        (!Number.isInteger(tier.supportPriority) || Number(tier.supportPriority) < 0 || Number(tier.supportPriority) > 32767)) ||
       (tier.supportResponseTargetMinutes !== undefined && tier.supportResponseTargetMinutes !== null &&
-        (!Number.isInteger(tier.supportResponseTargetMinutes) || Number(tier.supportResponseTargetMinutes) < 15 || Number(tier.supportResponseTargetMinutes) > 1440))
+        (!Number.isInteger(tier.supportResponseTargetMinutes) || Number(tier.supportResponseTargetMinutes) < 1 || Number(tier.supportResponseTargetMinutes) > 2147483647))
     ) {
       return response({ ok: false, error: "Each tier needs a valid key and non-negative point threshold." }, 400);
     }
