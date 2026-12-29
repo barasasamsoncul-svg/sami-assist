@@ -10,7 +10,7 @@ import {
   errorResponse,
   isRecord,
 } from "@/apps/runner/server/http";
-import { applyCustomerReputationEvent, customerRatingDelta } from "@/apps/runner/server/customer-reputation.mjs";
+import { applyCustomerReputationEvent, customerRatingDelta, getCustomerReputationPolicy } from "@/apps/runner/server/customer-reputation.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -645,6 +645,12 @@ export async function POST(
      * as the completion update.
      */
     if (action === "submit_completion") {
+      if (ratingScore === null) {
+        await client.query("ROLLBACK");
+        return errorResponse("A valid Customer rating is required before completion.", 409);
+      }
+      const score = ratingScore;
+
       await client.query(
         `INSERT INTO public.runner_customer_ratings (
            job_id, customer_errand_ref, runner_id, score, reason
@@ -669,11 +675,11 @@ export async function POST(
         return errorResponse("The Customer account for this errand could not be verified.", 409);
       }
 
-      const score = ratingScore as number;
+      const reputationPolicy = await getCustomerReputationPolicy(client);
       await applyCustomerReputationEvent(client, {
         customerRef,
         eventType: "runner_customer_rating",
-        requestedDelta: customerRatingDelta(score),
+        requestedDelta: customerRatingDelta(score, reputationPolicy.ratingDeltas),
         description: `Runner rated Customer ${score}/5 after completing errand ${job.public_code}.`,
         sourceType: "runner_customer_rating",
         sourceRef: id,
@@ -683,7 +689,7 @@ export async function POST(
           runnerJobId: id,
           runnerId: auth.runner.id,
           ratingScore: score,
-          ratingReason: ratingScore < 3 ? ratingReasonLabel : null,
+          ratingReason: score < 3 ? ratingReasonLabel : null,
         },
       });
     }

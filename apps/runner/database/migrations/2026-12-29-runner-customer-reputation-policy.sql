@@ -9,6 +9,32 @@ CREATE TABLE IF NOT EXISTS public.runner_customer_reputation_balances (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Admin-editable Customer reputation weights apply to future events.
+CREATE TABLE IF NOT EXISTS public.runner_customer_reputation_policy (
+  policy_key text PRIMARY KEY CHECK (policy_key IN (
+    'rating_1', 'rating_2', 'rating_3', 'rating_4', 'rating_5',
+    'customer_cancellation'
+  )),
+  adjustment numeric(4,2) NOT NULL CHECK (adjustment BETWEEN -5.00 AND 5.00),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+INSERT INTO public.runner_customer_reputation_policy (policy_key, adjustment)
+VALUES
+  ('rating_1', -0.20),
+  ('rating_2', -0.10),
+  ('rating_3', 0.00),
+  ('rating_4', 0.10),
+  ('rating_5', 0.20),
+  ('customer_cancellation', -0.10)
+ON CONFLICT (policy_key) DO NOTHING;
+
+-- Index for the lifetime acceptance score used by profile, dispatch and
+-- quarterly qualification.
+CREATE INDEX IF NOT EXISTS runner_job_offers_acceptance_score_idx
+  ON public.runner_job_offers (runner_id)
+  WHERE offer_status IN ('accepted', 'declined', 'expired');
+
 -- Ordinary Runner feedback is an automatic policy event.
 ALTER TABLE public.runner_reputation_events
   DROP CONSTRAINT IF EXISTS runner_reputation_events_event_type_check;
@@ -56,6 +82,7 @@ DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sami_runner_app') THEN
     EXECUTE 'GRANT SELECT, INSERT, UPDATE ON TABLE public.runner_customer_reputation_balances TO sami_runner_app';
+    EXECUTE 'GRANT SELECT, INSERT, UPDATE ON TABLE public.runner_customer_reputation_policy TO sami_runner_app';
   END IF;
 END $$;
 

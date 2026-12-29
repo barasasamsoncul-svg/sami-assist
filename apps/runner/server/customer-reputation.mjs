@@ -8,11 +8,47 @@ export const CUSTOMER_RATING_DELTAS = Object.freeze({
   5: 0.20,
 });
 
-export function customerRatingDelta(score) {
-  if (!Number.isInteger(score) || !Object.hasOwn(CUSTOMER_RATING_DELTAS, score)) {
+export const DEFAULT_CUSTOMER_REPUTATION_POLICY = Object.freeze({
+  ratingDeltas: CUSTOMER_RATING_DELTAS,
+  cancellationDelta: -0.10,
+});
+
+export async function getCustomerReputationPolicy(client) {
+  let result;
+  try {
+    result = await client.query(
+      `SELECT policy_key, adjustment
+       FROM public.runner_customer_reputation_policy`,
+    );
+  } catch (cause) {
+    if (cause && typeof cause === "object" && cause.code === "42P01") {
+      return DEFAULT_CUSTOMER_REPUTATION_POLICY;
+    }
+    throw cause;
+  }
+
+  const policy = {
+    ratingDeltas: { ...CUSTOMER_RATING_DELTAS },
+    cancellationDelta: DEFAULT_CUSTOMER_REPUTATION_POLICY.cancellationDelta,
+  };
+  for (const row of result.rows) {
+    const value = Number(row.adjustment);
+    if (!Number.isFinite(value)) continue;
+    if (["rating_1", "rating_2", "rating_3", "rating_4", "rating_5"].includes(row.policy_key)) {
+      const score = Number(row.policy_key.slice(-1));
+      policy.ratingDeltas[score] = value;
+    } else if (row.policy_key === "customer_cancellation") {
+      policy.cancellationDelta = value;
+    }
+  }
+  return policy;
+}
+
+export function customerRatingDelta(score, ratingDeltas = CUSTOMER_RATING_DELTAS) {
+  if (!Number.isInteger(score) || !Object.hasOwn(ratingDeltas, score)) {
     throw new RangeError("Customer ratings must be whole stars from 1 to 5.");
   }
-  return CUSTOMER_RATING_DELTAS[score];
+  return Number(ratingDeltas[score]);
 }
 
 export function calculateCustomerReputationAdjustment(currentScore, requestedDelta) {
