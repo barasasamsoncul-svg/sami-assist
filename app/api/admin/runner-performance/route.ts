@@ -46,16 +46,22 @@ export async function GET(request: Request) {
            COALESCE(decisions.accepted_count, 0)::int AS accepted_count,
            COALESCE(decisions.declined_count, 0)::int AS declined_count,
            COALESCE(decisions.expired_count, 0)::int AS expired_count,
-           GREATEST(
-             0,
-             LEAST(
-               100,
-               100
-                 + COALESCE(decisions.accepted_count, 0)
-                 - COALESCE(decisions.declined_count, 0)
-                 - COALESCE(decisions.expired_count, 0)
-             )
-           )::int AS acceptance_score
+           GREATEST(0, LEAST(100,
+             100
+               + COALESCE(decisions.accepted_count, 0)
+               - COALESCE(decisions.declined_count, 0)
+               - COALESCE(decisions.expired_count, 0)
+           ))::int AS acceptance_score,
+           COALESCE(current_tier.tier_key, 'silver') AS current_tier_key,
+           COALESCE(current_tier.label, 'Silver') AS current_tier_label,
+           COALESCE(performance_points.points, 0)::int AS performance_points,
+           next_tier.label AS next_tier_label,
+           next_tier.points_required AS next_tier_points,
+           COALESCE(cancellation.sample_size, 0)::int AS cancellation_sample_size,
+           CASE WHEN cancellation.sample_size = 0 THEN NULL
+             ELSE ROUND(cancellation.cancellation_count::numeric
+               / cancellation.sample_size * 100, 2)
+           END AS cancellation_rate
          FROM public.runner_accounts AS account
          LEFT JOIN LATERAL (
            SELECT
@@ -67,6 +73,58 @@ export async function GET(request: Request) {
            WHERE offer.runner_id = account.id
              AND offer.offer_status IN ('accepted', 'declined', 'expired')
          ) AS decisions ON true
+         LEFT JOIN LATERAL (
+           SELECT history.tier_after_key
+           FROM public.runner_performance_tier_history AS history
+           WHERE history.runner_id = account.id
+           ORDER BY history.period_end DESC, history.evaluated_at DESC
+           LIMIT 1
+         ) AS latest_tier ON true
+         LEFT JOIN public.runner_performance_tiers AS current_tier
+           ON current_tier.tier_key = COALESCE(latest_tier.tier_after_key, 'silver')
+         LEFT JOIN LATERAL (
+           SELECT candidate.label, candidate.points_required
+           FROM public.runner_performance_tiers AS candidate
+           WHERE candidate.is_active = true
+             AND candidate.sort_order = current_tier.sort_order + 1
+           LIMIT 1
+         ) AS next_tier ON true
+         LEFT JOIN LATERAL (
+           SELECT COALESCE(SUM(event.points), 0)::int AS points
+           FROM public.runner_performance_point_events AS event
+           WHERE event.runner_id = account.id
+             AND event.period_start = date_trunc('quarter', now())::date
+         ) AS performance_points ON true
+         LEFT JOIN LATERAL (
+           SELECT
+             COUNT(*)::int AS sample_size,
+             COUNT(*) FILTER (WHERE recent.runner_cancelled)::int AS cancellation_count
+           FROM (
+             SELECT
+               history_jobs.id,
+               (runner_cancellation.id IS NOT NULL) AS runner_cancelled
+             FROM public.runner_jobs AS history_jobs
+             LEFT JOIN LATERAL (
+               SELECT cancellation.id, cancellation.created_at
+               FROM public.runner_job_cancellations AS cancellation
+               WHERE cancellation.job_id = history_jobs.id
+                 AND cancellation.runner_id = account.id
+                 AND cancellation.cancelled_by = 'runner'
+                 AND cancellation.cancellation_stage IN ('accepted', 'in_progress')
+               ORDER BY cancellation.created_at DESC, cancellation.id DESC
+               LIMIT 1
+             ) AS runner_cancellation ON true
+             WHERE history_jobs.accepted_runner_id = account.id
+               AND history_jobs.accepted_at IS NOT NULL
+               AND (history_jobs.status = 'completed' OR runner_cancellation.id IS NOT NULL)
+             ORDER BY COALESCE(
+               history_jobs.completed_at,
+               runner_cancellation.created_at,
+               history_jobs.updated_at
+             ) DESC, history_jobs.id DESC
+             LIMIT 100
+           ) AS recent
+         ) AS cancellation ON true
          WHERE account.account_status <> 'closed'
          ORDER BY runner_name ASC, account.id
          LIMIT 500`,
@@ -118,6 +176,7 @@ export async function PATCH(request: Request) {
       !/^[a-z][a-z0-9_-]{1,39}$/.test(tier.tierKey) ||
       (tier.pointsRequired !== null &&
         (!Number.isInteger(tier.pointsRequired) || Number(tier.pointsRequired) < 0)) ||
+      (tier.isActive !== undefined && typeof tier.isActive !== "boolean") ||
       typeof tier.maximumCancellationRate !== "number" ||
       !Number.isFinite(tier.maximumCancellationRate) ||
       tier.maximumCancellationRate < 0 ||
@@ -222,8 +281,9 @@ export async function PATCH(request: Request) {
       tier_key: string;
       sort_order: number;
       points_required: number | null;
+      is_active: boolean;
     }>(
-      `SELECT tier_key, sort_order, points_required
+      `SELECT tier_key, sort_order, points_required, is_active
        FROM public.runner_performance_tiers
        ORDER BY sort_order ASC
        FOR UPDATE`,
@@ -245,14 +305,25 @@ export async function PATCH(request: Request) {
     }
 
     for (const item of tiers as Array<Record<string, unknown>>) {
+      const currentTier = currentTiers.rows.find((tier) => tier.tier_key === item.tierKey);
+      if (!currentTier) {
+        await client.query("ROLLBACK");
+        return response({ ok: false, error: `Unknown tier: ${String(item.tierKey)}.` }, 404);
+      }
+      if (currentTier.sort_order === 0 && item.isActive === false) {
+        await client.query("ROLLBACK");
+        return response({ ok: false, error: "The base Silver tier must remain active." }, 400);
+      }
       const result = await client.query(
         `UPDATE public.runner_performance_tiers
          SET points_required = $2,
              maximum_cancellation_rate = $3,
+             is_active = COALESCE($4::boolean, is_active),
              updated_at = now()
          WHERE tier_key = $1
          RETURNING tier_key`,
-        [item.tierKey, item.pointsRequired, item.maximumCancellationRate],
+        [item.tierKey, item.pointsRequired, item.maximumCancellationRate,
+          item.isActive === undefined ? null : item.isActive],
       );
       if (!result.rows[0]) {
         await client.query("ROLLBACK");
