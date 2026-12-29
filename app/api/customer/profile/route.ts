@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { percentageRate } from "@/apps/runner/server/reputation-performance-metrics.mjs";
+import { DEFAULT_CUSTOMER_REPUTATION_POLICY } from "@/apps/runner/server/customer-reputation.mjs";
 import { getCurrentUser } from "@/lib/auth";
 import { query } from "@/lib/db";
 import { createR2ReadUrl } from "@/lib/storage/r2";
@@ -76,6 +77,7 @@ export async function GET(request: Request) {
       score: 5,
       count: 0,
       deduction: 0,
+      policy: DEFAULT_CUSTOMER_REPUTATION_POLICY,
       available: true,
     };
     let cancellation = {
@@ -114,7 +116,7 @@ export async function GET(request: Request) {
         )
         .map((item) => item.id);
 
-      const [feedbackResult, reputationResult, cancellationResult] =
+      const [feedbackResult, reputationResult, cancellationResult, policyResult] =
         await Promise.all([
           runnerQuery<{ count: number | string }>(
             `SELECT COUNT(*)::int AS count
@@ -138,9 +140,27 @@ export async function GET(request: Request) {
                AND source_ref = ANY($2::text[])`,
             [profile.id, finalizedErrandRefs],
           ),
+          runnerQuery<{ policy_key: string; adjustment: number | string }>(
+            `SELECT policy_key, adjustment
+             FROM public.runner_customer_reputation_policy`,
+          ),
         ]);
 
       const feedback = feedbackResult.rows[0];
+      const policy = {
+        ratingDeltas: { ...DEFAULT_CUSTOMER_REPUTATION_POLICY.ratingDeltas },
+        cancellationDelta: DEFAULT_CUSTOMER_REPUTATION_POLICY.cancellationDelta,
+      };
+      for (const row of policyResult.rows) {
+        const adjustment = Number(row.adjustment);
+        if (!Number.isFinite(adjustment)) continue;
+        if (/^rating_[1-5]$/.test(row.policy_key)) {
+          const score = Number(row.policy_key.slice(-1)) as 1 | 2 | 3 | 4 | 5;
+          policy.ratingDeltas[score] = adjustment;
+        } else if (row.policy_key === "customer_cancellation") {
+          policy.cancellationDelta = adjustment;
+        }
+      }
       const currentScore = Number(reputationResult.rows[0]?.current_score ?? 5);
       const deduction = Math.max(0, 5 - currentScore);
       const errandCount = finalizedErrandRefs.length;
@@ -150,6 +170,7 @@ export async function GET(request: Request) {
         score: Number(currentScore.toFixed(2)),
         count: Number(feedback?.count ?? 0),
         deduction: Number(deduction.toFixed(2)),
+        policy,
         available: true,
       };
 

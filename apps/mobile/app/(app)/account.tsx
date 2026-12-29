@@ -36,6 +36,10 @@ type Customer = {
     score: number | null;
     count: number;
     deduction?: number;
+    policy: {
+      ratingDeltas: Record<1 | 2 | 3 | 4 | 5, number>;
+      cancellationDelta: number;
+    };
     available: boolean;
   };
   cancellation?: {
@@ -346,12 +350,15 @@ return (
                 accessibilityRole="button"
                 accessibilityLabel="About your customer rating"
                 hitSlop={8}
-                onPress={() =>
+                onPress={() => {
+                  const policy = customer.rating!.policy;
+                  const formatDelta = (value: number) =>
+                    value === 0 ? "no change" : `${value > 0 ? "+" : ""}${value.toFixed(2)}`;
                   Alert.alert(
                     "Your SaMi rating",
-                    `Your reputation starts at 5.00 and changes automatically with Runner ratings: 5 stars +0.20, 4 stars +0.10, 3 stars no change, 2 stars −0.10 and 1 star −0.20. Customer-initiated cancellations deduct 0.10. ${customer.rating!.deduction ? `Reputation points lost: ${customer.rating!.deduction.toFixed(2)}. ` : ""}Runner reviews recorded: ${customer.rating!.count}.`,
-                  )
-                }
+                    `Your reputation starts at 5.00 and changes automatically with Runner ratings: 5 stars ${formatDelta(policy.ratingDeltas[5])}, 4 stars ${formatDelta(policy.ratingDeltas[4])}, 3 stars ${formatDelta(policy.ratingDeltas[3])}, 2 stars ${formatDelta(policy.ratingDeltas[2])} and 1 star ${formatDelta(policy.ratingDeltas[1])}. Customer-initiated cancellations change your score by ${formatDelta(policy.cancellationDelta)}. ${customer.rating!.deduction ? `Reputation points lost: ${customer.rating!.deduction.toFixed(2)}. ` : ""}Runner reviews recorded: ${customer.rating!.count}.`,
+                  );
+                }}
               >
                 <Ionicons
                   name="information-circle-outline"
