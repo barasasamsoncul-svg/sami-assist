@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { Client, Pool } from "pg";
 
 import { isRunnerCancellationRetry } from "../apps/runner/server/reputation-performance-metrics.mjs";
-import { applyCustomerReputationEvent, customerRatingDelta } from "../apps/runner/server/customer-reputation.mjs";
+import { applyCustomerReputationEvent, customerRatingDelta, getCustomerReputationPolicy } from "../apps/runner/server/customer-reputation.mjs";
 import { sortRunnerMigrationFiles } from "../scripts/runner-migration-order.mjs";
 import { createDeclinePostHandler } from "../apps/runner/server/runner-decline-handler.ts";
 
@@ -93,6 +93,19 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       );
       await runner.query(sql);
     }
+
+    const defaultReputationPolicy = await getCustomerReputationPolicy(runner);
+    assert.deepEqual(defaultReputationPolicy, {
+      ratingDeltas: { 1: -0.2, 2: -0.1, 3: 0, 4: 0.1, 5: 0.2 },
+      cancellationDelta: -0.1,
+    });
+    await runner.query(
+      `UPDATE public.runner_customer_reputation_policy
+       SET adjustment = -0.35
+       WHERE policy_key = 'rating_1'`,
+    );
+    const configuredReputationPolicy = await getCustomerReputationPolicy(runner);
+    assert.equal(customerRatingDelta(1, configuredReputationPolicy.ratingDeltas), -0.35);
 
     await assert.rejects(
       runner.query(
@@ -283,9 +296,9 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
            )
          )::int AS acceptance_score
        FROM public.runner_job_offers
-       WHERE runner_id = $2::uuid
+       WHERE runner_id = $1::uuid
          AND offer_status IN ('accepted', 'declined', 'expired')`,
-      [repeatedJobId, runnerA],
+      [runnerA],
     );
     assert.equal(lifetimeDecisionMetrics.rows[0].sample_size, 3);
     assert.equal(lifetimeDecisionMetrics.rows[0].accepted_count, 1);
