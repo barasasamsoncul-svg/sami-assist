@@ -22,11 +22,23 @@ type PointRule = {
   is_active: boolean;
 };
 
+type RunnerAcceptanceMetric = {
+  runner_id: string;
+  runner_name: string;
+  account_status: string;
+  decision_count: number;
+  accepted_count: number;
+  declined_count: number;
+  expired_count: number;
+  acceptance_score: number;
+};
+
 type ConfigResponse = {
   ok: boolean;
   error?: string;
   tiers?: Tier[];
   pointRules?: PointRule[];
+  runnerMetrics?: RunnerAcceptanceMetric[];
 };
 
 const fieldStyle = {
@@ -62,6 +74,7 @@ const QUALIFICATION_EVENTS = new Set([
 export default function RunnerPerformancePage() {
   const [tiers, setTiers] = useState<Tier[]>([]);
   const [rules, setRules] = useState<PointRule[]>([]);
+  const [runnerMetrics, setRunnerMetrics] = useState<RunnerAcceptanceMetric[]>([]);
   const [newRule, setNewRule] = useState({
     eventType: "errand_completed",
     severity: "all" as PointRule["severity"],
@@ -93,6 +106,7 @@ export default function RunnerPerformancePage() {
       }
       setTiers(Array.isArray(data.tiers) ? data.tiers : []);
       setRules(Array.isArray(data.pointRules) ? data.pointRules : []);
+      setRunnerMetrics(Array.isArray(data.runnerMetrics) ? data.runnerMetrics : []);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Performance settings could not be loaded.");
     } finally {
@@ -273,6 +287,48 @@ export default function RunnerPerformancePage() {
           {notice ? <div className="alert" role="status">{notice}</div> : null}
 
           <div className="view-stack">
+            <section className="surface-card">
+              <div className="surface-heading">
+                <div>
+                  <h2>Runner acceptance scores</h2>
+                  <p>Acceptance is a 100-point balance: each accepted offer adds one point, each declined or expired offer subtracts one, and system-withdrawn offers do not change the score. New Runners start at 100.</p>
+                </div>
+                <span className="soft-count">{runnerMetrics.length} Runners</span>
+              </div>
+              {loading ? <p className="muted">Loading Runner acceptance scores…</p> : runnerMetrics.length === 0 ? (
+                <p className="muted">No Runner accounts are available.</p>
+              ) : (
+                <div style={{ overflowX: "auto" }}>
+                  <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                    <thead>
+                      <tr>
+                        <th align="left">Runner</th>
+                        <th align="left">Status</th>
+                        <th align="right">Accepted</th>
+                        <th align="right">Declined</th>
+                        <th align="right">Expired</th>
+                        <th align="right">Decisions</th>
+                        <th align="right">Acceptance score</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {runnerMetrics.map((metric) => (
+                        <tr key={metric.runner_id}>
+                          <td style={{ padding: "10px 8px" }}>{metric.runner_name}</td>
+                          <td style={{ padding: "10px 8px", textTransform: "capitalize" }}>{metric.account_status.replaceAll("_", " ")}</td>
+                          <td align="right" style={{ padding: "10px 8px" }}>{metric.accepted_count}</td>
+                          <td align="right" style={{ padding: "10px 8px" }}>{metric.declined_count}</td>
+                          <td align="right" style={{ padding: "10px 8px" }}>{metric.expired_count}</td>
+                          <td align="right" style={{ padding: "10px 8px" }}>{metric.decision_count}</td>
+                          <td align="right" style={{ padding: "10px 8px", fontWeight: 700 }}>{metric.acceptance_score}/100</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
             <section className="surface-card">
               <div className="surface-heading">
                 <div><h2>Tier thresholds</h2><p>Points are accumulated within each three-month qualification period. Leave a threshold blank to keep that tier unavailable until configured.</p></div>

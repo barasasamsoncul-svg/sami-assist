@@ -25,7 +25,7 @@ export async function GET(request: Request) {
   if (auth.response) return auth.response;
 
   try {
-    const [tiers, rules] = await Promise.all([
+    const [tiers, rules, runnerMetrics] = await Promise.all([
       runnerQuery(
         `SELECT tier_key, label, sort_order, points_required,
                 maximum_cancellation_rate, is_active
@@ -37,8 +37,47 @@ export async function GET(request: Request) {
          FROM public.runner_performance_point_rules
          ORDER BY event_type ASC, severity ASC`,
       ),
+      runnerQuery(
+        `SELECT
+           account.id::text AS runner_id,
+           COALESCE(NULLIF(trim(account.full_name), ''), 'Runner') AS runner_name,
+           account.account_status,
+           COALESCE(decisions.sample_size, 0)::int AS decision_count,
+           COALESCE(decisions.accepted_count, 0)::int AS accepted_count,
+           COALESCE(decisions.declined_count, 0)::int AS declined_count,
+           COALESCE(decisions.expired_count, 0)::int AS expired_count,
+           GREATEST(
+             0,
+             LEAST(
+               100,
+               100
+                 + COALESCE(decisions.accepted_count, 0)
+                 - COALESCE(decisions.declined_count, 0)
+                 - COALESCE(decisions.expired_count, 0)
+             )
+           )::int AS acceptance_score
+         FROM public.runner_accounts AS account
+         LEFT JOIN LATERAL (
+           SELECT
+             COUNT(*)::int AS sample_size,
+             COUNT(*) FILTER (WHERE offer.offer_status = 'accepted')::int AS accepted_count,
+             COUNT(*) FILTER (WHERE offer.offer_status = 'declined')::int AS declined_count,
+             COUNT(*) FILTER (WHERE offer.offer_status = 'expired')::int AS expired_count
+           FROM public.runner_job_offers AS offer
+           WHERE offer.runner_id = account.id
+             AND offer.offer_status IN ('accepted', 'declined', 'expired')
+         ) AS decisions ON true
+         WHERE account.account_status <> 'closed'
+         ORDER BY runner_name ASC, account.id
+         LIMIT 500`,
+      ),
     ]);
-    return response({ ok: true, tiers: tiers.rows, pointRules: rules.rows });
+    return response({
+      ok: true,
+      tiers: tiers.rows,
+      pointRules: rules.rows,
+      runnerMetrics: runnerMetrics.rows,
+    });
   } catch (cause) {
     console.error("[SaMi admin performance config] Load failed.", cause);
     return response({ ok: false, error: "Performance configuration could not be loaded." }, 503);
