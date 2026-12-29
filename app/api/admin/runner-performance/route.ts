@@ -270,6 +270,8 @@ export async function PATCH(request: Request) {
     const rule = item as Record<string, unknown>;
     const severity = rule.severity === undefined ? "all" : rule.severity;
     if (
+      (rule.eventType === "errand_completed" &&
+        (severity !== "all" || Number(rule.points) !== 100 || rule.isActive === false)) ||
       typeof rule.eventType !== "string" ||
       !allowedPointEvents.has(rule.eventType) ||
       typeof severity !== "string" ||

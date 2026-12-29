@@ -890,15 +890,12 @@ export async function POST(
            runner_id, job_id, event_type, points, source_type,
            source_ref, period_start, description
          )
-         SELECT $1::uuid, $2::uuid, rule.event_type, rule.points,
-                'runner_job_completed', $2::text,
-                date_trunc('quarter', now())::date,
-                'Runner completed the SaMi errand.'
-         FROM public.runner_performance_point_rules AS rule
-         WHERE rule.event_type = 'errand_completed'
-           AND rule.severity = 'all'
-           AND rule.is_active = true
-           AND rule.points <> 0
+         VALUES (
+           $1::uuid, $2::uuid, 'errand_completed', 100,
+           'runner_job_completed', $2::text,
+           date_trunc('quarter', now())::date,
+           'Completed trip earns 100 performance points.'
+         )
          ON CONFLICT (runner_id, source_type, source_ref) DO NOTHING`,
         [auth.runner.id, id],
       );

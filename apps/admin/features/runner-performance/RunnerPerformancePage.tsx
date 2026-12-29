@@ -93,8 +93,8 @@ export default function RunnerPerformancePage() {
   const [newRule, setNewRule] = useState({
     eventType: "errand_completed",
     severity: "all" as PointRule["severity"],
-    label: "Completed errand",
-    points: "",
+    label: "Completed trip",
+    points: "100",
     thresholdPercent: "",
     isActive: true,
   });
@@ -156,8 +156,8 @@ export default function RunnerPerformancePage() {
   }
 
   function addRule() {
-    const points = Number(newRule.points);
-    if (!newRule.points.trim() || !newRule.label.trim() || !Number.isInteger(points) || points < -100000 || points > 100000) {
+    const points = Number(newRule.eventType === "errand_completed" ? 100 : newRule.points);
+    if ((!newRule.points.trim() && newRule.eventType !== "errand_completed") || !newRule.label.trim() || !Number.isInteger(points) || points < -100000 || points > 100000) {
       setError("Enter a valid point-rule label and whole-number value.");
       return;
     }
@@ -168,6 +168,10 @@ export default function RunnerPerformancePage() {
       (threshold === null || !Number.isFinite(threshold) || threshold < 0 || threshold > 100)
     ) {
       setError("Enter the qualification threshold as a percentage from 0 to 100.");
+      return;
+    }
+    if (newRule.eventType === "errand_completed" && (points !== 100 || !newRule.isActive || severity !== "all")) {
+      setError("A completed trip always awards exactly 100 points.");
       return;
     }
     if (
@@ -379,7 +383,7 @@ export default function RunnerPerformancePage() {
 
             <section className="surface-card">
               <div className="surface-heading">
-                <div><h2>Tier thresholds</h2><p>One completed trip earns 100 points. Points accumulate in the three-month period. Leave additional quality gates unset until configured. Silver is the foundation tier; other tiers can be paused by Admin.</p></div>
+                <div><h2>Tier thresholds and benefits</h2><p>One completed trip earns 100 points. Points accumulate during the three-month qualification period. Leave optional quality gates and benefits unset until SaMi defines them. Silver is the foundation tier; other tiers can be paused by Admin.</p></div>
               </div>
               {loading ? <p className="muted">Loading tiers…</p> : (
                 <div style={{ display: "grid", gap: 12 }}>
@@ -398,12 +402,12 @@ export default function RunnerPerformancePage() {
                       </label>
                       <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
                         Benefits (one per line)
-                        <textarea value={(tier.benefits || []).join("\n")} maxLength={1800} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, benefits: event.target.value.split("\n").map((value) => value.trim()).filter(Boolean) } : item))} rows={3} style={{ ...fieldStyle, minHeight: 88 }} placeholder="Only list benefits SaMi is ready to provide." />
+                        <textarea value={(tier.benefits || []).join("\n")} maxLength={1800} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, benefits: event.target.value.split("\n").map((value) => value.trim()).filter(Boolean) } : item))} rows={3} style={{ ...fieldStyle, minHeight: 88 }} placeholder="Only list benefits SaMi is ready to deliver." />
                       </label>
                       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(170px,1fr))", gap: 10 }}>
                         <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
                           Required quarterly points
-                          <input type="number" min={0} step={1} value={tier.points_required ?? ""} disabled={tier.sort_order === 0} onChange={(event) => updateTier(tier.tier_key, event.target.value)} style={fieldStyle} />
+                          <input type="number" min={0} step={1} value={tier.points_required ?? ""} disabled={tier.sort_order === 0} onChange={(event) => updateTier(tier.tier_key, event.target.value)} style={fieldStyle} placeholder="Not configured" />
                         </label>
                         <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
                           Maximum cancellation rate (%)
@@ -418,7 +422,7 @@ export default function RunnerPerformancePage() {
                           <input type="number" min={0} max={5} step={0.01} value={tier.minimum_rating ?? ""} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, minimum_rating: event.target.value === "" ? null : Number(event.target.value) } : item))} style={fieldStyle} placeholder="Not configured" />
                         </label>
                         <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
-                          Minimum completed trips
+                          Minimum completed trips in period
                           <input type="number" min={0} step={1} value={tier.minimum_completed_errands ?? ""} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, minimum_completed_errands: event.target.value === "" ? null : Number(event.target.value) } : item))} style={fieldStyle} placeholder="Not configured" />
                         </label>
                         <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
@@ -426,28 +430,14 @@ export default function RunnerPerformancePage() {
                           <input type="number" min={0} max={500} step={1} value={tier.dispatch_distance_credit_meters} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, dispatch_distance_credit_meters: Number(event.target.value) } : item))} style={fieldStyle} />
                         </label>
                         <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
-                          Support queue priority (0–3)
+                          Support priority (0–3)
                           <input type="number" min={0} max={3} step={1} value={tier.support_priority} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, support_priority: Number(event.target.value) } : item))} style={fieldStyle} />
                         </label>
                         <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#64748B" }}>
-                          Target first response (minutes)
-                          <input type="number" min={15} max={1440} step={5} value={tier.support_response_target_minutes ?? ""} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, support_response_target_minutes: event.target.value === "" ? null : Number(event.target.value) } : item))} style={fieldStyle} placeholder="No tier target" />
+                          First-response target (minutes)
+                          <input type="number" min={15} max={1440} step={5} value={tier.support_response_target_minutes ?? ""} onChange={(event) => setTiers((current) => current.map((item) => item.tier_key === tier.tier_key ? { ...item, support_response_target_minutes: event.target.value === "" ? null : Number(event.target.value) } : item))} style={fieldStyle} placeholder="Not configured" />
                         </label>
                       </div>
-                    </div>
-                  ))}
-                          style={fieldStyle}
-                        />
-                      </label>
-                      <label style={{ display: "flex", gap: 7, alignItems: "center", color: "#142B3A", fontSize: 13 }}>
-                        <input
-                          type="checkbox"
-                          checked={tier.is_active}
-                          disabled={tier.sort_order === 0}
-                          onChange={(event) => updateTierActive(tier.tier_key, event.target.checked)}
-                        />
-                        Available for promotion
-                      </label>
                     </div>
                   ))}
                 </div>
@@ -475,7 +465,7 @@ export default function RunnerPerformancePage() {
                         <option value="critical">Critical</option>
                       </select>
                       <input aria-label={"Label for " + rule.event_type + " " + rule.severity} value={rule.label} onChange={(event) => updateRule(rule.event_type, rule.severity, { label: event.target.value })} style={fieldStyle} />
-                      <input aria-label={"Points for " + rule.event_type + " " + rule.severity} type="number" step={1} value={rule.points} onChange={(event) => updateRule(rule.event_type, rule.severity, { points: Number(event.target.value) })} style={fieldStyle} />
+                      <input aria-label={"Points for " + rule.event_type + " " + rule.severity} type="number" step={1} value={rule.event_type === "errand_completed" ? 100 : rule.points} disabled={rule.event_type === "errand_completed"} onChange={(event) => updateRule(rule.event_type, rule.severity, { points: Number(event.target.value) })} style={fieldStyle} />
                       <input
                         aria-label={`Qualification threshold percentage for ${rule.event_type}`}
                         type="number"
@@ -490,7 +480,7 @@ export default function RunnerPerformancePage() {
                         placeholder="Threshold %"
                         style={fieldStyle}
                       />
-                      <label style={{ display: "flex", gap: 7, alignItems: "center", color: "#142B3A", fontSize: 13 }}><input type="checkbox" checked={rule.is_active} onChange={(event) => updateRule(rule.event_type, rule.severity, { is_active: event.target.checked })} /> Active</label>
+                      <label style={{ display: "flex", gap: 7, alignItems: "center", color: "#142B3A", fontSize: 13 }}><input type="checkbox" checked={rule.event_type === "errand_completed" ? true : rule.is_active} disabled={rule.event_type === "errand_completed"} onChange={(event) => updateRule(rule.event_type, rule.severity, { is_active: event.target.checked })} /> {rule.event_type === "errand_completed" ? "Required" : "Active"}</label>
                     </div>
                   ))}
                 </div>
