@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { Client, Pool } from "pg";
 
 import { isRunnerCancellationRetry } from "../apps/runner/server/reputation-performance-metrics.mjs";
+import { applyCustomerReputationEvent, customerRatingDelta } from "../apps/runner/server/customer-reputation.mjs";
 import { sortRunnerMigrationFiles } from "../scripts/runner-migration-order.mjs";
 import { createDeclinePostHandler } from "../apps/runner/server/runner-decline-handler.ts";
 
@@ -83,6 +84,7 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       "2026-12-28-runner-dispatch-offer-attempt-history.sql",
       "2026-12-28-runner-dispatch-cancellation-snapshot-precision.sql",
       "2026-12-28-runner-reputation-performance.sql",
+      "2026-12-29-runner-customer-reputation-policy.sql",
     ]);
     for (const file of migrations) {
       const sql = await readFile(
@@ -98,6 +100,58 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       ),
       (error) => error?.code === "23514",
     );
+
+    const customerRef = randomUUID();
+    const firstErrand = randomUUID();
+    await runner.query("BEGIN");
+    const lowRating = await applyCustomerReputationEvent(runner, {
+      customerRef,
+      eventType: "runner_customer_rating",
+      requestedDelta: customerRatingDelta(1),
+      description: "Runner rated Customer one star in policy integration test.",
+      sourceType: "runner_customer_rating",
+      sourceRef: firstErrand,
+      createdBy: randomUUID(),
+      metadata: { ratingScore: 1 },
+    });
+    await runner.query("COMMIT");
+    assert.equal(lowRating.currentScore, 4.80);
+    assert.equal(Number(lowRating.event.delta), -0.20);
+
+    await runner.query("BEGIN");
+    const positiveRating = await applyCustomerReputationEvent(runner, {
+      customerRef,
+      eventType: "runner_customer_rating",
+      requestedDelta: customerRatingDelta(5),
+      description: "Runner rated Customer five stars in policy integration test.",
+      sourceType: "runner_customer_rating",
+      sourceRef: randomUUID(),
+      createdBy: randomUUID(),
+      metadata: { ratingScore: 5 },
+    });
+    await runner.query("COMMIT");
+    assert.equal(positiveRating.currentScore, 5.00);
+
+    await runner.query("BEGIN");
+    const duplicateRating = await applyCustomerReputationEvent(runner, {
+      customerRef,
+      eventType: "runner_customer_rating",
+      requestedDelta: customerRatingDelta(1),
+      description: "Duplicate rating submission.",
+      sourceType: "runner_customer_rating",
+      sourceRef: firstErrand,
+      createdBy: randomUUID(),
+      metadata: { ratingScore: 1 },
+    });
+    await runner.query("COMMIT");
+    assert.equal(duplicateRating.alreadyRecorded, true);
+    assert.equal(duplicateRating.currentScore, 5.00);
+
+    const storedBalance = await runner.query(
+      "SELECT current_score::text AS score FROM public.runner_customer_reputation_balances WHERE customer_ref = $1",
+      [customerRef],
+    );
+    assert.equal(storedBalance.rows[0].score, "5.00");
     const goldTier = await runner.query(
       "SELECT points_required FROM public.runner_performance_tiers WHERE tier_key = 'gold'",
     );
