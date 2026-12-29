@@ -35,6 +35,7 @@ type CandidateRunner = {
   cancellation_sample_size: number;
   performance_tier_key: string;
   performance_tier_sort_order: number;
+  tier_distance_credit_meters: number;
   performance_points: number;
 };
 
@@ -242,6 +243,7 @@ async function findNearestEligibleRunner(
        cancellation.cancellation_sample_size,
        COALESCE(performance_tier.tier_key, 'silver') AS performance_tier_key,
        COALESCE(performance_tier.sort_order, 0) AS performance_tier_sort_order,
+       COALESCE(performance_tier.dispatch_distance_credit_meters, 0)::integer AS tier_distance_credit_meters,
        COALESCE(performance_points.points, 0)::integer AS performance_points
 
      FROM public.runner_jobs AS j
@@ -372,9 +374,10 @@ async function findNearestEligibleRunner(
      LEFT JOIN LATERAL (
        SELECT
          tiers.tier_key,
-         tiers.sort_order
+         tiers.sort_order,
+         tiers.dispatch_distance_credit_meters
        FROM public.runner_performance_tiers AS tiers
-       WHERE          AND tiers.tier_key = COALESCE(
+       WHERE tiers.tier_key = COALESCE(
            (
              SELECT history.tier_after_key
              FROM public.runner_performance_tier_history AS history
@@ -455,11 +458,11 @@ AND NOT EXISTS (
     AND previous.dispatch_cycle = $3::integer
 )
 
-     -- PROVISIONAL DISPATCH POLICY: deterministic lexicographic ordering is
-     -- retained pending explicit approval of the relative performance weights.
+     -- Tier benefits create a bounded proximity credit. Effective distance
+     -- may reorder Runners only within a 300m credit; the actual distance is
+     -- retained as the final tie-break to protect Customer pickup expectations.
      ORDER BY
-       performance_tier_sort_order DESC,
-       performance_points DESC,
+       GREATEST(0, distance_meters - tier_distance_credit_meters) ASC,
        acceptance.acceptance_rate DESC NULLS LAST,
        cancellation.cancellation_rate ASC NULLS LAST,
        ratings.average_rating DESC NULLS LAST,

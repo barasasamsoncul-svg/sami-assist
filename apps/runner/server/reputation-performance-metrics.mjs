@@ -9,15 +9,70 @@ export function percentageRate(numerator, denominator) {
   return Number((numerator / denominator * 100).toFixed(2));
 }
 
-export function isQuarterlyPromotionEligible(points, pointsRequired, cancellationRate, maximumCancellationRate, sampleSize) {
-  return Number.isFinite(points) &&
-    Number.isFinite(pointsRequired) &&
-    Number.isFinite(cancellationRate) &&
-    Number.isFinite(maximumCancellationRate) &&
-    Number.isInteger(sampleSize) &&
-    sampleSize > 0 &&
-    points >= pointsRequired &&
-    cancellationRate <= maximumCancellationRate;
+export function evaluateTierQualification({
+  points,
+  pointsRequired,
+  acceptanceScore,
+  minimumAcceptanceScore,
+  ratingAverage,
+  minimumRating,
+  cancellationRate,
+  maximumCancellationRate,
+  cancellationSampleSize,
+  completedErrands,
+  minimumCompletedErrands,
+}) {
+  const failures = [];
+  if (!Number.isFinite(points) || !Number.isFinite(pointsRequired) || points < pointsRequired) {
+    failures.push("Required quarterly performance points have not been reached.");
+  }
+  if (!Number.isFinite(acceptanceScore) || acceptanceScore < minimumAcceptanceScore) {
+    failures.push(`Acceptance score must be at least ${minimumAcceptanceScore}/100.`);
+  }
+  if (!Number.isFinite(ratingAverage) || ratingAverage < minimumRating) {
+    failures.push(`Customer rating must be at least ${Number(minimumRating).toFixed(2)}/5.`);
+  }
+  if (!Number.isFinite(cancellationRate) ||
+      !Number.isFinite(maximumCancellationRate) ||
+      !Number.isInteger(cancellationSampleSize) ||
+      cancellationSampleSize <= 0 ||
+      cancellationRate > maximumCancellationRate) {
+    failures.push(`Runner cancellation rate must be no higher than ${Number(maximumCancellationRate).toFixed(2)}% and must have eligible outcomes.`);
+  }
+  if (!Number.isInteger(completedErrands) ||
+      !Number.isInteger(minimumCompletedErrands) ||
+      completedErrands < minimumCompletedErrands) {
+    failures.push(`At least ${minimumCompletedErrands} completed errands are required in the period.`);
+  }
+  return { eligible: failures.length === 0, failures };
+}
+
+export function isQuarterlyPromotionEligible(
+  points,
+  pointsRequired,
+  cancellationRate,
+  maximumCancellationRate,
+  cancellationSampleSize,
+  acceptanceScore = 100,
+  minimumAcceptanceScore = 0,
+  ratingAverage = 5,
+  minimumRating = 0,
+  completedErrands = cancellationSampleSize,
+  minimumCompletedErrands = 0,
+) {
+  return evaluateTierQualification({
+    points,
+    pointsRequired,
+    acceptanceScore,
+    minimumAcceptanceScore,
+    ratingAverage,
+    minimumRating,
+    cancellationRate,
+    maximumCancellationRate,
+    cancellationSampleSize,
+    completedErrands,
+    minimumCompletedErrands,
+  }).eligible;
 }
 
 export function applyRatingDelta(baseRating, delta) {
@@ -26,22 +81,24 @@ export function applyRatingDelta(baseRating, delta) {
 }
 
 export function acceptanceMetrics(offers) {
-  const decisions = offers.filter((offer) =>
-    ["accepted", "declined", "expired"].includes(offer.status)
-  );
+  const decisions = offers
+    .filter((offer) => ["accepted", "declined", "expired"].includes(offer.status))
+    .sort((a, b) => {
+      const aTime = new Date(a.outcomeAt ?? a.respondedAt ?? a.createdAt ?? 0).getTime();
+      const bTime = new Date(b.outcomeAt ?? b.respondedAt ?? b.createdAt ?? 0).getTime();
+      return bTime - aTime;
+    })
+    .slice(0, 100);
   const acceptedCount = decisions.filter((offer) => offer.status === "accepted").length;
   const declinedCount = decisions.filter((offer) => offer.status === "declined").length;
   const expiredCount = decisions.filter((offer) => offer.status === "expired").length;
-
-  // Acceptance is a capped 100-point balance, not an accepted/decided ratio.
-  // Every acceptance restores one point; a decline or expiry removes one.
-  const rate = Math.max(0, Math.min(100, 100 + acceptedCount - declinedCount - expiredCount));
+  const score = Math.max(0, Math.min(100, 100 + acceptedCount - declinedCount - expiredCount));
   return {
     sampleSize: decisions.length,
     acceptedCount,
     declinedCount,
     expiredCount,
-    rate,
+    score,
   };
 }
 
@@ -81,12 +138,11 @@ export function reputationIncidentKey(subjectType, sourceType, sourceRef) {
   return [subjectType, sourceType, sourceRef].join(":");
 }
 
-// Provisional only: these deterministic tie-breaks are not an approved weighted
-// dispatch model. Replace them only after Operations approves relative weights.
 export function compareDispatchCandidates(a, b) {
-  return (b.tierOrder - a.tierOrder) ||
-    (b.performancePoints - a.performancePoints) ||
-    (b.acceptanceRate - a.acceptanceRate) ||
+  const effectiveDistance = (candidate) =>
+    Math.max(0, candidate.distanceMeters - (candidate.tierDistanceCreditMeters ?? 0));
+  return (effectiveDistance(a) - effectiveDistance(b)) ||
+    (b.acceptanceScore - a.acceptanceScore) ||
     (a.cancellationRate - b.cancellationRate) ||
     (b.ratingAverage - a.ratingAverage) ||
     (a.distanceMeters - b.distanceMeters);
