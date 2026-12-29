@@ -160,10 +160,12 @@ export async function POST(request: Request) {
       support_priority: 0,
       support_response_target_minutes: null,
     };
-    const priority = Math.max(0, Math.min(3, Number(tier.support_priority) || 0));
+    // The Admin API validates these values against the storage types.
+    // Do not re-apply narrower tier policy limits in the Runner app.
+    const priority = Number(tier.support_priority) || 0;
     const target = tier.support_response_target_minutes === null
       ? null
-      : Math.max(15, Math.min(1440, Number(tier.support_response_target_minutes)));
+      : Number(tier.support_response_target_minutes);
 
     const client = await sharedDatabasePool().connect();
     try {
