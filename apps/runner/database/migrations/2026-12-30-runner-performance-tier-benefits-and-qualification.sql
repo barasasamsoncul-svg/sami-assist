@@ -52,7 +52,30 @@ SET
     WHEN 'diamond' THEN 'Elite Runner tier: recognise exceptional, sustained service quality and reliability with the strongest operational support.'
     ELSE purpose
   END,
-  benefits = '[]'::jsonb,
+  benefits = CASE tier_key
+    WHEN 'silver' THEN '[
+      "Standard SaMi support queue",
+      "Standard dispatch matching"
+    ]'::jsonb
+    WHEN 'gold' THEN '[
+      "Priority SaMi support queue"
+    ]'::jsonb
+    WHEN 'platinum' THEN '[
+      "Higher-priority SaMi support queue"
+    ]'::jsonb
+    WHEN 'diamond' THEN '[
+      "Highest-priority SaMi support queue",
+      "Priority escalation for unresolved support requests"
+    ]'::jsonb
+    ELSE benefits
+  END,
+  support_priority = CASE tier_key
+    WHEN 'silver' THEN 0
+    WHEN 'gold' THEN 1
+    WHEN 'platinum' THEN 2
+    WHEN 'diamond' THEN 3
+    ELSE support_priority
+  END,
   minimum_acceptance_score = NULL,
   minimum_rating = NULL,
   minimum_completed_errands = NULL,
