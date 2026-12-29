@@ -554,7 +554,7 @@ test("Runner performance tiers are Admin-configurable, visible and evaluated qua
   assert.match(adminPage, /Available for promotion/);
   assert.match(adminPage, /Current tier/);
   const tierMigration = read("../apps/runner/database/migrations/2026-12-30-runner-performance-tier-benefits-and-qualification.sql");
-  assert.match(tierMigration, /WHEN 'gold' THEN 1[\\s\\S]*WHEN 'platinum' THEN 2[\\s\\S]*WHEN 'diamond' THEN 3/);
+  assert.match(tierMigration, /support_priority = CASE tier_key[\s\S]*WHEN 'gold' THEN 1[\s\S]*WHEN 'platinum' THEN 2[\s\S]*WHEN 'diamond' THEN 3[\s\S]*END/);
   assert.match(tierMigration, /Priority SaMi support queue/);
   assert.match(tierMigration, /Highest-priority SaMi support queue/);
   assert.match(profileApi, /current_tier/);
