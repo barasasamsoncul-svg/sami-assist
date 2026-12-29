@@ -52,7 +52,8 @@ type AdminErrand = {
     name: string;
     email: string | null;
     phone: string | null;
-    reputationScore: number;
+    reputationScore: number | null;
+    cancellationDelta: number | null;
   };
   assignment: ErrandAssignment;
 };
@@ -77,6 +78,7 @@ type ErrandsResponse = {
   error?: string;
   errands?: AdminErrand[];
   paymentReviews?: PaymentReview[];
+  runnerError?: string | null;
 };
 
 type Props = {
@@ -290,6 +292,7 @@ export default function AdminErrandsPage({
       setErrands(
         Array.isArray(data.errands) ? data.errands : [],
       );
+      setError(data.runnerError || "");
       const reviews = Array.isArray(data.paymentReviews) ? data.paymentReviews : [];
       setPaymentReviews(reviews);
       setReviewInputs((current) => {
@@ -734,8 +737,15 @@ export default function AdminErrandsPage({
                                   "No contact"}
                               </small>
                               <small className="date-cell">
-                                Reputation: {Number(errand.customer.reputationScore ?? 5).toFixed(2)} / 5.00
+                                Reputation: {errand.customer.reputationScore === null
+                                  ? "Unavailable"
+                                  : `${errand.customer.reputationScore.toFixed(2)} / 5.00`}
                               </small>
+                              {errand.customer.cancellationDelta !== null ? (
+                                <small className="date-cell">
+                                  Cancellation adjustment: {errand.customer.cancellationDelta > 0 ? "+" : ""}{errand.customer.cancellationDelta.toFixed(2)} reputation
+                                </small>
+                              ) : null}
                             </td>
 
                             <td>

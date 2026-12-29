@@ -99,7 +99,8 @@ function getRunnerServiceType(
 function shapeErrand(
   row: CustomerErrandRow,
   assignment: AssignmentRow | undefined,
-  customerReputationScore: number,
+  customerReputationScore: number | null,
+  customerCancellationDelta: number | null,
 ) {
   return {
     id: row.id,
@@ -138,6 +139,7 @@ function shapeErrand(
       email: row.customer_email,
       phone: row.customer_phone,
       reputationScore: customerReputationScore,
+      cancellationDelta: customerCancellationDelta,
     },
 
     assignment: assignment
@@ -240,12 +242,13 @@ async function listErrands(request: Request) {
 
     let assignmentsByErrand = new Map<string, AssignmentRow>();
     let reputationScoresByCustomer = new Map<string, number>();
+    let cancellationDeltasByErrand = new Map<string, number>();
 
     let runnerError: string | null = null;
 
     if (refs.length > 0) {
       try {
-        const [assignmentResult, reputationResult] = await Promise.all([
+        const [assignmentResult, reputationResult, cancellationResult] = await Promise.all([
           runnerQuery<AssignmentRow>(
             `WITH selected_errands AS (
                SELECT errand_ref, customer_ref
@@ -303,12 +306,30 @@ async function listErrands(request: Request) {
              WHERE customer_ref = ANY($1::text[])`,
             [customerRefs],
           ),
+          runnerQuery<{ errand_ref: string; delta: number | string }>(
+            `WITH selected_errands AS (
+               SELECT errand_ref, customer_ref
+               FROM unnest($1::text[], $2::text[]) AS selected(errand_ref, customer_ref)
+             )
+             SELECT selected.errand_ref, event.delta
+             FROM selected_errands AS selected
+             JOIN public.runner_reputation_events AS event
+               ON event.subject_type = 'customer'
+              AND event.subject_ref = selected.customer_ref
+              AND event.source_type = 'customer_errand_cancellation'
+              AND event.source_ref = selected.errand_ref
+             LIMIT 200`,
+            [refs, customerRefs],
+          ),
         ]);
         assignmentsByErrand = new Map(
           assignmentResult.rows.map((row) => [row.customer_errand_ref, row]),
         );
         reputationScoresByCustomer = new Map(
           reputationResult.rows.map((row) => [row.customer_ref, Number(row.current_score)]),
+        );
+        cancellationDeltasByErrand = new Map(
+          cancellationResult.rows.map((row) => [row.errand_ref, Number(row.delta)]),
         );
       } catch (cause) {
         console.error(
@@ -319,7 +340,7 @@ async function listErrands(request: Request) {
         );
 
         runnerError =
-          "Customer errands are visible, but Runner assignment information is temporarily unavailable.";
+          "Customer errands are visible, but Customer reputation and Runner assignment information are temporarily unavailable.";
       }
     }
 
@@ -364,7 +385,10 @@ async function listErrands(request: Request) {
           shapeErrand(
             row,
             assignmentsByErrand.get(row.id),
-            reputationScoresByCustomer.get(row.customer_id) ?? 5,
+            runnerError
+              ? null
+              : reputationScoresByCustomer.get(row.customer_id) ?? 5,
+            cancellationDeltasByErrand.get(row.id) ?? null,
           ),
         ),
         paymentReviews: paymentReviewResult.rows.map((row) => ({
