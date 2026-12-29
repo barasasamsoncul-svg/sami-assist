@@ -21,12 +21,12 @@ ALTER TABLE public.support_tickets
     ),
   DROP CONSTRAINT IF EXISTS support_tickets_support_priority_check,
   ADD CONSTRAINT support_tickets_support_priority_check
-    CHECK (support_priority BETWEEN 0 AND 3),
+    CHECK (support_priority BETWEEN 0 AND 32767),
   DROP CONSTRAINT IF EXISTS support_tickets_support_response_target_check,
   ADD CONSTRAINT support_tickets_support_response_target_check
     CHECK (
       support_response_target_minutes IS NULL
-      OR support_response_target_minutes BETWEEN 15 AND 1440
+      OR support_response_target_minutes >= 1
     );
 
 ALTER TABLE public.support_ticket_messages
