@@ -73,6 +73,16 @@ export default function AdminDashboard({ user }: AdminDashboardProps) {
           <span className="nav-glyph" aria-hidden="true">★</span>
           <span>Customer rating reasons</span>
         </Link>
+          <Link className="nav-item" href="/admin/runner-performance">
+            <span className="nav-glyph" aria-hidden="true">◆</span>
+            <span>Runner performance</span>
+          </Link>
+
+          <Link className="nav-item" href="/admin/reputation">
+            <span className="nav-glyph" aria-hidden="true">!</span>
+            <span>Reputation and deductions</span>
+          </Link>
+
           <div className="workspace-label">ACCOUNT</div>
 
           <Link className="nav-item" href="/admin/security">
@@ -254,6 +264,38 @@ export default function AdminDashboard({ user }: AdminDashboardProps) {
               </div>
             </section>
                
+            <section className="surface-card">
+              <div className="surface-heading">
+                <div>
+                  <h3>Reputation and Runner performance</h3>
+                  <p>Manage Customer and Runner reputation deductions, verified-issue severity rules, Runner point rules, tier thresholds and benefits.</p>
+                </div>
+                <span className="soft-count" aria-hidden="true">03</span>
+              </div>
+
+              <div className="attention-row">
+                <div className="attention-mark blue" aria-hidden="true">!</div>
+                <div className="attention-copy">
+                  <b>Reputation and deductions</b>
+                  <small>Set Customer rating and cancellation adjustments, verified-issue deductions, and review each account's reputation ledger.</small>
+                </div>
+                <Link className="button ghost" href="/admin/reputation" aria-label="Open reputation and deductions">
+                  Open <span aria-hidden="true">→</span>
+                </Link>
+              </div>
+
+              <div className="attention-row">
+                <div className="attention-mark blue" aria-hidden="true">◆</div>
+                <div className="attention-copy">
+                  <b>Runner performance</b>
+                  <small>Configure Runner point awards and deductions, quarterly tier thresholds, qualification requirements and tier benefits.</small>
+                </div>
+                <Link className="button ghost" href="/admin/runner-performance" aria-label="Open Runner performance settings">
+                  Open <span aria-hidden="true">→</span>
+                </Link>
+              </div>
+            </section>
+
             <section className="surface-card">
               <div className="surface-heading">
                 <div>
