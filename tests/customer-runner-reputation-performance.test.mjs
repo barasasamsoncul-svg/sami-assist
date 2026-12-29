@@ -15,7 +15,7 @@ import {
   runnerCancellationMetrics,
 } from "../apps/runner/server/reputation-performance-metrics.mjs";
 import { sortRunnerMigrationFiles } from "../scripts/runner-migration-order.mjs";
-import { CUSTOMER_RATING_DELTAS, customerRatingDelta, calculateCustomerReputationAdjustment } from "../apps/runner/server/customer-reputation.mjs";
+import { CUSTOMER_RATING_DELTAS, customerRatingDelta, getCustomerReputationPolicy, calculateCustomerReputationAdjustment } from "../apps/runner/server/customer-reputation.mjs";
 import {
   findDuplicatePointRuleKey,
   validateTierThresholdProgression,
@@ -180,6 +180,8 @@ test("Rating deductions and reversals are clamped at the 0-to-5 boundaries", () 
   assert.ok(adminReputation.includes("isPositiveBehaviour ? null : severity"));
   assert.ok(adminReputation.includes("isPositiveBehaviour ? 0 : -deduction"));
   assert.ok(adminReputation.includes("ON CONFLICT DO NOTHING"));
+  assert.match(adminReputation, /subjectType === "customer" && sourceType !== "support_ticket"/);
+  assert.doesNotMatch(adminReputation, /A Customer support ticket can only be used to reverse/);
   assert.match(read("../apps/admin/features/reputation/ReputationEventsPage.tsx"), /option value="reversal"/);
   const auditMigration = read("../apps/runner/database/migrations/2026-12-28-runner-reputation-performance-audit-fixes.sql");
   assert.match(auditMigration, /runner_reputation_events_single_reversal_idx/);
@@ -286,7 +288,7 @@ test("Errand completion points are recorded at Runner completion, not gated by C
   assert.match(customerRating, /rule\.event_type = 'positive_customer_rating'/);
 });
 
-test("New Runner profile defaults to 5.00 rating and 100% acceptance", () => {
+test("New Runner profile defaults to 5.00 rating and a 100-point acceptance score", () => {
   const profile = read("../app/api/runner/me/route.ts");
   const types = read("../apps/runner/src/api.ts");
   const dashboard = read("../apps/runner/src/features/runner-dashboard/RunnerDashboardView.tsx");
@@ -305,7 +307,7 @@ test("New Runner profile defaults to 5.00 rating and 100% acceptance", () => {
   assert.match(dashboard, /acceptanceRate=\{runner\?\.acceptanceRate \?\? 100\}/);
   assert.doesNotMatch(dashboard, /cancellationRate=\{runner\?\.cancellationRate \?\? 0\}/);
   assert.match(chrome, /ratingAverage\.toFixed\(2\)/);
-  assert.match(chrome, /<Text[^>]*>\{acceptanceRate\.toFixed\(1\)\}%<\/Text>/);
+  assert.match(chrome, /<Text[^>]*>\{acceptanceRate\.toFixed\(0\)\}\/100<\/Text>/);
 });
 
 test("Dispatch attempts are append-only across Customer retry cycles", () => {
@@ -350,6 +352,7 @@ test("Admin can inspect and paginate the complete reputation ledger with valid r
   assert.match(page, /Reputation ledger/);
   assert.match(page, /Load more history/);
   assert.match(page, /isReversibleReputationEvent\(item\.event_type\)/);
+  assert.match(page, /ticketId=\\$\{encodeURIComponent\(ticketId\)\}&subjectType=\\$\{subjectType\}/);
   assert.match(page, /reverses_event_id === item\.id/);
 });
 
@@ -472,10 +475,42 @@ test("Customer Runner ratings use the approved automatic score scale and 0–5 c
   });
   const status = read("../app/api/runner/jobs/[id]/status/route.ts");
   assert.match(status, /applyCustomerReputationEvent\(client/);
-  assert.match(status, /customerRatingDelta\(score\)/);
+  assert.match(status, /customerRatingDelta\(score, reputationPolicy\.ratingDeltas\)/);
   assert.match(status, /sourceRef: id/);
   const migration = read("../apps/runner/database/migrations/2026-12-29-runner-customer-reputation-policy.sql");
   assert.match(migration, /runner_customer_reputation_balances/);
   assert.match(migration, /WITH RECURSIVE ranked_events/);
   assert.match(migration, /runner_customer_rating/);
+  assert.match(migration, /runner_customer_reputation_policy/);
+});
+
+test("Admin-configured Customer reputation policy is applied to future rating and cancellation events", async () => {
+  const client = {
+    query: async () => ({
+      rows: [
+        { policy_key: "rating_1", adjustment: "-0.50" },
+        { policy_key: "rating_2", adjustment: "-0.20" },
+        { policy_key: "rating_3", adjustment: "0.00" },
+        { policy_key: "rating_4", adjustment: "0.15" },
+        { policy_key: "rating_5", adjustment: "0.30" },
+        { policy_key: "customer_cancellation", adjustment: "-0.25" },
+      ],
+    }),
+  };
+  const policy = await getCustomerReputationPolicy(client);
+  assert.deepEqual(policy, {
+    ratingDeltas: { 1: -0.5, 2: -0.2, 3: 0, 4: 0.15, 5: 0.3 },
+    cancellationDelta: -0.25,
+  });
+  assert.equal(customerRatingDelta(5, policy.ratingDeltas), 0.3);
+
+  const adminPolicyApi = read("../app/api/admin/customer-reputation-policy/route.ts");
+  const adminPolicyUi = read("../apps/admin/features/customer-rating-reasons/CustomerRatingReasonsPage.tsx");
+  assert.match(adminPolicyApi, /export async function PATCH/);
+  assert.match(adminPolicyApi, /One- and two-star ratings must not increase reputation/);
+  assert.match(adminPolicyUi, /Customer reputation policy/);
+  assert.match(adminPolicyUi, /Save reputation policy/);
+
+  const cancellation = read("../app/api/customer/errands/[id]/cancel/route.ts");
+  assert.match(cancellation, /requestedDelta: reputationPolicy\.cancellationDelta/);
 });

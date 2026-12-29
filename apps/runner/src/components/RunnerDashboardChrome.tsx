@@ -1144,7 +1144,7 @@ export function SaMiRunnerDashboardChrome({
                   style={styles.performanceMetric}
                 >
                   <Ionicons name="trending-up-outline" size={20} color={colors.blue} />
-                  <Text style={[styles.performanceMetricValue, { color: colors.text }]}>{acceptanceRate.toFixed(1)}%</Text>
+                  <Text style={[styles.performanceMetricValue, { color: colors.text }]}>{acceptanceRate.toFixed(0)}/100</Text>
                   <Text style={[styles.performanceMetricLabel, { color: colors.textMuted }]}>Acceptance</Text>
                 </Pressable>
 

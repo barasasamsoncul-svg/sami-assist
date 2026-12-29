@@ -316,10 +316,6 @@ export async function POST(request: Request) {
       ) {
         return respond({ ok: false, error: "The support ticket is not linked to an errand belonging to this Customer." }, 409);
       }
-      if (subjectType === "customer" && !isReversal) {
-        return respond({ ok: false, error: "A Customer support ticket can only be used to reverse an incorrect automatic reputation adjustment." }, 409);
-      }
-
       if (subjectType === "runner") {
         if (!row.related_errand_id) {
           return respond({ ok: false, error: "The support ticket is not linked to an errand." }, 409);
@@ -376,7 +372,7 @@ export async function POST(request: Request) {
         errand_id: string | null;
       }>(
         `SELECT id::text AS id, delta, severity, event_type,
-                metadata->>'errandId' AS errand_id
+                COALESCE(metadata->>'errandId', metadata->>'relatedErrandId') AS errand_id
          FROM public.runner_reputation_events
          WHERE id = $1::uuid
            AND subject_type = $2

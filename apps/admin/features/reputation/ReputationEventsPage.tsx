@@ -606,7 +606,7 @@ export default function ReputationEventsPage() {
                       ))}
                     </select>
                   ) : (
-                    <input value="" disabled placeholder="Use Admin review record for Customer issues" style={fieldStyle} />
+                    <input value="" disabled placeholder="Runner Admin review does not require a support ticket" style={fieldStyle} />
                   )}
                 </label>
                 {sourceType === "support_ticket" && (ticketPaging.resolvedHasMore || ticketPaging.closedHasMore) ? (
