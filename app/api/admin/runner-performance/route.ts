@@ -28,7 +28,10 @@ export async function GET(request: Request) {
     const [tiers, rules, runnerMetrics] = await Promise.all([
       runnerQuery(
         `SELECT tier_key, label, sort_order, points_required,
-                maximum_cancellation_rate, is_active
+                maximum_cancellation_rate, is_active, purpose, benefits,
+                minimum_acceptance_score, minimum_rating,
+                minimum_completed_errands, dispatch_distance_credit_meters,
+                support_priority, support_response_target_minutes
          FROM public.runner_performance_tiers
          ORDER BY sort_order ASC`,
       ),
@@ -180,7 +183,25 @@ export async function PATCH(request: Request) {
       typeof tier.maximumCancellationRate !== "number" ||
       !Number.isFinite(tier.maximumCancellationRate) ||
       tier.maximumCancellationRate < 0 ||
-      tier.maximumCancellationRate > 4
+      tier.maximumCancellationRate > 4 ||
+      (tier.purpose !== undefined &&
+        (typeof tier.purpose !== "string" || tier.purpose.trim().length > 500)) ||
+      (tier.benefits !== undefined &&
+        (!Array.isArray(tier.benefits) ||
+          tier.benefits.length > 12 ||
+          tier.benefits.some((benefit) => typeof benefit !== "string" || benefit.trim().length < 2 || benefit.trim().length > 180))) ||
+      (tier.minimumAcceptanceScore !== undefined && tier.minimumAcceptanceScore !== null &&
+        (typeof tier.minimumAcceptanceScore !== "number" || !Number.isFinite(tier.minimumAcceptanceScore) || tier.minimumAcceptanceScore < 0 || tier.minimumAcceptanceScore > 100)) ||
+      (tier.minimumRating !== undefined && tier.minimumRating !== null &&
+        (typeof tier.minimumRating !== "number" || !Number.isFinite(tier.minimumRating) || tier.minimumRating < 0 || tier.minimumRating > 5)) ||
+      (tier.minimumCompletedErrands !== undefined && tier.minimumCompletedErrands !== null &&
+        (!Number.isInteger(tier.minimumCompletedErrands) || Number(tier.minimumCompletedErrands) < 0)) ||
+      (tier.dispatchDistanceCreditMeters !== undefined &&
+        (!Number.isInteger(tier.dispatchDistanceCreditMeters) || Number(tier.dispatchDistanceCreditMeters) < 0 || Number(tier.dispatchDistanceCreditMeters) > 500)) ||
+      (tier.supportPriority !== undefined &&
+        (!Number.isInteger(tier.supportPriority) || Number(tier.supportPriority) < 0 || Number(tier.supportPriority) > 3)) ||
+      (tier.supportResponseTargetMinutes !== undefined && tier.supportResponseTargetMinutes !== null &&
+        (!Number.isInteger(tier.supportResponseTargetMinutes) || Number(tier.supportResponseTargetMinutes) < 15 || Number(tier.supportResponseTargetMinutes) > 1440))
     ) {
       return response({ ok: false, error: "Each tier needs a valid key and non-negative point threshold." }, 400);
     }
@@ -319,11 +340,31 @@ export async function PATCH(request: Request) {
          SET points_required = $2,
              maximum_cancellation_rate = $3,
              is_active = COALESCE($4::boolean, is_active),
+             purpose = COALESCE($5::text, purpose),
+             benefits = COALESCE($6::jsonb, benefits),
+             minimum_acceptance_score = $7,
+             minimum_rating = $8,
+             minimum_completed_errands = $9,
+             dispatch_distance_credit_meters = $10,
+             support_priority = $11,
+             support_response_target_minutes = $12,
              updated_at = now()
          WHERE tier_key = $1
          RETURNING tier_key`,
-        [item.tierKey, item.pointsRequired, item.maximumCancellationRate,
-          item.isActive === undefined ? null : item.isActive],
+        [
+          item.tierKey,
+          item.pointsRequired,
+          item.maximumCancellationRate,
+          item.isActive === undefined ? null : item.isActive,
+          item.purpose === undefined ? null : String(item.purpose).trim(),
+          item.benefits === undefined ? null : JSON.stringify((item.benefits as string[]).map((benefit) => benefit.trim())),
+          item.minimumAcceptanceScore === undefined ? null : item.minimumAcceptanceScore,
+          item.minimumRating === undefined ? null : item.minimumRating,
+          item.minimumCompletedErrands === undefined ? null : item.minimumCompletedErrands,
+          item.dispatchDistanceCreditMeters === undefined ? null : item.dispatchDistanceCreditMeters,
+          item.supportPriority === undefined ? null : item.supportPriority,
+          item.supportResponseTargetMinutes === undefined ? null : item.supportResponseTargetMinutes,
+        ],
       );
       if (!result.rows[0]) {
         await client.query("ROLLBACK");
