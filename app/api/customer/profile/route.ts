@@ -73,11 +73,23 @@ export async function GET(request: Request) {
       return error("Your customer profile could not be found.", 404);
     }
     
-    let rating = {
+    let rating: {
+      score: number;
+      count: number;
+      deduction: number;
+      policy: {
+        ratingDeltas: Record<1 | 2 | 3 | 4 | 5, number>;
+        cancellationDelta: number;
+      };
+      available: boolean;
+    } = {
       score: 5,
       count: 0,
       deduction: 0,
-      policy: DEFAULT_CUSTOMER_REPUTATION_POLICY,
+      policy: {
+        ratingDeltas: { ...DEFAULT_CUSTOMER_REPUTATION_POLICY.ratingDeltas },
+        cancellationDelta: DEFAULT_CUSTOMER_REPUTATION_POLICY.cancellationDelta,
+      },
       available: true,
     };
     let cancellation = {
