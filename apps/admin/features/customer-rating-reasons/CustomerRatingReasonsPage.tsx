@@ -17,6 +17,18 @@ type ApiResponse = {
   reasons?: RatingReason[];
 };
 
+type CustomerReputationPolicy = {
+  ratingDeltas: Record<1 | 2 | 3 | 4 | 5, number>;
+  cancellationDelta: number;
+};
+
+type PolicyResponse = {
+  ok: boolean;
+  error?: string;
+  storageReady?: boolean;
+  policy?: CustomerReputationPolicy;
+};
+
 const fieldStyle = {
   width: "100%",
   minHeight: 42,
@@ -38,6 +50,12 @@ export default function CustomerRatingReasonsPage() {
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [policy, setPolicy] = useState<CustomerReputationPolicy>({
+    ratingDeltas: { 1: -0.2, 2: -0.1, 3: 0, 4: 0.1, 5: 0.2 },
+    cancellationDelta: -0.1,
+  });
+  const [policyStorageReady, setPolicyStorageReady] = useState(false);
+  const [policySaving, setPolicySaving] = useState(false);
 
   const loadReasons = useCallback(async () => {
     setLoading(true);
@@ -62,6 +80,21 @@ export default function CustomerRatingReasonsPage() {
       if (!response.ok || !data.ok) {
         throw new Error(data.error || "Could not load rating reasons.");
       }
+
+      const policyResponse = await fetch("/api/admin/customer-reputation-policy", {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (policyResponse.status === 401) {
+        window.location.assign("/admin/login");
+        return;
+      }
+      const policyData = (await policyResponse.json()) as PolicyResponse;
+      if (!policyResponse.ok || !policyData.ok || !policyData.policy) {
+        throw new Error(policyData.error || "Customer reputation policy could not be loaded.");
+      }
+      setPolicy(policyData.policy);
+      setPolicyStorageReady(Boolean(policyData.storageReady));
 
       const list = Array.isArray(data.reasons)
         ? [...data.reasons]
@@ -134,6 +167,39 @@ export default function CustomerRatingReasonsPage() {
       );
     } finally {
       setBusyId("");
+    }
+  }
+
+  async function savePolicy() {
+    if (!policyStorageReady) {
+      setError("Apply the Runner database migration before saving Customer reputation policy.");
+      return;
+    }
+
+    setPolicySaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/admin/customer-reputation-policy", {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(policy),
+      });
+      if (response.status === 401) {
+        window.location.assign("/admin/login");
+        return;
+      }
+      const data = await response.json();
+      if (!response.ok || !data.ok || !data.policy) {
+        throw new Error(data.error || "Customer reputation policy could not be saved.");
+      }
+      setPolicy(data.policy);
+      setNotice("Customer reputation policy saved. Existing scores and ledger entries were not changed.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Customer reputation policy could not be saved.");
+    } finally {
+      setPolicySaving(false);
     }
   }
 
@@ -358,6 +424,73 @@ export default function CustomerRatingReasonsPage() {
                 </div>
               </section>
             </div>
+
+            <section className="surface-card">
+              <div className="surface-heading">
+                <div>
+                  <h2>Customer reputation policy</h2>
+                  <p>Set how Runner star ratings and Customer-initiated cancellations change the Customer's score. New Customers start at 5.00/5.00; each adjustment is recorded in the reputation ledger.</p>
+                </div>
+              </div>
+
+              {!policyStorageReady ? (
+                <div className="alert error" role="status">
+                  Policy storage is not installed on the Runner database yet. The defaults below remain active; apply the pending Runner migration before attempting to save changes.
+                </div>
+              ) : null}
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12 }}>
+                {[1, 2, 3, 4, 5].map((score) => (
+                  <label key={score} style={{ display: "grid", gap: 6, color: "#142B3A", fontSize: 13, fontWeight: 700 }}>
+                    {score}-star rating
+                    <input
+                      type="number"
+                      min={-5}
+                      max={5}
+                      step={0.01}
+                      value={policy.ratingDeltas[score as 1 | 2 | 3 | 4 | 5]}
+                      disabled={!policyStorageReady || policySaving}
+                      onChange={(event) => setPolicy((current) => ({
+                        ...current,
+                        ratingDeltas: {
+                          ...current.ratingDeltas,
+                          [score]: event.target.value === "" ? 0 : Number(event.target.value),
+                        },
+                      }))}
+                      style={fieldStyle}
+                    />
+                    <small style={{ color: "#64748B", fontWeight: 400 }}>
+                      {score === 3 ? "Must remain neutral" : score < 3 ? "Cannot increase the score" : "Cannot decrease the score"}
+                    </small>
+                  </label>
+                ))}
+                <label style={{ display: "grid", gap: 6, color: "#142B3A", fontSize: 13, fontWeight: 700 }}>
+                  Customer cancellation
+                  <input
+                    type="number"
+                    min={-5}
+                    max={0}
+                    step={0.01}
+                    value={policy.cancellationDelta}
+                    disabled={!policyStorageReady || policySaving}
+                    onChange={(event) => setPolicy((current) => ({
+                      ...current,
+                      cancellationDelta: event.target.value === "" ? 0 : Number(event.target.value),
+                    }))}
+                    style={fieldStyle}
+                  />
+                  <small style={{ color: "#64748B", fontWeight: 400 }}>Must be zero or a deduction</small>
+                </label>
+              </div>
+              <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
+                <button type="button" className="button" onClick={() => void savePolicy()} disabled={!policyStorageReady || policySaving}>
+                  {policySaving ? "Saving policy…" : "Save reputation policy"}
+                </button>
+              </div>
+              <p style={{ color: "#64748B", fontSize: 12, marginTop: 12 }}>
+                Changes apply to future ratings and cancellations only. Historical reputation adjustments are not recalculated.
+              </p>
+            </section>
 
             <section className="surface-card">
               <div className="surface-heading">
