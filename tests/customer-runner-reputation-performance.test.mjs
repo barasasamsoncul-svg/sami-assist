@@ -306,7 +306,7 @@ test("New Runner profile defaults to 5.00 rating and a 100-point acceptance scor
   assert.match(types, /acceptanceRate: number/);
   assert.match(types, /cancellationRate: number \| null/);
   assert.match(dashboard, /ratingAverage=\{runner\?\.ratingAverage \?\? 5\}/);
-  assert.match(dashboard, /acceptanceRate=\{runner\?\.acceptanceRate \?\? 100\}/);
+  assert.match(dashboard, /acceptanceRate=\{runner\?\.acceptanceScore \?\? runner\?\.acceptanceRate \?\? 100\}/);
   assert.doesNotMatch(dashboard, /cancellationRate=\{runner\?\.cancellationRate \?\? 0\}/);
   assert.match(chrome, /ratingAverage\.toFixed\(2\)/);
   assert.match(chrome, /<Text[^>]*>\{acceptanceRate\.toFixed\(0\)\}\/100<\/Text>/);
