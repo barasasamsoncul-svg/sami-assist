@@ -3,9 +3,9 @@ BEGIN;
 ALTER TABLE public.runner_performance_tiers
   ADD COLUMN IF NOT EXISTS purpose text NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS benefits jsonb NOT NULL DEFAULT '[]'::jsonb,
-  ADD COLUMN IF NOT EXISTS minimum_acceptance_score numeric(5,2) NOT NULL DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS minimum_rating numeric(3,2) NOT NULL DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS minimum_completed_errands integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS minimum_acceptance_score numeric(5,2),
+  ADD COLUMN IF NOT EXISTS minimum_rating numeric(3,2),
+  ADD COLUMN IF NOT EXISTS minimum_completed_errands integer,
   ADD COLUMN IF NOT EXISTS dispatch_distance_credit_meters integer NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS support_priority smallint NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS support_response_target_minutes integer;
