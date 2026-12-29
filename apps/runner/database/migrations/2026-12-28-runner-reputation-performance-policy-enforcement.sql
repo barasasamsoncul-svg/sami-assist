@@ -1,11 +1,9 @@
 BEGIN;
 
--- Enforce a hard 4% promotion ceiling. Clamp existing Admin configuration
--- before adding the stricter database constraint.
-UPDATE public.runner_performance_tiers
-SET maximum_cancellation_rate = 4.00,
-    updated_at = now()
-WHERE maximum_cancellation_rate > 4.00;
+-- Cancellation qualification is an Admin-managed policy per tier.
+-- Keep the value within the natural percentage range without imposing a fixed
+-- business ceiling in code or schema.
+
 
 -- Gold's 1,000-point seed was not an approved progression threshold. Keep it
 -- unavailable until Operations configures an explicit threshold in Admin.
@@ -20,7 +18,7 @@ ALTER TABLE public.runner_performance_tiers
 
 ALTER TABLE public.runner_performance_tiers
   ADD CONSTRAINT runner_performance_tiers_maximum_cancellation_rate_check
-  CHECK (maximum_cancellation_rate BETWEEN 0 AND 4.00);
+  CHECK (maximum_cancellation_rate BETWEEN 0 AND 100);
 
 -- Existing generic point rules become the "all" fallback, preserving their
 -- configured values while enabling severity-specific verified-incident rules.
