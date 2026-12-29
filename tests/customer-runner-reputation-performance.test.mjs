@@ -203,20 +203,19 @@ test("Quarterly promotion accepts exactly 4%, rejects above 4%, and requires eno
   assert.equal(acceptanceMetrics([]).rate, 100);
 });
 
-test("Provisional dispatch ordering is deterministic but remains an unapproved weighting policy", () => {
+test("Dispatch uses bounded tier proximity credit without overriding nearby Runners", () => {
   const runners = [
-    { id: "far", tierOrder: 2, performancePoints: 900, acceptanceRate: 90, cancellationRate: 1, ratingAverage: 4.9, distanceMeters: 9000 },
-    { id: "points", tierOrder: 2, performancePoints: 950, acceptanceRate: 80, cancellationRate: 3, ratingAverage: 4.5, distanceMeters: 4000 },
-    { id: "tier", tierOrder: 3, performancePoints: 10, acceptanceRate: 50, cancellationRate: 20, ratingAverage: 3.5, distanceMeters: 1000 },
-    { id: "balanced", tierOrder: 2, performancePoints: 900, acceptanceRate: 95, cancellationRate: 0.5, ratingAverage: 5, distanceMeters: 1200 },
+    { id: "silver-near", distanceMeters: 1100, tierDistanceCreditMeters: 0, acceptanceScore: 100, cancellationRate: 1, ratingAverage: 4.9 },
+    { id: "gold-credit", distanceMeters: 1300, tierDistanceCreditMeters: 300, acceptanceScore: 85, cancellationRate: 2, ratingAverage: 4.7 },
+    { id: "diamond-far", distanceMeters: 4000, tierDistanceCreditMeters: 300, acceptanceScore: 100, cancellationRate: 0, ratingAverage: 5 },
   ];
   assert.deepEqual(runners.sort(compareDispatchCandidates).map((runner) => runner.id), [
-    "tier", "points", "balanced", "far",
+    "gold-credit", "silver-near", "diamond-far",
   ]);
   const dispatch = read("../apps/runner/server/automatic-dispatch.ts");
-  assert.match(dispatch, /PROVISIONAL DISPATCH POLICY/);
-  assert.match(dispatch, /performance_tier_sort_order DESC/);
-  assert.match(dispatch, /performance_points DESC/);
+  assert.match(dispatch, /GREATEST\(0, distance_meters - tier_distance_credit_meters\) ASC/);
+  assert.doesNotMatch(dispatch, /PROVISIONAL DISPATCH POLICY/);
+  assert.doesNotMatch(dispatch, /performance_tier_sort_order DESC/);
   assert.match(dispatch, /acceptance\.acceptance_rate DESC/);
   assert.match(dispatch, /cancellation\.cancellation_rate ASC/);
   assert.match(dispatch, /ratings\.average_rating DESC/);
@@ -555,10 +554,12 @@ test("Runner performance tiers are Admin-configurable, visible and evaluated qua
   assert.match(adminPage, /Available for promotion/);
   assert.match(adminPage, /Current tier/);
   assert.match(profileApi, /current_tier/);
-  assert.match(dispatch, /performance_tier_sort_order DESC/);
+  assert.match(dispatch, /tier_distance_credit_meters/);
   assert.doesNotMatch(dashboard, /PERFORMANCE_TIERS/);
   assert.match(dashboard, /progression threshold has not been configured/);
-  assert.match(quarterlyClose, /isQuarterlyPromotionEligible/);
+  assert.match(dashboard, /pointsToMaintainCurrentTier/);
+  assert.match(quarterlyClose, /selectQuarterlyPerformanceTier/);
+  assert.match(profileApi, /current_tier_points_required/);
   const platformRecovery = read("../app/api/internal/platform-recovery/route.ts");
   assert.match(platformRecovery, /name: "runner-performance-quarterly-close"/);
 });
