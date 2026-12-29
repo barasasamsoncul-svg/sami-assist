@@ -159,7 +159,10 @@ export async function GET(request: Request) {
         ]);
 
       const feedback = feedbackResult.rows[0];
-      const policy = {
+      const policy: {
+        ratingDeltas: Record<1 | 2 | 3 | 4 | 5, number>;
+        cancellationDelta: number;
+      } = {
         ratingDeltas: { ...DEFAULT_CUSTOMER_REPUTATION_POLICY.ratingDeltas },
         cancellationDelta: DEFAULT_CUSTOMER_REPUTATION_POLICY.cancellationDelta,
       };
