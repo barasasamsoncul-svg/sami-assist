@@ -41,6 +41,7 @@ export async function GET(request: Request) {
   const ticketId = params.get("ticketId")?.trim() ?? "";
   const subjectType = params.get("subjectType");
   const subjectRef = params.get("subjectRef")?.trim() ?? "";
+  const evidenceSubjectType = params.get("subjectType");
   const requestedLimit = Number(params.get("limit") ?? 100);
   const requestedOffset = Number(params.get("offset") ?? 0);
   if (
@@ -141,23 +142,31 @@ export async function GET(request: Request) {
       return respond({ ok: false, error: "This support ticket is not linked to an errand belonging to the ticket's Customer." }, 409);
     }
 
-    const runnerResult = await runnerQuery<{
-      runner_id: string;
-      job_id: string;
-    }>(
-      `SELECT
-         accepted_runner_id::text AS runner_id,
-         id::text AS job_id
-       FROM public.runner_jobs
-       WHERE customer_errand_ref = $1
-         AND accepted_runner_id IS NOT NULL
-       ORDER BY accepted_at DESC, id DESC
-       LIMIT 1`,
-      [ticket.related_errand_id],
-    );
-    const assignment = runnerResult.rows[0];
-    if (!assignment) {
-      return respond({ ok: false, error: "No accepted Runner assignment is recorded for the errand linked to this ticket." }, 409);
+    if (evidenceSubjectType !== "customer" && evidenceSubjectType !== "runner") {
+      return respond({ ok: false, error: "Choose whether this resolved ticket is evidence for a Customer or Runner." }, 400);
+    }
+
+    let runner: { id: string; jobId: string } | null = null;
+    if (evidenceSubjectType === "runner") {
+      const runnerResult = await runnerQuery<{
+        runner_id: string;
+        job_id: string;
+      }>(
+        `SELECT
+           accepted_runner_id::text AS runner_id,
+           id::text AS job_id
+         FROM public.runner_jobs
+         WHERE customer_errand_ref = $1
+           AND accepted_runner_id IS NOT NULL
+         ORDER BY accepted_at DESC, id DESC
+         LIMIT 1`,
+        [ticket.related_errand_id],
+      );
+      const assignment = runnerResult.rows[0];
+      if (!assignment) {
+        return respond({ ok: false, error: "No accepted Runner assignment is recorded for the errand linked to this ticket." }, 409);
+      }
+      runner = { id: assignment.runner_id, jobId: assignment.job_id };
     }
 
     return respond({
@@ -170,10 +179,7 @@ export async function GET(request: Request) {
         customerId: ticket.customer_id,
         errandId: ticket.related_errand_id,
       },
-      runner: {
-        id: assignment.runner_id,
-        jobId: assignment.job_id,
-      },
+      ...(runner ? { runner } : {}),
     });
   } catch (cause) {
     console.error(
@@ -229,6 +235,9 @@ export async function POST(request: Request) {
   }
   if (sourceType !== "admin_review" && sourceType !== "support_ticket") {
     return respond({ ok: false, error: "Unsupported reputation event source." }, 400);
+  }
+  if (subjectType === "customer" && sourceType !== "support_ticket") {
+    return respond({ ok: false, error: "Customer deductions and reversals must be linked to a resolved or closed support ticket for the affected errand." }, 409);
   }
   // Every submission needs a stable incident reference. The UI retains the
   // same UUID after a timeout so retries hit the database uniqueness key.

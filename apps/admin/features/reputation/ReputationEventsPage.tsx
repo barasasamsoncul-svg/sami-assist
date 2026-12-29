@@ -63,7 +63,7 @@ export default function ReputationEventsPage() {
   const [reversesEventId, setReversesEventId] = useState("");
   const [severity, setSeverity] = useState("minor");
   const [description, setDescription] = useState("");
-  const [sourceType, setSourceType] = useState<"admin_review" | "support_ticket">("admin_review");
+  const [sourceType, setSourceType] = useState<"admin_review" | "support_ticket">("support_ticket");
   const [sourceRef, setSourceRef] = useState("");
   const [resolvedTickets, setResolvedTickets] = useState<ResolvedTicket[]>([]);
   const [selectedTicketId, setSelectedTicketId] = useState("");
@@ -344,7 +344,7 @@ export default function ReputationEventsPage() {
 
     try {
       const response = await fetch(
-        `/api/admin/reputation-events?ticketId=${encodeURIComponent(ticketId)}`,
+        `/api/admin/reputation-events?ticketId=${encodeURIComponent(ticketId)}&subjectType=${subjectType}`,
         { credentials: "same-origin", cache: "no-store" },
       );
       if (response.status === 401) {
@@ -519,7 +519,7 @@ export default function ReputationEventsPage() {
               <div className="surface-heading">
                 <div>
                   <h2>Record a verified issue</h2>
-                  <p>The account reference must be the Customer UUID or Runner UUID. When using a support ticket, the server checks that the Customer owns it or that the selected Runner was assigned to its linked errand.</p>
+                  <p>Customer deductions and reversals must be supported by a resolved or closed ticket linked to that Customer's errand. Runner decisions may use a verified Admin review or a resolved support ticket linked to the Runner's assignment.</p>
                 </div>
               </div>
 
@@ -529,7 +529,14 @@ export default function ReputationEventsPage() {
                   <select value={subjectType} onChange={(event) => {
                     const next = event.target.value as "customer" | "runner";
                     setSubjectType(next);
-
+                    setSourceType(next === "customer" ? "support_ticket" : "admin_review");
+                    if (next === "customer" && eventKind === "good_behaviour") {
+                      setEventKind("complaint");
+                    }
+                    setSourceRef("");
+                    setSelectedTicketId("");
+                    setSubjectRef("");
+                    setTicketLookupError("");
                   }} style={fieldStyle}>
                     <option value="customer">Customer</option>
                     <option value="runner">Runner</option>
@@ -547,7 +554,7 @@ export default function ReputationEventsPage() {
                     const next = event.target.value;
                     setEventKind(next);
                     if (next === "good_behaviour") {
-                      setSourceType("admin_review");
+                      setSourceType(subjectType === "customer" ? "support_ticket" : "admin_review");
                       setSourceRef("");
                       setSelectedTicketId("");
                       setTicketLookupError("");
@@ -582,10 +589,8 @@ export default function ReputationEventsPage() {
                     setSubjectRef("");
                     setTicketLookupError("");
                   }} style={fieldStyle}>
-                    <option value="admin_review">Admin review record</option>
-                    {subjectType === "runner" || (subjectType === "customer" && eventKind === "reversal")
-                      ? <option value="support_ticket">Resolved support ticket</option>
-                      : null}
+                    {subjectType === "runner" ? <option value="admin_review">Admin review record</option> : null}
+                    <option value="support_ticket">Resolved support ticket</option>
                   </select>
                 </label>
 
@@ -698,7 +703,7 @@ export default function ReputationEventsPage() {
                                     className="button ghost"
                                     onClick={() => {
                                       setEventKind("reversal");
-                                      setSourceType("admin_review");
+                                      setSourceType(subjectType === "customer" ? "support_ticket" : "admin_review");
                                       setSourceRef("");
                                       setSelectedTicketId("");
                                       setReversesEventId(item.id);
