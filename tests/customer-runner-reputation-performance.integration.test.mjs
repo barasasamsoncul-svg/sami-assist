@@ -266,23 +266,32 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       [[1, "declined"], [2, "declined"], [3, "accepted"]],
     );
 
-    const recentDecisionMetrics = await runner.query(
+    const lifetimeDecisionMetrics = await runner.query(
       `SELECT
          COUNT(*)::int AS sample_size,
-         COUNT(*) FILTER (WHERE offer_status = 'accepted')::int AS accepted_count
-       FROM (
-         SELECT offer_status
-         FROM public.runner_job_offers
-         WHERE job_id = $1::uuid
-           AND runner_id = $2::uuid
-           AND offer_status IN ('accepted', 'declined', 'expired')
-         ORDER BY COALESCE(responded_at, created_at) DESC, id DESC
-         LIMIT 100
-       ) AS latest_attempts`,
+         COUNT(*) FILTER (WHERE offer_status = 'accepted')::int AS accepted_count,
+         COUNT(*) FILTER (WHERE offer_status = 'declined')::int AS declined_count,
+         COUNT(*) FILTER (WHERE offer_status = 'expired')::int AS expired_count,
+         GREATEST(
+           0,
+           LEAST(
+             100,
+             100
+               + COUNT(*) FILTER (WHERE offer_status = 'accepted')
+               - COUNT(*) FILTER (WHERE offer_status = 'declined')
+               - COUNT(*) FILTER (WHERE offer_status = 'expired')
+           )
+         )::int AS acceptance_score
+       FROM public.runner_job_offers
+       WHERE runner_id = $2::uuid
+         AND offer_status IN ('accepted', 'declined', 'expired')`,
       [repeatedJobId, runnerA],
     );
-    assert.equal(recentDecisionMetrics.rows[0].sample_size, 3);
-    assert.equal(recentDecisionMetrics.rows[0].accepted_count, 1);
+    assert.equal(lifetimeDecisionMetrics.rows[0].sample_size, 3);
+    assert.equal(lifetimeDecisionMetrics.rows[0].accepted_count, 1);
+    assert.equal(lifetimeDecisionMetrics.rows[0].declined_count, 2);
+    assert.equal(lifetimeDecisionMetrics.rows[0].expired_count, 0);
+    assert.equal(lifetimeDecisionMetrics.rows[0].acceptance_score, 99);
 
     // The same cycle cannot append a second decision row for this job/Runner.
     const duplicateAttempt = await runner.query(

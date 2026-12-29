@@ -19,8 +19,10 @@ const POLICY_KEYS = [
 ] as const;
 
 function parsePolicyRows(rows: Array<{ policy_key: string; adjustment: string | number }>) {
-  const ratingDeltas = { ...DEFAULT_CUSTOMER_REPUTATION_POLICY.ratingDeltas };
-  let cancellationDelta = DEFAULT_CUSTOMER_REPUTATION_POLICY.cancellationDelta;
+  const ratingDeltas: Record<1 | 2 | 3 | 4 | 5, number> = {
+    ...DEFAULT_CUSTOMER_REPUTATION_POLICY.ratingDeltas,
+  };
+  let cancellationDelta: number = DEFAULT_CUSTOMER_REPUTATION_POLICY.cancellationDelta;
   for (const row of rows) {
     const value = Number(row.adjustment);
     if (!Number.isFinite(value)) continue;
