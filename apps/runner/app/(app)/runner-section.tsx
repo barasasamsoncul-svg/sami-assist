@@ -243,6 +243,13 @@ void (async () => {
 
             <MenuRow
               colors={colors}
+              icon="headset-outline"
+              label="Help & support"
+              onPress={() => router.push("/(app)/runner-support" as never)}
+            />
+
+            <MenuRow
+              colors={colors}
               icon="log-out-outline"
               label={signingOut ? "Signing out…" : "Sign out"}
               danger
