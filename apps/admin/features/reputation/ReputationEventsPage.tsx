@@ -644,7 +644,7 @@ export default function ReputationEventsPage() {
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, marginTop: 18, flexWrap: "wrap" }}>
                 <span style={{ color: "#64748B", fontSize: 13 }}>
                   {eventKind === "reversal"
-                    ? "This action restores the original automatic or verified deduction once and records the reversal."}
+                    ? "This action restores the original automatic or verified deduction once and records the reversal."
                     : eventKind === "good_behaviour"
                       ? "This records verified positive conduct and applies only the configured performance points."
                       : `This action deducts ${deductions[severity]} points and is retained in the reputation audit ledger.`}
