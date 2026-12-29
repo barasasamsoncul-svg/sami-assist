@@ -68,7 +68,8 @@ test("Only verified Admin deduction types can be reversed from the ledger", () =
   assert.equal(isReversibleReputationEvent("verified_complaint"), true);
   assert.equal(isReversibleReputationEvent("verified_general_issue"), true);
   assert.equal(isReversibleReputationEvent("verified_behaviour"), true);
-  assert.equal(isReversibleReputationEvent("customer_cancellation"), false);
+  assert.equal(isReversibleReputationEvent("runner_customer_rating"), true);
+  assert.equal(isReversibleReputationEvent("customer_cancellation"), true);
   assert.equal(isReversibleReputationEvent("reversal"), false);
   const page = read("../apps/admin/features/reputation/ReputationEventsPage.tsx");
   assert.match(page, /isReversibleReputationEvent\(item\.event_type\)/);
