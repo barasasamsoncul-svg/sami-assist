@@ -40,6 +40,7 @@ type ResolvedTicket = {
 type TicketLookupResponse = {
   ok: boolean;
   error?: string;
+  ticket?: { id: string; customerId: string; errandId: string };
   runner?: { id: string; jobId: string };
 };
 
@@ -96,7 +97,7 @@ export default function ReputationEventsPage() {
   };
 
   useEffect(() => {
-    if (subjectType !== "runner" || sourceType !== "support_ticket") {
+    if (sourceType !== "support_ticket") {
       setResolvedTickets([]);
       setTicketPaging({
         resolvedOffset: 0,
@@ -351,10 +352,18 @@ export default function ReputationEventsPage() {
         return;
       }
       const data = (await response.json()) as TicketLookupResponse;
-      if (!response.ok || !data.ok || !data.runner?.id) {
-        throw new Error(data.error || "The Runner assigned to this support ticket could not be identified.");
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || "The selected support ticket could not be verified.");
       }
-      setSubjectRef(data.runner.id);
+      const accountRef = subjectType === "customer"
+        ? data.ticket?.customerId
+        : data.runner?.id;
+      if (!accountRef) {
+        throw new Error(subjectType === "customer"
+          ? "The Customer who owns this support ticket could not be identified."
+          : "The Runner assigned to this support ticket could not be identified.");
+      }
+      setSubjectRef(accountRef);
     } catch (cause) {
       setTicketLookupError(
         cause instanceof Error ? cause.message : "The support ticket could not be verified.",
@@ -377,10 +386,6 @@ export default function ReputationEventsPage() {
     }
     if (eventKind === "reversal" && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(reversesEventId.trim())) {
       setError("Enter the original verified deduction event UUID to reverse.");
-      return;
-    }
-    if (eventKind === "reversal" && sourceType !== "admin_review") {
-      setError("A reversal must use an Admin review record as its evidence source.");
       return;
     }
 
@@ -524,12 +529,7 @@ export default function ReputationEventsPage() {
                   <select value={subjectType} onChange={(event) => {
                     const next = event.target.value as "customer" | "runner";
                     setSubjectType(next);
-                    if (next === "customer" && sourceType === "support_ticket") {
-                      setSourceType("admin_review");
-                      setSourceRef("");
-                      setSelectedTicketId("");
-                      setTicketLookupError("");
-                    }
+
                   }} style={fieldStyle}>
                     <option value="customer">Customer</option>
                     <option value="runner">Runner</option>
@@ -546,7 +546,7 @@ export default function ReputationEventsPage() {
                   <select value={eventKind} onChange={(event) => {
                     const next = event.target.value;
                     setEventKind(next);
-                    if (next === "reversal" || next === "good_behaviour") {
+                    if (next === "good_behaviour") {
                       setSourceType("admin_review");
                       setSourceRef("");
                       setSelectedTicketId("");
@@ -573,7 +573,7 @@ export default function ReputationEventsPage() {
 
                 <label style={{ display: "grid", gap: 6, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
                   Evidence source
-                  <select value={sourceType} disabled={eventKind === "reversal"} onChange={(event) => {
+                  <select value={sourceType} onChange={(event) => {
                     const next = event.target.value as "admin_review" | "support_ticket";
                     setSourceType(next);
                     window.sessionStorage.removeItem("sami-admin-reputation-incident-ref");
@@ -583,7 +583,9 @@ export default function ReputationEventsPage() {
                     setTicketLookupError("");
                   }} style={fieldStyle}>
                     <option value="admin_review">Admin review record</option>
-                    {subjectType === "runner" ? <option value="support_ticket">Resolved support ticket</option> : null}
+                    {subjectType === "runner" || (subjectType === "customer" && eventKind === "reversal")
+                      ? <option value="support_ticket">Resolved support ticket</option>
+                      : null}
                   </select>
                 </label>
 
@@ -622,7 +624,7 @@ export default function ReputationEventsPage() {
               ) : null}
 
               {sourceType === "support_ticket" && ticketLookupError ? <div className="alert error" role="alert">{ticketLookupError}</div> : null}
-              {sourceType === "support_ticket" && subjectRef ? <div className="alert" role="status">The ticket is verified and linked to Runner {subjectRef}.</div> : null}
+              {sourceType === "support_ticket" && subjectRef ? <div className="alert" role="status">The ticket is verified and linked to {subjectType === "customer" ? "Customer" : "Runner"} {subjectRef}.</div> : null}
               {sourceType === "support_ticket" && !loadingTickets && resolvedTickets.length === 0 && !ticketLookupError ? <div className="alert" role="status">No resolved or closed support tickets are available.</div> : null}
 
               <label style={{ display: "grid", gap: 6, marginTop: 16, color: "#142B3A", fontWeight: 700, fontSize: 13 }}>
@@ -642,7 +644,7 @@ export default function ReputationEventsPage() {
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, marginTop: 18, flexWrap: "wrap" }}>
                 <span style={{ color: "#64748B", fontSize: 13 }}>
                   {eventKind === "reversal"
-                    ? "This action restores the original verified deduction once and records the reversal."
+                    ? "This action restores the original automatic or verified deduction once and records the reversal."}
                     : eventKind === "good_behaviour"
                       ? "This records verified positive conduct and applies only the configured performance points."
                       : `This action deducts ${deductions[severity]} points and is retained in the reputation audit ledger.`}
@@ -724,7 +726,7 @@ export default function ReputationEventsPage() {
             </section>
 
             <section className="surface-card">
-              <div className="surface-heading"><div><h2>Deduction rules</h2><p>These are the current severity weights used by both Customer and Runner general reputation scores.</p></div></div>
+              <div className="surface-heading"><div><h2>Deduction rules</h2><p>These are the current severity weights used for Admin-verified Customer and Runner reputation cases. Ordinary Runner star ratings adjust Customer reputation automatically.</p></div></div>
               <div className="metrics-grid four">
                 {Object.entries(deductions).map(([key, amount]) => (
                   <div className="metric-card" key={key}>

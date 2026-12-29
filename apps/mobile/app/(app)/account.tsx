@@ -33,7 +33,7 @@ type Customer = {
   phone?: string | null;
   avatar_url?: string | null;
   rating?: {
-    average: number | null;
+    score: number | null;
     count: number;
     deduction?: number;
     available: boolean;
@@ -318,7 +318,7 @@ return (
           </Text>
 
           {customer?.rating?.available &&
-          customer.rating.average !== null ? (
+          customer.rating.score !== null ? (
             <View
               style={{
                 flexDirection: "row",
@@ -339,7 +339,7 @@ return (
                   fontWeight: "800",
                 }}
               >
-                {customer.rating.average.toFixed(2)}
+                {customer.rating.score.toFixed(2)}
               </Text>
 
               <Pressable
@@ -349,7 +349,7 @@ return (
                 onPress={() =>
                   Alert.alert(
                     "Your SaMi rating",
-                    `Your general SaMi reputation score combines Runner feedback and confirmed deductions. ${customer.rating!.deduction ? `Confirmed deductions: ${customer.rating!.deduction.toFixed(2)} points. ` : ""}Runner reviews recorded: ${customer.rating!.count}.`,
+                    `Your reputation starts at 5.00 and changes automatically with Runner ratings: 5 stars +0.20, 4 stars +0.10, 3 stars no change, 2 stars −0.10 and 1 star −0.20. Customer-initiated cancellations deduct 0.10. ${customer.rating!.deduction ? `Reputation points lost: ${customer.rating!.deduction.toFixed(2)}. ` : ""}Runner reviews recorded: ${customer.rating!.count}.`,
                   )
                 }
               >

@@ -29,6 +29,7 @@ type CustomerErrandRow = {
   currency: string | null;
   payment_status: string;
   created_at: string;
+  customer_id: string;
   customer_name: string;
   customer_email: string | null;
   customer_phone: string | null;
@@ -45,6 +46,11 @@ type AssignmentRow = {
   offer_expires_at: string | null;
   completion_submitted_at: string | null;
   completed_at: string | null;
+  runner_job_id: string;
+  customer_rating_score: number | null;
+  customer_rating_reason: string | null;
+  customer_rating_created_at: string | null;
+  customer_reputation_delta: number | string | null;
 };
 
 function errorResponse(message: string, status = 400) {
@@ -93,6 +99,7 @@ function getRunnerServiceType(
 function shapeErrand(
   row: CustomerErrandRow,
   assignment: AssignmentRow | undefined,
+  customerReputationScore: number,
 ) {
   return {
     id: row.id,
@@ -130,6 +137,7 @@ function shapeErrand(
       name: row.customer_name,
       email: row.customer_email,
       phone: row.customer_phone,
+      reputationScore: customerReputationScore,
     },
 
     assignment: assignment
@@ -151,6 +159,11 @@ function shapeErrand(
             assignment.completion_submitted_at,
 
           completedAt: assignment.completed_at,
+          runnerJobId: assignment.runner_job_id,
+          customerRatingScore: assignment.customer_rating_score === null ? null : Number(assignment.customer_rating_score),
+          customerRatingReason: assignment.customer_rating_reason,
+          customerRatingCreatedAt: assignment.customer_rating_created_at,
+          customerReputationDelta: assignment.customer_reputation_delta === null ? null : Number(assignment.customer_reputation_delta),
         }
       : null,
   };
@@ -197,6 +210,7 @@ async function listErrands(request: Request) {
          e.currency,
          e.payment_status,
          e.created_at::text AS created_at,
+         c.id::text AS customer_id,
          c.full_name AS customer_name,
          c.email AS customer_email,
          c.phone AS customer_phone
@@ -222,60 +236,79 @@ async function listErrands(request: Request) {
 
     const errands = result.rows;
     const refs = errands.map((errand) => errand.id);
+    const customerRefs = errands.map((errand) => errand.customer_id);
 
-    let assignmentsByErrand = new Map<
-      string,
-      AssignmentRow
-    >();
+    let assignmentsByErrand = new Map<string, AssignmentRow>();
+    let reputationScoresByCustomer = new Map<string, number>();
 
     let runnerError: string | null = null;
 
     if (refs.length > 0) {
       try {
-        const assignmentResult =
-          await runnerQuery<AssignmentRow>(
-            `SELECT
+        const [assignmentResult, reputationResult] = await Promise.all([
+          runnerQuery<AssignmentRow>(
+            `WITH selected_errands AS (
+               SELECT errand_ref, customer_ref
+               FROM unnest($1::text[], $2::text[]) AS selected(errand_ref, customer_ref)
+             ),
+             latest_jobs AS (
+               SELECT DISTINCT ON (j.customer_errand_ref) j.*
+               FROM public.runner_jobs AS j
+               WHERE j.customer_errand_ref = ANY($1::text[])
+               ORDER BY j.customer_errand_ref,
+                        COALESCE(j.completed_at, j.accepted_at, j.created_at) DESC,
+                        j.id DESC
+             )
+             SELECT
                j.customer_errand_ref,
+               j.id::text AS runner_job_id,
                j.status AS job_status,
                j.completion_submitted_at::text AS completion_submitted_at,
                j.completed_at::text AS completed_at,
-
                j.accepted_runner_id::text AS accepted_runner_id,
                accepted.full_name AS accepted_runner_name,
-
                latest_offer.runner_id::text AS offered_runner_id,
                latest_offer.full_name AS offered_runner_name,
                latest_offer.offer_status,
-               latest_offer.expires_at::text AS offer_expires_at
-
-             FROM public.runner_jobs AS j
-
+               latest_offer.expires_at::text AS offer_expires_at,
+               customer_rating.score AS customer_rating_score,
+               customer_rating.reason AS customer_rating_reason,
+               customer_rating.created_at::text AS customer_rating_created_at,
+               rating_event.delta AS customer_reputation_delta
+             FROM latest_jobs AS j
+             JOIN selected_errands AS selected
+               ON selected.errand_ref = j.customer_errand_ref
              LEFT JOIN public.runner_accounts AS accepted
                ON accepted.id = j.accepted_runner_id
-
+             LEFT JOIN public.runner_customer_ratings AS customer_rating
+               ON customer_rating.job_id = j.id
+             LEFT JOIN public.runner_reputation_events AS rating_event
+               ON rating_event.subject_type = 'customer'
+              AND rating_event.subject_ref = selected.customer_ref
+              AND rating_event.source_type = 'runner_customer_rating'
+              AND rating_event.source_ref = j.id::text
              LEFT JOIN LATERAL (
-               SELECT
-                 o.runner_id,
-                 o.offer_status,
-                 o.expires_at,
-                 a.full_name
+               SELECT o.runner_id, o.offer_status, o.expires_at, a.full_name
                FROM public.runner_job_offers AS o
-               JOIN public.runner_accounts AS a
-                 ON a.id = o.runner_id
+               JOIN public.runner_accounts AS a ON a.id = o.runner_id
                WHERE o.job_id = j.id
                ORDER BY o.created_at DESC
                LIMIT 1
-             ) AS latest_offer ON true
-
-             WHERE j.customer_errand_ref = ANY($1::text[])`,
-            [refs],
-          );
-
+             ) AS latest_offer ON true`,
+            [refs, customerRefs],
+          ),
+          runnerQuery<{ customer_ref: string; current_score: number | string }>(
+            `SELECT customer_ref, current_score
+             FROM public.runner_customer_reputation_balances
+             WHERE customer_ref = ANY($1::text[])`,
+            [customerRefs],
+          ),
+        ]);
         assignmentsByErrand = new Map(
-          assignmentResult.rows.map((row) => [
-            row.customer_errand_ref,
-            row,
-          ]),
+          assignmentResult.rows.map((row) => [row.customer_errand_ref, row]),
+        );
+        reputationScoresByCustomer = new Map(
+          reputationResult.rows.map((row) => [row.customer_ref, Number(row.current_score)]),
         );
       } catch (cause) {
         console.error(
@@ -331,6 +364,7 @@ async function listErrands(request: Request) {
           shapeErrand(
             row,
             assignmentsByErrand.get(row.id),
+            reputationScoresByCustomer.get(row.customer_id) ?? 5,
           ),
         ),
         paymentReviews: paymentReviewResult.rows.map((row) => ({
