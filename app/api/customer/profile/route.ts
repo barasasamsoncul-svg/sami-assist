@@ -168,7 +168,7 @@ export async function GET(request: Request) {
           cancelledBy:
             item.status === "cancelled" && item.customer_cancelled
               ? "customer"
-              : null,
+              : undefined,
         })),
       );
       const errandCount = cancellationMetric.sampleSize;
