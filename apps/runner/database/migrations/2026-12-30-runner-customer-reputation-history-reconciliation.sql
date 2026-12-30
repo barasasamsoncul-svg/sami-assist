@@ -18,7 +18,7 @@ WITH RECURSIVE source_events AS (
     event.metadata,
     event.delta::numeric AS stored_delta,
     CASE
-      WHEN event.metadata->>'requestedDelta' ~ '^-?[0-9]+(\\.[0-9]+)?$'
+      WHEN event.metadata->>'requestedDelta' ~ '^-?[0-9]+(\.[0-9]+)?$'
         THEN (event.metadata->>'requestedDelta')::numeric
       ELSE event.delta::numeric
     END AS source_delta,
@@ -179,7 +179,7 @@ WITH RECURSIVE source_events AS (
     event.metadata,
     event.delta::numeric AS stored_delta,
     CASE
-      WHEN event.metadata->>'requestedDelta' ~ '^-?[0-9]+(\\.[0-9]+)?$'
+      WHEN event.metadata->>'requestedDelta' ~ '^-?[0-9]+(\.[0-9]+)?$'
         THEN (event.metadata->>'requestedDelta')::numeric
       ELSE event.delta::numeric
     END AS source_delta,

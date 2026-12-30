@@ -36,6 +36,9 @@ export function isCustomerCancellationPenaltyEligible(cancellationStage, accepte
  * Classify the Runner state used by the Customer cancellation endpoint.
  * The offered state is explicitly non-punishable. A penalty requires both
  * an accepted Runner identity and a pre-pickup accepted/in-progress stage.
+ *
+ * @param {{ status: string, errand_stage: string | null, accepted_runner_id: string | null } | null} runnerJob
+ * @returns {{ allowed: boolean, stage: "offered" | "accepted" | "in_progress", runnerId: string | null } | null}
  */
 export function classifyCustomerCancellationStage(runnerJob) {
   if (!runnerJob || runnerJob.status === "cancelled") return null;
