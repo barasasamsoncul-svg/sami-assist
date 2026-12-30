@@ -429,6 +429,16 @@ export async function POST(request: Request) {
         }>(originalQuery, [reversesEventId, subjectType, subjectRef]);
       } catch (cause) {
         if (!cause || typeof cause !== "object" || !("code" in cause) || cause.code !== "42P01") throw cause;
+        if (subjectType === "customer") {
+          // The app deployment can become live before the production migration
+          // workflow creates/populates the reconciliation map. Do not reverse
+          // a historical Customer deduction using its stale pre-migration delta.
+          return respond({
+            ok: false,
+            error: "Customer reputation history reconciliation is still running. Retry this reversal after database migrations finish.",
+          }, 503);
+        }
+        // Runner reversals do not use the Customer reconciliation table.
         originalResult = await runnerQuery<{
           id: string;
           delta: number | string;

@@ -20,6 +20,11 @@ BEGIN
   END IF;
 END $$;
 
+-- Pause reputation writes while the historical balance projection is rebuilt.
+-- Match the application's lock order: Customer balance first, then the event ledger.
+LOCK TABLE public.runner_customer_reputation_balances IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE public.runner_reputation_events IN SHARE ROW EXCLUSIVE MODE;
+
 -- A missing balance means a Customer's starting score is 5.00.
 INSERT INTO public.runner_customer_reputation_balances (customer_ref)
 SELECT DISTINCT subject_ref
