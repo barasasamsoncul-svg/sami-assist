@@ -123,7 +123,53 @@ export async function recordCustomerCancellationReputationEvent(client, input) {
   };
 }
 
+const CUSTOMER_REPUTATION_PRECISION_MIGRATION =
+  "2026-12-30-runner-customer-rating-precision-and-cancellation-policy";
+
+const LEGACY_CUSTOMER_REPUTATION_DEFAULTS = Object.freeze({
+  rating_1: -0.20,
+  rating_2: -0.10,
+  rating_3: 0.00,
+  rating_4: 0.10,
+  rating_5: 0.20,
+  customer_cancellation: -0.10,
+});
+
+const CURRENT_CUSTOMER_REPUTATION_DEFAULTS = Object.freeze({
+  rating_1: -0.02,
+  rating_2: -0.01,
+  rating_3: 0.00,
+  rating_4: 0.01,
+  rating_5: 0.02,
+  customer_cancellation: -0.01,
+});
+
+export async function isCustomerReputationPolicyStorageReady(client) {
+  try {
+    const result = await client.query(
+      `SELECT 1
+       FROM public.schema_migrations
+       WHERE version = $1
+       LIMIT 1`,
+      [CUSTOMER_REPUTATION_PRECISION_MIGRATION],
+    );
+    return Boolean(result.rows[0]);
+  } catch (cause) {
+    if (cause && typeof cause === "object" && cause.code === "42P01") {
+      return false;
+    }
+    throw cause;
+  }
+}
+
 export async function getCustomerReputationPolicy(client) {
+  // Vercel marks the deployment ready before the production migration
+  // workflow runs. Until the precision migration is recorded, translate only
+  // the shipped legacy defaults so new events never use the old 0.1/0.2 scale.
+  // Once the migration is recorded, all Admin-configured values are respected.
+  const precisionMigrationApplied =
+    await isCustomerReputationPolicyStorageReady(client);
+
   let result;
   try {
     result = await client.query(
@@ -144,11 +190,17 @@ export async function getCustomerReputationPolicy(client) {
   for (const row of result.rows) {
     const value = Number(row.adjustment);
     if (!Number.isFinite(value)) continue;
+    const normalizedValue = !precisionMigrationApplied &&
+      Object.hasOwn(LEGACY_CUSTOMER_REPUTATION_DEFAULTS, row.policy_key) &&
+      value === LEGACY_CUSTOMER_REPUTATION_DEFAULTS[row.policy_key]
+        ? CURRENT_CUSTOMER_REPUTATION_DEFAULTS[row.policy_key]
+        : value;
+
     if (["rating_1", "rating_2", "rating_3", "rating_4", "rating_5"].includes(row.policy_key)) {
       const score = Number(row.policy_key.slice(-1));
-      policy.ratingDeltas[score] = value;
+      policy.ratingDeltas[score] = normalizedValue;
     } else if (row.policy_key === "customer_cancellation") {
-      policy.cancellationDelta = value;
+      policy.cancellationDelta = normalizedValue;
     }
   }
   return policy;

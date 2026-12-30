@@ -2,7 +2,10 @@ import { NextResponse } from "next/server";
 
 import { authenticateAdmin, isSameOrigin } from "@/apps/admin/server/auth";
 import { databasePool as runnerDatabasePool, query as runnerQuery } from "@/apps/runner/server/db";
-import { DEFAULT_CUSTOMER_REPUTATION_POLICY } from "@/apps/runner/server/customer-reputation.mjs";
+import {
+  getCustomerReputationPolicy,
+  isCustomerReputationPolicyStorageReady,
+} from "@/apps/runner/server/customer-reputation.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,37 +25,24 @@ function hasAtMostTwoDecimalPlaces(value: number): boolean {
   return Math.abs(value - Number(value.toFixed(2))) < 1e-9;
 }
 
-function parsePolicyRows(rows: Array<{ policy_key: string; adjustment: string | number }>) {
-  const ratingDeltas: Record<1 | 2 | 3 | 4 | 5, number> = {
-    ...DEFAULT_CUSTOMER_REPUTATION_POLICY.ratingDeltas,
-  };
-  let cancellationDelta: number = DEFAULT_CUSTOMER_REPUTATION_POLICY.cancellationDelta;
-  for (const row of rows) {
-    const value = Number(row.adjustment);
-    if (!Number.isFinite(value)) continue;
-    if (row.policy_key.startsWith("rating_")) {
-      const score = Number(row.policy_key.slice(-1)) as 1 | 2 | 3 | 4 | 5;
-      if (score >= 1 && score <= 5) ratingDeltas[score] = value;
-    } else if (row.policy_key === "customer_cancellation") {
-      cancellationDelta = value;
-    }
-  }
-  return { ratingDeltas, cancellationDelta };
-}
 
 export async function GET(request: Request) {
   const auth = await authenticateAdmin(request);
   if (auth.response) return auth.response;
   try {
-    const result = await runnerQuery<{ policy_key: string; adjustment: string | number }>(
-      `SELECT policy_key, adjustment
-       FROM public.runner_customer_reputation_policy
-       ORDER BY policy_key`,
-    );
-    return response({ ok: true, policy: parsePolicyRows(result.rows), storageReady: true });
+    const client = { query: runnerQuery };
+    const [policy, storageReady] = await Promise.all([
+      getCustomerReputationPolicy(client),
+      isCustomerReputationPolicyStorageReady(client),
+    ]);
+    return response({ ok: true, policy, storageReady });
   } catch (cause) {
     if (cause && typeof cause === "object" && (cause as { code?: unknown }).code === "42P01") {
-      return response({ ok: true, policy: DEFAULT_CUSTOMER_REPUTATION_POLICY, storageReady: false });
+      return response({
+        ok: true,
+        policy: { ratingDeltas: { 1: -0.02, 2: -0.01, 3: 0, 4: 0.01, 5: 0.02 }, cancellationDelta: -0.01 },
+        storageReady: false,
+      });
     }
     console.error("[SaMi admin Customer reputation policy] Load failed.", cause);
     return response({ ok: false, error: "Customer reputation policy could not be loaded." }, 503);
@@ -100,6 +90,14 @@ export async function PATCH(request: Request) {
   const client = await runnerDatabasePool().connect();
   try {
     await client.query("BEGIN");
+    const storageReady = await isCustomerReputationPolicyStorageReady(client);
+    if (!storageReady) {
+      await client.query("ROLLBACK");
+      return response({
+        ok: false,
+        error: "Customer reputation precision migration must complete before Admin policy changes can be saved.",
+      }, 503);
+    }
     for (const policyKey of POLICY_KEYS) {
       await client.query(
         `INSERT INTO public.runner_customer_reputation_policy (policy_key, adjustment, updated_at)

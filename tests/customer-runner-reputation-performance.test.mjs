@@ -22,6 +22,7 @@ import {
   getCustomerReputationPolicy,
   calculateCustomerReputationAdjustment,
   isCustomerCancellationPenaltyEligible,
+  isCustomerReputationPolicyStorageReady,
 } from "../apps/runner/server/customer-reputation.mjs";
 import {
   findDuplicatePointRuleKey,
@@ -521,18 +522,57 @@ test("Customer cancellation reputation penalties require confirmed Runner accept
   assert.ok(reputation.includes("if (!penaltyEligible)"));
 });
 
+test("Legacy Customer reputation defaults are normalized until the precision migration completes", async () => {
+  const legacyRows = [
+    { policy_key: "rating_1", adjustment: "-0.20" },
+    { policy_key: "rating_2", adjustment: "-0.10" },
+    { policy_key: "rating_3", adjustment: "0.00" },
+    { policy_key: "rating_4", adjustment: "0.10" },
+    { policy_key: "rating_5", adjustment: "0.20" },
+    { policy_key: "customer_cancellation", adjustment: "-0.10" },
+  ];
+  const pendingClient = {
+    query: async (sql) => String(sql).includes("public.schema_migrations")
+      ? { rows: [] }
+      : { rows: legacyRows },
+  };
+  assert.equal(await isCustomerReputationPolicyStorageReady(pendingClient), false);
+  assert.deepEqual(await getCustomerReputationPolicy(pendingClient), {
+    ratingDeltas: { 1: -0.02, 2: -0.01, 3: 0, 4: 0.01, 5: 0.02 },
+    cancellationDelta: -0.01,
+  });
+
+  // Once the database migration is recorded, Admin may deliberately choose
+  // a numeric value that matches an old default; it must then be respected.
+  const migratedClient = {
+    query: async (sql) => String(sql).includes("public.schema_migrations")
+      ? { rows: [{ version: "2026-12-30-runner-customer-rating-precision-and-cancellation-policy" }] }
+      : { rows: legacyRows },
+  };
+  assert.equal(await isCustomerReputationPolicyStorageReady(migratedClient), true);
+  assert.deepEqual(await getCustomerReputationPolicy(migratedClient), {
+    ratingDeltas: { 1: -0.20, 2: -0.10, 3: 0, 4: 0.10, 5: 0.20 },
+    cancellationDelta: -0.10,
+  });
+});
+
 test("Admin-configured Customer reputation policy is applied to future rating and cancellation events", async () => {
   const client = {
-    query: async () => ({
-      rows: [
-        { policy_key: "rating_1", adjustment: "-0.50" },
-        { policy_key: "rating_2", adjustment: "-0.20" },
-        { policy_key: "rating_3", adjustment: "0.00" },
-        { policy_key: "rating_4", adjustment: "0.15" },
-        { policy_key: "rating_5", adjustment: "0.30" },
-        { policy_key: "customer_cancellation", adjustment: "-0.25" },
-      ],
-    }),
+    query: async (sql) => {
+      if (String(sql).includes("public.schema_migrations")) {
+        return { rows: [{ version: "2026-12-30-runner-customer-rating-precision-and-cancellation-policy" }] };
+      }
+      return {
+        rows: [
+          { policy_key: "rating_1", adjustment: "-0.50" },
+          { policy_key: "rating_2", adjustment: "-0.20" },
+          { policy_key: "rating_3", adjustment: "0.00" },
+          { policy_key: "rating_4", adjustment: "0.15" },
+          { policy_key: "rating_5", adjustment: "0.30" },
+          { policy_key: "customer_cancellation", adjustment: "-0.25" },
+        ],
+      };
+    },
   };
   const policy = await getCustomerReputationPolicy(client);
   assert.deepEqual(policy, {
@@ -544,6 +584,8 @@ test("Admin-configured Customer reputation policy is applied to future rating an
   const adminPolicyApi = read("../app/api/admin/customer-reputation-policy/route.ts");
   const adminPolicyUi = read("../apps/admin/features/customer-rating-reasons/CustomerRatingReasonsPage.tsx");
   assert.match(adminPolicyApi, /export async function PATCH/);
+  assert.match(adminPolicyApi, /isCustomerReputationPolicyStorageReady/);
+  assert.match(adminPolicyApi, /Customer reputation precision migration must complete/);
   assert.match(adminPolicyApi, /One- and two-star ratings must not increase reputation/);
   assert.match(adminPolicyUi, /Customer reputation policy/);
   assert.match(adminPolicyUi, /Save reputation policy/);
