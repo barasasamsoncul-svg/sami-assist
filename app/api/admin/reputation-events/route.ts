@@ -396,30 +396,69 @@ export async function POST(request: Request) {
       errand_id: string | null;
     } | null = null;
     if (isReversal) {
-      const originalResult = await runnerQuery<{
-        id: string;
-        delta: number | string;
-        severity: string | null;
-        event_type: string;
-        errand_id: string | null;
-      }>(
-        `SELECT id::text AS id, delta, severity, event_type,
-                COALESCE(metadata->>'errandId', metadata->>'relatedErrandId') AS errand_id
-         FROM public.runner_reputation_events
-         WHERE id = $1::uuid
-           AND subject_type = $2
-           AND subject_ref = $3
-           AND event_type IN (
-             'runner_customer_rating',
-             'customer_cancellation',
-             'verified_complaint',
-             'verified_general_issue',
-             'verified_behaviour'
-           )
-           AND delta < 0
-         LIMIT 1`,
-        [reversesEventId, subjectType, subjectRef],
-      );
+      const originalQuery = `
+        SELECT
+          event.id::text AS id,
+          COALESCE(adjustment.reconciled_delta, event.delta)::numeric(5,2) AS delta,
+          event.severity,
+          event.event_type,
+          COALESCE(event.metadata->>'errandId', event.metadata->>'relatedErrandId') AS errand_id
+        FROM public.runner_reputation_events AS event
+        LEFT JOIN public.runner_customer_reputation_event_adjustments AS adjustment
+          ON adjustment.original_event_id = event.id
+        WHERE event.id = $1::uuid
+          AND event.subject_type = $2
+          AND event.subject_ref = $3
+          AND event.event_type IN (
+            'runner_customer_rating',
+            'customer_cancellation',
+            'verified_complaint',
+            'verified_general_issue',
+            'verified_behaviour'
+          )
+          AND COALESCE(adjustment.reconciled_delta, event.delta) < 0
+        LIMIT 1`;
+      let originalResult;
+      try {
+        originalResult = await runnerQuery<{
+          id: string;
+          delta: number | string;
+          severity: string | null;
+          event_type: string;
+          errand_id: string | null;
+        }>(originalQuery, [reversesEventId, subjectType, subjectRef]);
+      } catch (cause) {
+        if (!cause || typeof cause !== "object" || !("code" in cause) || cause.code !== "42P01") throw cause;
+        if (subjectType === "customer") {
+          // The app deployment can become live before the production migration
+          // workflow creates/populates the reconciliation map. Do not reverse
+          // a historical Customer deduction using its stale pre-migration delta.
+          return respond({
+            ok: false,
+            error: "Customer reputation history reconciliation is still running. Retry this reversal after database migrations finish.",
+          }, 503);
+        }
+        // Runner reversals do not use the Customer reconciliation table.
+        originalResult = await runnerQuery<{
+          id: string;
+          delta: number | string;
+          severity: string | null;
+          event_type: string;
+          errand_id: string | null;
+        }>(
+          `SELECT id::text AS id, delta, severity, event_type,
+                  COALESCE(metadata->>'errandId', metadata->>'relatedErrandId') AS errand_id
+           FROM public.runner_reputation_events
+           WHERE id = $1::uuid AND subject_type = $2 AND subject_ref = $3
+             AND event_type IN (
+               'runner_customer_rating', 'customer_cancellation',
+               'verified_complaint', 'verified_general_issue', 'verified_behaviour'
+             )
+             AND delta < 0
+           LIMIT 1`,
+          [reversesEventId, subjectType, subjectRef],
+        );
+      }
       reversalOriginal = originalResult.rows[0] ?? null;
       if (!reversalOriginal) {
         return respond({ ok: false, error: "The original verified deduction was not found for this account." }, 404);

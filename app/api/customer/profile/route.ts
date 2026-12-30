@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { percentageRate } from "@/apps/runner/server/reputation-performance-metrics.mjs";
+import { customerCancellationMetrics } from "@/apps/runner/server/reputation-performance-metrics.mjs";
 import { DEFAULT_CUSTOMER_REPUTATION_POLICY } from "@/apps/runner/server/customer-reputation.mjs";
 import { getCurrentUser } from "@/lib/auth";
 import { query } from "@/lib/db";
@@ -119,16 +119,7 @@ export async function GET(request: Request) {
         [profile.id],
       );
       const errandRefs = customerErrands.rows.map((item) => item.id);
-      // Only completed errands and Customer-attributable cancellations belong
-      // in this metric. Runner, SaMi and Admin cancellations are excluded.
-      const finalizedErrandRefs = customerErrands.rows
-        .filter((item) =>
-          item.status === "completed" ||
-          (item.status === "cancelled" && item.customer_cancelled)
-        )
-        .map((item) => item.id);
-
-      const [feedbackResult, reputationResult, cancellationResult, policyResult] =
+      const [feedbackResult, reputationResult, policyResult] =
         await Promise.all([
           runnerQuery<{ count: number | string }>(
             `SELECT COUNT(*)::int AS count
@@ -142,15 +133,6 @@ export async function GET(request: Request) {
              WHERE customer_ref = $1
              LIMIT 1`,
             [profile.id],
-          ),
-          runnerQuery<{ cancelled_count: number | string }>(
-            `SELECT COUNT(DISTINCT source_ref)::int AS cancelled_count
-             FROM public.runner_reputation_events
-             WHERE subject_type = 'customer'
-               AND subject_ref = $1
-               AND event_type = 'customer_cancellation'
-               AND source_ref = ANY($2::text[])`,
-            [profile.id, finalizedErrandRefs],
           ),
           runnerQuery<{ policy_key: string; adjustment: number | string }>(
             `SELECT policy_key, adjustment
@@ -178,8 +160,19 @@ export async function GET(request: Request) {
       }
       const currentScore = Number(reputationResult.rows[0]?.current_score ?? 5);
       const deduction = Math.max(0, 5 - currentScore);
-      const errandCount = finalizedErrandRefs.length;
-      const cancelledCount = Number(cancellationResult.rows[0]?.cancelled_count ?? 0);
+      // Cancellation statistics describe Customer behaviour, not penalty
+      // eligibility. A pre-acceptance cancellation still counts here.
+      const cancellationMetric = customerCancellationMetrics(
+        customerErrands.rows.map((item) => ({
+          status: item.status,
+          cancelledBy:
+            item.status === "cancelled" && item.customer_cancelled
+              ? "customer"
+              : undefined,
+        })),
+      );
+      const errandCount = cancellationMetric.sampleSize;
+      const cancelledCount = cancellationMetric.cancellationCount;
 
       rating = {
         score: Number(currentScore.toFixed(2)),
@@ -190,7 +183,7 @@ export async function GET(request: Request) {
       };
 
       cancellation = {
-        rate: percentageRate(cancelledCount, errandCount) ?? 0,
+        rate: cancellationMetric.rate ?? 0,
         cancelledCount,
         errandCount,
         available: true,

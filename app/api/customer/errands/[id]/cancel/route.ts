@@ -7,7 +7,10 @@ import { getCurrentUser } from "@/lib/auth";
 import { databasePool as customerDatabasePool } from "@/lib/db";
 import { databasePool as runnerDatabasePool } from "@/apps/runner/server/db";
 import { enqueueVoiceCallState } from "@/lib/notifications/voice-call-state-queue";
-import { applyCustomerReputationEvent, getCustomerReputationPolicy } from "@/apps/runner/server/customer-reputation.mjs";
+import {
+  classifyCustomerCancellationStage,
+  recordCustomerCancellationReputationEvent,
+} from "@/apps/runner/server/customer-reputation.mjs";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -154,23 +157,8 @@ export async function POST(request: Request, context: RouteContext) {
     let cancellationStage: "offered" | "accepted" | "in_progress" = "offered";
     let runnerId: string | null = null;
     if (runnerJob && runnerJob.status !== "cancelled") {
-      if (runnerJob.status === "offered" && !runnerJob.accepted_runner_id) {
-        cancellationStage = "offered";
-      } else if (
-        runnerJob.status === "accepted" &&
-        runnerJob.errand_stage === "accepted" &&
-        runnerJob.accepted_runner_id
-      ) {
-        cancellationStage = "accepted";
-        runnerId = runnerJob.accepted_runner_id;
-      } else if (
-        runnerJob.status === "in_progress" &&
-        ["pickup_en_route", "pickup_arrived"].includes(runnerJob.errand_stage ?? "") &&
-        runnerJob.accepted_runner_id
-      ) {
-        cancellationStage = "in_progress";
-        runnerId = runnerJob.accepted_runner_id;
-      } else {
+      const stageClassification = classifyCustomerCancellationStage(runnerJob);
+      if (!stageClassification?.allowed) {
         await rollback(customerClient);
         customerTransactionOpen = false;
         await rollback(runnerClient);
@@ -180,6 +168,8 @@ export async function POST(request: Request, context: RouteContext) {
           409,
         );
       }
+      cancellationStage = stageClassification.stage;
+      runnerId = stageClassification.runnerId;
 
       if (runnerId) {
         const pickupVerification = await customerClient.query<{
@@ -319,6 +309,31 @@ export async function POST(request: Request, context: RouteContext) {
           [runnerId],
         );
       }
+    } else if (runnerJob && runnerJob.status === "cancelled") {
+      // A prior attempt may have committed the Runner transaction but failed
+      // before the Customer transaction. Recover the original accepted stage
+      // only from a persisted Customer cancellation record.
+      const priorCustomerCancellation = await runnerClient.query<{
+        runner_id: string | null;
+        cancellation_stage: string;
+      }>(
+        `SELECT runner_id::text AS runner_id, cancellation_stage
+         FROM public.runner_job_cancellations
+         WHERE job_id = $1::uuid
+           AND cancelled_by = 'customer'
+           AND reason_code = 'customer_cancelled_before_pickup'
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [runnerJob.id],
+      );
+      const priorCancellation = priorCustomerCancellation.rows[0];
+      if (priorCancellation?.cancellation_stage === "accepted") {
+        cancellationStage = "accepted";
+        runnerId = priorCancellation.runner_id ?? runnerJob.accepted_runner_id;
+      } else if (priorCancellation?.cancellation_stage === "in_progress") {
+        cancellationStage = "in_progress";
+        runnerId = priorCancellation.runner_id ?? runnerJob.accepted_runner_id;
+      }
     } else if (!runnerJob && !["requested", "quoted"].includes(errand.status)) {
       await rollback(customerClient);
       customerTransactionOpen = false;
@@ -347,22 +362,17 @@ export async function POST(request: Request, context: RouteContext) {
       return respond("The delivery could not be cancelled because its status changed.", 409);
     }
 
-    const reputationPolicy = await getCustomerReputationPolicy(runnerClient);
-    await applyCustomerReputationEvent(runnerClient, {
+    const reputationUpdate = await recordCustomerCancellationReputationEvent(runnerClient, {
       customerRef: user.id,
-      eventType: "customer_cancellation",
-      requestedDelta: reputationPolicy.cancellationDelta,
-      description: `Customer cancelled errand ${errand.public_code}.`,
-      sourceType: "customer_errand_cancellation",
-      sourceRef: errand.id,
+      errandId: errand.id,
+      publicCode: errand.public_code,
+      runnerJobId: runnerJob?.id ?? null,
+      cancellationStage,
+      acceptedRunnerId: runnerId,
+      reason: cancellationReason,
       createdBy: user.id,
-      metadata: {
-        errandId: errand.id,
-        runnerJobId: runnerJob?.id ?? null,
-        cancellationStage,
-        reason: cancellationReason,
-      },
     });
+    const cancellationPenaltyEligible = reputationUpdate.penaltyEligible;
 
     let refundQueued = false;
     let refundUnallocatedAmount = 0;
@@ -406,6 +416,7 @@ export async function POST(request: Request, context: RouteContext) {
           runnerJobId: runnerJob?.id ?? null,
           runnerRef: runnerId,
           cancellationStage,
+          customerReputationPenaltyEligible: cancellationPenaltyEligible,
           pickupVerified: false,
           refundReviewRequired:
             errand.service_payment_method === "in_app" && errand.payment_status === "paid",

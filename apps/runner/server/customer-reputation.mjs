@@ -1,19 +1,168 @@
 import { applyRatingDelta } from "./reputation-performance-metrics.mjs";
 
 export const CUSTOMER_RATING_DELTAS = Object.freeze({
-  1: -0.20,
-  2: -0.10,
+  1: -0.02,
+  2: -0.01,
   3: 0.00,
-  4: 0.10,
-  5: 0.20,
+  4: 0.01,
+  5: 0.02,
 });
 
 export const DEFAULT_CUSTOMER_REPUTATION_POLICY = Object.freeze({
   ratingDeltas: CUSTOMER_RATING_DELTAS,
-  cancellationDelta: -0.10,
+  cancellationDelta: -0.01,
 });
 
+function hasCentPrecision(value) {
+  return Math.abs(value * 100 - Math.round(value * 100)) < 1e-8;
+}
+
+function validateCustomerReputationDelta(value, label = "Customer reputation adjustment") {
+  if (!Number.isFinite(value)) {
+    throw new TypeError(`${label} must be a finite number.`);
+  }
+  if (value < -5 || value > 5 || !hasCentPrecision(value)) {
+    throw new RangeError(`${label} must be between -5.00 and 5.00 with at most two decimal places.`);
+  }
+  return Number(value.toFixed(2));
+}
+
+export function isCustomerCancellationPenaltyEligible(cancellationStage, acceptedRunnerId) {
+  return Boolean(acceptedRunnerId) &&
+    (cancellationStage === "accepted" || cancellationStage === "in_progress");
+}
+
+/**
+ * Classify the Runner state used by the Customer cancellation endpoint.
+ * The offered state is explicitly non-punishable. A penalty requires both
+ * an accepted Runner identity and a pre-pickup accepted/in-progress stage.
+ *
+ * @param {{ status: string, errand_stage: string | null, accepted_runner_id: string | null } | null} runnerJob
+ * @returns {{ allowed: boolean, stage: "offered" | "accepted" | "in_progress", runnerId: string | null } | null}
+ */
+export function classifyCustomerCancellationStage(runnerJob) {
+  if (!runnerJob || runnerJob.status === "cancelled") return null;
+
+  if (runnerJob.status === "offered" && !runnerJob.accepted_runner_id) {
+    return { allowed: true, stage: "offered", runnerId: null };
+  }
+
+  if (
+    runnerJob.status === "accepted" &&
+    runnerJob.errand_stage === "accepted" &&
+    runnerJob.accepted_runner_id
+  ) {
+    return {
+      allowed: true,
+      stage: "accepted",
+      runnerId: runnerJob.accepted_runner_id,
+    };
+  }
+
+  if (
+    runnerJob.status === "in_progress" &&
+    ["pickup_en_route", "pickup_arrived"].includes(runnerJob.errand_stage ?? "") &&
+    runnerJob.accepted_runner_id
+  ) {
+    return {
+      allowed: true,
+      stage: "in_progress",
+      runnerId: runnerJob.accepted_runner_id,
+    };
+  }
+
+  return { allowed: false, stage: "offered", runnerId: null };
+}
+
+/**
+ * Record a Customer cancellation penalty in the caller's Runner transaction.
+ * This keeps eligibility and the ledger write together so the production
+ * rule can be integration-tested without mocking the database layer.
+ */
+export async function recordCustomerCancellationReputationEvent(client, input) {
+  const acceptedRunnerId = input.acceptedRunnerId
+    ? String(input.acceptedRunnerId)
+    : null;
+  const penaltyEligible = isCustomerCancellationPenaltyEligible(
+    input.cancellationStage,
+    acceptedRunnerId,
+  );
+
+  if (!penaltyEligible) {
+    return {
+      penaltyEligible: false,
+      applied: false,
+      alreadyRecorded: false,
+      currentScore: null,
+      event: null,
+    };
+  }
+
+  const policy = await getCustomerReputationPolicy(client);
+  const result = await applyCustomerReputationEvent(client, {
+    customerRef: input.customerRef,
+    eventType: "customer_cancellation",
+    requestedDelta: policy.cancellationDelta,
+    description: `Customer cancelled errand ${input.publicCode} after Runner acceptance.`,
+    sourceType: "customer_errand_cancellation",
+    sourceRef: input.errandId,
+    createdBy: input.createdBy,
+    metadata: {
+      errandId: input.errandId,
+      runnerJobId: input.runnerJobId ?? null,
+      cancellationStage: input.cancellationStage,
+      acceptedRunnerId,
+      reason: input.reason,
+    },
+  });
+
+  return {
+    penaltyEligible: true,
+    ...result,
+    applied: !result.alreadyRecorded,
+  };
+}
+
+const CUSTOMER_REPUTATION_PRECISION_MIGRATION =
+  "2026-12-30-runner-customer-rating-precision-and-cancellation-policy";
+
+const LEGACY_CUSTOMER_REPUTATION_DEFAULTS = Object.freeze({
+  rating_1: -0.20,
+  rating_2: -0.10,
+  rating_3: 0.00,
+  rating_4: 0.10,
+  rating_5: 0.20,
+  customer_cancellation: -0.10,
+});
+
+const CURRENT_CUSTOMER_REPUTATION_DEFAULTS = Object.freeze({
+  rating_1: -0.02,
+  rating_2: -0.01,
+  rating_3: 0.00,
+  rating_4: 0.01,
+  rating_5: 0.02,
+  customer_cancellation: -0.01,
+});
+
+export async function isCustomerReputationPolicyStorageReady(client) {
+  const result = await client.query(
+    `SELECT 1
+     FROM public.schema_migrations
+     WHERE version = $1
+     LIMIT 1`,
+    [CUSTOMER_REPUTATION_PRECISION_MIGRATION],
+  );
+  return Boolean(result.rows[0]);
+}
+
 export async function getCustomerReputationPolicy(client) {
+  // Vercel marks the deployment ready before the production migration
+  // workflow runs. Until the precision migration is recorded, translate only
+  // the shipped legacy defaults so new events never use the old 0.1/0.2 scale.
+  // Once the migration is recorded, all Admin-configured values are respected.
+  const precisionMigrationApplied =
+    await isCustomerReputationPolicyStorageReady(client);
+
   let result;
   try {
     result = await client.query(
@@ -34,11 +183,17 @@ export async function getCustomerReputationPolicy(client) {
   for (const row of result.rows) {
     const value = Number(row.adjustment);
     if (!Number.isFinite(value)) continue;
+    const normalizedValue = !precisionMigrationApplied &&
+      Object.hasOwn(LEGACY_CUSTOMER_REPUTATION_DEFAULTS, row.policy_key) &&
+      value === LEGACY_CUSTOMER_REPUTATION_DEFAULTS[row.policy_key]
+        ? CURRENT_CUSTOMER_REPUTATION_DEFAULTS[row.policy_key]
+        : value;
+
     if (["rating_1", "rating_2", "rating_3", "rating_4", "rating_5"].includes(row.policy_key)) {
       const score = Number(row.policy_key.slice(-1));
-      policy.ratingDeltas[score] = value;
+      policy.ratingDeltas[score] = normalizedValue;
     } else if (row.policy_key === "customer_cancellation") {
-      policy.cancellationDelta = value;
+      policy.cancellationDelta = normalizedValue;
     }
   }
   return policy;
@@ -48,15 +203,19 @@ export function customerRatingDelta(score, ratingDeltas = CUSTOMER_RATING_DELTAS
   if (!Number.isInteger(score) || !Object.hasOwn(ratingDeltas, score)) {
     throw new RangeError("Customer ratings must be whole stars from 1 to 5.");
   }
-  return Number(ratingDeltas[score]);
+  return validateCustomerReputationDelta(
+    Number(ratingDeltas[score]),
+    `The configured ${score}-star adjustment`,
+  );
 }
 
 export function calculateCustomerReputationAdjustment(currentScore, requestedDelta) {
   if (!Number.isFinite(Number(currentScore)) || !Number.isFinite(requestedDelta)) {
     throw new TypeError("Customer reputation values must be finite numbers.");
   }
+  const normalizedDelta = validateCustomerReputationDelta(requestedDelta);
   const before = Number(Math.max(0, Math.min(5, Number(currentScore))).toFixed(2));
-  const after = applyRatingDelta(before, requestedDelta);
+  const after = applyRatingDelta(before, normalizedDelta);
   return {
     scoreBefore: before,
     scoreAfter: after,
@@ -77,9 +236,7 @@ export async function applyCustomerReputationEvent(client, input) {
   if (!customerRef || !sourceType || !sourceRef || description.length < 2 || description.length > 1200) {
     throw new TypeError("A Customer, event source and event description are required.");
   }
-  if (!Number.isFinite(input.requestedDelta) || input.requestedDelta < -5 || input.requestedDelta > 5) {
-    throw new RangeError("Customer reputation adjustments must be between -5.00 and 5.00.");
-  }
+  const requestedDelta = validateCustomerReputationDelta(input.requestedDelta);
 
   await client.query(
     `INSERT INTO public.runner_customer_reputation_balances (customer_ref)
@@ -115,10 +272,10 @@ export async function applyCustomerReputationEvent(client, input) {
     return { alreadyRecorded: true, currentScore: Number(balance.current_score), event: existing.rows[0] };
   }
 
-  const adjustment = calculateCustomerReputationAdjustment(Number(balance.current_score), input.requestedDelta);
+  const adjustment = calculateCustomerReputationAdjustment(Number(balance.current_score), requestedDelta);
   const metadata = {
     ...(input.metadata && typeof input.metadata === "object" ? input.metadata : {}),
-    requestedDelta: Number(input.requestedDelta.toFixed(2)),
+    requestedDelta,
     appliedDelta: adjustment.appliedDelta,
     scoreBefore: adjustment.scoreBefore,
     scoreAfter: adjustment.scoreAfter,

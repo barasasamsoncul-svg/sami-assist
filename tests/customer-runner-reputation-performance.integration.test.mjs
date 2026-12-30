@@ -86,6 +86,8 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       "2026-12-28-runner-reputation-performance.sql",
       "2026-12-29-runner-customer-reputation-policy.sql",
       "2026-12-29-runner-verified-issue-reputation-policy.sql",
+      "2026-12-30-runner-customer-rating-precision-and-cancellation-policy.sql",
+      "2026-12-30-runner-customer-reputation-history-reconciliation.sql",
     ]);
     for (const file of migrations) {
       const sql = await readFile(
@@ -118,8 +120,8 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
 
     const defaultReputationPolicy = await getCustomerReputationPolicy(runner);
     assert.deepEqual(defaultReputationPolicy, {
-      ratingDeltas: { 1: -0.2, 2: -0.1, 3: 0, 4: 0.1, 5: 0.2 },
-      cancellationDelta: -0.1,
+      ratingDeltas: { 1: -0.02, 2: -0.01, 3: 0, 4: 0.01, 5: 0.02 },
+      cancellationDelta: -0.01,
     });
     await runner.query(
       `UPDATE public.runner_customer_reputation_policy
@@ -131,7 +133,7 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
 
     await assert.rejects(
       runner.query(
-        "UPDATE public.runner_performance_tiers SET maximum_cancellation_rate = 4.01 WHERE tier_key = 'silver'",
+        "UPDATE public.runner_performance_tiers SET maximum_cancellation_rate = 100.01 WHERE tier_key = 'silver'",
       ),
       (error) => error?.code === "23514",
     );
@@ -150,8 +152,8 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       metadata: { ratingScore: 1 },
     });
     await runner.query("COMMIT");
-    assert.equal(lowRating.currentScore, 4.80);
-    assert.equal(Number(lowRating.event.delta), -0.20);
+    assert.equal(lowRating.currentScore, 4.98);
+    assert.equal(Number(lowRating.event.delta), -0.02);
 
     await runner.query("BEGIN");
     const positiveRating = await applyCustomerReputationEvent(runner, {
