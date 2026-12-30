@@ -507,12 +507,15 @@ test("Customer cancellation reputation penalties require confirmed Runner accept
   assert.equal(isCustomerCancellationPenaltyEligible("in_progress", null), false);
 
   const cancellation = read("../app/api/customer/errands/[id]/cancel/route.ts");
-  assert.ok(cancellation.includes("isCustomerCancellationPenaltyEligible("));
-  assert.ok(cancellation.includes("if (cancellationPenaltyEligible)"));
+  const reputation = read("../apps/runner/server/customer-reputation.mjs");
+  assert.ok(cancellation.includes("classifyCustomerCancellationStage(runnerJob)"));
+  assert.ok(cancellation.includes("recordCustomerCancellationReputationEvent(runnerClient"));
   assert.ok(cancellation.includes("customerReputationPenaltyEligible: cancellationPenaltyEligible"));
   assert.ok(cancellation.includes("FROM public.runner_job_cancellations"));
   assert.ok(cancellation.includes("cancelled_by = 'customer'"));
   assert.ok(cancellation.includes('priorCancellation?.cancellation_stage === "accepted"'));
+  assert.ok(reputation.includes("isCustomerCancellationPenaltyEligible("));
+  assert.ok(reputation.includes("if (!penaltyEligible)"));
 });
 
 test("Admin-configured Customer reputation policy is applied to future rating and cancellation events", async () => {
@@ -543,7 +546,10 @@ test("Admin-configured Customer reputation policy is applied to future rating an
   assert.match(adminPolicyUi, /Save reputation policy/);
 
   const cancellation = read("../app/api/customer/errands/[id]/cancel/route.ts");
-  assert.match(cancellation, /requestedDelta: reputationPolicy\.cancellationDelta/);
+  const reputation = read("../apps/runner/server/customer-reputation.mjs");
+  assert.ok(cancellation.includes("recordCustomerCancellationReputationEvent(runnerClient"));
+  assert.match(reputation, /const policy = await getCustomerReputationPolicy\(client\)/);
+  assert.match(reputation, /requestedDelta: policy\.cancellationDelta/);
 });
 
 test("verified-issue reputation deductions are bounded, editable policy values", () => {

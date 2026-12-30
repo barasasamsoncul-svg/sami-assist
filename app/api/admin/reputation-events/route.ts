@@ -52,34 +52,65 @@ export async function GET(request: Request) {
 
   if ((subjectType === "customer" || subjectType === "runner") && UUID.test(subjectRef)) {
     try {
-      const ledger = await runnerQuery<{
-        id: string;
-        event_type: string;
-        severity: string | null;
-        delta: string | number;
-        description: string;
-        source_type: string;
-        source_ref: string;
-        reverses_event_id: string | null;
-        created_at: string;
-      }>(
-        `SELECT
-           id::text AS id,
-           event_type,
-           severity,
-           delta,
-           description,
-           source_type,
-           source_ref,
-           metadata->>'reversesEventId' AS reverses_event_id,
-           created_at::text AS created_at
-         FROM public.runner_reputation_events
-         WHERE subject_type = $1
-           AND subject_ref = $2
-         ORDER BY created_at DESC, id DESC
-         LIMIT $3 OFFSET $4`,
-        [subjectType, subjectRef, requestedLimit + 1, requestedOffset],
-      );
+      const ledgerQuery = `
+        SELECT
+          event.id::text AS id,
+          event.event_type,
+          event.severity,
+          COALESCE(adjustment.reconciled_delta, event.delta)::numeric(5,2) AS delta,
+          event.description,
+          event.source_type,
+          event.source_ref,
+          event.metadata->>'reversesEventId' AS reverses_event_id,
+          event.created_at::text AS created_at
+        FROM public.runner_reputation_events AS event
+        LEFT JOIN public.runner_customer_reputation_event_adjustments AS adjustment
+          ON adjustment.original_event_id = event.id
+        WHERE event.subject_type = $1
+          AND event.subject_ref = $2
+        ORDER BY event.created_at DESC, event.id DESC
+        LIMIT $3 OFFSET $4`;
+      let ledger;
+      try {
+        ledger = await runnerQuery<{
+          id: string;
+          event_type: string;
+          severity: string | null;
+          delta: string | number;
+          description: string;
+          source_type: string;
+          source_ref: string;
+          reverses_event_id: string | null;
+          created_at: string;
+        }>(ledgerQuery, [subjectType, subjectRef, requestedLimit + 1, requestedOffset]);
+      } catch (cause) {
+        if (!cause || typeof cause !== "object" || !("code" in cause) || cause.code !== "42P01") throw cause;
+        // The Vercel deployment becomes live before the migration workflow
+        // applies its Runner SQL. Keep the Admin ledger available during that
+        // small window by displaying the pre-reconciliation ledger amount.
+        ledger = await runnerQuery<{
+          id: string;
+          event_type: string;
+          severity: string | null;
+          delta: string | number;
+          description: string;
+          source_type: string;
+          source_ref: string;
+          reverses_event_id: string | null;
+          created_at: string;
+        }>(
+          `SELECT
+             id::text AS id, event_type, severity, delta, description,
+             source_type, source_ref,
+             metadata->>'reversesEventId' AS reverses_event_id,
+             created_at::text AS created_at
+           FROM public.runner_reputation_events
+           WHERE subject_type = $1 AND subject_ref = $2
+           ORDER BY created_at DESC, id DESC
+           LIMIT $3 OFFSET $4`,
+          [subjectType, subjectRef, requestedLimit + 1, requestedOffset],
+        );
+      }
       const hasMore = ledger.rows.length > requestedLimit;
       const events = hasMore ? ledger.rows.slice(0, requestedLimit) : ledger.rows;
       return respond({
@@ -396,30 +427,59 @@ export async function POST(request: Request) {
       errand_id: string | null;
     } | null = null;
     if (isReversal) {
-      const originalResult = await runnerQuery<{
-        id: string;
-        delta: number | string;
-        severity: string | null;
-        event_type: string;
-        errand_id: string | null;
-      }>(
-        `SELECT id::text AS id, delta, severity, event_type,
-                COALESCE(metadata->>'errandId', metadata->>'relatedErrandId') AS errand_id
-         FROM public.runner_reputation_events
-         WHERE id = $1::uuid
-           AND subject_type = $2
-           AND subject_ref = $3
-           AND event_type IN (
-             'runner_customer_rating',
-             'customer_cancellation',
-             'verified_complaint',
-             'verified_general_issue',
-             'verified_behaviour'
-           )
-           AND delta < 0
-         LIMIT 1`,
-        [reversesEventId, subjectType, subjectRef],
-      );
+      const originalQuery = `
+        SELECT
+          event.id::text AS id,
+          COALESCE(adjustment.reconciled_delta, event.delta)::numeric(5,2) AS delta,
+          event.severity,
+          event.event_type,
+          COALESCE(event.metadata->>'errandId', event.metadata->>'relatedErrandId') AS errand_id
+        FROM public.runner_reputation_events AS event
+        LEFT JOIN public.runner_customer_reputation_event_adjustments AS adjustment
+          ON adjustment.original_event_id = event.id
+        WHERE event.id = $1::uuid
+          AND event.subject_type = $2
+          AND event.subject_ref = $3
+          AND event.event_type IN (
+            'runner_customer_rating',
+            'customer_cancellation',
+            'verified_complaint',
+            'verified_general_issue',
+            'verified_behaviour'
+          )
+          AND COALESCE(adjustment.reconciled_delta, event.delta) < 0
+        LIMIT 1`;
+      let originalResult;
+      try {
+        originalResult = await runnerQuery<{
+          id: string;
+          delta: number | string;
+          severity: string | null;
+          event_type: string;
+          errand_id: string | null;
+        }>(originalQuery, [reversesEventId, subjectType, subjectRef]);
+      } catch (cause) {
+        if (!cause || typeof cause !== "object" || !("code" in cause) || cause.code !== "42P01") throw cause;
+        originalResult = await runnerQuery<{
+          id: string;
+          delta: number | string;
+          severity: string | null;
+          event_type: string;
+          errand_id: string | null;
+        }>(
+          `SELECT id::text AS id, delta, severity, event_type,
+                  COALESCE(metadata->>'errandId', metadata->>'relatedErrandId') AS errand_id
+           FROM public.runner_reputation_events
+           WHERE id = $1::uuid AND subject_type = $2 AND subject_ref = $3
+             AND event_type IN (
+               'runner_customer_rating', 'customer_cancellation',
+               'verified_complaint', 'verified_general_issue', 'verified_behaviour'
+             )
+             AND delta < 0
+           LIMIT 1`,
+          [reversesEventId, subjectType, subjectRef],
+        );
+      }
       reversalOriginal = originalResult.rows[0] ?? null;
       if (!reversalOriginal) {
         return respond({ ok: false, error: "The original verified deduction was not found for this account." }, 404);

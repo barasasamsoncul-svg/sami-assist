@@ -132,7 +132,7 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
 
     await assert.rejects(
       runner.query(
-        "UPDATE public.runner_performance_tiers SET maximum_cancellation_rate = 4.01 WHERE tier_key = 'silver'",
+        "UPDATE public.runner_performance_tiers SET maximum_cancellation_rate = 100.01 WHERE tier_key = 'silver'",
       ),
       (error) => error?.code === "23514",
     );

@@ -175,10 +175,57 @@ test("Customer history migration corrects balances and keeps reversals aligned",
        ) VALUES (
          'customer', $1, 'reversal', -0.20,
          'Legacy reversal of the five-star event.', 'support_ticket', $2,
-         jsonb_build_object('reversesEventId', $3),
+         jsonb_build_object('reversesEventId', $3::text),
          '2026-12-01T10:04:00Z'
        )`,
       [customerRef, randomUUID(), fiveStarOriginal.rows[0].id],
+    );
+
+    // A historic one-star event was clamped at 0.01 under the old -0.20
+    // request. Reconciliation must apply -0.01 at the boundary and reverse
+    // that actual amount, not the original requested amount.
+    const clampedCustomer = randomUUID();
+    const clampedRatingErrand = randomUUID();
+    const clampedReversalTicket = randomUUID();
+    await runner.query(
+      `INSERT INTO public.runner_customer_reputation_balances (customer_ref, current_score)
+       VALUES ($1, 0.01)`,
+      [clampedCustomer],
+    );
+    await runner.query(
+      `INSERT INTO public.runner_reputation_events (
+         subject_type, subject_ref, event_type, delta, description,
+         source_type, source_ref, metadata, created_at
+       ) VALUES (
+         'customer', $1, 'admin_adjustment', -4.99,
+         'Historic balance before clamped rating.', 'admin_review', $2,
+         '{}'::jsonb, '2026-12-01T11:00:00Z'
+       )`,
+      [clampedCustomer, randomUUID()],
+    );
+    const clampedOriginal = await runner.query(
+      `INSERT INTO public.runner_reputation_events (
+         subject_type, subject_ref, event_type, delta, description,
+         source_type, source_ref, metadata, created_at
+       ) VALUES (
+         'customer', $1, 'runner_customer_rating', -0.01,
+         'Historic one-star rating clamped at zero.', 'runner_customer_rating', $2,
+         '{"requestedDelta":-0.20,"ratingScore":1}'::jsonb,
+         '2026-12-01T11:01:00Z'
+       ) RETURNING id::text AS id`,
+      [clampedCustomer, clampedRatingErrand],
+    );
+    await runner.query(
+      `INSERT INTO public.runner_reputation_events (
+         subject_type, subject_ref, event_type, delta, description,
+         source_type, source_ref, metadata, created_at
+       ) VALUES (
+         'customer', $1, 'reversal', 0.01,
+         'Historic reversal of the clamped one-star event.', 'support_ticket', $2,
+         jsonb_build_object('requestedDelta', 0.01, 'reversesEventId', $3::text),
+         '2026-12-01T11:02:00Z'
+       )`,
+      [clampedCustomer, clampedReversalTicket, clampedOriginal.rows[0].id],
     );
 
     // A custom Admin historical adjustment must not be reinterpreted as a shipped default.
@@ -240,6 +287,32 @@ test("Customer history migration corrects balances and keeps reversals aligned",
       [customCustomer],
     );
     assert.equal(customBalance.rows[0].score, "4.65");
+
+    const clampedBalance = await runner.query(
+      `SELECT current_score::text AS score
+       FROM public.runner_customer_reputation_balances WHERE customer_ref=$1`,
+      [clampedCustomer],
+    );
+    assert.equal(clampedBalance.rows[0].score, "0.01");
+
+    const reconciledOriginal = await runner.query(
+      `SELECT original_delta::text AS original_delta,
+              reconciled_delta::text AS reconciled_delta
+       FROM public.runner_customer_reputation_event_adjustments
+       WHERE original_event_id=$1::uuid`,
+      [clampedOriginal.rows[0].id],
+    );
+    assert.equal(reconciledOriginal.rows[0].original_delta, "-0.01");
+    assert.equal(reconciledOriginal.rows[0].reconciled_delta, "-0.01");
+
+    // The mapping is the amount the Admin reversal API must use.
+    const customAdjustment = await runner.query(
+      `SELECT reconciled_delta::text AS reconciled_delta
+       FROM public.runner_customer_reputation_event_adjustments
+       WHERE customer_ref=$1 AND original_delta=-0.35`,
+      [customCustomer],
+    );
+    assert.equal(customAdjustment.rows[0].reconciled_delta, "-0.35");
 
     // Rerun is idempotent: no second balancing event is appended.
     await runner.query(historySql);
