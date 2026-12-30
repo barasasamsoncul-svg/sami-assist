@@ -487,8 +487,8 @@ test("Customer Runner ratings use the two-decimal automatic score scale and 0–
   });
   assert.throws(() => calculateCustomerReputationAdjustment(4.50, 0.001), RangeError);
   const status = read("../app/api/runner/jobs/[id]/status/route.ts");
-  assert.match(status, /applyCustomerReputationEvent\\(client/);
-  assert.match(status, /customerRatingDelta\\(score, reputationPolicy\\.ratingDeltas\\)/);
+  assert.ok(status.includes("applyCustomerReputationEvent(client"));
+  assert.ok(status.includes("customerRatingDelta(score, reputationPolicy.ratingDeltas)"));
   assert.match(status, /sourceRef: id/);
   const migration = read("../apps/runner/database/migrations/2026-12-29-runner-customer-reputation-policy.sql");
   assert.match(migration, /runner_customer_reputation_balances/);
@@ -496,8 +496,8 @@ test("Customer Runner ratings use the two-decimal automatic score scale and 0–
   assert.match(migration, /runner_customer_rating/);
   assert.match(migration, /runner_customer_reputation_policy/);
   const precisionMigration = read("../apps/runner/database/migrations/2026-12-30-runner-customer-rating-precision-and-cancellation-policy.sql");
-  assert.match(precisionMigration, /rating_1.*-0\\.02/);
-  assert.match(precisionMigration, /customer_cancellation.*-0\\.01/);
+  assert.ok(precisionMigration.includes("WHEN 'rating_1' THEN -0.02"));
+  assert.ok(precisionMigration.includes("WHEN 'customer_cancellation' THEN -0.01"));
 });
 
 test("Customer cancellation reputation penalties require confirmed Runner acceptance", () => {
