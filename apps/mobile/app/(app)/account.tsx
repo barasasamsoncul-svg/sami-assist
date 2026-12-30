@@ -356,7 +356,7 @@ return (
                     value === 0 ? "no change" : `${value > 0 ? "+" : ""}${value.toFixed(2)}`;
                   Alert.alert(
                     "Your SaMi rating",
-                    `Your reputation starts at 5.00 and changes automatically with Runner ratings: 5 stars ${formatDelta(policy.ratingDeltas[5])}, 4 stars ${formatDelta(policy.ratingDeltas[4])}, 3 stars ${formatDelta(policy.ratingDeltas[3])}, 2 stars ${formatDelta(policy.ratingDeltas[2])} and 1 star ${formatDelta(policy.ratingDeltas[1])}. Customer-initiated cancellations change your score by ${formatDelta(policy.cancellationDelta)}. ${customer.rating!.deduction ? `Reputation points lost: ${customer.rating!.deduction.toFixed(2)}. ` : ""}Runner reviews recorded: ${customer.rating!.count}.`,
+                    `Your reputation starts at 5.00 and changes automatically with Runner ratings: 5 stars ${formatDelta(policy.ratingDeltas[5])}, 4 stars ${formatDelta(policy.ratingDeltas[4])}, 3 stars ${formatDelta(policy.ratingDeltas[3])}, 2 stars ${formatDelta(policy.ratingDeltas[2])} and 1 star ${formatDelta(policy.ratingDeltas[1])}. Customer-initiated cancellations change your score by ${formatDelta(policy.cancellationDelta)} only after a Runner has accepted the errand; cancellations before acceptance do not reduce reputation. ${customer.rating!.deduction ? `Reputation points lost: ${customer.rating!.deduction.toFixed(2)}. ` : ""}Runner reviews recorded: ${customer.rating!.count}.`,
                   );
                 }}
               >

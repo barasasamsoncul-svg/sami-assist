@@ -1,17 +1,36 @@
 import { applyRatingDelta } from "./reputation-performance-metrics.mjs";
 
 export const CUSTOMER_RATING_DELTAS = Object.freeze({
-  1: -0.20,
-  2: -0.10,
+  1: -0.02,
+  2: -0.01,
   3: 0.00,
-  4: 0.10,
-  5: 0.20,
+  4: 0.01,
+  5: 0.02,
 });
 
 export const DEFAULT_CUSTOMER_REPUTATION_POLICY = Object.freeze({
   ratingDeltas: CUSTOMER_RATING_DELTAS,
-  cancellationDelta: -0.10,
+  cancellationDelta: -0.01,
 });
+
+function hasCentPrecision(value) {
+  return Math.abs(value * 100 - Math.round(value * 100)) < 1e-8;
+}
+
+function validateCustomerReputationDelta(value, label = "Customer reputation adjustment") {
+  if (!Number.isFinite(value)) {
+    throw new TypeError(`${label} must be a finite number.`);
+  }
+  if (value < -5 || value > 5 || !hasCentPrecision(value)) {
+    throw new RangeError(`${label} must be between -5.00 and 5.00 with at most two decimal places.`);
+  }
+  return Number(value.toFixed(2));
+}
+
+export function isCustomerCancellationPenaltyEligible(cancellationStage, acceptedRunnerId) {
+  return Boolean(acceptedRunnerId) &&
+    (cancellationStage === "accepted" || cancellationStage === "in_progress");
+}
 
 export async function getCustomerReputationPolicy(client) {
   let result;
@@ -48,15 +67,19 @@ export function customerRatingDelta(score, ratingDeltas = CUSTOMER_RATING_DELTAS
   if (!Number.isInteger(score) || !Object.hasOwn(ratingDeltas, score)) {
     throw new RangeError("Customer ratings must be whole stars from 1 to 5.");
   }
-  return Number(ratingDeltas[score]);
+  return validateCustomerReputationDelta(
+    Number(ratingDeltas[score]),
+    `The configured ${score}-star adjustment`,
+  );
 }
 
 export function calculateCustomerReputationAdjustment(currentScore, requestedDelta) {
   if (!Number.isFinite(Number(currentScore)) || !Number.isFinite(requestedDelta)) {
     throw new TypeError("Customer reputation values must be finite numbers.");
   }
+  const normalizedDelta = validateCustomerReputationDelta(requestedDelta);
   const before = Number(Math.max(0, Math.min(5, Number(currentScore))).toFixed(2));
-  const after = applyRatingDelta(before, requestedDelta);
+  const after = applyRatingDelta(before, normalizedDelta);
   return {
     scoreBefore: before,
     scoreAfter: after,
@@ -77,9 +100,7 @@ export async function applyCustomerReputationEvent(client, input) {
   if (!customerRef || !sourceType || !sourceRef || description.length < 2 || description.length > 1200) {
     throw new TypeError("A Customer, event source and event description are required.");
   }
-  if (!Number.isFinite(input.requestedDelta) || input.requestedDelta < -5 || input.requestedDelta > 5) {
-    throw new RangeError("Customer reputation adjustments must be between -5.00 and 5.00.");
-  }
+  const requestedDelta = validateCustomerReputationDelta(input.requestedDelta);
 
   await client.query(
     `INSERT INTO public.runner_customer_reputation_balances (customer_ref)
@@ -115,10 +136,10 @@ export async function applyCustomerReputationEvent(client, input) {
     return { alreadyRecorded: true, currentScore: Number(balance.current_score), event: existing.rows[0] };
   }
 
-  const adjustment = calculateCustomerReputationAdjustment(Number(balance.current_score), input.requestedDelta);
+  const adjustment = calculateCustomerReputationAdjustment(Number(balance.current_score), requestedDelta);
   const metadata = {
     ...(input.metadata && typeof input.metadata === "object" ? input.metadata : {}),
-    requestedDelta: Number(input.requestedDelta.toFixed(2)),
+    requestedDelta,
     appliedDelta: adjustment.appliedDelta,
     scoreBefore: adjustment.scoreBefore,
     scoreAfter: adjustment.scoreAfter,

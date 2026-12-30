@@ -16,7 +16,13 @@ import {
 } from "../apps/runner/server/reputation-performance-metrics.mjs";
 import { sortRunnerMigrationFiles } from "../scripts/runner-migration-order.mjs";
 import { validateVerifiedIssueReputationPolicies } from "../apps/runner/server/verified-issue-reputation-policy.mjs";
-import { CUSTOMER_RATING_DELTAS, customerRatingDelta, getCustomerReputationPolicy, calculateCustomerReputationAdjustment } from "../apps/runner/server/customer-reputation.mjs";
+import {
+  CUSTOMER_RATING_DELTAS,
+  customerRatingDelta,
+  getCustomerReputationPolicy,
+  calculateCustomerReputationAdjustment,
+  isCustomerCancellationPenaltyEligible,
+} from "../apps/runner/server/customer-reputation.mjs";
 import {
   findDuplicatePointRuleKey,
   validateTierThresholdProgression,
@@ -34,6 +40,7 @@ test("Runner migration ordering applies reputation schema before audit fixes", (
     "2026-12-28-runner-reputation-performance.sql",
     "2026-12-29-runner-customer-reputation-policy.sql",
     "2026-12-29-runner-verified-issue-reputation-policy.sql",
+    "2026-12-30-runner-customer-rating-precision-and-cancellation-policy.sql",
     "2026-12-19-runner-dispatch-cycles.sql",
     "2026-12-13-runner-automatic-dispatch-foundation.sql",
     "2026-11-27-runner-document-expiry-capture.sql",
@@ -51,6 +58,7 @@ test("Runner migration ordering applies reputation schema before audit fixes", (
     "2026-12-28-runner-dispatch-cancellation-snapshot-precision.sql",
     "2026-12-29-runner-customer-reputation-policy.sql",
     "2026-12-29-runner-verified-issue-reputation-policy.sql",
+    "2026-12-30-runner-customer-rating-precision-and-cancellation-policy.sql",
   ]);
   const migrationRunner = read("../scripts/migrate-runner-database.mjs");
   assert.match(migrationRunner, /sortRunnerMigrationFiles/);
@@ -460,32 +468,50 @@ test("Admin performance configuration rejects unordered thresholds and duplicate
   );
 });
 
-test("Customer Runner ratings use the approved automatic score scale and 0–5 clamping", () => {
+test("Customer Runner ratings use the two-decimal automatic score scale and 0–5 clamping", () => {
   assert.deepEqual(CUSTOMER_RATING_DELTAS, {
-    1: -0.20, 2: -0.10, 3: 0.00, 4: 0.10, 5: 0.20,
+    1: -0.02, 2: -0.01, 3: 0.00, 4: 0.01, 5: 0.02,
   });
-  for (const [stars, delta] of [[1, -0.20], [2, -0.10], [3, 0], [4, 0.10], [5, 0.20]]) {
+  for (const [stars, delta] of [[1, -0.02], [2, -0.01], [3, 0], [4, 0.01], [5, 0.02]]) {
     assert.equal(customerRatingDelta(stars), delta);
   }
   assert.throws(() => customerRatingDelta(0), RangeError);
-  assert.deepEqual(calculateCustomerReputationAdjustment(4.80, 0.20), {
-    scoreBefore: 4.80, scoreAfter: 5.00, appliedDelta: 0.20,
+  assert.deepEqual(calculateCustomerReputationAdjustment(4.98, 0.02), {
+    scoreBefore: 4.98, scoreAfter: 5.00, appliedDelta: 0.02,
   });
-  assert.deepEqual(calculateCustomerReputationAdjustment(5.00, 0.20), {
-    scoreBefore: 5.00, scoreAfter: 5.00, appliedDelta: 0,
+  assert.deepEqual(calculateCustomerReputationAdjustment(5.00, -0.02), {
+    scoreBefore: 5.00, scoreAfter: 4.98, appliedDelta: -0.02,
   });
-  assert.deepEqual(calculateCustomerReputationAdjustment(0.05, -0.20), {
-    scoreBefore: 0.05, scoreAfter: 0.00, appliedDelta: -0.05,
+  assert.deepEqual(calculateCustomerReputationAdjustment(0.01, -0.02), {
+    scoreBefore: 0.01, scoreAfter: 0.00, appliedDelta: -0.01,
   });
+  assert.throws(() => calculateCustomerReputationAdjustment(4.50, 0.001), RangeError);
   const status = read("../app/api/runner/jobs/[id]/status/route.ts");
-  assert.match(status, /applyCustomerReputationEvent\(client/);
-  assert.match(status, /customerRatingDelta\(score, reputationPolicy\.ratingDeltas\)/);
+  assert.match(status, /applyCustomerReputationEvent\\(client/);
+  assert.match(status, /customerRatingDelta\\(score, reputationPolicy\\.ratingDeltas\\)/);
   assert.match(status, /sourceRef: id/);
   const migration = read("../apps/runner/database/migrations/2026-12-29-runner-customer-reputation-policy.sql");
   assert.match(migration, /runner_customer_reputation_balances/);
   assert.match(migration, /WITH RECURSIVE ranked_events/);
   assert.match(migration, /runner_customer_rating/);
   assert.match(migration, /runner_customer_reputation_policy/);
+  const precisionMigration = read("../apps/runner/database/migrations/2026-12-30-runner-customer-rating-precision-and-cancellation-policy.sql");
+  assert.match(precisionMigration, /rating_1.*-0\\.02/);
+  assert.match(precisionMigration, /customer_cancellation.*-0\\.01/);
+});
+
+test("Customer cancellation reputation penalties require confirmed Runner acceptance", () => {
+  assert.equal(isCustomerCancellationPenaltyEligible("offered", null), false);
+  assert.equal(isCustomerCancellationPenaltyEligible("offered", "runner-1"), false);
+  assert.equal(isCustomerCancellationPenaltyEligible("accepted", null), false);
+  assert.equal(isCustomerCancellationPenaltyEligible("accepted", "runner-1"), true);
+  assert.equal(isCustomerCancellationPenaltyEligible("in_progress", "runner-1"), true);
+  assert.equal(isCustomerCancellationPenaltyEligible("in_progress", null), false);
+
+  const cancellation = read("../app/api/customer/errands/[id]/cancel/route.ts");
+  assert.ok(cancellation.includes("isCustomerCancellationPenaltyEligible("));
+  assert.ok(cancellation.includes("if (cancellationPenaltyEligible)"));
+  assert.ok(cancellation.includes("customerReputationPenaltyEligible: cancellationPenaltyEligible"));
 });
 
 test("Admin-configured Customer reputation policy is applied to future rating and cancellation events", async () => {

@@ -7,7 +7,11 @@ import { getCurrentUser } from "@/lib/auth";
 import { databasePool as customerDatabasePool } from "@/lib/db";
 import { databasePool as runnerDatabasePool } from "@/apps/runner/server/db";
 import { enqueueVoiceCallState } from "@/lib/notifications/voice-call-state-queue";
-import { applyCustomerReputationEvent, getCustomerReputationPolicy } from "@/apps/runner/server/customer-reputation.mjs";
+import {
+  applyCustomerReputationEvent,
+  getCustomerReputationPolicy,
+  isCustomerCancellationPenaltyEligible,
+} from "@/apps/runner/server/customer-reputation.mjs";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -347,22 +351,29 @@ export async function POST(request: Request, context: RouteContext) {
       return respond("The delivery could not be cancelled because its status changed.", 409);
     }
 
-    const reputationPolicy = await getCustomerReputationPolicy(runnerClient);
-    await applyCustomerReputationEvent(runnerClient, {
-      customerRef: user.id,
-      eventType: "customer_cancellation",
-      requestedDelta: reputationPolicy.cancellationDelta,
-      description: `Customer cancelled errand ${errand.public_code}.`,
-      sourceType: "customer_errand_cancellation",
-      sourceRef: errand.id,
-      createdBy: user.id,
-      metadata: {
-        errandId: errand.id,
-        runnerJobId: runnerJob?.id ?? null,
-        cancellationStage,
-        reason: cancellationReason,
-      },
-    });
+    const cancellationPenaltyEligible = isCustomerCancellationPenaltyEligible(
+      cancellationStage,
+      runnerId,
+    );
+    if (cancellationPenaltyEligible) {
+      const reputationPolicy = await getCustomerReputationPolicy(runnerClient);
+      await applyCustomerReputationEvent(runnerClient, {
+        customerRef: user.id,
+        eventType: "customer_cancellation",
+        requestedDelta: reputationPolicy.cancellationDelta,
+        description: `Customer cancelled errand ${errand.public_code} after Runner acceptance.`,
+        sourceType: "customer_errand_cancellation",
+        sourceRef: errand.id,
+        createdBy: user.id,
+        metadata: {
+          errandId: errand.id,
+          runnerJobId: runnerJob?.id ?? null,
+          cancellationStage,
+          acceptedRunnerId: runnerId,
+          reason: cancellationReason,
+        },
+      });
+    }
 
     let refundQueued = false;
     let refundUnallocatedAmount = 0;
@@ -406,6 +417,7 @@ export async function POST(request: Request, context: RouteContext) {
           runnerJobId: runnerJob?.id ?? null,
           runnerRef: runnerId,
           cancellationStage,
+          customerReputationPenaltyEligible: cancellationPenaltyEligible,
           pickupVerified: false,
           refundReviewRequired:
             errand.service_payment_method === "in_app" && errand.payment_status === "paid",

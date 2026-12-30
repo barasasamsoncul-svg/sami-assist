@@ -51,8 +51,8 @@ export default function CustomerRatingReasonsPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [policy, setPolicy] = useState<CustomerReputationPolicy>({
-    ratingDeltas: { 1: -0.2, 2: -0.1, 3: 0, 4: 0.1, 5: 0.2 },
-    cancellationDelta: -0.1,
+    ratingDeltas: { 1: -0.02, 2: -0.01, 3: 0, 4: 0.01, 5: 0.02 },
+    cancellationDelta: -0.01,
   });
   const [policyStorageReady, setPolicyStorageReady] = useState(false);
   const [policySaving, setPolicySaving] = useState(false);
@@ -429,7 +429,7 @@ export default function CustomerRatingReasonsPage() {
               <div className="surface-heading">
                 <div>
                   <h2>Customer reputation policy</h2>
-                  <p>Set how Runner star ratings and Customer-initiated cancellations change the Customer's score. New Customers start at 5.00/5.00; each adjustment is recorded in the reputation ledger.</p>
+                  <p>Set how Runner star ratings and Customer-initiated cancellations change the Customer's score. New Customers start at 5.00/5.00. A cancellation only reduces reputation after a Runner has accepted the errand; cancellations while searching or awaiting acceptance carry no deduction.</p>
                 </div>
               </div>
 
@@ -479,7 +479,7 @@ export default function CustomerRatingReasonsPage() {
                     }))}
                     style={fieldStyle}
                   />
-                  <small style={{ color: "#64748B", fontWeight: 400 }}>Must be zero or a deduction</small>
+                  <small style={{ color: "#64748B", fontWeight: 400 }}>Must be zero or a deduction. Applies only after Runner acceptance.</small>
                 </label>
               </div>
               <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
