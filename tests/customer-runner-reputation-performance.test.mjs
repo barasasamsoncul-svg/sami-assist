@@ -181,6 +181,8 @@ test("Rating deductions and reversals are clamped at the 0-to-5 boundaries", () 
   assert.match(profile, /score: Number\(currentScore\.toFixed\(2\)\)/);
   assert.doesNotMatch(profile, /AVG\(score\)/);
   const adminReputation = read("../app/api/admin/reputation-events/route.ts");
+  assert.match(adminReputation, /LEFT JOIN public\.runner_customer_reputation_event_adjustments/);
+  assert.match(adminReputation, /COALESCE\(adjustment\.reconciled_delta, event\.delta\)/);
   assert.match(adminReputation, /reversesEventId/);
   assert.match(adminReputation, /runner_reputation_reversal/);
   assert.match(adminReputation, /-original\.points/);

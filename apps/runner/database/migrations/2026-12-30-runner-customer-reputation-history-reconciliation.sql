@@ -43,7 +43,7 @@ WITH RECURSIVE source_events AS (
     event.metadata,
     event.metadata->>'reversesEventId' AS reverses_event_id,
     CASE
-      WHEN event.metadata->>'requestedDelta' ~ '^-?[0-9]+(\\.[0-9]+)?$'
+      WHEN event.metadata->>'requestedDelta' ~ '^-?[0-9]+(\.[0-9]+)?$'
         THEN (event.metadata->>'requestedDelta')::numeric(5,2)
       ELSE event.delta::numeric(5,2)
     END AS source_delta,
