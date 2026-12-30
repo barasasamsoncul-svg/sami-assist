@@ -42,12 +42,6 @@ type Customer = {
     };
     available: boolean;
   };
-  cancellation?: {
-    rate: number;
-    cancelledCount: number;
-    errandCount: number;
-    available: boolean;
-  };
 };
 
 type ProfileResponse = {
@@ -116,7 +110,7 @@ function AccountMenuItem({
         paddingHorizontal: 12,
         paddingVertical: 9,
         borderRadius: 16,
-        backgroundColor: palette.surface,
+        backgroundColor: "transparent",
         opacity: pressed ? 0.68 : 1,
       })}
     >
@@ -274,6 +268,7 @@ return (
     <ScrollView
       style={{ flex: 1 }}
       contentContainerStyle={{
+        flexGrow: 1,
         paddingHorizontal: 20,
         paddingTop: 20,
         paddingBottom: 30,
@@ -375,17 +370,6 @@ return (
             />
           ) : null}
 
-          {customer?.cancellation?.available && customer.cancellation.errandCount > 0 ? (
-            <Text
-              style={{
-                color: palette.muted,
-                fontSize: 11,
-                fontWeight: "600",
-              }}
-            >
-              Cancellations: {customer.cancellation.cancelledCount}/{customer.cancellation.errandCount} errands · {customer.cancellation.rate.toFixed(1)}%
-            </Text>
-          ) : null}
         </View>
 
         <View
@@ -453,7 +437,7 @@ return (
 
       {/* ACCOUNT MENU */}
 
-      <View style={{ gap: 5 }}>
+      <View style={{ gap: 14 }}>
         <AccountMenuItem
           icon="person-outline"
           title="Profile"
@@ -711,7 +695,7 @@ return (
 
       {/* EARN WITH SAMI */}
 
-      <View style={{ gap: 7, marginTop: 3 }}>
+      <View style={{ gap: 7, marginTop: "auto" }}>
         <Text
           style={{
             color: palette.heading,
@@ -728,20 +712,18 @@ return (
           palette={palette}
           onPress={() => void becomeRunner()}
         />
+
+        <Text
+          style={{
+            color: palette.muted,
+            fontSize: 11,
+            textAlign: "center",
+            marginTop: 6,
+          }}
+        >
+          1.0.0
+        </Text>
       </View>
-
-      {/* APP VERSION */}
-
-      <Text
-        style={{
-          color: palette.muted,
-          fontSize: 11,
-          textAlign: "center",
-          marginTop: 5,
-        }}
-      >
-        1.0.0
-      </Text>
     </ScrollView>
   </SafeAreaView>
 );
