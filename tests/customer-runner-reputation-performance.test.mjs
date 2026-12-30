@@ -548,7 +548,7 @@ test("Admin-configured Customer reputation policy is applied to future rating an
 test("verified-issue reputation deductions are bounded, editable policy values", () => {
   const valid = [
     { severity: "minor", deductionAmount: 0.10, isActive: true },
-    { severity: "moderate", deductionAmount: 0.25, isActive: true },
+    { severity: "moderate", deductionAmount: 0.29, isActive: true },
     { severity: "serious", deductionAmount: 0.50, isActive: true },
     { severity: "critical", deductionAmount: 1.00, isActive: true },
   ];
@@ -559,6 +559,12 @@ test("verified-issue reputation deductions are bounded, editable policy values",
   ]), /between 0.00 and 5.00/);
   assert.match(validateVerifiedIssueReputationPolicies([
     ...valid.slice(0, 3), { ...valid[3], deductionAmount: 0.001 },
+  ]), /two decimal places/);
+  assert.equal(validateVerifiedIssueReputationPolicies([
+    ...valid.slice(0, 3), { ...valid[3], deductionAmount: 0.29 },
+  ]), null);
+  assert.match(validateVerifiedIssueReputationPolicies([
+    ...valid.slice(0, 3), { ...valid[3], deductionAmount: 0.291 },
   ]), /two decimal places/);
   const route = read("../app/api/admin/reputation-events/route.ts");
   const policyApi = read("../app/api/admin/reputation-severity-policy/route.ts");

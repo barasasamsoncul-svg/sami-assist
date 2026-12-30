@@ -18,6 +18,10 @@ const POLICY_KEYS = [
   "customer_cancellation",
 ] as const;
 
+function hasAtMostTwoDecimalPlaces(value: number): boolean {
+  return Math.abs(value - Number(value.toFixed(2))) < 1e-9;
+}
+
 function parsePolicyRows(rows: Array<{ policy_key: string; adjustment: string | number }>) {
   const ratingDeltas: Record<1 | 2 | 3 | 4 | 5, number> = {
     ...DEFAULT_CUSTOMER_REPUTATION_POLICY.ratingDeltas,
@@ -76,7 +80,7 @@ export async function PATCH(request: Request) {
   for (const score of [1, 2, 3, 4, 5] as const) {
     const delta = raw[String(score)];
     if (typeof delta !== "number" || !Number.isFinite(delta) || delta < -5 || delta > 5 ||
-        Math.round(delta * 100) !== delta * 100) {
+        !hasAtMostTwoDecimalPlaces(delta)) {
       return response({ ok: false, error: `The ${score}-star adjustment must be between -5.00 and 5.00 with at most two decimal places.` }, 400);
     }
     adjustments[`rating_${score}`] = delta;
@@ -88,7 +92,7 @@ export async function PATCH(request: Request) {
   }
   if (typeof cancellationDelta !== "number" || !Number.isFinite(cancellationDelta) ||
       cancellationDelta > 0 || cancellationDelta < -5 ||
-      Math.round(cancellationDelta * 100) !== cancellationDelta * 100) {
+      !hasAtMostTwoDecimalPlaces(cancellationDelta)) {
     return response({ ok: false, error: "The Customer cancellation adjustment must be between -5.00 and 0.00 with at most two decimal places." }, 400);
   }
   adjustments.customer_cancellation = cancellationDelta;
