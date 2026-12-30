@@ -323,6 +323,31 @@ export async function POST(request: Request, context: RouteContext) {
           [runnerId],
         );
       }
+    } else if (runnerJob && runnerJob.status === "cancelled") {
+      // A prior attempt may have committed the Runner transaction but failed
+      // before the Customer transaction. Recover the original accepted stage
+      // only from a persisted Customer cancellation record.
+      const priorCustomerCancellation = await runnerClient.query<{
+        runner_id: string | null;
+        cancellation_stage: string;
+      }>(
+        `SELECT runner_id::text AS runner_id, cancellation_stage
+         FROM public.runner_job_cancellations
+         WHERE job_id = $1::uuid
+           AND cancelled_by = 'customer'
+           AND reason_code = 'customer_cancelled_before_pickup'
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [runnerJob.id],
+      );
+      const priorCancellation = priorCustomerCancellation.rows[0];
+      if (priorCancellation?.cancellation_stage === "accepted") {
+        cancellationStage = "accepted";
+        runnerId = priorCancellation.runner_id ?? runnerJob.accepted_runner_id;
+      } else if (priorCancellation?.cancellation_stage === "in_progress") {
+        cancellationStage = "in_progress";
+        runnerId = priorCancellation.runner_id ?? runnerJob.accepted_runner_id;
+      }
     } else if (!runnerJob && !["requested", "quoted"].includes(errand.status)) {
       await rollback(customerClient);
       customerTransactionOpen = false;

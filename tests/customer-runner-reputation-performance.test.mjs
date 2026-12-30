@@ -512,6 +512,9 @@ test("Customer cancellation reputation penalties require confirmed Runner accept
   assert.ok(cancellation.includes("isCustomerCancellationPenaltyEligible("));
   assert.ok(cancellation.includes("if (cancellationPenaltyEligible)"));
   assert.ok(cancellation.includes("customerReputationPenaltyEligible: cancellationPenaltyEligible"));
+  assert.ok(cancellation.includes("FROM public.runner_job_cancellations"));
+  assert.ok(cancellation.includes("cancelled_by = 'customer'"));
+  assert.ok(cancellation.includes('priorCancellation?.cancellation_stage === "accepted"'));
 });
 
 test("Admin-configured Customer reputation policy is applied to future rating and cancellation events", async () => {
