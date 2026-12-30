@@ -10,6 +10,7 @@ import {
 } from "./support/customer-cancellation-route-mocks/state.mjs";
 
 const routeAliases = new Map([
+  ["next/server", new URL("./support/customer-cancellation-route-mocks/next-server.mjs", import.meta.url).href],
   ["@/lib/auth", new URL("./support/customer-cancellation-route-mocks/auth.mjs", import.meta.url).href],
   ["@/lib/db", new URL("./support/customer-cancellation-route-mocks/customer-db.mjs", import.meta.url).href],
   ["@/apps/runner/server/db", new URL("./support/customer-cancellation-route-mocks/runner-db.mjs", import.meta.url).href],
