@@ -145,21 +145,14 @@ const CURRENT_CUSTOMER_REPUTATION_DEFAULTS = Object.freeze({
 });
 
 export async function isCustomerReputationPolicyStorageReady(client) {
-  try {
-    const result = await client.query(
-      `SELECT 1
-       FROM public.schema_migrations
-       WHERE version = $1
-       LIMIT 1`,
-      [CUSTOMER_REPUTATION_PRECISION_MIGRATION],
-    );
-    return Boolean(result.rows[0]);
-  } catch (cause) {
-    if (cause && typeof cause === "object" && cause.code === "42P01") {
-      return false;
-    }
-    throw cause;
-  }
+  const result = await client.query(
+    `SELECT 1
+     FROM public.schema_migrations
+     WHERE version = $1
+     LIMIT 1`,
+    [CUSTOMER_REPUTATION_PRECISION_MIGRATION],
+  );
+  return Boolean(result.rows[0]);
 }
 
 export async function getCustomerReputationPolicy(client) {

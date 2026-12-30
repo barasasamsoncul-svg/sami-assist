@@ -57,6 +57,10 @@ test("Customer cancellation POST enforces eligibility and recovers after Runner-
   try {
     await setup.connect();
     await setup.query(`
+      CREATE TABLE public.schema_migrations (
+        version text PRIMARY KEY,
+        applied_at timestamptz NOT NULL DEFAULT now()
+      );
       CREATE TABLE public.runner_reputation_events (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
         subject_type text NOT NULL,
