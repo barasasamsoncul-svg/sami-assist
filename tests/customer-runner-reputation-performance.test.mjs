@@ -263,16 +263,14 @@ test("Admin point rules cover completion, ratings, reliability, acceptance and v
   assert.match(read("../apps/admin/features/reputation/ReputationEventsPage.tsx"), /option value="good_behaviour"/);
 });
 
-test("Customer cancellation rate excludes cancellations caused by other parties", () => {
+test("Customer cancellation metrics are independent from reputation penalties", () => {
   const profile = read("../app/api/customer/profile/route.ts");
   const cancellation = read("../app/api/customer/errands/[id]/cancel/route.ts");
-  assert.match(profile, /item\.status === "completed"/);
-  assert.match(profile, /item\.status === "cancelled" && item\.customer_cancelled/);
   assert.match(profile, /event\.event_type = 'customer_cancelled'/);
-  assert.match(profile, /source_ref = ANY\(\$2::text\[\]\)/);
-  assert.ok(cancellation.includes('"customer_cancellation"'));
-  assert.ok(cancellation.includes('"customer_errand_cancellation"'));
-  assert.ok(cancellation.includes("applyCustomerReputationEvent"));
+  assert.match(profile, /customerCancellationMetrics/);
+  assert.doesNotMatch(profile, /runner_reputation_events/);
+  assert.ok(cancellation.includes("recordCustomerCancellationReputationEvent"));
+  assert.match(cancellation, /classifyCustomerCancellationStage/);
 });
 
 test("Runner iOS VoIP pod does not force a static framework into the aggregate target", () => {

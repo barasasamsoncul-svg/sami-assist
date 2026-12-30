@@ -32,6 +32,94 @@ export function isCustomerCancellationPenaltyEligible(cancellationStage, accepte
     (cancellationStage === "accepted" || cancellationStage === "in_progress");
 }
 
+/**
+ * Classify the Runner state used by the Customer cancellation endpoint.
+ * The offered state is explicitly non-punishable. A penalty requires both
+ * an accepted Runner identity and a pre-pickup accepted/in-progress stage.
+ */
+export function classifyCustomerCancellationStage(runnerJob) {
+  if (!runnerJob || runnerJob.status === "cancelled") return null;
+
+  if (runnerJob.status === "offered" && !runnerJob.accepted_runner_id) {
+    return { allowed: true, stage: "offered", runnerId: null };
+  }
+
+  if (
+    runnerJob.status === "accepted" &&
+    runnerJob.errand_stage === "accepted" &&
+    runnerJob.accepted_runner_id
+  ) {
+    return {
+      allowed: true,
+      stage: "accepted",
+      runnerId: runnerJob.accepted_runner_id,
+    };
+  }
+
+  if (
+    runnerJob.status === "in_progress" &&
+    ["pickup_en_route", "pickup_arrived"].includes(runnerJob.errand_stage ?? "") &&
+    runnerJob.accepted_runner_id
+  ) {
+    return {
+      allowed: true,
+      stage: "in_progress",
+      runnerId: runnerJob.accepted_runner_id,
+    };
+  }
+
+  return { allowed: false, stage: "offered", runnerId: null };
+}
+
+/**
+ * Record a Customer cancellation penalty in the caller's Runner transaction.
+ * This keeps eligibility and the ledger write together so the production
+ * rule can be integration-tested without mocking the database layer.
+ */
+export async function recordCustomerCancellationReputationEvent(client, input) {
+  const acceptedRunnerId = input.acceptedRunnerId
+    ? String(input.acceptedRunnerId)
+    : null;
+  const penaltyEligible = isCustomerCancellationPenaltyEligible(
+    input.cancellationStage,
+    acceptedRunnerId,
+  );
+
+  if (!penaltyEligible) {
+    return {
+      penaltyEligible: false,
+      applied: false,
+      alreadyRecorded: false,
+      currentScore: null,
+      event: null,
+    };
+  }
+
+  const policy = await getCustomerReputationPolicy(client);
+  const result = await applyCustomerReputationEvent(client, {
+    customerRef: input.customerRef,
+    eventType: "customer_cancellation",
+    requestedDelta: policy.cancellationDelta,
+    description: `Customer cancelled errand ${input.publicCode} after Runner acceptance.`,
+    sourceType: "customer_errand_cancellation",
+    sourceRef: input.errandId,
+    createdBy: input.createdBy,
+    metadata: {
+      errandId: input.errandId,
+      runnerJobId: input.runnerJobId ?? null,
+      cancellationStage: input.cancellationStage,
+      acceptedRunnerId,
+      reason: input.reason,
+    },
+  });
+
+  return {
+    penaltyEligible: true,
+    ...result,
+    applied: !result.alreadyRecorded,
+  };
+}
+
 export async function getCustomerReputationPolicy(client) {
   let result;
   try {
