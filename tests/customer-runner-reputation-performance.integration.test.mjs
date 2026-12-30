@@ -87,6 +87,7 @@ test("PostgreSQL enforces reputation migrations, decisions, idempotency and canc
       "2026-12-29-runner-customer-reputation-policy.sql",
       "2026-12-29-runner-verified-issue-reputation-policy.sql",
       "2026-12-30-runner-customer-rating-precision-and-cancellation-policy.sql",
+      "2026-12-30-runner-customer-reputation-history-reconciliation.sql",
     ]);
     for (const file of migrations) {
       const sql = await readFile(
