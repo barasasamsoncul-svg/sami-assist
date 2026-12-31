@@ -332,7 +332,7 @@ jobs:
             --wait \
             --non-interactive \
             2>&1 | tee "$BUILD_LOG"
-          EAS_EXIT=\${PIPESTATUS[0]}
+          EAS_EXIT=${PIPESTATUS[0]}
           set -e
 
           if [[ "$EAS_EXIT" -eq 0 ]]; then
@@ -373,7 +373,7 @@ jobs:
         if: steps.customer-eas-build.outputs.build_mode == 'eas'
         shell: bash
         env:
-          BUILD_ID: \${{ steps.customer-eas-build.outputs.build_id }}
+          BUILD_ID: ${{ steps.customer-eas-build.outputs.build_id }}
         run: |
           set -euo pipefail
 
@@ -428,7 +428,7 @@ jobs:
             exit 1
           }
 
-          SDK_ROOT="\${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -print 2>/dev/null | sort -V | tail -n 1)"
           test -n "$APKSIGNER" || {
             echo "Android apksigner was not found." >&2
@@ -468,7 +468,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          SDK_ROOT="\${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager -print | sort -V | tail -n 1)"
 
           test -n "$SDKMANAGER" && test -x "$SDKMANAGER" || {
@@ -523,7 +523,7 @@ jobs:
             exit 1
           }
 
-          SDK_ROOT="\${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -print | sort -V | tail -n 1)"
           AAPT="$(find "$SDK_ROOT/build-tools" -name aapt -print | sort -V | tail -n 1)"
 
