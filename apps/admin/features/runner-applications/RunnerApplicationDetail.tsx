@@ -212,12 +212,6 @@ export default function RunnerApplicationDetail({ runnerId }: Props) {
             </span>
             <span>Runner applications</span>
           </Link>
-          <Link className="nav-item" href="/admin/customer-identity">
-            <span className="nav-glyph" aria-hidden="true">
-              ▣
-            </span>
-            <span>Customer identity</span>
-          </Link>
 
           <div className="workspace-label">ACCOUNT</div>
 

@@ -22,8 +22,6 @@ import { apiRequest } from "@/api";
 import { useSaMiTheme } from "@/theme";
 
 type ContactType = "email" | "phone";
-type IdentityType = "national_id" | "passport";
-
 type CustomerProfile = {
   id: string;
   full_name: string;
@@ -39,21 +37,6 @@ type CustomerProfile = {
 
 type ProfileResponse = {
   profile: CustomerProfile;
-};
-
-type IdentitySnapshot = {
-  id: string;
-  identityType: IdentityType;
-  status: "pending" | "approved" | "rejected" | "resubmission_required";
-  rejectionReason: string | null;
-  submittedAt: string;
-  reviewedAt: string | null;
-};
-
-type IdentityResponse = {
-  ok: boolean;
-  identity: IdentitySnapshot | null;
-  error?: string;
 };
 
 type Notice = {
@@ -84,34 +67,6 @@ function verificationLabel(verified: boolean) {
   return verified ? "Verified" : "Not verified";
 }
 
-function identityLabel(status: IdentitySnapshot["status"] | null | undefined) {
-  switch (status) {
-    case "approved":
-      return "Verified";
-    case "pending":
-      return "Under review";
-    case "rejected":
-    case "resubmission_required":
-      return "Changes required";
-    default:
-      return "Not submitted";
-  }
-}
-
-function identityTypeLabel(type: IdentityType) {
-  return type === "national_id" ? "Kenyan National ID" : "Passport";
-}
-
-function formatDate(value: string | null | undefined) {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat("en-KE", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
-
 export default function PersonalProfileScreen() {
   const insets = useSafeAreaInsets();
   const { colors, mode } = useSaMiTheme();
@@ -133,13 +88,6 @@ export default function PersonalProfileScreen() {
   const [maskedDestination, setMaskedDestination] = useState("");
   const [requestingCode, setRequestingCode] = useState(false);
   const [verifyingCode, setVerifyingCode] = useState(false);
-
-  const [identity, setIdentity] = useState<IdentitySnapshot | null>(null);
-  const [identityLoading, setIdentityLoading] = useState(true);
-  const [identityType, setIdentityType] = useState<IdentityType>("national_id");
-  const [identityFront, setIdentityFront] = useState<ImagePicker.ImagePickerAsset | null>(null);
-  const [identityBack, setIdentityBack] = useState<ImagePicker.ImagePickerAsset | null>(null);
-  const [identityBusy, setIdentityBusy] = useState(false);
 
   const [notice, setNotice] = useState<Notice | null>(null);
   const [identityError, setIdentityError] = useState("");
@@ -164,36 +112,19 @@ export default function PersonalProfileScreen() {
     }
   }, []);
 
-  const loadIdentity = useCallback(async () => {
-    setIdentityLoading(true);
-    setIdentityError("");
-    try {
-      const result = await apiRequest<IdentityResponse>("/api/customer/identity");
-      if (!result.ok) throw new Error(result.error || "Identity status could not be loaded.");
-      setIdentity(result.identity);
-      if (result.identity?.identityType) setIdentityType(result.identity.identityType);
-    } catch (cause) {
-      setIdentityError(
-        cause instanceof Error ? cause.message : "Identity status could not be loaded.",
-      );
-    } finally {
-      setIdentityLoading(false);
-    }
-  }, []);
+
 
   useFocusEffect(
     useCallback(() => {
       void loadProfile();
-      void loadIdentity();
-    }, [loadProfile, loadIdentity]),
+    }, [loadProfile]),
   );
 
   const cleanName = fullName.trim().replace(/\s+/g, " ");
   const hasNameChanges = cleanName !== originalName.trim();
   const displayName = cleanName || "Your profile";
   const showAvatar = Boolean(profile?.avatar_url) && !avatarFailed;
-  const identityCanSubmit =
-    !identity || identity.status === "rejected" || identity.status === "resubmission_required";
+  const identityVerified = Boolean(profile?.avatar_url);
 
   function showNotice(type: Notice["type"], message: string) {
     setNotice({ type, message });
@@ -233,22 +164,23 @@ export default function PersonalProfileScreen() {
     }
   }
 
-  async function chooseAvatar() {
+  async function takeProfilePhoto() {
     if (avatarBusy) return;
     setAvatarBusy(true);
     setNotice(null);
     try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
       if (!permission.granted) {
         Alert.alert(
-          "Photo access required",
-          "Allow SaMi to access your photos so you can choose a profile picture.",
+          "Camera access required",
+          "Allow SaMi to use your camera to take your profile photo.",
         );
         return;
       }
 
-      const selection = await ImagePicker.launchImageLibraryAsync({
+      const selection = await ImagePicker.launchCameraAsync({
         mediaTypes: ["images"],
+        cameraType: ImagePicker.CameraType.front,
         allowsEditing: true,
         aspect: [1, 1],
         quality: 0.86,
@@ -257,12 +189,12 @@ export default function PersonalProfileScreen() {
 
       const asset = selection.assets[0];
       if (asset.fileSize && asset.fileSize > 5 * 1024 * 1024) {
-        throw new Error("Choose an image smaller than 5 MB.");
+        throw new Error("Take a photo smaller than 5 MB.");
       }
 
       const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
       if (asset.mimeType && !allowedTypes.includes(asset.mimeType)) {
-        throw new Error("Please choose a JPEG, PNG or WebP image.");
+        throw new Error("Please take a JPEG, PNG or WebP photo.");
       }
 
       const form = new FormData();
@@ -287,37 +219,6 @@ export default function PersonalProfileScreen() {
     } finally {
       setAvatarBusy(false);
     }
-  }
-
-  async function removeAvatar() {
-    if (avatarBusy || !profile?.avatar_url) return;
-    setAvatarBusy(true);
-    setNotice(null);
-    try {
-      const result = await apiRequest<{ ok: boolean; message: string }>(
-        "/api/customer/profile/avatar",
-        { method: "DELETE" },
-      );
-      if (!result.ok) throw new Error("Your profile photo could not be removed.");
-      setProfile((current) => current ? { ...current, avatar_url: null } : current);
-      setAvatarFailed(false);
-      showNotice("success", result.message || "Your profile photo has been removed.");
-    } catch (cause) {
-      showNotice("error", cause instanceof Error ? cause.message : "Your profile photo could not be removed.");
-    } finally {
-      setAvatarBusy(false);
-    }
-  }
-
-  function confirmRemoveAvatar() {
-    Alert.alert(
-      "Remove profile photo?",
-      "Your account will return to the default initials image.",
-      [
-        { text: "Keep photo", style: "cancel" },
-        { text: "Remove photo", style: "destructive", onPress: () => void removeAvatar() },
-      ],
-    );
   }
 
   function openContactEditor(type: ContactType) {
@@ -418,118 +319,7 @@ export default function PersonalProfileScreen() {
     }
   }
 
-  async function chooseIdentityImage(side: "front" | "back") {
-    setNotice(null);
-    try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) {
-        Alert.alert(
-          "Photo access required",
-          "Allow SaMi to access your photos so you can choose your identity document images.",
-        );
-        return;
-      }
-
-      const selection = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ["images"],
-        allowsEditing: true,
-        aspect: [3, 2],
-        quality: 0.92,
-      });
-      if (selection.canceled || !selection.assets[0]) return;
-
-      const asset = selection.assets[0];
-      if (asset.fileSize && asset.fileSize > 10 * 1024 * 1024) {
-        throw new Error("Each identity image must be 10 MB or smaller.");
-      }
-      const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
-      if (asset.mimeType && !allowedTypes.includes(asset.mimeType)) {
-        throw new Error("Use a JPEG, PNG or WebP image.");
-      }
-
-      if (side === "front") setIdentityFront(asset);
-      else setIdentityBack(asset);
-      setIdentityError("");
-    } catch (cause) {
-      showNotice("error", cause instanceof Error ? cause.message : "The image could not be selected.");
-    }
-  }
-
-  async function submitIdentity() {
-    if (!identityCanSubmit || identityBusy) return;
-
-    if (!identityFront) {
-      setIdentityError(
-        identityType === "passport"
-          ? "Choose a clear image of the Passport bio-data page."
-          : "Choose the front of your National ID.",
-      );
-      return;
-    }
-    if (identityType === "national_id" && !identityBack) {
-      setIdentityError("Choose the back of your National ID as well.");
-      return;
-    }
-
-    setIdentityBusy(true);
-    setIdentityError("");
-    setNotice(null);
-    try {
-      const form = new FormData();
-      form.append("identityType", identityType);
-      if (identityType === "passport") {
-        form.append(
-          "file",
-          new ExpoFile(identityFront.uri),
-          identityFront.fileName || "passport-biodata.jpg",
-        );
-      } else {
-        form.append(
-          "fileFront",
-          new ExpoFile(identityFront.uri),
-          identityFront.fileName || "national-id-front.jpg",
-        );
-        if (identityBack) {
-          form.append(
-            "fileBack",
-            new ExpoFile(identityBack.uri),
-            identityBack.fileName || "national-id-back.jpg",
-          );
-        }
-      }
-
-      const result = await apiRequest<IdentityResponse & { message?: string }>(
-        "/api/customer/identity",
-        { method: "POST", body: form },
-      );
-      if (!result.ok || !result.identity) {
-        throw new Error(result.error || "Your identity documents could not be submitted.");
-      }
-
-      setIdentity(result.identity);
-      setIdentityFront(null);
-      setIdentityBack(null);
-      showNotice("success", result.message || "Your identity documents have been submitted for review.");
-    } catch (cause) {
-      setIdentityError(
-        cause instanceof Error ? cause.message : "Your identity documents could not be submitted.",
-      );
-    } finally {
-      setIdentityBusy(false);
-    }
-  }
-
-  const identityStatus = identityLabel(identity?.status);
-  const identityStatusColor =
-    identity?.status === "approved"
-      ? colors.green
-      : identity?.status === "pending"
-        ? colors.amber
-        : identity?.status === "rejected" || identity?.status === "resubmission_required"
-          ? colors.red
-          : colors.muted;
-
-  function Separator() {
+    function Separator() {
     return <View style={{ height: 1, backgroundColor: colors.border, opacity: 0.85 }} />;
   }
 
@@ -557,52 +347,6 @@ export default function PersonalProfileScreen() {
         <Text style={{ color: verified ? colors.green : colors.muted, fontSize: 11, fontWeight: "800" }}>
           {verificationLabel(verified)}
         </Text>
-      </View>
-    );
-  }
-
-  function DocumentPickerRow({
-    label,
-    asset,
-    side,
-  }: {
-    label: string;
-    asset: ImagePicker.ImagePickerAsset | null;
-    side: "front" | "back";
-  }) {
-    return (
-      <View style={{ gap: 8 }}>
-        <Text style={{ color: colors.text, fontSize: 12, fontWeight: "800" }}>{label}</Text>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => void chooseIdentityImage(side)}
-          style={({ pressed }) => ({
-            minHeight: 54,
-            borderWidth: 1,
-            borderColor: asset ? colors.blue : colors.border,
-            borderRadius: 13,
-            paddingHorizontal: 13,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 11,
-            opacity: pressed ? 0.72 : 1,
-          })}
-        >
-          {asset ? (
-            <Image source={{ uri: asset.uri }} style={{ width: 42, height: 42, borderRadius: 8 }} />
-          ) : (
-            <Ionicons name="image-outline" size={21} color={colors.blue} />
-          )}
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text numberOfLines={1} style={{ color: colors.text, fontSize: 12, fontWeight: "700" }}>
-              {asset?.fileName || (asset ? "Image selected" : "Choose image")}
-            </Text>
-            <Text style={{ color: colors.muted, fontSize: 10 }}>
-              {asset ? "Tap to replace" : "JPEG, PNG or WebP · Up to 10 MB"}
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={17} color={colors.muted} />
-        </Pressable>
       </View>
     );
   }
@@ -718,42 +462,23 @@ export default function PersonalProfileScreen() {
                   <Text style={{ color: colors.muted, fontSize: 11 }}>SaMi Customer</Text>
                 </View>
 
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 20 }}>
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={avatarBusy}
-                    onPress={() => void chooseAvatar()}
-                    style={({ pressed }) => ({
-                      minHeight: 38,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 7,
-                      opacity: pressed || avatarBusy ? 0.55 : 1,
-                    })}
-                  >
-                    <Ionicons name="camera-outline" size={17} color={colors.blue} />
-                    <Text style={{ color: colors.blue, fontSize: 12, fontWeight: "800" }}>
-                      {avatarBusy ? "Please wait…" : "Change photo"}
-                    </Text>
-                  </Pressable>
-                  {profile.avatar_url ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={avatarBusy}
-                      onPress={confirmRemoveAvatar}
-                      style={({ pressed }) => ({
-                        minHeight: 38,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 6,
-                        opacity: pressed || avatarBusy ? 0.55 : 1,
-                      })}
-                    >
-                      <Ionicons name="trash-outline" size={15} color={colors.red} />
-                      <Text style={{ color: colors.red, fontSize: 12, fontWeight: "800" }}>Remove</Text>
-                    </Pressable>
-                  ) : null}
-                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={avatarBusy}
+                  onPress={() => void takeProfilePhoto()}
+                  style={({ pressed }) => ({
+                    minHeight: 38,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 7,
+                    opacity: pressed || avatarBusy ? 0.55 : 1,
+                  })}
+                >
+                  <Ionicons name="camera-outline" size={17} color={colors.blue} />
+                  <Text style={{ color: colors.blue, fontSize: 12, fontWeight: "800" }}>
+                    {avatarBusy ? "Opening camera…" : showAvatar ? "Retake photo" : "Take profile photo"}
+                  </Text>
+                </Pressable>
                 <Text style={{ color: colors.muted, fontSize: 10, textAlign: "center", lineHeight: 15 }}>
                   JPEG, PNG or WebP · Maximum 5 MB
                 </Text>
@@ -994,169 +719,51 @@ export default function PersonalProfileScreen() {
 
               <Separator />
 
-              <View style={{ gap: 14 }}>
-                <View style={{ gap: 5 }}>
-                  <Text style={{ color: colors.blue, fontSize: 11, fontWeight: "900", letterSpacing: 1.2 }}>
-                    IDENTITY VERIFICATION
+              <View style={{ gap: 9 }}>
+                <Text style={{ color: colors.blue, fontSize: 11, fontWeight: "900", letterSpacing: 1.2 }}>
+                  IDENTITY
+                </Text>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <Ionicons
+                    name={identityVerified ? "shield-checkmark" : "alert-circle-outline"}
+                    size={19}
+                    color={identityVerified ? colors.green : colors.muted}
+                  />
+                  <Text style={{ flex: 1, color: colors.text, fontSize: 14, fontWeight: "800" }}>
+                    Identity
                   </Text>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                    <Text style={{ flex: 1, color: colors.text, fontSize: 18, fontWeight: "900" }}>
-                      Verify your identity
-                    </Text>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: identityStatusColor }} />
-                      <Text style={{ color: identityStatusColor, fontSize: 10, fontWeight: "900" }}>
-                        {identityStatus}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 18 }}>
-                    Submit a Kenyan National ID or Passport. SaMi Operations will review the document before marking your identity as verified.
+                  <Text style={{ color: identityVerified ? colors.green : colors.muted, fontSize: 12, fontWeight: "900" }}>
+                    {identityVerified ? "Verified" : "Not verified"}
                   </Text>
                 </View>
-
-                {identityLoading ? (
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 9 }}>
-                    <ActivityIndicator color={colors.blue} size="small" />
-                    <Text style={{ color: colors.muted, fontSize: 11 }}>Checking identity status…</Text>
-                  </View>
-                ) : null}
-
-                {identity?.status === "pending" ? (
-                  <View style={{ gap: 5 }}>
-                    <Text style={{ color: colors.text, fontSize: 12, fontWeight: "800" }}>
-                      {identityTypeLabel(identity.identityType)} submitted
+                <Text style={{ color: colors.muted, fontSize: 11, lineHeight: 17 }}>
+                  {identityVerified
+                    ? "Your profile photo is being used for identity verification."
+                    : "Take a profile photo using your camera to verify your identity."}
+                </Text>
+                {!identityVerified ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={avatarBusy}
+                    onPress={() => void takeProfilePhoto()}
+                    style={({ pressed }) => ({
+                      alignSelf: "flex-start",
+                      minHeight: 40,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 7,
+                      opacity: pressed || avatarBusy ? 0.55 : 1,
+                    })}
+                  >
+                    <Ionicons name="camera-outline" size={17} color={colors.blue} />
+                    <Text style={{ color: colors.blue, fontSize: 12, fontWeight: "900" }}>
+                      Take profile photo
                     </Text>
-                    <Text style={{ color: colors.muted, fontSize: 11, lineHeight: 17 }}>
-                      Submitted {formatDate(identity.submittedAt)}. Your documents are waiting for an Operations review.
-                    </Text>
-                  </View>
+                  </Pressable>
                 ) : null}
-
-                {identity?.status === "approved" ? (
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                    <Ionicons name="shield-checkmark" size={20} color={colors.green} />
-                    <Text style={{ flex: 1, color: colors.green, fontSize: 12, fontWeight: "800" }}>
-                      Your identity has been verified.
-                    </Text>
-                  </View>
-                ) : null}
-
-                {(identity?.status === "rejected" || identity?.status === "resubmission_required") ? (
-                  <View style={{ gap: 6 }}>
-                    <Text style={{ color: colors.red, fontSize: 12, fontWeight: "900" }}>
-                      A new submission is required
-                    </Text>
-                    {identity.rejectionReason ? (
-                      <Text style={{ color: colors.text, fontSize: 12, lineHeight: 18 }}>
-                        {identity.rejectionReason}
-                      </Text>
-                    ) : null}
-                  </View>
-                ) : null}
-
-                {identityCanSubmit ? (
-                  <>
-                    <View style={{ flexDirection: "row", gap: 10 }}>
-                      {(["national_id", "passport"] as const).map((choice) => {
-                        const selected = identityType === choice;
-                        return (
-                          <Pressable
-                            key={choice}
-                            onPress={() => {
-                              setIdentityType(choice);
-                              setIdentityFront(null);
-                              setIdentityBack(null);
-                              setIdentityError("");
-                            }}
-                            style={({ pressed }) => ({
-                              flex: 1,
-                              minHeight: 44,
-                              borderWidth: 1,
-                              borderColor: selected ? colors.blue : colors.border,
-                              borderRadius: 12,
-                              flexDirection: "row",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              gap: 6,
-                              opacity: pressed ? 0.65 : 1,
-                            })}
-                          >
-                            <Ionicons
-                              name={choice === "national_id" ? "card-outline" : "book-outline"}
-                              size={16}
-                              color={selected ? colors.blue : colors.muted}
-                            />
-                            <Text style={{ color: selected ? colors.blue : colors.text, fontSize: 11, fontWeight: "900" }}>
-                              {choice === "national_id" ? "National ID" : "Passport"}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-
-                    {identityType === "national_id" ? (
-                      <>
-                        <DocumentPickerRow label="National ID · Front" asset={identityFront} side="front" />
-                        <DocumentPickerRow label="National ID · Back" asset={identityBack} side="back" />
-                      </>
-                    ) : (
-                      <DocumentPickerRow label="Passport · Bio-data page" asset={identityFront} side="front" />
-                    )}
-
-                    <Text style={{ color: colors.muted, fontSize: 10, lineHeight: 16 }}>
-                      Use a clear, full-frame image. Do not cover the document number, photo, names or security details. Your documents are stored privately and are available only to authorized SaMi reviewers.
-                    </Text>
-
-                    {identityError ? (
-                      <Text accessibilityRole="alert" style={{ color: colors.red, fontSize: 11, lineHeight: 17 }}>
-                        {identityError}
-                      </Text>
-                    ) : null}
-
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={identityBusy || identityLoading}
-                      onPress={() => void submitIdentity()}
-                      style={({ pressed }) => ({
-                        minHeight: 48,
-                        borderRadius: 13,
-                        backgroundColor: colors.blue,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        flexDirection: "row",
-                        gap: 8,
-                        opacity: pressed || identityBusy || identityLoading ? 0.55 : 1,
-                      })}
-                    >
-                      {identityBusy ? (
-                        <ActivityIndicator color={isDark ? "#081321" : "#FFFFFF"} />
-                      ) : (
-                        <Ionicons name="cloud-upload-outline" size={18} color={isDark ? "#081321" : "#FFFFFF"} />
-                      )}
-                      <Text style={{ color: isDark ? "#081321" : "#FFFFFF", fontSize: 12, fontWeight: "900" }}>
-                        {identityBusy ? "Submitting documents…" : "Submit identity for review"}
-                      </Text>
-                    </Pressable>
-                  </>
-                ) : null}
-
-                {identityError && identityCanSubmit === false ? (
-                  <Text accessibilityRole="alert" style={{ color: colors.red, fontSize: 11 }}>
-                    {identityError}
-                  </Text>
-                ) : null}
-
-                <Pressable
-                  onPress={() => void loadIdentity()}
-                  disabled={identityLoading || identityBusy}
-                  style={{ alignSelf: "flex-start", paddingVertical: 4, opacity: identityLoading ? 0.5 : 1 }}
-                >
-                  <Text style={{ color: colors.blue, fontSize: 11, fontWeight: "800" }}>
-                    Refresh identity status
-                  </Text>
-                </Pressable>
               </View>
+
+              <Separator />
 
               {notice ? (
                 <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>

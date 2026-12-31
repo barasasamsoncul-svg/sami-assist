@@ -57,10 +57,6 @@ export default function AdminDashboard({ user }: AdminDashboardProps) {
             <span className="nav-glyph" aria-hidden="true">♙</span>
             <span>Runner applications</span>
           </Link>
-          <Link className="nav-item" href="/admin/customer-identity">
-            <span className="nav-glyph" aria-hidden="true">▣</span>
-            <span>Customer identity</span>
-          </Link>
 
           <Link className="nav-item" href="/admin/runner-vehicle-changes">
             <span className="nav-glyph" aria-hidden="true">◈</span>
@@ -239,28 +235,6 @@ export default function AdminDashboard({ user }: AdminDashboardProps) {
                   className="button ghost"
                   href="/admin/runner-applications"
                   aria-label="Open Runner applications"
-                >
-                  Open
-                  <span aria-hidden="true">→</span>
-                </Link>
-              </div>
-
-              <div className="attention-row">
-                <div className="attention-mark blue" aria-hidden="true">
-                  ▣
-                </div>
-
-                <div className="attention-copy">
-                  <b>Customer identity verification</b>
-                  <small>
-                    Review Customer National ID and Passport submissions and record verification decisions.
-                  </small>
-                </div>
-
-                <Link
-                  className="button ghost"
-                  href="/admin/customer-identity"
-                  aria-label="Open Customer identity verification"
                 >
                   Open
                   <span aria-hidden="true">→</span>
