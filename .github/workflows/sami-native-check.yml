@@ -1204,18 +1204,3 @@ jobs:
 
           echo "Could not persist the Runner runtime baseline after five attempts." >&2
           exit 1
-      - name: Upload Runner production APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: sami-runner-production-apk
-          path: ${{ runner.temp }}/sami-runner-release/SaMi-Runner-production.apk
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload Runner APK checksum
-        uses: actions/upload-artifact@v4
-        with:
-          name: sami-runner-apk-checksum
-          path: ${{ runner.temp }}/sami-runner-release/SHA256SUMS.txt
-          if-no-files-found: error
-          retention-days: 30
