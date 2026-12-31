@@ -317,64 +317,91 @@ jobs:
           console.log("Customer Google Maps key loaded without logging its value.");
           NODE
 
-      - name: Build Customer production APK
+      - name: Attempt Customer production build on EAS cloud
+        id: customer-eas-build
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
 
+          BUILD_LOG="$RUNNER_TEMP/sami-customer-build.log"
+
+          set +e
           npx eas-cli@latest build \
             --platform android \
             --profile production \
             --wait \
             --non-interactive \
-            2>&1 | tee "$RUNNER_TEMP/sami-customer-build.log"
+            2>&1 | tee "$BUILD_LOG"
+          EAS_EXIT=\${PIPESTATUS[0]}
+          set -e
 
-          BUILD_ID="$(
-            node - "$RUNNER_TEMP/sami-customer-build.log" <<'NODE'
+          if [[ "$EAS_EXIT" -eq 0 ]]; then
+            BUILD_ID="$(
+              node - "$BUILD_LOG" <<'NODE'
           const fs = require("node:fs");
-
           const log = fs.readFileSync(process.argv[2], "utf8");
           const matches = [...log.matchAll(/\/builds\/([0-9a-fA-F-]{36})/g)];
-
           process.stdout.write(matches.at(-1)?.[1] || "");
           NODE
-          )"
+            )"
 
-          test -n "$BUILD_ID" || {
-            echo "Customer EAS build ID was not found." >&2
-            exit 1
-          }
+            test -n "$BUILD_ID" || {
+              echo "EAS cloud build returned success but no build ID was found." >&2
+              exit 1
+            }
+
+            echo "build_mode=eas" >> "$GITHUB_OUTPUT"
+            echo "build_id=$BUILD_ID" >> "$GITHUB_OUTPUT"
+            echo "Customer production APK build completed through EAS cloud." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if grep -Eiq \
+            'has used its Android builds from the Free plan|Android builds from the Free plan.*reset|monthly[[:space:]]+(Android[[:space:]]+)?build[[:space:]]+(limit|quota)|Android[[:space:]]+build[[:space:]]+quota.*(reached|exceeded|exhausted)' \
+            "$BUILD_LOG"; then
+            echo "build_mode=local" >> "$GITHUB_OUTPUT"
+            echo "EAS Android monthly build quota was reached. Falling back to a GitHub-hosted local EAS build." >> "$GITHUB_STEP_SUMMARY"
+            echo "Expo cloud quota reached; Customer will build locally on this GitHub runner."
+            exit 0
+          fi
+
+          echo "EAS cloud build failed for a reason other than the recognised monthly Android build quota. Local fallback will not hide this failure." >&2
+          tail -n 100 "$BUILD_LOG" >&2 || true
+          exit "$EAS_EXIT"
+
+      - name: Verify and download Customer APK from EAS cloud
+        if: steps.customer-eas-build.outputs.build_mode == 'eas'
+        shell: bash
+        env:
+          BUILD_ID: \${{ steps.customer-eas-build.outputs.build_id }}
+        run: |
+          set -euo pipefail
 
           npx eas-cli@latest build:view "$BUILD_ID" \
             --json > "$RUNNER_TEMP/sami-customer-build.json"
 
           node - "$RUNNER_TEMP/sami-customer-build.json" <<'NODE'
           const fs = require("node:fs");
-
-          const raw = JSON.parse(
-            fs.readFileSync(process.argv[2], "utf8")
-          );
-
+          const raw = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
           const build = raw.build || raw;
 
+          if (build.id !== process.env.BUILD_ID) {
+            throw new Error("Unexpected Customer EAS build ID.");
+          }
           if (String(build.status).toUpperCase() !== "FINISHED") {
-            throw new Error("Customer build did not finish successfully.");
+            throw new Error("Customer EAS build did not finish successfully.");
           }
-
           if (String(build.platform).toUpperCase() !== "ANDROID") {
-            throw new Error("Customer build is not Android.");
+            throw new Error("Customer EAS build is not Android.");
           }
-
           if (build.appIdentifier !== "com.sami.errands") {
-            throw new Error("Build does not belong to Customer.");
+            throw new Error("EAS build does not belong to Customer.");
           }
-
           if (build.buildProfile !== "production") {
-            throw new Error("Customer build is not production.");
+            throw new Error("Customer EAS build is not production.");
           }
-
           if (!build.artifacts?.applicationArchiveUrl) {
-            throw new Error("Customer APK artifact is missing.");
+            throw new Error("Customer EAS APK artifact is missing.");
           }
           NODE
 
@@ -384,36 +411,29 @@ jobs:
 
           APK_PATH="$(
             find /tmp/runner/eas-cli-nodejs/eas-build-run-cache \
-              -maxdepth 3 -type f -iname '*.apk' \
+              -maxdepth 4 -type f -iname '*.apk' \
               -print -quit 2>/dev/null || true
           )"
 
           if [[ -z "$APK_PATH" ]]; then
             APK_PATH="$(
-              find . -maxdepth 5 -type f -iname '*.apk' \
+              find . -maxdepth 6 -type f -iname '*.apk' \
                 -not -path '*/node_modules/*' \
                 -print -quit
             )"
           fi
 
           test -n "$APK_PATH" && test -s "$APK_PATH" || {
-            echo "Customer APK download failed." >&2
+            echo "Customer EAS APK download failed." >&2
             exit 1
           }
 
-          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-
-          APKSIGNER="$(
-            find "$SDK_ROOT/build-tools" -name apksigner \
-              -print 2>/dev/null | sort -V | tail -n 1
-          )"
-
+          SDK_ROOT="\${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -print 2>/dev/null | sort -V | tail -n 1)"
           test -n "$APKSIGNER" || {
             echo "Android apksigner was not found." >&2
             exit 1
           }
-
-          "$APKSIGNER" verify "$APK_PATH"
 
           APK_FP="$(
             "$APKSIGNER" verify --print-certs "$APK_PATH" 2>&1 |
@@ -431,11 +451,124 @@ jobs:
           fi
 
           cp "$APK_PATH" "$RUNNER_TEMP/SaMi-Customer-production.apk"
-
-          echo "Customer EAS build: $BUILD_ID" >> "$GITHUB_STEP_SUMMARY"
+          echo "Customer production APK build route: Expo EAS cloud." >> "$GITHUB_STEP_SUMMARY"
           echo "Customer package: com.sami.errands" >> "$GITHUB_STEP_SUMMARY"
           echo "Customer signing certificate verified." >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Set up Java for Customer local EAS fallback
+        if: steps.customer-eas-build.outputs.build_mode == 'local'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configure Android SDK for Customer local EAS fallback
+        if: steps.customer-eas-build.outputs.build_mode == 'local'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SDK_ROOT="\${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager -print | sort -V | tail -n 1)"
+
+          test -n "$SDKMANAGER" && test -x "$SDKMANAGER" || {
+            echo "Android SDK command-line tools were not found on this runner." >&2
+            exit 1
+          }
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+
+      - name: Install Android SDK packages for Customer local EAS fallback
+        if: steps.customer-eas-build.outputs.build_mode == 'local'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          "$SDKMANAGER" --licenses <<'LICENSES'
+          y
+          y
+          y
+          y
+          y
+          y
+          y
+          y
+          LICENSES
+
+          "$SDKMANAGER" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;27.1.12297006" \
+            "cmake;3.22.1"
+
+      - name: Build and verify Customer APK locally after EAS quota limit
+        if: steps.customer-eas-build.outputs.build_mode == 'local'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APK_PATH="$RUNNER_TEMP/SaMi-Customer-production.apk"
+
+          npx eas-cli@latest build \
+            --platform android \
+            --profile production \
+            --local \
+            --non-interactive \
+            --output "$APK_PATH"
+
+          test -s "$APK_PATH" || {
+            echo "Local Customer EAS build did not produce a non-empty APK." >&2
+            exit 1
+          }
+
+          SDK_ROOT="\${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -print | sort -V | tail -n 1)"
+          AAPT="$(find "$SDK_ROOT/build-tools" -name aapt -print | sort -V | tail -n 1)"
+
+          test -n "$APKSIGNER" && test -n "$AAPT" || {
+            echo "Android APK verification tools were not found." >&2
+            exit 1
+          }
+
+          node - "$APKSIGNER" "$AAPT" "$APK_PATH" "$EXPECTED_ANDROID_SIGNING_CERT_SHA256" <<'NODE'
+          const { execFileSync } = require("node:child_process");
+          const [apksigner, aapt, apk, expected] = process.argv.slice(2);
+
+          const signature = execFileSync(
+            apksigner,
+            ["verify", "--print-certs", apk],
+            { encoding: "utf8" },
+          );
+
+          const match = signature.match(/SHA-256 digest:\s*([0-9a-f:]{64,95})/i);
+          if (!match) {
+            throw new Error("Could not read the Customer APK signing certificate.");
+          }
+
+          const actual = match[1].replace(/:/g, "").toUpperCase();
+          if (actual !== expected) {
+            throw new Error("Customer signing certificate mismatch. Expected " + expected + "; received " + actual + ".");
+          }
+
+          const badging = execFileSync(
+            aapt,
+            ["dump", "badging", apk],
+            { encoding: "utf8" },
+          );
+
+          if (!badging.includes("package: name='com.sami.errands'")) {
+            throw new Error("Built APK does not belong to the SaMi Customer app.");
+          }
+
+          console.log("Customer local APK signature and package identity verified.");
+          console.log("Signing certificate: " + actual);
+          NODE
+
+          echo "Customer production APK build route: GitHub-hosted local EAS fallback (Expo quota)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Customer package: com.sami.errands" >> "$GITHUB_STEP_SUMMARY"
+          echo "Customer signing certificate verified." >> "$GITHUB_STEP_SUMMARY"
       - name: Upload Customer production APK
         uses: actions/upload-artifact@v4
         with:
