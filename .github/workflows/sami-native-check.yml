@@ -157,7 +157,8 @@ jobs:
                 case "$file" in
                   .github/workflows/sami-native-check.yml)
                     CUSTOMER_NATIVE=true
-                    echo "Customer native release workflow changed: validate Customer APK path."
+                    RUNNER_NATIVE=true
+                    echo "Native release workflow changed: validate both Customer and Runner APK paths."
                     ;;
                 esac
               done <<< "$CHANGED_FILES"
@@ -1078,6 +1079,8 @@ jobs:
       - name: Build and verify Runner APK locally after EAS quota limit
         if: steps.runner-eas-build.outputs.build_mode == 'local'
         shell: bash
+        env:
+          RUNNER_EAS_KEYSTORE_FINGERPRINT: ${{ steps.runner-keystore.outputs.fingerprint }}
         run: |
           set -euo pipefail
 
@@ -1143,6 +1146,63 @@ jobs:
           path: ${{ runner.temp }}/sami-runner-release/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
+      - name: Persist verified Runner local APK runtime baseline
+        if: steps.runner-eas-build.outputs.build_mode == 'local'
+        working-directory: .
+        env:
+          LOCAL_RUNTIME_FINGERPRINT: ${{ steps.runner-runtime-fingerprint.outputs.fingerprint }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test -n "$LOCAL_RUNTIME_FINGERPRINT" || {
+            echo "Runner local APK runtime fingerprint is missing." >&2
+            exit 1
+          }
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            git checkout -B "record-runner-runtime-$GITHUB_RUN_ID" origin/main
+
+            node - "$LOCAL_RUNTIME_FINGERPRINT" "$GITHUB_SHA" ".github/mobile-runtime-fingerprints.json" <<'NODE'
+          const fs = require("node:fs");
+          const [fingerprint, commit, file] = process.argv.slice(2);
+          if (!/^[a-f0-9]{40}$/.test(fingerprint)) throw new Error("Invalid Runner runtime fingerprint.");
+          let manifest = { schemaVersion: 1 };
+          try {
+            manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+          } catch (error) {
+            if (error.code !== "ENOENT") throw error;
+          }
+          manifest.schemaVersion = 1;
+          manifest.runnerAndroid = {
+            fingerprint,
+            package: "com.sami.runner",
+            buildSource: "github-hosted-local-eas",
+            verified: true,
+            sourceCommit: commit,
+          };
+          fs.writeFileSync(file, JSON.stringify(manifest, null, 2) + "\n");
+          NODE
+
+            git add .github/mobile-runtime-fingerprints.json
+            git commit -m "chore(release): record verified Runner Android runtime [skip ci]"
+
+            if git push origin HEAD:main; then
+              echo "Verified Runner local APK runtime baseline recorded."
+              echo "Fingerprint: $LOCAL_RUNTIME_FINGERPRINT" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+
+            echo "Baseline commit raced with another release job; retrying against the latest main."
+            sleep "$attempt"
+          done
+
+          echo "Could not persist the Runner runtime baseline after five attempts." >&2
+          exit 1
       - name: Upload Runner production APK
         uses: actions/upload-artifact@v4
         with:
