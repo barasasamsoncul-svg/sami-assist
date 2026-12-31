@@ -157,8 +157,7 @@ jobs:
                 case "$file" in
                   .github/workflows/sami-native-check.yml)
                     CUSTOMER_NATIVE=true
-                    RUNNER_NATIVE=true
-                    echo "Native release workflow changed: both APKs required."
+                    echo "Customer native release workflow changed: validate Customer APK path."
                     ;;
                 esac
               done <<< "$CHANGED_FILES"
