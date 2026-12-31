@@ -1,14 +1,6 @@
-name: SaMi Customer production APK (local EAS build)
+name: SaMi Customer production APK (manual local EAS build)
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "apps/mobile/app.json"
-      - "apps/mobile/app.config.ts"
-      - ".github/workflows/sami-customer-local-apk.yml"
-
   workflow_dispatch:
 
 permissions:
