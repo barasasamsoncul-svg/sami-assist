@@ -175,6 +175,9 @@ jobs:
     needs: detect-native-changes
     if: needs.detect-native-changes.outputs.customer_native == 'true'
 
+    permissions:
+      contents: write
+
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
@@ -502,7 +505,32 @@ jobs:
             "ndk;27.1.12297006" \
             "cmake;3.22.1"
 
+      - name: Capture Customer local APK runtime fingerprint
+        id: customer-runtime-fingerprint
+        if: steps.customer-eas-build.outputs.build_mode == 'local'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          FINGERPRINT_JSON="$RUNNER_TEMP/sami-customer-runtime-fingerprint.json"
+          npx eas-cli@latest fingerprint:generate             --platform android             --build-profile production             --json             --non-interactive > "$FINGERPRINT_JSON"
+
+          node - "$FINGERPRINT_JSON" "$GITHUB_OUTPUT" <<'NODE'
+          const fs = require("node:fs");
+          const [file, output] = process.argv.slice(2);
+          const raw = fs.readFileSync(file, "utf8");
+          const start = raw.indexOf("{");
+          const end = raw.lastIndexOf("}");
+          if (start < 0 || end < start) throw new Error("Customer fingerprint command returned invalid JSON.");
+          const data = JSON.parse(raw.slice(start, end + 1));
+          const hash = String(data.hash ?? "").toLowerCase();
+          if (!/^[a-f0-9]{40}$/.test(hash)) throw new Error("Customer runtime fingerprint is not a valid 40-character SHA-1 hash.");
+          fs.appendFileSync(output, "fingerprint=" + hash + "\n");
+          console.log("Customer local runtime fingerprint captured: " + hash);
+          NODE
+
       - name: Build and verify Customer APK locally after EAS quota limit
+        id: customer-local-build
         if: steps.customer-eas-build.outputs.build_mode == 'local'
         shell: bash
         run: |
@@ -575,11 +603,71 @@ jobs:
           path: ${{ runner.temp }}/SaMi-Customer-production.apk
           if-no-files-found: error
           retention-days: 30
+      - name: Persist verified Customer local APK runtime baseline
+        if: steps.customer-eas-build.outputs.build_mode == 'local'
+        working-directory: .
+        env:
+          LOCAL_RUNTIME_FINGERPRINT: ${{ steps.customer-runtime-fingerprint.outputs.fingerprint }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test -n "$LOCAL_RUNTIME_FINGERPRINT" || {
+            echo "Customer local APK runtime fingerprint is missing." >&2
+            exit 1
+          }
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            git checkout -B "record-customer-runtime-$GITHUB_RUN_ID" origin/main
+
+            node - "$LOCAL_RUNTIME_FINGERPRINT" "$GITHUB_SHA" ".github/mobile-runtime-fingerprints.json" <<'NODE'
+          const fs = require("node:fs");
+          const [fingerprint, commit, file] = process.argv.slice(2);
+          if (!/^[a-f0-9]{40}$/.test(fingerprint)) throw new Error("Invalid Customer runtime fingerprint.");
+          let manifest = { schemaVersion: 1 };
+          try {
+            manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+          } catch (error) {
+            if (error.code !== "ENOENT") throw error;
+          }
+          manifest.schemaVersion = 1;
+          manifest.customerAndroid = {
+            fingerprint,
+            package: "com.sami.errands",
+            buildSource: "github-hosted-local-eas",
+            verified: true,
+            sourceCommit: commit,
+          };
+          fs.writeFileSync(file, JSON.stringify(manifest, null, 2) + "\n");
+          NODE
+
+            git add .github/mobile-runtime-fingerprints.json
+            git commit -m "chore(release): record verified Customer Android runtime [skip ci]"
+
+            if git push origin HEAD:main; then
+              echo "Verified Customer local APK runtime baseline recorded."
+              echo "Fingerprint: $LOCAL_RUNTIME_FINGERPRINT" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+
+            echo "Baseline commit raced with another release job; retrying against the latest main."
+            sleep "$attempt"
+          done
+
+          echo "Could not persist the Customer runtime baseline after five attempts." >&2
+          exit 1
 
   runner-production-android:
     name: Build Runner production APK
     needs: detect-native-changes
     if: needs.detect-native-changes.outputs.runner_native == 'true'
+
+    permissions:
+      contents: write
 
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -695,67 +783,129 @@ jobs:
       - name: Export Runner Android bundle
         run: npx expo export --platform android --output-dir "$RUNNER_TEMP/sami-runner-native-check"
 
-      - name: Build Runner production APK
+      - name: Load Runner production native build credentials
         shell: bash
+        env:
+          MAPBOX_DOWNLOADS_TOKEN_FALLBACK: ${{ secrets.MAPBOX_DOWNLOADS_TOKEN }}
         run: |
           set -euo pipefail
 
+          ENV_FILE="$RUNNER_TEMP/sami-runner-production.env"
+          npx eas-cli@latest env:pull \
+            --environment production \
+            --path "$ENV_FILE" \
+            --non-interactive
+
+          node - "$ENV_FILE" "$GITHUB_ENV" <<'NODE'
+          const fs = require("node:fs");
+          const [file, githubEnv] = process.argv.slice(2);
+          const values = {};
+          for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
+            const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+            if (!match) continue;
+            let value = match[2].trim();
+            if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+              value = value.slice(1, -1);
+            }
+            values[match[1]] = value;
+          }
+
+          const mapsKey = values.GOOGLE_MAPS_API_KEY ||
+            values.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY ||
+            values.EXPO_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY ||
+            "";
+          const mapboxToken = values.MAPBOX_DOWNLOADS_TOKEN ||
+            process.env.MAPBOX_DOWNLOADS_TOKEN_FALLBACK ||
+            "";
+
+          if (mapsKey.length < 20) {
+            throw new Error("Runner production Google Maps API key is missing from EAS production environment.");
+          }
+          if (mapboxToken.length < 20) {
+            throw new Error("Runner MAPBOX_DOWNLOADS_TOKEN is not available to this local build. Make it available as an EAS Sensitive production variable or a GitHub Actions secret named MAPBOX_DOWNLOADS_TOKEN.");
+          }
+          for (const [name, value] of [
+            ["GOOGLE_MAPS_API_KEY", mapsKey],
+            ["MAPBOX_DOWNLOADS_TOKEN", mapboxToken],
+          ]) {
+            if (/[\r\n]/.test(value)) throw new Error(name + " contains an invalid newline.");
+            console.log("::add-mask::" + value);
+            fs.appendFileSync(githubEnv, name + "=" + value + "\n");
+          }
+          fs.unlinkSync(file);
+          console.log("Runner production Google Maps and Mapbox credentials loaded without logging their values.");
+          NODE
+
+      - name: Attempt Runner production build on EAS cloud
+        id: runner-eas-build
+        shell: bash
+        run: |
+          set -uo pipefail
+
+          BUILD_LOG="$RUNNER_TEMP/sami-runner-build.log"
+          set +e
           npx eas-cli@latest build \
             --platform android \
             --profile production \
             --wait \
             --non-interactive \
-            2>&1 | tee "$RUNNER_TEMP/sami-runner-build.log"
+            2>&1 | tee "$BUILD_LOG"
+          EAS_EXIT=${PIPESTATUS[0]}
+          set -e
 
-          BUILD_ID="$(
-            node - "$RUNNER_TEMP/sami-runner-build.log" <<'NODE'
+          if [[ "$EAS_EXIT" -eq 0 ]]; then
+            BUILD_ID="$(
+              node - "$BUILD_LOG" <<'NODE'
           const fs = require("node:fs");
-
           const log = fs.readFileSync(process.argv[2], "utf8");
           const matches = [...log.matchAll(/\/builds\/([0-9a-fA-F-]{36})/g)];
-
           process.stdout.write(matches.at(-1)?.[1] || "");
           NODE
-          )"
+            )"
+            test -n "$BUILD_ID" || {
+              echo "Runner EAS cloud build returned success but no build ID was found." >&2
+              exit 1
+            }
+            echo "build_mode=eas" >> "$GITHUB_OUTPUT"
+            echo "build_id=$BUILD_ID" >> "$GITHUB_OUTPUT"
+            echo "Runner production APK build completed through EAS cloud." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
 
-          test -n "$BUILD_ID" || {
-            echo "Runner EAS build ID was not found." >&2
-            exit 1
-          }
+          if grep -Eiq \
+            'has used its Android builds from the Free plan|Android builds from the Free plan.*reset|monthly[[:space:]]+(Android[[:space:]]+)?build[[:space:]]+(limit|quota)|Android[[:space:]]+build[[:space:]]+quota.*(reached|exceeded|exhausted)' \
+            "$BUILD_LOG"; then
+            echo "build_mode=local" >> "$GITHUB_OUTPUT"
+            echo "EAS Android monthly build quota was reached. Falling back to a GitHub-hosted local Runner EAS build." >> "$GITHUB_STEP_SUMMARY"
+            echo "Expo cloud quota reached; Runner will build locally on this GitHub runner."
+            exit 0
+          fi
+
+          echo "Runner EAS cloud build failed for a reason other than the recognised monthly Android build quota. Local fallback will not hide this failure." >&2
+          tail -n 100 "$BUILD_LOG" >&2 || true
+          exit "$EAS_EXIT"
+
+      - name: Verify and download Runner APK from EAS cloud
+        if: steps.runner-eas-build.outputs.build_mode == 'eas'
+        shell: bash
+        env:
+          BUILD_ID: ${{ steps.runner-eas-build.outputs.build_id }}
+        run: |
+          set -euo pipefail
 
           npx eas-cli@latest build:view "$BUILD_ID" \
             --json > "$RUNNER_TEMP/sami-runner-build.json"
 
           node - "$RUNNER_TEMP/sami-runner-build.json" <<'NODE'
           const fs = require("node:fs");
-
-          const raw = JSON.parse(
-            fs.readFileSync(process.argv[2], "utf8")
-          );
-
+          const raw = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
           const build = raw.build || raw;
-
-          if (String(build.status).toUpperCase() !== "FINISHED") {
-            throw new Error("Runner build did not finish successfully.");
-          }
-
-          if (String(build.platform).toUpperCase() !== "ANDROID") {
-            throw new Error("Runner build is not Android.");
-          }
-
-          if (build.appIdentifier !== "com.sami.runner") {
-            throw new Error("Build does not belong to Runner.");
-          }
-
-          if (build.buildProfile !== "production") {
-            throw new Error("Runner build is not production.");
-          }
-
-          if (!build.artifacts?.applicationArchiveUrl) {
-            throw new Error("Runner APK artifact is missing.");
-          }
-
-          console.log("Runner production APK build verified.");
+          if (build.id !== process.env.BUILD_ID) throw new Error("Unexpected Runner EAS build ID.");
+          if (String(build.status).toUpperCase() !== "FINISHED") throw new Error("Runner EAS build did not finish successfully.");
+          if (String(build.platform).toUpperCase() !== "ANDROID") throw new Error("Runner EAS build is not Android.");
+          if (build.appIdentifier !== "com.sami.runner") throw new Error("EAS build does not belong to Runner.");
+          if (build.buildProfile !== "production") throw new Error("Runner EAS build is not production.");
+          if (!build.artifacts?.applicationArchiveUrl) throw new Error("Runner EAS APK artifact is missing.");
           NODE
 
           npx eas-cli@latest build:download \
@@ -767,7 +917,6 @@ jobs:
               -maxdepth 4 -type f -iname '*.apk' \
               -print -quit 2>/dev/null || true
           )"
-
           if [[ -z "$APK_PATH" ]]; then
             APK_PATH="$(
               find . -maxdepth 6 -type f -iname '*.apk' \
@@ -775,43 +924,225 @@ jobs:
                 -print -quit
             )"
           fi
-
           test -n "$APK_PATH" && test -s "$APK_PATH" || {
-            echo "Runner APK download failed." >&2
+            echo "Runner EAS APK download failed." >&2
             exit 1
           }
 
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-
-          APKSIGNER="$(
-            find "$SDK_ROOT/build-tools" -name apksigner \
-              -print 2>/dev/null | sort -V | tail -n 1
-          )"
-
-          test -n "$APKSIGNER" || {
-            echo "Android apksigner was not found." >&2
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -print 2>/dev/null | sort -V | tail -n 1)"
+          AAPT="$(find "$SDK_ROOT/build-tools" -name aapt -print 2>/dev/null | sort -V | tail -n 1)"
+          test -n "$APKSIGNER" && test -n "$AAPT" || {
+            echo "Android APK verification tools were not found." >&2
             exit 1
           }
 
           "$APKSIGNER" verify "$APK_PATH"
+          "$AAPT" dump badging "$APK_PATH" |
+            grep -F "package: name='com.sami.runner'" >/dev/null || {
+              echo "Downloaded APK does not belong to SaMi Runner." >&2
+              exit 1
+            }
 
           mkdir -p "$RUNNER_TEMP/sami-runner-release"
-
-          cp "$APK_PATH" \
-            "$RUNNER_TEMP/sami-runner-release/SaMi-Runner-production.apk"
-
-          sha256sum \
-            "$RUNNER_TEMP/sami-runner-release/SaMi-Runner-production.apk" \
-            > "$RUNNER_TEMP/sami-runner-release/SHA256SUMS.txt"
+          cp "$APK_PATH" "$RUNNER_TEMP/sami-runner-release/SaMi-Runner-production.apk"
+          sha256sum "$RUNNER_TEMP/sami-runner-release/SaMi-Runner-production.apk" > "$RUNNER_TEMP/sami-runner-release/SHA256SUMS.txt"
 
           echo "Runner EAS build: $BUILD_ID" >> "$GITHUB_STEP_SUMMARY"
           echo "Runner package: com.sami.runner" >> "$GITHUB_STEP_SUMMARY"
           echo "Runner update channel: runner-production" >> "$GITHUB_STEP_SUMMARY"
-          echo "Runner APK signature verification: passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "Runner APK signature and package verification: passed" >> "$GITHUB_STEP_SUMMARY"
 
-          cat "$RUNNER_TEMP/sami-runner-release/SHA256SUMS.txt" \
-            >> "$GITHUB_STEP_SUMMARY"
+      - name: Set up Java for Runner local EAS fallback
+        if: steps.runner-eas-build.outputs.build_mode == 'local'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
 
+      - name: Configure Android SDK for Runner local EAS fallback
+        if: steps.runner-eas-build.outputs.build_mode == 'local'
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager -print | sort -V | tail -n 1)"
+          test -n "$SDKMANAGER" && test -x "$SDKMANAGER" || {
+            echo "Android SDK command-line tools were not found on this runner." >&2
+            exit 1
+          }
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+
+      - name: Install Android SDK packages for Runner local EAS fallback
+        if: steps.runner-eas-build.outputs.build_mode == 'local'
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$SDKMANAGER" --licenses <<'LICENSES'
+          y
+          y
+          y
+          y
+          y
+          y
+          y
+          y
+          LICENSES
+          "$SDKMANAGER" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;27.1.12297006" \
+            "cmake;3.22.1"
+
+      - name: Capture Runner local APK runtime fingerprint
+        id: runner-runtime-fingerprint
+        if: steps.runner-eas-build.outputs.build_mode == 'local'
+        shell: bash
+        run: |
+          set -euo pipefail
+          FINGERPRINT_JSON="$RUNNER_TEMP/sami-runner-runtime-fingerprint.json"
+          npx eas-cli@latest fingerprint:generate \
+            --platform android \
+            --build-profile production \
+            --json \
+            --non-interactive > "$FINGERPRINT_JSON"
+
+          node - "$FINGERPRINT_JSON" "$GITHUB_OUTPUT" <<'NODE'
+          const fs = require("node:fs");
+          const [file, output] = process.argv.slice(2);
+          const raw = fs.readFileSync(file, "utf8");
+          const start = raw.indexOf("{");
+          const end = raw.lastIndexOf("}");
+          if (start < 0 || end < start) throw new Error("Runner fingerprint command returned invalid JSON.");
+          const data = JSON.parse(raw.slice(start, end + 1));
+          const hash = String(data.hash ?? "").toLowerCase();
+          if (!/^[a-f0-9]{40}$/.test(hash)) throw new Error("Runner runtime fingerprint is not a valid 40-character SHA-1 hash.");
+          fs.appendFileSync(output, "fingerprint=" + hash + "\n");
+          console.log("Runner local runtime fingerprint captured: " + hash);
+          NODE
+
+      - name: Install expect for Runner signing credential verification
+        if: steps.runner-eas-build.outputs.build_mode == 'local'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -y
+          sudo apt-get install -y expect
+
+      - name: Read Runner EAS production keystore certificate fingerprint
+        id: runner-keystore
+        if: steps.runner-eas-build.outputs.build_mode == 'local'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cat > "$RUNNER_TEMP/read-runner-eas-fingerprint.exp" <<'EXPECT'
+          set timeout 180
+          log_user 1
+          log_file -noappend "$env(RUNNER_TEMP)/sami-runner-eas-credentials.log"
+          spawn env CI=false npx eas-cli@latest credentials -p android
+          expect {
+            -re {SHA256 Fingerprint} {
+              after 500
+              send "\003"
+              expect eof
+            }
+            -re {No credentials set up yet} {
+              send "\003"
+              expect eof
+            }
+            timeout {
+              send "\003"
+              expect eof
+              exit 2
+            }
+            eof {}
+          }
+          EXPECT
+
+          expect "$RUNNER_TEMP/read-runner-eas-fingerprint.exp" || true
+
+          node - "$RUNNER_TEMP/sami-runner-eas-credentials.log" "$GITHUB_OUTPUT" <<'NODE'
+          const fs = require("node:fs");
+          const [file, output] = process.argv.slice(2);
+          const log = fs.readFileSync(file, "utf8").replace(/\u001b\[[0-9;]*m/g, "");
+          const match = log.match(/SHA256 Fingerprint[^\r\n]*?([A-F0-9]{2}(?::[A-F0-9]{2}){31}|[A-F0-9]{64})/i);
+          if (!match) throw new Error("Could not read the Runner production EAS keystore SHA-256 fingerprint.");
+          const hash = match[1].toUpperCase().replace(/:/g, "");
+          fs.appendFileSync(output, "fingerprint=" + hash + "\n");
+          console.log("Runner production EAS keystore fingerprint captured: " + hash);
+          NODE
+
+      - name: Build and verify Runner APK locally after EAS quota limit
+        if: steps.runner-eas-build.outputs.build_mode == 'local'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APK_PATH="$RUNNER_TEMP/sami-runner-release/SaMi-Runner-production.apk"
+          mkdir -p "$(dirname "$APK_PATH")"
+
+          npx eas-cli@latest build \
+            --platform android \
+            --profile production \
+            --local \
+            --non-interactive \
+            --output "$APK_PATH"
+
+          test -s "$APK_PATH" || {
+            echo "Local Runner EAS build did not produce a non-empty APK." >&2
+            exit 1
+          }
+
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -print | sort -V | tail -n 1)"
+          AAPT="$(find "$SDK_ROOT/build-tools" -name aapt -print | sort -V | tail -n 1)"
+          test -n "$APKSIGNER" && test -n "$AAPT" || {
+            echo "Android APK verification tools were not found." >&2
+            exit 1
+          }
+
+          node - "$APKSIGNER" "$AAPT" "$APK_PATH" "$RUNNER_EAS_KEYSTORE_FINGERPRINT" <<'NODE'
+          const { execFileSync } = require("node:child_process");
+          const [apksigner, aapt, apk, expected] = process.argv.slice(2);
+          if (!/^[A-F0-9]{64}$/.test(expected || "")) {
+            throw new Error("Runner expected signing certificate fingerprint is missing or invalid.");
+          }
+          const signature = execFileSync(apksigner, ["verify", "--print-certs", apk], { encoding: "utf8" });
+          const match = signature.match(/SHA-256 digest:\s*([0-9a-f:]{64,95})/i);
+          if (!match) throw new Error("Could not read Runner APK signing certificate.");
+          const actual = match[1].replace(/:/g, "").toUpperCase();
+          if (actual !== expected) throw new Error("Runner APK does not match the current EAS production keystore.");
+          const badging = execFileSync(aapt, ["dump", "badging", apk], { encoding: "utf8" });
+          if (!badging.includes("package: name='com.sami.runner'")) {
+            throw new Error("Built APK does not belong to SaMi Runner.");
+          }
+          console.log("Runner local APK signature and package identity verified.");
+          console.log("Signing certificate: " + actual);
+          NODE
+
+          sha256sum "$APK_PATH" > "$RUNNER_TEMP/sami-runner-release/SHA256SUMS.txt"
+          echo "Runner production APK build route: GitHub-hosted local EAS fallback (Expo quota)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Runner package: com.sami.runner" >> "$GITHUB_STEP_SUMMARY"
+          echo "Runner EAS production signing certificate verified." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Runner production APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: sami-runner-production-apk
+          path: ${{ runner.temp }}/sami-runner-release/SaMi-Runner-production.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Runner APK checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: sami-runner-apk-checksum
+          path: ${{ runner.temp }}/sami-runner-release/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
       - name: Upload Runner production APK
         uses: actions/upload-artifact@v4
         with:
