@@ -247,6 +247,7 @@ jobs:
       EXPO_PROJECT_ID: ${{ vars.EXPO_PROJECT_ID }}
       EXPO_PUBLIC_SAMI_API_URL: https://sami-assist.vercel.app
       EXPO_UPDATE_CHANNEL: production
+      CUSTOMER_ANDROID_RUNTIME_FINGERPRINT: ${{ vars.CUSTOMER_ANDROID_RUNTIME_FINGERPRINT }}
 
     steps:
       - name: Checkout production source
@@ -402,84 +403,130 @@ jobs:
           console.log("Customer Google Maps key loaded; value was not logged.");
           NODE
 
-      - name: Verify Customer OTA fingerprint
+      - name: Verify Customer OTA against a successful production APK
         shell: bash
         run: |
           set -euo pipefail
 
           BUILD_LIST="$RUNNER_TEMP/sami-customer-build-list.json"
           FINGERPRINT_COMPARE="$RUNNER_TEMP/sami-customer-fingerprint-compare.json"
+          CURRENT_FINGERPRINT_JSON="$RUNNER_TEMP/sami-customer-current-fingerprint.json"
+
+          npx eas-cli@27.11.0 fingerprint:generate \
+            --platform android \
+            --environment production \
+            --json \
+            --non-interactive > "$CURRENT_FINGERPRINT_JSON"
+
+          CURRENT_FINGERPRINT="$(node - "$CURRENT_FINGERPRINT_JSON" <<'NODE'
+          const fs = require("node:fs");
+          const raw = fs.readFileSync(process.argv[2], "utf8");
+          const start = raw.indexOf("{");
+          const end = raw.lastIndexOf("}");
+          if (start < 0 || end < start) throw new Error("Customer current fingerprint output is invalid.");
+          const value = JSON.parse(raw.slice(start, end + 1));
+          const hash = String(value.hash ?? "").toLowerCase();
+          if (!/^[a-f0-9]{40}$/.test(hash)) throw new Error("Customer current fingerprint is invalid.");
+          process.stdout.write(hash);
+          NODE
+          )"
 
           npx eas-cli@27.11.0 build:list \
             --platform android \
             --build-profile production \
             --channel production \
             --status finished \
-            --limit 1 \
+            --limit 20 \
             --json \
             --non-interactive > "$BUILD_LIST"
 
           BUILD_ID="$(node - "$BUILD_LIST" <<'NODE'
           const fs = require("node:fs");
-          const parsed = JSON.parse(
-            fs.readFileSync(process.argv[2], "utf8")
-          );
-
-          const builds = Array.isArray(parsed)
-            ? parsed
-            : parsed.builds ?? parsed.data ?? parsed.items ?? [];
-
+          const parsed = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          const builds = Array.isArray(parsed) ? parsed : parsed.builds ?? parsed.data ?? parsed.items ?? [];
           const finished = builds
-            .filter((build) =>
-              String(build.status ?? "").toUpperCase() === "FINISHED"
+            .filter(build =>
+              String(build.status ?? "").toUpperCase() === "FINISHED" &&
+              String(build.platform ?? "").toUpperCase() === "ANDROID" &&
+              build.appIdentifier === "com.sami.errands" &&
+              build.buildProfile === "production"
             )
             .sort((a, b) =>
               Date.parse(b.createdAt ?? b.created_at ?? 0) -
               Date.parse(a.createdAt ?? a.created_at ?? 0)
             );
-
           process.stdout.write(finished[0]?.id ?? "");
           NODE
           )"
 
-          test -n "$BUILD_ID" || {
-            echo "No finished Customer production Android APK was found." >&2
-            exit 1
-          }
+          if [[ -n "$BUILD_ID" ]]; then
+            npx eas-cli@27.11.0 fingerprint:compare \
+              --build-id "$BUILD_ID" \
+              --environment production \
+              --json \
+              --non-interactive > "$FINGERPRINT_COMPARE"
 
-          npx eas-cli@27.11.0 fingerprint:compare \
-            --build-id "$BUILD_ID" \
-            --environment production \
-            --json \
-            --non-interactive > "$FINGERPRINT_COMPARE"
-
-          node - "$FINGERPRINT_COMPARE" "$BUILD_ID" <<'NODE'
+            if node - "$FINGERPRINT_COMPARE" "$BUILD_ID" <<'NODE'
           const fs = require("node:fs");
           const [file, buildId] = process.argv.slice(2);
           const raw = fs.readFileSync(file, "utf8");
           const start = raw.indexOf("{");
           const end = raw.lastIndexOf("}");
-
-          if (start < 0 || end < start) {
-            throw new Error("EAS Customer fingerprint comparison returned invalid JSON.");
-          }
-
+          if (start < 0 || end < start) throw new Error("Customer EAS fingerprint comparison returned invalid JSON.");
           const comparison = JSON.parse(raw.slice(start, end + 1));
-
-          const hashes = ["fingerprint1", "fingerprint2"]
-            .map((key) => comparison[key]?.hash)
-            .filter(Boolean);
-
-          if (hashes.length !== 2 || hashes[0] !== hashes[1]) {
-            throw new Error(
-              "Customer OTA fingerprint does not match its latest production APK."
-            );
+          const buildFingerprint = String(comparison.fingerprint1?.hash ?? "").toLowerCase();
+          const projectFingerprint = String(comparison.fingerprint2?.hash ?? "").toLowerCase();
+          if (!/^[a-f0-9]{40}$/.test(buildFingerprint) || !/^[a-f0-9]{40}$/.test(projectFingerprint)) {
+            throw new Error("Customer EAS fingerprint comparison did not return both hashes.");
           }
-
-          console.log("Customer APK runtime compatibility verified.");
-          console.log("Build ID: " + buildId);
-          console.log("Fingerprint: " + hashes[0]);
+          if (buildFingerprint === projectFingerprint) {
+            console.log("Customer OTA baseline verified against finished EAS production APK.");
+            console.log("Build ID: " + buildId);
+            console.log("Fingerprint: " + projectFingerprint);
+            process.exit(0);
+          }
+          console.log("Latest EAS Customer APK does not match the current native runtime; checking the verified local APK baseline.");
+          process.exit(1);
           NODE
+            then
+              exit 0
+            fi
+          else
+            echo "No finished EAS Customer production APK is available; checking the verified GitHub local APK baseline."
+          fi
+
+          LOCAL_BASELINE="$(node - ".github/mobile-runtime-fingerprints.json" <<'NODE'
+          const fs = require("node:fs");
+          const file = process.argv[2];
+          let value = "";
+          try {
+            const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+            value = String(manifest.customerAndroid?.fingerprint ?? "").toLowerCase();
+          } catch (error) {
+            if (error.code !== "ENOENT") throw error;
+          }
+          process.stdout.write(value);
+          NODE
+          )"
+
+          if [[ "$LOCAL_BASELINE" =~ ^[a-f0-9]{40}$ && "$CURRENT_FINGERPRINT" == "$LOCAL_BASELINE" ]]; then
+            echo "Customer OTA baseline verified against a signed and uploaded GitHub-hosted local APK."
+            echo "Runtime fingerprint: $CURRENT_FINGERPRINT"
+            echo "Baseline source commit: $(node -e 'const m=require("./.github/mobile-runtime-fingerprints.json"); process.stdout.write(m.customerAndroid.sourceCommit || "unknown")')"
+            exit 0
+          fi
+
+          LEGACY_BASELINE="${CUSTOMER_ANDROID_RUNTIME_FINGERPRINT:-}"
+          if [[ "$LEGACY_BASELINE" =~ ^[a-f0-9]{40}$ && "$CURRENT_FINGERPRINT" == "$LEGACY_BASELINE" ]]; then
+            echo "Customer OTA baseline verified against the manually registered production APK fingerprint."
+            exit 0
+          fi
+
+          echo "OTA BLOCKED: current Customer runtime does not match any verified production APK." >&2
+          echo "Current project fingerprint: $CURRENT_FINGERPRINT" >&2
+          echo "Recorded local APK fingerprint: ${LOCAL_BASELINE:-none}" >&2
+          echo "A successful, signed production APK must be built and uploaded before this OTA can publish." >&2
+          exit 1
 
       - name: Publish Customer production Android update
         run: >
@@ -756,6 +803,7 @@ jobs:
 
           const matches = buildFingerprint === projectFingerprint;
           fs.appendFileSync(githubOutput, "matches=" + String(matches) + "\n");
+          fs.appendFileSync(githubOutput, "project_fingerprint=" + projectFingerprint + "\n");
 
           if (matches) {
             console.log("EAS production APK runtime matches. The local fallback is not needed.");
@@ -764,8 +812,40 @@ jobs:
           }
           NODE
     
-      - name: Recreate Windows line endings for local APK fingerprint
+      - name: Verify current Runner runtime against verified GitHub-hosted local APK
+        id: local-apk-runtime
         if: steps.eas-runtime.outputs.matches != 'true'
+        shell: bash
+        env:
+          CURRENT_PROJECT_FINGERPRINT: \${{ steps.eas-runtime.outputs.project_fingerprint }}
+        run: |
+          set -euo pipefail
+
+          LOCAL_BASELINE="$(node - ".github/mobile-runtime-fingerprints.json" <<'NODE'
+          const fs = require("node:fs");
+          let value = "";
+          try {
+            const manifest = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+            value = String(manifest.runnerAndroid?.fingerprint ?? "").toLowerCase();
+          } catch (error) {
+            if (error.code !== "ENOENT") throw error;
+          }
+          process.stdout.write(value);
+          NODE
+          )"
+
+          if [[ "$LOCAL_BASELINE" =~ ^[a-f0-9]{40}$ && "$CURRENT_PROJECT_FINGERPRINT" == "$LOCAL_BASELINE" ]]; then
+            echo "matches=true" >> "$GITHUB_OUTPUT"
+            echo "Runner current native runtime matches the signed and uploaded GitHub-hosted local APK."
+            echo "Fingerprint: $CURRENT_PROJECT_FINGERPRINT"
+            exit 0
+          fi
+
+          echo "matches=false" >> "$GITHUB_OUTPUT"
+          echo "GitHub-hosted local APK baseline does not match; checking the older registered Windows local APK baseline next."
+
+      - name: Recreate Windows line endings for local APK fingerprint
+        if: steps.eas-runtime.outputs.matches != 'true' && steps.local-apk-runtime.outputs.matches != 'true'
         working-directory: .
         shell: bash
         run: |
@@ -932,7 +1012,7 @@ jobs:
             
 
       - name: Verify registered local APK fallback fingerprint
-        if: steps.eas-runtime.outputs.matches != 'true'
+        if: steps.eas-runtime.outputs.matches != 'true' && steps.local-apk-runtime.outputs.matches != 'true'
         shell: bash
         run: |
           set -euo pipefail
