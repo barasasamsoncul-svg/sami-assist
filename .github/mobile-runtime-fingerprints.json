@@ -1,5 +1,11 @@
 {
   "schemaVersion": 1,
-  "customerAndroid": null,
+  "customerAndroid": {
+    "fingerprint": "d42e6da81e484b398f75bc0e440c25600525df10",
+    "package": "com.sami.errands",
+    "buildSource": "github-hosted-local-eas",
+    "verified": true,
+    "sourceCommit": "ad133368e6657605696127357f0a2d3eba9d27c0"
+  },
   "runnerAndroid": null
 }
