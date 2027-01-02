@@ -14,8 +14,10 @@ type ReconciliationResult = {
 async function paymentTotal(client: PoolClient, errandId: string) {
   const result = await client.query(
     `SELECT
-       COALESCE((SELECT SUM(amount) FROM public.payment_attempts
-         WHERE errand_id = $1::uuid AND status = 'succeeded'), 0)
+COALESCE((SELECT SUM(amount) FROM public.payment_attempts
+  WHERE errand_id = $1::uuid
+    AND provider = 'mpesa'
+    AND status = 'succeeded'), 0)
        + COALESCE((SELECT SUM(amount) FROM public.payment_records
          WHERE errand_id = $1::uuid
            AND record_type = 'service_payment'
@@ -43,11 +45,13 @@ async function requireOperationsReview(
          provider_result_description=$2,
          status_check_payload=COALESCE($3::jsonb,status_check_payload),
          updated_at=now()
-     WHERE id=$1::uuid AND status<>'succeeded'`,
+     WHERE id=$1::uuid
+  AND provider='mpesa'
+  AND status<>'succeeded'`,
     [input.attemptId, input.description.slice(0, 500), JSON.stringify(input.payload ?? {})],
   );
   const attempt = await client.query(
-    "SELECT route_change_id::text AS route_change_id FROM public.payment_attempts WHERE id=$1::uuid",
+"SELECT route_change_id::text AS route_change_id FROM public.payment_attempts WHERE id=$1::uuid AND provider='mpesa'",
     [input.attemptId],
   );
   const routeChangeId = attempt.rows[0]?.route_change_id;
@@ -146,7 +150,8 @@ export async function reconcileStkPaymentAttempt(attemptId: string): Promise<Rec
        FROM public.payment_attempts p
        JOIN public.errands e ON e.id=p.errand_id
        WHERE p.id=$1::uuid
-       FOR UPDATE OF p, e`,
+        AND p.provider='mpesa'
+      FOR UPDATE OF p, e`,
       [attemptId],
     );
     attempt = selected.rows[0] ?? null;
@@ -172,7 +177,7 @@ export async function reconcileStkPaymentAttempt(attemptId: string): Promise<Rec
     }
 
     await client.query(
-      "UPDATE public.payment_attempts SET last_status_checked_at=now(), status_check_count=status_check_count+1, updated_at=now() WHERE id=$1::uuid",
+      "UPDATE public.payment_attempts SET last_status_checked_at=now(), status_check_count=status_check_count+1, updated_at=now() WHERE id=$1::uuid AND provider='mpesa'",
       [attempt.id],
     );
     await client.query("COMMIT");
@@ -195,7 +200,7 @@ export async function reconcileStkPaymentAttempt(attemptId: string): Promise<Rec
     try {
       await reviewClient.query("BEGIN");
       const current = await reviewClient.query(
-        "SELECT status FROM public.payment_attempts WHERE id=$1::uuid FOR UPDATE",
+        "SELECT status FROM public.payment_attempts WHERE id=$1::uuid AND provider='mpesa' FOR UPDATE",
         [attempt.id],
       );
       if (["succeeded", "failed"].includes(current.rows[0]?.status)) {
@@ -238,7 +243,8 @@ export async function reconcileStkPaymentAttempt(attemptId: string): Promise<Rec
        FROM public.payment_attempts p
        JOIN public.errands e ON e.id=p.errand_id
        WHERE p.id=$1::uuid
-       FOR UPDATE OF p, e`,
+        AND p.provider='mpesa'
+      FOR UPDATE OF p, e`,
       [attempt.id],
     );
     const current = locked.rows[0];
@@ -263,7 +269,9 @@ export async function reconcileStkPaymentAttempt(attemptId: string): Promise<Rec
          SET status='failed', provider_result_code=$2,
              provider_result_description=$3, status_check_payload=$4::jsonb,
              updated_at=now()
-         WHERE id=$1::uuid AND status NOT IN ('succeeded','failed')
+         WHERE id=$1::uuid
+  AND provider='mpesa'
+  AND status NOT IN ('succeeded','failed')
          RETURNING id`,
         [attempt.id, queryResult.resultCode, queryResult.description, JSON.stringify(payload)],
       );

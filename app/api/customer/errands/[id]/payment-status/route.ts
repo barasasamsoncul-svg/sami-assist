@@ -35,10 +35,11 @@ export async function GET(request: Request, context: RouteContext) {
        SELECT p.id::text AS id, p.status, p.checkout_request_id,
               p.provider_result_description, p.status_check_count,
               p.last_status_checked_at
-       FROM public.payment_attempts p
-       WHERE p.errand_id=e.id
-       ORDER BY p.created_at DESC
-       LIMIT 1
+FROM public.payment_attempts p
+WHERE p.errand_id=e.id
+  AND p.provider='mpesa'
+ORDER BY p.created_at DESC
+LIMIT 1
      ) latest ON true
      WHERE e.id=$1::uuid AND e.customer_id=$2::uuid
      LIMIT 1`,
@@ -77,10 +78,11 @@ export async function POST(request: Request, context: RouteContext) {
      FROM public.errands e
      JOIN LATERAL (
        SELECT id, status, created_at
-       FROM public.payment_attempts
-       WHERE errand_id=e.id
-       ORDER BY created_at DESC
-       LIMIT 1
+FROM public.payment_attempts
+WHERE errand_id=e.id
+  AND provider='mpesa'
+ORDER BY created_at DESC
+LIMIT 1
      ) p ON true
      WHERE e.id=$1::uuid AND e.customer_id=$2::uuid
      LIMIT 1`,
