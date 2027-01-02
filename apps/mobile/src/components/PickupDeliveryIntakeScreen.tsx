@@ -10,7 +10,6 @@ import {
   Image,
   Keyboard,
   KeyboardAvoidingView,
-  Linking,
   Modal,
   Platform,
   Pressable,
@@ -103,7 +102,13 @@ type CreatedErrandResponse = {
 type PaymentMethodsResponse = {
   paymentMethods?: {
     cash?: boolean;
-    pesapalInApp?: boolean;
+    mpesaInApp?: boolean;
+  };
+};
+
+type CustomerProfileResponse = {
+  profile?: {
+    phone?: string | null;
   };
 };
 
@@ -159,6 +164,18 @@ function toKenyanLocalNumber(value: string): string {
   }
 
   return digits.slice(-9);
+}
+
+function normalizeKenyanPhone(value: string): string | null {
+  let digits = value.replace(/\D/g, "");
+
+  if (digits.startsWith("0")) {
+    digits = `254${digits.slice(1)}`;
+  } else if (/^[17]\d{8}$/.test(digits)) {
+    digits = `254${digits}`;
+  }
+
+  return /^254(?:7|1)\d{8}$/.test(digits) ? digits : null;
 }
 
 function getContactName(contact: ContactItem): string {
@@ -362,6 +379,12 @@ export default function PickupDeliveryIntakeScreen({
   const [onlinePaymentAvailable, setMpesaAvailable] =
     useState(false);
 
+    const [customerMpesaPhone, setCustomerMpesaPhone] =
+  useState("");
+
+const [customerPhoneLoaded, setCustomerPhoneLoaded] =
+  useState(false);
+
   const [createdErrandId, setCreatedErrandId] =
     useState("");
 
@@ -381,33 +404,51 @@ export default function PickupDeliveryIntakeScreen({
   // Load available payment options and customer phone
   // ---------------------------------------------------------
 
-  useEffect(() => {
-    let active = true;
+ useEffect(() => {
+  let active = true;
 
-    dispatchGet<PaymentMethodsResponse>("paymentMethods")
-      .then((result) => {
-        if (!active) return;
+  dispatchGet<PaymentMethodsResponse>("paymentMethods")
+    .then((result) => {
+      if (!active) return;
 
-        const available =
-          result.paymentMethods?.pesapalInApp === true;
+      const available =
+        result.paymentMethods?.mpesaInApp === true;
 
-        setMpesaAvailable(available);
+      setMpesaAvailable(available);
 
-        if (!available) {
-          setPaymentMethod("cash");
-        }
-      })
-      .catch(() => {
-        if (!active) return;
-
-        setMpesaAvailable(false);
+      if (!available) {
         setPaymentMethod("cash");
-      });
+      }
+    })
+    .catch(() => {
+      if (!active) return;
 
-return () => {
-      active = false;
-    };
-  }, []);
+      setMpesaAvailable(false);
+      setPaymentMethod("cash");
+    });
+
+  apiRequest<CustomerProfileResponse>("/api/customer/profile")
+    .then((result) => {
+      if (!active) return;
+
+      const phone = normalizeKenyanPhone(
+        result.profile?.phone ?? "",
+      );
+
+      setCustomerMpesaPhone(phone ?? "");
+      setCustomerPhoneLoaded(true);
+    })
+    .catch(() => {
+      if (!active) return;
+
+      setCustomerMpesaPhone("");
+      setCustomerPhoneLoaded(true);
+    });
+
+  return () => {
+    active = false;
+  };
+}, []);
 
   // ---------------------------------------------------------
   // Derived contact list
@@ -696,6 +737,20 @@ return () => {
       return;
     }
 
+    if (paymentMethod === "in_app" && !customerPhoneLoaded) {
+  showReviewWarning(
+    "Your SaMi account phone number is still loading. Wait a moment and try again.",
+  );
+  return;
+}
+
+if (paymentMethod === "in_app" && !customerMpesaPhone) {
+  showReviewWarning(
+    "Add a valid Kenyan mobile number to your SaMi account profile before choosing M-PESA online payment.",
+  );
+  return;
+}
+
     const safePickupLabel =
       pickupLabel.trim() || "Pickup location";
 
@@ -803,28 +858,47 @@ return () => {
 
       // Starting an online payment prompt happens only after the errand
       // has been successfully saved by createErrand.
-      if (
-        paymentMethod === "in_app" &&
-        normalizedMpesaPhone
-      ) {
-        try {
-          const checkout = await apiRequest<{
-            ok?: boolean;
-            message?: string;
-            redirectUrl?: string;
-          }>("/api/payments/pesapal/checkout", {
-            method: "POST",
-            body: { errandId },
-          });
-          if (!checkout.redirectUrl) throw new Error(checkout.message || "Pesapal did not return its hosted checkout URL.");
-          await Linking.openURL(checkout.redirectUrl);
-          feedback = checkout.message || "Pesapal checkout was opened. Payment is not confirmed until SaMi verifies it.";
-        } catch {
-          needsAttention = true;
-          feedback =
-            "Your delivery request was saved, but Pesapal checkout could not be opened. Open your request to check payment status before retrying.";
-        }
-      }
+// Start Daraja STK Push only after the errand has been saved.
+if (paymentMethod === "in_app") {
+  try {
+    const checkout = await apiRequest<{
+      ok?: boolean;
+      status?: string;
+      customerMessage?: string;
+      message?: string;
+      error?: string;
+    }>("/api/payments/mpesa/checkout", {
+      method: "POST",
+      body: {
+        errandId,
+        phone: customerMpesaPhone,
+      },
+    });
+
+    if (!checkout.ok || checkout.status !== "pending") {
+      throw new Error(
+        checkout.error ||
+          checkout.message ||
+          "SaMi could not confirm that the M-PESA prompt was started.",
+      );
+    }
+
+    feedback =
+      checkout.customerMessage ||
+      checkout.message ||
+      "Check your phone and enter your M-PESA PIN.";
+  } catch (cause) {
+    needsAttention = true;
+
+    const detail =
+      cause instanceof Error
+        ? cause.message
+        : "The M-PESA request could not be confirmed.";
+
+    feedback =
+      `Your delivery request was saved, but SaMi could not confirm the M-PESA prompt. ${detail} Check payment status before retrying.`;
+  }
+}
 
       setPaymentFeedback(feedback);
       setPaymentNeedsAttention(needsAttention);
@@ -1636,15 +1710,28 @@ function goBackToRoute() {
                 SaMi's service terms and applicable laws.
               </Text>
             </View>
-            {/* HOSTED ONLINE CHECKOUT */}
-            {paymentMethod === "in_app" ? (
-              <View style={common.card}>
-                <Text style={{ color: colors.text, fontSize: 16, fontWeight: "900" }}>Online payment</Text>
-                <Text style={common.subtitle}>
-                  SaMi will open Pesapal's secure checkout. Choose an available payment method there. Your errand is sent to Runner dispatch only after SaMi verifies the payment.
-                </Text>
-              </View>
-            ) : null}
+{/* M-PESA STK PUSH */}
+{paymentMethod === "in_app" ? (
+  <View style={common.card}>
+    <Text
+      style={{
+        color: colors.text,
+        fontSize: 16,
+        fontWeight: "900",
+      }}
+    >
+      Online payment
+    </Text>
+
+    <Text style={common.subtitle}>
+      {!customerPhoneLoaded
+        ? "Loading your SaMi account phone number..."
+        : customerMpesaPhone
+          ? `An M-PESA STK Push will be sent to +${customerMpesaPhone}. Enter your M-PESA PIN on your phone. Runner dispatch starts only after Safaricom confirms payment.`
+          : "Add a valid Kenyan mobile number to your SaMi account profile to use M-PESA STK Push. Runner dispatch starts only after Safaricom confirms payment."}
+    </Text>
+  </View>
+) : null}
           </ScrollView>
 
           {/* FIXED BOTTOM BAR */}

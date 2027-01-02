@@ -161,10 +161,9 @@ export async function POST(request: Request) {
 
   let body: any;
   try { body = await request.json(); } catch { return fail("Invalid checkout request."); }
-  const errandId = text(body.errandId, 80);
-  const routeChangeId = text(body.routeChangeId, 80);
-  if (!routeChangeId) return fail("New upfront online payments use Pesapal. Update SaMi to the latest app version and retry; existing M-PESA route-change payments remain supported.", 409);
-  const phone = normalizePhone(body.phone);
+const errandId = text(body.errandId, 80);
+const routeChangeId = text(body.routeChangeId, 80);
+const phone = normalizePhone(body.phone);
   if (!errandId) return fail("Choose an errand before starting checkout.");
   if (!phone) return fail("Enter a valid Kenyan M-PESA mobile number, such as 07XXXXXXXX or 2547XXXXXXXX.");
 
