@@ -447,24 +447,6 @@ export default function PersonalProfileScreen() {
   </View>
 ) : null}
                 </View>
-
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={avatarBusy}
-                  onPress={() => void takeProfilePhoto()}
-                  style={({ pressed }) => ({
-                    minHeight: 38,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 7,
-                    opacity: pressed || avatarBusy ? 0.55 : 1,
-                  })}
-                >
-                  <Ionicons name="camera-outline" size={17} color={colors.blue} />
-                  <Text style={{ color: colors.blue, fontSize: 12, fontWeight: "800" }}>
-                  Take photo
-                  </Text>
-                </Pressable>
               </View>
 
               <Separator />
