@@ -316,7 +316,7 @@ const baseUrl = config.apiBaseUrl;
  WHERE id=$1 AND provider='mpesa'`,
       [attemptId, text(stkData.MerchantRequestID,200), text(stkData.CheckoutRequestID,200), JSON.stringify(stkData)]
     );
-    await query("UPDATE errands SET app_payment_reference=$2,app_payment_checkout_status='initiated',version=version+1,updated_at=now() WHERE id=$1", [errandId,text(stkData.CheckoutRequestID,200)]);
+    await query("UPDATE errands SET app_payment_reference=$2,app_payment_checkout_status='initiated',version=version+1,updated_at=now() WHERE id=$1 AND provider='mpesa'", [errandId,text(stkData.CheckoutRequestID,200)]);
     return NextResponse.json({
       ok:true, status:"pending", routeChangeId: routeChangeId || null,
       amount,

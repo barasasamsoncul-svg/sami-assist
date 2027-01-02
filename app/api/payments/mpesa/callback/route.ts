@@ -77,15 +77,19 @@ if (
       const paidResult = await client.query(
       `SELECT
          COALESCE((SELECT SUM(amount) FROM public.payment_attempts
-           WHERE errand_id = $1 AND status = 'succeeded'), 0)
+           WHERE errand_id = $1
+  AND provider = 'mpesa'
+  AND status = 'succeeded'), 0)
          + COALESCE((SELECT SUM(amount) FROM public.payment_records
            WHERE errand_id = $1
+             AND provider = 'mpesa'
              AND record_type = 'service_payment'
              AND method = 'M-Pesa'
              AND status IN ('recorded', 'reconciled')
              AND notes = 'Manually recorded by operations.'), 0)
          - COALESCE((SELECT SUM(amount) FROM public.payment_records
            WHERE errand_id = $1
+             AND provider = 'mpesa'
              AND record_type = 'refund'
              AND method = 'M-Pesa'
              AND status IN ('recorded', 'reconciled')), 0)
@@ -230,7 +234,9 @@ if (
     const paidResult = await client.query(
       `SELECT
          COALESCE((SELECT SUM(amount) FROM payment_attempts
-           WHERE errand_id=$1 AND status='succeeded'),0)
+           WHERE errand_id=$1
+            AND provider='mpesa'
+            AND status='succeeded'),0)
          - COALESCE((SELECT SUM(amount) FROM public.payment_records
            WHERE errand_id=$1 AND record_type='refund' AND method='M-Pesa'
              AND status IN ('recorded','reconciled')),0)
