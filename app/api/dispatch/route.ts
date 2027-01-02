@@ -533,13 +533,41 @@ if (action === "paymentMethods") {
           "SELECT pr.*,e.public_code,e.title,e.status AS errand_status,c.full_name AS customer_name,p.full_name AS provider_name FROM payment_records pr JOIN errands e ON e.id=pr.errand_id JOIN users c ON c.id=e.customer_id LEFT JOIN users p ON p.id=e.provider_id WHERE e.provider_id=$1 AND pr.record_type IN ('provider_payout','service_payment','seller_payment','refund') ORDER BY pr.created_at DESC LIMIT 150",
           [user.id]
         );
-      } else {
-        result = await query(
-          "SELECT pr.*,e.public_code,e.title,e.status AS errand_status,c.full_name AS customer_name FROM payment_records pr JOIN errands e ON e.id=pr.errand_id JOIN users c ON c.id=e.customer_id WHERE e.customer_id=$1 AND pr.record_type IN ('service_payment','refund') AND pr.method = 'M-Pesa'ORDER BY pr.created_at DESC LIMIT 150"
-        );
-      }
+
+} else {
+  result = await query(
+    `SELECT
+       pr.*,
+       e.public_code,
+       e.title,
+       e.status AS errand_status,
+       c.full_name AS customer_name
+     FROM payment_records pr
+     JOIN errands e ON e.id = pr.errand_id
+     JOIN users c ON c.id = e.customer_id
+     WHERE e.customer_id = $1
+       AND pr.record_type IN ('service_payment', 'refund')
+       AND pr.method = 'M-Pesa'
+     ORDER BY pr.created_at DESC
+     LIMIT 150`,
+    [user.id],
+  );
+}
+
       return NextResponse.json({ payments: result.rows });
-    } catch { return error("Payment records are temporarily unavailable.", 503); }
+   
+} catch (cause) {
+  console.error(
+    "[SaMi payments] Payment history query failed:",
+    cause instanceof Error ? cause.message : "Unknown database error",
+  );
+
+  return error(
+    "Payment records are temporarily unavailable.",
+    503,
+  );
+}
+
   }
 
   if (action === "notifications") {
