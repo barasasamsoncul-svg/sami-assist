@@ -33,6 +33,10 @@ type CustomerProfile = {
   phone_verified: boolean;
   email_verified_at: string | null;
   phone_verified_at: string | null;
+  rating?: {
+  score: number | null;
+  available: boolean;
+};
 };
 
 type ProfileResponse = {
@@ -323,18 +327,7 @@ export default function PersonalProfileScreen() {
     return <View style={{ height: 1, backgroundColor: colors.border, opacity: 0.85 }} />;
   }
 
-  function SectionHeading({ title, subtitle }: { title: string; subtitle?: string }) {
-    return (
-      <View style={{ gap: 5, paddingTop: 5 }}>
-        <Text style={{ color: colors.blue, fontSize: 11, fontWeight: "900", letterSpacing: 1.2 }}>
-          {title.toUpperCase()}
-        </Text>
-        {subtitle ? (
-          <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 18 }}>{subtitle}</Text>
-        ) : null}
-      </View>
-    );
-  }
+
 
   function VerificationTag({ verified }: { verified: boolean }) {
     return (
@@ -395,9 +388,6 @@ export default function PersonalProfileScreen() {
               <Ionicons name="arrow-back" size={20} color={colors.text} />
             </Pressable>
             <View style={{ flex: 1, gap: 3 }}>
-              <Text style={{ color: colors.blue, fontSize: 10, fontWeight: "900", letterSpacing: 1.3 }}>
-                YOUR ACCOUNT
-              </Text>
               <Text style={{ color: colors.text, fontSize: 23, fontWeight: "900", letterSpacing: -0.5 }}>
                 Personal profile
               </Text>
@@ -412,18 +402,23 @@ export default function PersonalProfileScreen() {
           ) : profile ? (
             <>
               <View style={{ alignItems: "center", gap: 12, paddingTop: 5 }}>
-                <View
-                  style={{
-                    width: 112,
-                    height: 112,
-                    borderRadius: 56,
-                    borderWidth: 2,
-                    borderColor: colors.blue,
-                    overflow: "hidden",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
+<Pressable
+  accessibilityRole="button"
+  accessibilityLabel="Change profile photo"
+  disabled={avatarBusy}
+  onPress={() => void takeProfilePhoto()}
+  style={({ pressed }) => ({
+    width: 112,
+    height: 112,
+    borderRadius: 56,
+    borderWidth: 2,
+    borderColor: colors.blue,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+    opacity: pressed ? 0.8 : 1,
+  })}
+>
                   {showAvatar ? (
                     <Image
                       key={profile.avatar_url}
@@ -437,29 +432,20 @@ export default function PersonalProfileScreen() {
                       {initials(displayName)}
                     </Text>
                   )}
-                  {avatarBusy ? (
-                    <View
-                      style={{
-                        position: "absolute",
-                        top: 0,
-                        bottom: 0,
-                        left: 0,
-                        right: 0,
-                        backgroundColor: "rgba(0,0,0,0.48)",
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
-                    >
-                      <ActivityIndicator color="#FFFFFF" size="large" />
-                    </View>
-                  ) : null}
-                </View>
+                </Pressable>
 
                 <View style={{ alignItems: "center", gap: 3 }}>
                   <Text style={{ color: colors.text, fontSize: 18, fontWeight: "900" }}>
                     {displayName}
                   </Text>
-                  <Text style={{ color: colors.muted, fontSize: 11 }}>SaMi Customer</Text>
+                  {profile.rating?.available && profile.rating.score !== null ? (
+  <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+    <Ionicons name="star" size={14} color="#D8A441" />
+    <Text style={{ color: colors.muted, fontSize: 12, fontWeight: "800" }}>
+      {profile.rating.score.toFixed(2)}
+    </Text>
+  </View>
+) : null}
                 </View>
 
                 <Pressable
@@ -476,20 +462,13 @@ export default function PersonalProfileScreen() {
                 >
                   <Ionicons name="camera-outline" size={17} color={colors.blue} />
                   <Text style={{ color: colors.blue, fontSize: 12, fontWeight: "800" }}>
-                    {avatarBusy ? "Opening camera…" : showAvatar ? "Retake photo" : "Take profile photo"}
+                  Take photo
                   </Text>
                 </Pressable>
-                <Text style={{ color: colors.muted, fontSize: 10, textAlign: "center", lineHeight: 15 }}>
-                  JPEG, PNG or WebP · Maximum 5 MB
-                </Text>
               </View>
 
               <Separator />
 
-              <SectionHeading
-                title="Personal information"
-                subtitle="Update the details SaMi uses to identify and contact you."
-              />
 
               <View style={{ gap: 8 }}>
                 <Text style={{ color: colors.text, fontSize: 12, fontWeight: "800" }}>FULL NAME</Text>
@@ -519,9 +498,7 @@ export default function PersonalProfileScreen() {
                     fontSize: 14,
                   }}
                 />
-                <Text style={{ color: colors.muted, fontSize: 10 }}>
-                  This name appears on your Customer account.
-                </Text>
+
                 {hasNameChanges ? (
                   <Pressable
                     accessibilityRole="button"
@@ -553,14 +530,7 @@ export default function PersonalProfileScreen() {
               <Separator />
 
               <View style={{ gap: 14 }}>
-                <View style={{ gap: 5 }}>
-                  <Text style={{ color: colors.blue, fontSize: 11, fontWeight: "900", letterSpacing: 1.2 }}>
-                    CONTACT DETAILS
-                  </Text>
-                  <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 18 }}>
-                    Changing either contact detail requires a verification code sent to the new address or number.
-                  </Text>
-                </View>
+ 
 
                 <View style={{ gap: 7 }}>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -720,9 +690,6 @@ export default function PersonalProfileScreen() {
               <Separator />
 
               <View style={{ gap: 9 }}>
-                <Text style={{ color: colors.blue, fontSize: 11, fontWeight: "900", letterSpacing: 1.2 }}>
-                  IDENTITY
-                </Text>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                   <Ionicons
                     name={identityVerified ? "shield-checkmark" : "alert-circle-outline"}
@@ -736,11 +703,6 @@ export default function PersonalProfileScreen() {
                     {identityVerified ? "Verified" : "Not verified"}
                   </Text>
                 </View>
-                <Text style={{ color: colors.muted, fontSize: 11, lineHeight: 17 }}>
-                  {identityVerified
-                    ? "Your profile photo is being used for identity verification."
-                    : "Take a profile photo using your camera to verify your identity."}
-                </Text>
                 {!identityVerified ? (
                   <Pressable
                     accessibilityRole="button"
@@ -787,7 +749,7 @@ export default function PersonalProfileScreen() {
                 <Text style={{ color: colors.muted, fontSize: 10, textAlign: "center", lineHeight: 16 }}>
                   Your profile information is managed securely by SaMi.
                 </Text>
-                <Text style={{ color: colors.muted, fontSize: 10 }}>SaMi Customer · 1.0.0</Text>
+               <Text style={{ color: colors.muted, fontSize: 10 }}>1.0.0</Text>
               </View>
             </>
           ) : !loading ? (
