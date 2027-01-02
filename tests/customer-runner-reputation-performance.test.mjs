@@ -237,7 +237,7 @@ test("Dispatch uses bounded tier proximity credit without overriding nearby Runn
 test("Accepting a Runner job withdraws only outstanding offers, preserving past declines and expiries", () => {
   const accept = read("../app/api/runner/jobs/[id]/accept/route.ts");
   assert.match(accept, /ELSE 'withdrawn'/);
-  assert.ok(accept.includes("WHERE job_id = $1\n         AND offer_status = 'offered'"));
+  assert.match(accept, /WHERE job_id = \$1\s+AND offer_status = 'offered'/);
 });
 
 test("Admin point rules cover completion, ratings, reliability, acceptance and verified issues", () => {
