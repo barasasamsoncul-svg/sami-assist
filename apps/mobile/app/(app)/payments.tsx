@@ -164,15 +164,13 @@ const inAppPayments = (
 );
 
 setItems(inAppPayments);
-    } catch (cause) {
-      setHistoryError(
-        cause instanceof Error
-          ? cause.message
-          : "Payment history could not be loaded.",
-      );
-    } finally {
-      setHistoryBusy(false);
-    }
+} catch {
+  setHistoryError(
+    "We couldn't load your payment history right now. Pull down to try again."
+  );
+} finally {
+  setHistoryBusy(false);
+}
   }, []);
 
   // Refresh both settings and history whenever
@@ -801,27 +799,27 @@ setItems(inAppPayments);
                   color={colors.muted}
                 />
 
-                <Text
-                  style={{
-                    color: colors.text,
-                    fontSize: 16,
-                    fontWeight: "900",
-                  }}
-                >
-                  No payment records yet
-                </Text>
+<Text
+  style={{
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: "900",
+  }}
+>
+  No payments yet
+</Text>
 
-                <Text
-                  style={{
-                    color: colors.textMuted,
-                    fontSize: 12,
-                    textAlign: "center",
-                    lineHeight: 19,
-                  }}
-                >
-                  Your SaMi in-app M-PESA service payments and
-                  recorded refunds will appear here.
-                </Text>
+<Text
+  style={{
+    color: colors.textMuted,
+    fontSize: 12,
+    textAlign: "center",
+    lineHeight: 19,
+  }}
+>
+  Your SaMi in-app M-PESA payments and refunds
+  will appear here.
+</Text>
               </View>
             ) : null}
 
