@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { databasePool } from "@/lib/db";
 import { enqueueRunnerPayoutSync } from "@/lib/payments/runner-payout-sync";
 import { queueMpesRefund } from "@/lib/payments/mpesa/refund-queue";
+import { getDarajaConfig } from "@/lib/payments/mpesa/daraja-config";
 
 export const runtime = "nodejs";
 const text = (value: unknown, max = 500) => typeof value === "string" ? value.trim().slice(0,max) : "";
@@ -26,9 +27,22 @@ function ack(description = "Accepted") {
 }
 
 export async function POST(request: Request) {
-  const expected = process.env.MPESA_CALLBACK_TOKEN || "";
-  const supplied = new URL(request.url).searchParams.get("token") || "";
-  if (expected.length < 32 || !sameSecret(expected,supplied)) return NextResponse.json({ error:"Not authorized" },{status:403});
+  const daraja = getDarajaConfig({
+  requireCallbackToken: false,
+});
+
+const expected = daraja.callbackToken;
+const supplied = new URL(request.url).searchParams.get("token") || "";
+
+if (
+  expected.length < 32 ||
+  !sameSecret(expected, supplied)
+) {
+  return NextResponse.json(
+    { error: "Not authorized" },
+    { status: 403 },
+  );
+}
   let payload: any;
   try { payload = await request.json(); } catch { return NextResponse.json({ error:"Invalid callback body" },{status:400}); }
   const stk = payload?.Body?.stkCallback;
@@ -38,11 +52,17 @@ export async function POST(request: Request) {
   const client = await databasePool().connect();
   try {
     await client.query("BEGIN");
-    const lookup = await client.query("SELECT errand_id FROM payment_attempts WHERE checkout_request_id=$1", [checkoutId]);
+   const lookup = await client.query(
+  "SELECT errand_id FROM payment_attempts WHERE checkout_request_id=$1 AND provider='mpesa'",
+  [checkoutId],
+);
     if (!lookup.rowCount) { await client.query("COMMIT"); return ack("Unknown checkout; callback ignored."); }
     const errandId = lookup.rows[0].errand_id;
     const errandResult = await client.query("SELECT * FROM errands WHERE id=$1 FOR UPDATE", [errandId]);
-    const attemptResult = await client.query("SELECT * FROM payment_attempts WHERE checkout_request_id=$1 FOR UPDATE", [checkoutId]);
+    const attemptResult = await client.query(
+  "SELECT * FROM payment_attempts WHERE checkout_request_id=$1 AND provider='mpesa' FOR UPDATE",
+  [checkoutId],
+);
     const errand = errandResult.rows[0];
     const attempt = attemptResult.rows[0];
     if (!errand || !attempt) { await client.query("COMMIT"); return ack("Payment attempt no longer exists."); }
