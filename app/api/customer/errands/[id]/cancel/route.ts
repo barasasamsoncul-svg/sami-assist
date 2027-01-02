@@ -613,9 +613,17 @@ const refundStatus =
       refundSummary.outstandingAmount +
       refundUnallocatedAmount +
       pesapalRefundReview.amount,
-      refundMessage: refundUnallocatedAmount > 0.009
-        ? describeRefundSummary(refundSummary) + ` ${refundUnallocatedAmount.toLocaleString("en-KE")} KES has no matching STK receipt and needs SaMi support review.`
-        : describeRefundSummary(refundSummary),
+      refundMessage: [
+        refundUnallocatedAmount > 0.009
+          ? describeRefundSummary(refundSummary) +
+            ` ${refundUnallocatedAmount.toLocaleString("en-KE")} KES has no matching STK receipt and needs SaMi support review.`
+          : describeRefundSummary(refundSummary),
+        pesapalRefundReview.required
+          ? `Confirmed Pesapal payment(s) totalling KES ${pesapalRefundReview.amount.toLocaleString("en-KE", {
+              maximumFractionDigits: 2,
+            })} require SaMi Support review for a manual refund. Automated Pesapal refunds are not available.`
+          : "",
+      ].filter(Boolean).join(" "),
     }, { headers: { "Cache-Control": "no-store, private" } });
   } catch (cause) {
     if (customerTransactionOpen) await rollback(customerClient);
