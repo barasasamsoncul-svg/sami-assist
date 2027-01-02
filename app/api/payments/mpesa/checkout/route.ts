@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { randomBytes, randomUUID } from "node:crypto";
 import { databasePool, query } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { getDarajaConfig } from "@/lib/payments/mpesa/daraja-config";
 
 export const runtime = "nodejs";
 
@@ -23,22 +24,7 @@ function nairobiTimestamp(): string {
   const map = Object.fromEntries(parts.map(p => [p.type, p.value]));
   return map.year + map.month + map.day + map.hour + map.minute + map.second;
 }
-function configuration() {
-  const environment = process.env.MPESA_ENV === "production" ? "production" : "sandbox";
-  const shortcode = process.env.MPESA_SHORTCODE || "";
-  const consumerKey = process.env.MPESA_CONSUMER_KEY || "";
-  const consumerSecret = process.env.MPESA_CONSUMER_SECRET || "";
-  const passkey = process.env.MPESA_PASSKEY || "";
-  const callbackToken = process.env.MPESA_CALLBACK_TOKEN || "";
-  const transactionType = process.env.MPESA_TRANSACTION_TYPE || "CustomerPayBillOnline";
-  const missing = [
-    ["MPESA_SHORTCODE", shortcode], ["MPESA_CONSUMER_KEY", consumerKey],
-    ["MPESA_CONSUMER_SECRET", consumerSecret], ["MPESA_PASSKEY", passkey],
-    ["MPESA_CALLBACK_TOKEN", callbackToken]
-  ].filter(([, value]) => !value).map(([name]) => name);
-  if (!["CustomerPayBillOnline", "CustomerBuyGoodsOnline"].includes(transactionType)) missing.push("MPESA_TRANSACTION_TYPE (CustomerPayBillOnline or CustomerBuyGoodsOnline)");
-  return { environment, shortcode, consumerKey, consumerSecret, passkey, callbackToken, transactionType, missing };
-}
+
 async function updateAttemptStatus(
   id: string,
   errandId: string,
@@ -153,11 +139,19 @@ export async function POST(request: Request) {
   if (origin && origin !== new URL(request.url).origin) return fail("Cross-origin checkout is not permitted.", 403);
   const user = await getCurrentUser(request).catch(() => null);
   if (!user || user.role !== "customer") return fail("Sign in with a customer account to pay for an errand.", 401);
-  const config = configuration();
-  if (config.missing.length) {
-    console.error("[SaMi M-PESA] In-app checkout is disabled because server configuration is incomplete.");
-    return fail("In-app M-PESA payments are temporarily unavailable. Choose cash payment or contact SaMi support.", 503);
-  }
+const config = getDarajaConfig();
+
+if (!config.configured || !config.apiBaseUrl) {
+  console.error(
+    "[SaMi M-PESA] In-app checkout is disabled because server configuration is incomplete.",
+    { missing: config.missing },
+  );
+
+  return fail(
+    "In-app M-PESA payments are temporarily unavailable. Choose cash payment or contact SaMi support.",
+    503,
+  );
+}
 
   let body: any;
   try { body = await request.json(); } catch { return fail("Invalid checkout request."); }
@@ -244,7 +238,7 @@ export async function POST(request: Request) {
     return fail("Could not prepare the payment attempt. Please retry.",503);
   } finally { client.release(); }
 
-  const baseUrl = config.environment === "production" ? "https://api.safaricom.co.ke" : "https://sandbox.safaricom.co.ke";
+const baseUrl = config.apiBaseUrl;
   let stkRequestStarted = false;
   let definitiveStkRejection = false;
   let stkResponsePayload: Record<string, unknown> = {};
@@ -259,8 +253,12 @@ export async function POST(request: Request) {
     if (!authResponse.ok || !authData.access_token) throw new Error("M-PESA authorization failed. Verify the Daraja app credentials.");
     const timestamp = nairobiTimestamp();
     const password = Buffer.from(config.shortcode + config.passkey + timestamp).toString("base64");
-    const callbackUrl = new URL(process.env.MPESA_CALLBACK_URL || "/api/payments/mpesa/callback", new URL(request.url).origin);
-    callbackUrl.searchParams.set("token", config.callbackToken);
+    const callbackUrl = new URL(
+  config.callbackUrl || "/api/payments/mpesa/callback",
+        new URL(request.url).origin,
+      );
+
+      callbackUrl.searchParams.set("token", config.callbackToken);
     const accountReference = "SE" + randomBytes(5).toString("hex").toUpperCase();
     stkRequestStarted = true;
     const stkResponse = await fetch(baseUrl + "/mpesa/stkpush/v1/processrequest", {

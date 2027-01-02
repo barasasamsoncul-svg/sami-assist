@@ -1,7 +1,7 @@
 import "server-only";
 
 import { classifyStkQueryResponse } from "@/lib/payments/mpesa/settlement-math.mjs";
-
+import { getDarajaConfig } from "@/lib/payments/mpesa/daraja-config";
 function nairobiTimestamp(): string {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Africa/Nairobi",
@@ -50,42 +50,61 @@ async function getDarajaToken(base: string, consumerKey: string, consumerSecret:
 }
 
 export async function queryStkPushStatus(checkoutRequestId: string) {
-  const environment = process.env.MPESA_ENV === "production" ? "production" : "sandbox";
-  const shortcode = process.env.MPESA_SHORTCODE?.trim() || "";
-  const consumerKey = process.env.MPESA_CONSUMER_KEY?.trim() || "";
-  const consumerSecret = process.env.MPESA_CONSUMER_SECRET?.trim() || "";
-  const passkey = process.env.MPESA_PASSKEY?.trim() || "";
-  const missing = [
-    ["MPESA_SHORTCODE", shortcode],
-    ["MPESA_CONSUMER_KEY", consumerKey],
-    ["MPESA_CONSUMER_SECRET", consumerSecret],
-    ["MPESA_PASSKEY", passkey],
-  ].filter(([, value]) => !value).map(([name]) => name);
-  if (missing.length) throw new Error("M-PESA STK query is not configured: " + missing.join(", "));
+  const config = getDarajaConfig({
+    requireCallbackToken: false,
+  });
 
-  const base = environment === "production"
-    ? "https://api.safaricom.co.ke"
-    : "https://sandbox.safaricom.co.ke";
-  const accessToken = await getDarajaToken(base, consumerKey, consumerSecret);
+  if (!config.configured || !config.apiBaseUrl) {
+    throw new Error(
+      "M-PESA STK query is not configured: " +
+        config.missing.join(", "),
+    );
+  }
+
+  const {
+    apiBaseUrl: base,
+    shortcode,
+    consumerKey,
+    consumerSecret,
+    passkey,
+  } = config;
+
+  const accessToken = await getDarajaToken(
+    base,
+    consumerKey,
+    consumerSecret,
+  );
 
   const timestamp = nairobiTimestamp();
-  const password = Buffer.from(shortcode + passkey + timestamp).toString("base64");
-  const response = await fetch(base + "/mpesa/stkpushquery/v1/query", {
-    method: "POST",
-    headers: {
-      Authorization: "Bearer " + accessToken,
-      "Content-Type": "application/json",
+
+  const password = Buffer.from(
+    shortcode + passkey + timestamp,
+  ).toString("base64");
+
+  const response = await fetch(
+    base + "/mpesa/stkpushquery/v1/query",
+    {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + accessToken,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        BusinessShortCode: shortcode,
+        Password: password,
+        Timestamp: timestamp,
+        CheckoutRequestID: checkoutRequestId,
+      }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(15000),
     },
-    body: JSON.stringify({
-      BusinessShortCode: shortcode,
-      Password: password,
-      Timestamp: timestamp,
-      CheckoutRequestID: checkoutRequestId,
-    }),
-    cache: "no-store",
-    signal: AbortSignal.timeout(15000),
-  });
-  const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+  );
+
+  const payload = await response.json().catch(() => ({})) as Record<
+    string,
+    unknown
+  >;
+
   if (!response.ok) {
     return {
       ...classifyStkQueryResponse({}),
@@ -93,6 +112,7 @@ export async function queryStkPushStatus(checkoutRequestId: string) {
       httpStatus: response.status,
     };
   }
+
   return {
     ...classifyStkQueryResponse(payload),
     payload,
