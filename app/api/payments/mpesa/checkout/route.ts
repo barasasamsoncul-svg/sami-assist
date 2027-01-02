@@ -44,7 +44,9 @@ async function updateAttemptStatus(
            merchant_request_id=COALESCE(NULLIF($5,''),merchant_request_id),
            provider_response=CASE WHEN $6::jsonb='{}'::jsonb THEN provider_response ELSE $6::jsonb END,
            updated_at=now()
-       WHERE id=$1 AND status IN ('initiating','pending','verification_pending')
+      WHERE id=$1
+          AND provider='mpesa'
+          AND status IN ('initiating','pending','verification_pending')
        RETURNING id`,
       [
         id,
@@ -64,7 +66,9 @@ async function updateAttemptStatus(
       const paidResult = await client.query(
         `SELECT
          COALESCE((SELECT SUM(amount) FROM payment_attempts
-           WHERE errand_id = $1 AND status = 'succeeded'), 0)
+           WHERE errand_id = $1
+              AND provider = 'mpesa'
+              AND status = 'succeeded'), 0)
          + COALESCE((SELECT SUM(amount) FROM payment_records
            WHERE errand_id = $1
              AND record_type = 'service_payment'
@@ -176,7 +180,16 @@ if (!config.configured || !config.apiBaseUrl) {
       await client.query("ROLLBACK");
       return fail("The initial M-PESA service fee must be paid before the errand is assigned or started. A new payment cannot be initiated during or after delivery.",409);
     }
-    const active = await client.query("SELECT id,status,created_at FROM payment_attempts WHERE errand_id=$1 AND status IN ('initiating','pending','verification_pending') ORDER BY created_at DESC LIMIT 1", [errandId]);
+   const active = await client.query(
+  `SELECT id,status,created_at
+   FROM payment_attempts
+   WHERE errand_id=$1
+     AND provider='mpesa'
+     AND status IN ('initiating','pending','verification_pending')
+   ORDER BY created_at DESC
+   LIMIT 1`,
+  [errandId],
+);
     if (active.rowCount) { await client.query("ROLLBACK"); return fail("A payment request is already pending for this errand. Check the customer’s phone and wait for its result before trying again.",409); }
 
     let pendingRouteChange: Record<string, unknown> | null = null;
@@ -294,7 +307,13 @@ const baseUrl = config.apiBaseUrl;
       throw new Error(detail);
     }
     await query(
-      "UPDATE payment_attempts SET status='pending',merchant_request_id=$2,checkout_request_id=$3,provider_response=$4::jsonb,updated_at=now() WHERE id=$1",
+     `UPDATE payment_attempts
+ SET status='pending',
+     merchant_request_id=$2,
+     checkout_request_id=$3,
+     provider_response=$4::jsonb,
+     updated_at=now()
+ WHERE id=$1 AND provider='mpesa'`,
       [attemptId, text(stkData.MerchantRequestID,200), text(stkData.CheckoutRequestID,200), JSON.stringify(stkData)]
     );
     await query("UPDATE errands SET app_payment_reference=$2,app_payment_checkout_status='initiated',version=version+1,updated_at=now() WHERE id=$1", [errandId,text(stkData.CheckoutRequestID,200)]);

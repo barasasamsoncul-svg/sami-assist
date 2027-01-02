@@ -1045,6 +1045,15 @@ const sheetPanResponder = useMemo(
     const response = await apiRequest<CustomerPaymentStatusResponse>(
       `/api/customer/errands/${encodeURIComponent(id)}/payment-status`,
     );
+    setErrand((current) =>
+  current
+    ? {
+        ...current,
+        payment_status: response.paymentStatus,
+        app_payment_checkout_status: response.checkoutStatus,
+      }
+    : current,
+);
     setManualPaymentReviewRequired(
       Boolean(response.latestAttempt?.manualReviewRequired) &&
       response.paymentStatus !== "paid",
@@ -1079,6 +1088,15 @@ const sheetPanResponder = useMemo(
           const response = await apiRequest<CustomerPaymentStatusResponse>(
             `/api/customer/errands/${encodeURIComponent(id)}/payment-status`,
           );
+          setErrand((current) =>
+  current
+    ? {
+        ...current,
+        payment_status: response.paymentStatus,
+        app_payment_checkout_status: response.checkoutStatus,
+      }
+    : current,
+);
           if (!active) return;
           setManualPaymentReviewRequired(
             Boolean(response.latestAttempt?.manualReviewRequired) &&
@@ -2985,6 +3003,31 @@ onPress={openRunnerContactActions}
         <Ionicons name="information-circle-outline" size={20} color={colors.textMuted} />
       </Pressable>
     </View>
+    {savedPaymentMethod === "in_app" ? (
+  <Text
+    style={{
+      color:
+        errand?.payment_status === "paid"
+          ? colors.green
+          : manualPaymentReviewRequired
+            ? colors.warning
+            : colors.textMuted,
+      fontSize: 12,
+      fontWeight: "700",
+    }}
+  >
+    {errand?.payment_status === "paid"
+      ? "Paid · M-PESA confirmation received"
+      : manualPaymentReviewRequired
+        ? "Verification required · Do not pay again"
+        : errand?.app_payment_checkout_status === "failed"
+          ? "Payment failed · Not confirmed"
+          : errand?.payment_status === "pending" ||
+              errand?.app_payment_checkout_status === "initiated"
+            ? "Awaiting M-PESA confirmation"
+            : "Payment not yet confirmed"}
+  </Text>
+) : null}
   </View>
 ) : null}
 
