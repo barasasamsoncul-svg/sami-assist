@@ -366,10 +366,16 @@ async function listErrands(request: Request) {
        FROM public.payment_attempts p
        JOIN public.errands e ON e.id=p.errand_id
        JOIN public.users c ON c.id=e.customer_id
-       WHERE p.status='verification_pending'
-          OR (p.status IN ('initiating','pending')
-              AND p.created_at <= now() - interval '3 minutes'
-              AND COALESCE(p.status_check_count,0) >= 2)
+WHERE p.provider='mpesa'
+  AND e.service_payment_method='in_app'
+  AND (
+    p.status='verification_pending'
+    OR (
+      p.status IN ('initiating','pending')
+      AND p.created_at <= now() - interval '3 minutes'
+      AND COALESCE(p.status_check_count,0) >= 2
+    )
+  )
        ORDER BY
          CASE WHEN p.status='verification_pending' THEN 0 ELSE 1 END,
          p.created_at ASC

@@ -54,7 +54,7 @@ export async function POST(request: Request) {
   try {
     await client.query("BEGIN");
     const lookup = await client.query(
-      "SELECT errand_id FROM public.payment_attempts WHERE id=$1::uuid",
+      "SELECT errand_id FROM public.payment_attempts WHERE id=$1::uuid AND provider='mpesa'",
       [attemptId],
     );
     if (!lookup.rowCount) {
@@ -77,7 +77,9 @@ export async function POST(request: Request) {
               amount, checkout_request_id, route_change_id::text AS route_change_id,
               provider_receipt
        FROM public.payment_attempts
-       WHERE id=$1::uuid AND errand_id=$2::uuid
+       WHERE id=$1::uuid
+          AND errand_id=$2::uuid
+          AND provider='mpesa'
        FOR UPDATE`,
       [attemptId, lookup.rows[0].errand_id],
     );
@@ -103,14 +105,16 @@ export async function POST(request: Request) {
              provider_result_description=$2,
              status_check_payload=jsonb_build_object('operationsDecision','verified_failed','adminId',$3::text,'note',$2),
              updated_at=now()
-         WHERE id=$1::uuid`,
+         WHERE id=$1::uuid AND provider='mpesa'`,
         [attemptId, note, admin.id],
       );
 
       const balance = await client.query(
         `SELECT
            COALESCE((SELECT SUM(amount) FROM public.payment_attempts
-             WHERE errand_id=$1::uuid AND status='succeeded'),0)
+            WHERE errand_id=$1::uuid
+                 AND provider='mpesa'
+                 AND status='succeeded'),0)
            + COALESCE((SELECT SUM(amount) FROM public.payment_records
              WHERE errand_id=$1::uuid AND record_type='service_payment'
                AND method='M-Pesa' AND status IN ('recorded','reconciled')
@@ -163,7 +167,9 @@ export async function POST(request: Request) {
 
     const duplicate = await client.query(
       `SELECT id FROM public.payment_attempts
-       WHERE provider_receipt=$1 AND id<>$2::uuid
+       WHERE provider='mpesa'
+          AND provider_receipt=$1
+          AND id<>$2::uuid
        UNION ALL
        SELECT id FROM public.payment_records
        WHERE method='M-Pesa' AND reference=$1 AND record_type='service_payment'
@@ -181,7 +187,7 @@ export async function POST(request: Request) {
            provider_result_description=$3,
            status_check_payload=jsonb_build_object('operationsDecision','verified_success','adminId',$4::text,'note',$3),
            updated_at=now()
-       WHERE id=$1::uuid`,
+       WHERE id=$1::uuid AND provider='mpesa'`,
       [attempt.id, receipt, note, admin.id],
     );
     await client.query(
@@ -228,7 +234,9 @@ export async function POST(request: Request) {
     const balance = await client.query(
       `SELECT
          COALESCE((SELECT SUM(amount) FROM public.payment_attempts
-           WHERE errand_id=$1::uuid AND status='succeeded'),0)
+          WHERE errand_id=$1::uuid
+                 AND provider='mpesa'
+                 AND status='succeeded'),0)
          + COALESCE((SELECT SUM(amount) FROM public.payment_records
            WHERE errand_id=$1::uuid AND record_type='service_payment'
              AND method='M-Pesa' AND status IN ('recorded','reconciled')
