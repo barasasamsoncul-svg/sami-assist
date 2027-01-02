@@ -18,8 +18,9 @@ export async function POST(request: Request) {
   const candidates = await customerQuery<{ id: string }>(
     `SELECT id::text AS id
      FROM public.payment_attempts
-     WHERE status IN ('initiating','pending','verification_pending')
-       AND created_at <= now() - interval '90 seconds'
+     WHERE provider='mpesa'
+  AND status IN ('initiating','pending','verification_pending')
+  AND created_at <= now() - interval '90 seconds'
        AND (last_status_checked_at IS NULL OR last_status_checked_at <= now() - interval '60 seconds')
      ORDER BY COALESCE(last_status_checked_at, created_at) ASC, created_at ASC
      LIMIT 3`,
