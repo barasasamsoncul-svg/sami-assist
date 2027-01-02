@@ -1,6 +1,5 @@
 import { after, NextResponse } from "next/server";
 import { queueAllRemainingMpesRefunds } from "@/lib/payments/mpesa/refund-queue";
-import { loadEnabledPesapalConfig } from "@/lib/payments/providers/pesapal-runtime-config";
 import { describeRefundSummary, getErrandRefundSummary } from "@/lib/payments/mpesa/refund-summary";
 import bcrypt from "bcryptjs";
 import { createHash, createHmac, randomBytes } from "node:crypto";
@@ -250,13 +249,35 @@ export async function GET(request: Request) {
       return error("Database connectivity or schema check failed.", 503);
     }
   }
-  if (action === "paymentMethods") {
-    const pesapalInApp = await loadEnabledPesapalConfig().then(Boolean).catch(() => false);
-    return NextResponse.json(
-      { paymentMethods: { cash: true, pesapalInApp } },
-      { headers: { "Cache-Control": "no-store" } },
+if (action === "paymentMethods") {
+  const required = [
+    "MPESA_SHORTCODE",
+    "MPESA_CONSUMER_KEY",
+    "MPESA_CONSUMER_SECRET",
+    "MPESA_PASSKEY",
+    "MPESA_CALLBACK_TOKEN",
+  ];
+
+  const missing = required.some(
+    (key) => !process.env[key]?.trim(),
+  );
+
+  const transactionType =
+    process.env.MPESA_TRANSACTION_TYPE?.trim() ||
+    "CustomerPayBillOnline";
+
+  const mpesaInApp =
+    !missing &&
+    ["CustomerPayBillOnline", "CustomerBuyGoodsOnline"].includes(
+      transactionType,
     );
-  }
+
+  return NextResponse.json(
+    { paymentMethods: { cash: true, mpesaInApp } },
+    { headers: { "Cache-Control": "no-store" } },
+  );
+}
+
   if (action === "pricing") {
     try {
       const r = await query("SELECT category,service_name,base_fee,commission_rate,low_priority_multiplier,standard_priority_multiplier,high_priority_multiplier,urgent_priority_multiplier,distance_rate_per_km,small_item_fee,medium_item_fee,large_item_fee,bulky_item_fee,value_surcharge_threshold,value_surcharge_rate FROM service_pricing WHERE enabled=true ORDER BY category");
@@ -1779,7 +1800,32 @@ if (dispatchHost && cronSecret) {
     if (title.length < 3 || description.length < 5 || serviceArea.length < 2 || !allowed.has(category)) return error("Check the task title, details, category and service area.");
     if (!Number.isFinite(distanceKm) || distanceKm < 0 || distanceKm > 500) return error("Enter an estimated end-to-end travel distance between 0 and 500 km.");
     if ((pickup || destination) && distanceKm <= 0) return error("Enter the estimated route distance when a pickup or destination is provided.");
-    if (servicePaymentMethod === "in_app" && !(await loadEnabledPesapalConfig().then(Boolean).catch(() => false))) return error("Online payment is temporarily unavailable. Choose Cash or try again later.",503);
+    if (servicePaymentMethod === "in_app") {
+  const requiredMpesaSettings = [
+    "MPESA_SHORTCODE",
+    "MPESA_CONSUMER_KEY",
+    "MPESA_CONSUMER_SECRET",
+    "MPESA_PASSKEY",
+    "MPESA_CALLBACK_TOKEN",
+  ];
+
+  const transactionType =
+    process.env.MPESA_TRANSACTION_TYPE?.trim() ||
+    "CustomerPayBillOnline";
+
+  const mpesaConfigured =
+    requiredMpesaSettings.every((key) => Boolean(process.env[key]?.trim())) &&
+    ["CustomerPayBillOnline", "CustomerBuyGoodsOnline"].includes(
+      transactionType,
+    );
+
+  if (!mpesaConfigured) {
+    return error(
+      "M-PESA online payment is temporarily unavailable. Choose Cash or try again later.",
+      503,
+    );
+  }
+}
     if (itemBudget !== null && (!Number.isFinite(itemBudget) || itemBudget < 0 || itemBudget > 100000000)) return error("Enter a valid estimated seller/goods budget.");
     if (due && (!Number.isFinite(due.getTime()) || due.getTime() < Date.now() - 86400000)) return error("Choose a valid due date.");
     try {
