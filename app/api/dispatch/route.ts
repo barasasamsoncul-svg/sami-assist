@@ -535,8 +535,7 @@ if (action === "paymentMethods") {
         );
       } else {
         result = await query(
-          "SELECT pr.*,e.public_code,e.title,e.status AS errand_status,c.full_name AS customer_name FROM payment_records pr JOIN errands e ON e.id=pr.errand_id JOIN users c ON c.id=e.customer_id WHERE e.customer_id=$1 AND pr.record_type IN ('service_payment','seller_payment','refund') ORDER BY pr.created_at DESC LIMIT 150",
-          [user.id]
+          "SELECT pr.*,e.public_code,e.title,e.status AS errand_status,c.full_name AS customer_name FROM payment_records pr JOIN errands e ON e.id=pr.errand_id JOIN users c ON c.id=e.customer_id WHERE e.customer_id=$1 AND pr.record_type IN ('service_payment','refund') AND pr.method = 'M-Pesa'ORDER BY pr.created_at DESC LIMIT 150"
         );
       }
       return NextResponse.json({ payments: result.rows });
