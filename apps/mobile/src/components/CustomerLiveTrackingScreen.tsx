@@ -1117,7 +1117,7 @@ const sheetPanResponder = useMemo(
     } catch (cause) {
       const message = cause instanceof Error
         ? cause.message
-        : "Safaricom could not be reached. Your payment remains protected from a duplicate charge.";
+        : "The payment provider could not be reached. Your payment remains protected from a duplicate charge.";
       setPaymentReconciliationError(message);
     } finally {
       setPaymentReconciliationBusy(false);
@@ -1644,12 +1644,12 @@ const savedPaymentMethod =
 
 const paymentMethodLabel =
   savedPaymentMethod === "in_app"
-    ? "M-PESA"
+    ? "Online payment"
     : "Cash";
 
 const paymentIcon =
   savedPaymentMethod === "in_app"
-    ? "phone-portrait-outline"
+    ? "card-outline"
     : "cash-outline";
 
 const rawServiceFeeAmount = errand?.service_fee_amount;
@@ -2904,10 +2904,10 @@ onPress={openRunnerContactActions}
         gap: spacing.sm,
       }}>
         <Text style={{ color: colors.text, fontSize: 13, fontWeight: "900" }}>
-          M-PESA payment needs verification
+          Online payment needs attention
         </Text>
         <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
-          Safaricom has not returned a final result yet. SaMi can check the original payment request again. This does not start a new M-PESA charge.
+          The payment provider has not returned a final result yet. SaMi can check the original payment request again. This does not start a new charge.
         </Text>
         {paymentReconciliationError ? (
           <Text style={{ color: colors.warning, fontSize: 12, lineHeight: 18 }}>
@@ -2933,7 +2933,7 @@ onPress={openRunnerContactActions}
             <ActivityIndicator color={colors.white} />
           ) : (
             <Text style={{ color: colors.white, fontSize: 13, fontWeight: "900" }}>
-              Check M-PESA payment
+              Check payment status
             </Text>
           )}
         </Pressable>

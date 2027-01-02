@@ -118,14 +118,18 @@ test("public IPN accepts GET and POST, but queries Pesapal status before recordi
   assert.doesNotMatch(route, /MPESA_CALLBACK_TOKEN|x-pesapal-signature/i);
 });
 
-test("IPN code does not trust the notification as a payment result or release Runner dispatch", () => {
+test("Pesapal IPN verifies the provider status before settlement and dispatch release", () => {
   const route = read("../app/api/payments/pesapal/ipn/route.ts");
-  const afterVerification = route.slice(route.indexOf("const client = await databasePool().connect();"));
-  assert.match(afterVerification, /provider_status_code/);
-  assert.match(afterVerification, /status_check_payload/);
-  assert.ok(afterVerification.includes("mark an errand paid or dispatch a Runner"));
-  assert.doesNotMatch(afterVerification, /UPDATE public\.errands[\s\S]*payment_status\s*=\s*'paid'/);
-  assert.doesNotMatch(afterVerification, /INSERT INTO public\.customer_runner_dispatch_outbox/);
+  const settlement = route.indexOf('if (effectiveOutcome === "verified_success" && attemptStatus === "succeeded")');
+  const ledger = route.indexOf("INSERT INTO public.payment_records", settlement);
+  const paid = route.indexOf("payment_status='paid'", settlement);
+  const dispatch = route.indexOf("INSERT INTO public.customer_runner_dispatch_outbox", settlement);
+  assert.ok(settlement > 0 && ledger > settlement && paid > ledger && dispatch > paid);
+  assert.ok(route.includes("getPesapalTransactionStatus(credentials, notification.orderTrackingId)"));
+  assert.match(route, /verifyPesapalTransaction\(/);
+  assert.match(route, /provider_order_tracking_id, provider_status_code/);
+  assert.match(route, /paymentProvider: "pesapal"/);
+  assert.match(route, /alreadySettledByThisAttempt/);
 });
 
 test("IPN status verification is bound to the configured environment and credential version", () => {

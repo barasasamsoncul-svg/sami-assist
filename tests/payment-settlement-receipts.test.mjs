@@ -173,6 +173,6 @@ test("M-PESA is never initiated at the end of a trip", () => {
   const screen = read("../apps/mobile/app/(app)/errand/[id]/completion-payment.tsx");
   assert.ok(!screen.includes("/api/payments/mpesa/checkout"));
   assert.ok(!screen.includes("startMpesPayment"));
-  assert.ok(screen.includes("Upfront M-PESA payment was not confirmed"));
+  assert.ok(screen.includes("Upfront online payment was not confirmed"));
   assert.ok(screen.includes("Pay your Runner in cash"));
 });

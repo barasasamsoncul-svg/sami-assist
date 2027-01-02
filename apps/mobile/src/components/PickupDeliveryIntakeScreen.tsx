@@ -10,6 +10,7 @@ import {
   Image,
   Keyboard,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -102,13 +103,7 @@ type CreatedErrandResponse = {
 type PaymentMethodsResponse = {
   paymentMethods?: {
     cash?: boolean;
-    mpesaInApp?: boolean;
-  };
-};
-
-type CurrentUserResponse = {
-  user?: {
-    phone?: string | null;
+    pesapalInApp?: boolean;
   };
 };
 
@@ -151,23 +146,6 @@ const TRANSPORT_DETAILS: Record<
   },
 };
 
-function normalizeKenyanPhone(value: string): string | null {
-  const digits = value.replace(/\D/g, "");
-
-  let nationalNumber = digits;
-
-  if (digits.startsWith("254")) {
-    nationalNumber = digits.slice(3);
-  } else if (digits.startsWith("0")) {
-    nationalNumber = digits.slice(1);
-  }
-
-  if (!/^[17]\d{8}$/.test(nationalNumber)) {
-    return null;
-  }
-
-  return `+254${nationalNumber}`;
-}
 
 function toKenyanLocalNumber(value: string): string {
   const digits = value.replace(/\D/g, "");
@@ -353,8 +331,6 @@ export default function PickupDeliveryIntakeScreen({
         : "cash",
     );
 
-  const [mpesaPhone, setMpesaPhone] = useState("");
-
   useEffect(() => {
     if (!routeOverride) return;
     setAccountMode(routeOverride.accountMode);
@@ -383,7 +359,7 @@ export default function PickupDeliveryIntakeScreen({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
 
-  const [mpesaAvailable, setMpesaAvailable] =
+  const [onlinePaymentAvailable, setMpesaAvailable] =
     useState(false);
 
   const [createdErrandId, setCreatedErrandId] =
@@ -413,7 +389,7 @@ export default function PickupDeliveryIntakeScreen({
         if (!active) return;
 
         const available =
-          result.paymentMethods?.mpesaInApp === true;
+          result.paymentMethods?.pesapalInApp === true;
 
         setMpesaAvailable(available);
 
@@ -428,19 +404,7 @@ export default function PickupDeliveryIntakeScreen({
         setPaymentMethod("cash");
       });
 
-    dispatchGet<CurrentUserResponse>("me")
-      .then((result) => {
-        if (!active) return;
-
-        const currentPhone = result.user?.phone || "";
-
-        if (currentPhone) {
-          setMpesaPhone(toKenyanLocalNumber(currentPhone));
-        }
-      })
-      .catch(() => undefined);
-
-    return () => {
+return () => {
       active = false;
     };
   }, []);
@@ -490,7 +454,7 @@ export default function PickupDeliveryIntakeScreen({
   function openPaymentMethodOverlay() {
     const methods: PaymentMethod[] = [
       "cash",
-      ...(mpesaAvailable ? ["in_app" as const] : []),
+      ...(onlinePaymentAvailable ? ["in_app" as const] : []),
     ];
 
     showOverlay({
@@ -534,7 +498,7 @@ export default function PickupDeliveryIntakeScreen({
                   name={
                     method === "cash"
                       ? "cash-outline"
-                      : "phone-portrait-outline"
+                      : "card-outline"
                   }
                   size={22}
                   color={colors.blue}
@@ -548,7 +512,7 @@ export default function PickupDeliveryIntakeScreen({
                     fontWeight: "800",
                   }}
                 >
-                  {method === "cash" ? "Cash" : "M-PESA"}
+                  {method === "cash" ? "Cash" : "Online payment"}
                 </Text>
 
                 <Ionicons
@@ -727,25 +691,9 @@ export default function PickupDeliveryIntakeScreen({
       }
     }
 
-    let normalizedMpesaPhone: string | null = null;
-
-    if (paymentMethod === "in_app") {
-      if (!mpesaAvailable) {
-        showReviewWarning(
-          "M-PESA in-app payment is currently unavailable. Select Cash to continue.",
-        );
-        return;
-      }
-
-      normalizedMpesaPhone =
-        normalizeKenyanPhone(mpesaPhone);
-
-      if (!normalizedMpesaPhone) {
-        showReviewError(
-          "Enter a valid Kenyan M-PESA phone number.",
-        );
-        return;
-      }
+    if (paymentMethod === "in_app" && !onlinePaymentAvailable) {
+      showReviewWarning("Online payment is currently unavailable. Select Cash to continue.");
+      return;
     }
 
     const safePickupLabel =
@@ -853,7 +801,7 @@ export default function PickupDeliveryIntakeScreen({
 
       let needsAttention = false;
 
-      // Starting an M-PESA prompt happens only after the errand
+      // Starting an online payment prompt happens only after the errand
       // has been successfully saved by createErrand.
       if (
         paymentMethod === "in_app" &&
@@ -861,27 +809,20 @@ export default function PickupDeliveryIntakeScreen({
       ) {
         try {
           const checkout = await apiRequest<{
+            ok?: boolean;
             message?: string;
-            CustomerMessage?: string;
-          }>(
-            "/api/payments/mpesa/checkout",
-            {
-              method: "POST",
-              body: {
-                errandId,
-                phone: normalizedMpesaPhone,
-              },
-            },
-          );
-
-          feedback =
-            checkout.CustomerMessage ||
-            checkout.message ||
-            "The M-PESA payment prompt was requested. Follow the prompt on your phone. Payment is not confirmed until SaMi receives confirmation.";
+            redirectUrl?: string;
+          }>("/api/payments/pesapal/checkout", {
+            method: "POST",
+            body: { errandId },
+          });
+          if (!checkout.redirectUrl) throw new Error(checkout.message || "Pesapal did not return its hosted checkout URL.");
+          await Linking.openURL(checkout.redirectUrl);
+          feedback = checkout.message || "Pesapal checkout was opened. Payment is not confirmed until SaMi verifies it.";
         } catch {
           needsAttention = true;
           feedback =
-            "Your delivery request was saved, but the M-PESA prompt could not be started. Open your request to check payment status and retry.";
+            "Your delivery request was saved, but Pesapal checkout could not be opened. Open your request to check payment status before retrying.";
         }
       }
 
@@ -1104,7 +1045,7 @@ function goBackToRoute() {
             {paymentNeedsAttention ? (
               <View style={common.error}>
                 <Text style={{ color: colors.red, lineHeight: 20 }}>
-                  M-PESA needs your attention. Check the payment status in the request before trying again.
+                  Online payment needs your attention. Check the payment status in the request before trying again.
                 </Text>
               </View>
             ) : null}
@@ -1695,69 +1636,12 @@ function goBackToRoute() {
                 SaMi's service terms and applicable laws.
               </Text>
             </View>
-
-            {/* M-PESA PHONE */}
+            {/* HOSTED ONLINE CHECKOUT */}
             {paymentMethod === "in_app" ? (
               <View style={common.card}>
-                <Text
-                  style={{
-                    color: colors.text,
-                    fontSize: 16,
-                    fontWeight: "900",
-                  }}
-                >
-                  M-PESA payment number
-                </Text>
-
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: spacing.sm,
-                  }}
-                >
-                  <View
-                    style={{
-                      minHeight: 50,
-                      paddingHorizontal: spacing.md,
-                      borderRadius: 13,
-                      borderWidth: 1,
-                      borderColor: colors.border,
-                      justifyContent: "center",
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: colors.text,
-                        fontWeight: "800",
-                      }}
-                    >
-                      +254
-                    </Text>
-                  </View>
-
-                  <TextInput
-                    value={mpesaPhone}
-                    onChangeText={(value) =>
-                      setMpesaPhone(
-                        value.replace(/[^\d]/g, "").slice(0, 10),
-                      )
-                    }
-                    placeholder="Phone number"
-                    placeholderTextColor={colors.muted}
-                    keyboardType="phone-pad"
-                    maxLength={10}
-                    style={[
-                      common.input,
-                      { flex: 1 },
-                    ]}
-                  />
-                </View>
-
+                <Text style={{ color: colors.text, fontSize: 16, fontWeight: "900" }}>Online payment</Text>
                 <Text style={common.subtitle}>
-                  SaMi will request the service-fee payment
-                  through an M-PESA prompt. Payment is not
-                  confirmed until the payment provider confirms it.
+                  SaMi will open Pesapal's secure checkout. Choose an available payment method there. Your errand is sent to Runner dispatch only after SaMi verifies the payment.
                 </Text>
               </View>
             ) : null}
@@ -1882,7 +1766,7 @@ function goBackToRoute() {
                   name={
                     paymentMethod === "cash"
                       ? "cash-outline"
-                      : "phone-portrait-outline"
+                      : "card-outline"
                   }
                   size={19}
                   color={colors.text}
@@ -1897,7 +1781,7 @@ function goBackToRoute() {
                     fontWeight: "800",
                   }}
                 >
-                  {paymentMethod === "cash" ? "Cash" : "M-PESA"}
+                  {paymentMethod === "cash" ? "Cash" : "Online payment"}
                 </Text>
 
                 <Ionicons

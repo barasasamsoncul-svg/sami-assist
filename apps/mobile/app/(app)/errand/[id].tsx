@@ -466,7 +466,7 @@ export default function ErrandDetailScreen() {
   const paymentMethod = isCancelled
     ? "No payment"
     : errand?.service_payment_method === "in_app"
-      ? "M-Pesa"
+      ? "Online payment"
       : errand?.service_payment_method === "cash"
         ? "Cash"
         : servicePaymentRecords[0]?.method || "Not recorded";

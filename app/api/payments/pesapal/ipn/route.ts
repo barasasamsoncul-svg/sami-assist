@@ -38,6 +38,7 @@ type AttemptRow = {
   provider_merchant_reference: string | null;
   provider_ipn_notification_id: string | null;
   provider_order_tracking_id: string | null;
+  provider_status_code: number | null;
 };
 
 type ConfigRow = {
@@ -196,7 +197,7 @@ async function setInboxResult(input: {
   );
 }
 
-async function processNotification(notification: Notification) {
+async function processNotification(notification: Notification, requestOrigin: string) {
   // Pesapal sends RECURRING for subscription events. SaMi's errand payments do
   // not use subscriptions; acknowledge rather than creating a false payment.
   if (notification.orderNotificationType !== "IPNCHANGE") {
@@ -218,7 +219,7 @@ async function processNotification(notification: Notification) {
               customer_id::text AS customer_id, status, amount, currency,
               provider_environment, provider_config_version,
               provider_merchant_reference, provider_ipn_notification_id,
-              provider_order_tracking_id
+              provider_order_tracking_id, provider_status_code
        FROM public.payment_attempts
        WHERE provider='pesapal' AND provider_order_tracking_id=$1
        LIMIT 1`,
@@ -357,6 +358,7 @@ async function processNotification(notification: Notification) {
   };
 
   const client = await databasePool().connect();
+  let shouldWakeDispatch = false;
   try {
     await client.query("BEGIN");
     const locked = await client.query<AttemptRow>(
@@ -364,7 +366,7 @@ async function processNotification(notification: Notification) {
               customer_id::text AS customer_id, status, amount, currency,
               provider_environment, provider_config_version,
               provider_merchant_reference, provider_ipn_notification_id,
-              provider_order_tracking_id
+              provider_order_tracking_id, provider_status_code
        FROM public.payment_attempts
        WHERE id=$1::uuid AND provider='pesapal'
        FOR UPDATE`,
@@ -408,12 +410,15 @@ async function processNotification(notification: Notification) {
       return acknowledgement(notification, 200, "The payment correlation changed during verification and requires operations review.");
     }
 
-    const lockedVerification = verifyPesapalTransaction({
+    const verifiedStatus = verifyPesapalTransaction({
       orderTrackingId: current.provider_order_tracking_id || notification.orderTrackingId,
       merchantReference: current.provider_merchant_reference || "",
       amount: Number(current.amount),
       currency: String(current.currency || "KES").trim(),
     }, providerStatus);
+    const lockedVerification = current.provider_status_code === 3 && verifiedStatus.outcome === "verified_success"
+      ? { outcome: "needs_review" as const, reason: "Pesapal previously reported that this transaction was reversed; the contradictory completed status requires finance reconciliation." }
+      : verifiedStatus;
     const terminalProtection = protectPesapalTerminalAttempt(current.status, lockedVerification.outcome);
     const effectiveOutcome = terminalProtection.outcome;
     const effectiveReason = terminalProtection.outcome === "needs_review"
@@ -421,19 +426,24 @@ async function processNotification(notification: Notification) {
       : lockedVerification.reason;
     providerPayload = { ...providerPayload, verificationReason: effectiveReason };
 
-    const attemptStatus = current.status === "succeeded" || current.status === "failed" || current.status === "verification_pending"
+    const attemptStatus = current.status === "succeeded" || current.status === "failed"
       ? current.status
-      : effectiveOutcome === "verified_failed"
-        ? "failed"
-        : effectiveOutcome === "needs_review" || effectiveOutcome === "verified_reversed"
-          ? "verification_pending"
-          : "pending";
+      : current.status === "verification_pending" && effectiveOutcome === "verified_pending"
+        ? "verification_pending"
+        : effectiveOutcome === "verified_success"
+          ? "succeeded"
+          : effectiveOutcome === "verified_failed"
+            ? "failed"
+            : effectiveOutcome === "needs_review" || effectiveOutcome === "verified_reversed"
+              ? "verification_pending"
+              : "pending";
 
     await client.query(
       `UPDATE public.payment_attempts
        SET status=$2,
            provider_status_code=$3,
            provider_confirmation_code=COALESCE(NULLIF($4,''),provider_confirmation_code),
+           provider_receipt=COALESCE(NULLIF($4,''),provider_receipt),
            provider_payment_method=COALESCE(NULLIF($5,''),provider_payment_method),
            provider_payment_account=COALESCE(NULLIF($6,''),provider_payment_account),
            provider_result_description=$7,
@@ -453,6 +463,180 @@ async function processNotification(notification: Notification) {
         JSON.stringify(providerPayload),
       ],
     );
+
+    if (effectiveOutcome === "verified_success" && attemptStatus === "succeeded") {
+      const errandResult = await client.query<{
+        status: string;
+        provider_id: string | null;
+        service_payment_method: string;
+        payment_status: string;
+        payment_method: string | null;
+        payment_reference: string | null;
+        app_payment_reference: string | null;
+        service_fee_amount: string | number;
+        public_code: string;
+      }>(
+        `SELECT status, provider_id::text AS provider_id,
+                service_payment_method, payment_status, payment_method,
+                payment_reference, app_payment_reference,
+                service_fee_amount, public_code
+         FROM public.errands WHERE id=$1::uuid FOR UPDATE`,
+        [attempt.errand_id],
+      );
+      const paidErrand = errandResult.rows[0];
+      const confirmation = providerStatus.confirmationCode || notification.orderTrackingId;
+      const alreadySettledByThisAttempt = current.status === "succeeded" &&
+        paidErrand?.payment_status === "paid" &&
+        paidErrand.payment_method === "Pesapal" &&
+        (paidErrand.payment_reference === confirmation ||
+         paidErrand.app_payment_reference === notification.orderTrackingId);
+      if (alreadySettledByThisAttempt) {
+        await client.query(
+          `UPDATE public.pesapal_ipn_inbox
+           SET verification_status='verified_success', provider_status_code=$2,
+               provider_status_payload=$3::jsonb, last_error=NULL,
+               attempt_count=attempt_count+1, verified_at=now(), updated_at=now()
+           WHERE id=$1::uuid`,
+          [inboxId, providerStatus.statusCode, JSON.stringify(providerPayload)],
+        );
+        await client.query("COMMIT");
+        return acknowledgement(notification, 200, "Pesapal payment was already verified and settled.");
+      }
+      const amountMatches = Boolean(paidErrand) &&
+        Math.abs(Number(current.amount) - Number(paidErrand.service_fee_amount)) <= 0.01;
+      const canRelease = Boolean(paidErrand) &&
+        paidErrand.status === "requested" &&
+        paidErrand.provider_id === null &&
+        paidErrand.service_payment_method === "in_app" &&
+        paidErrand.payment_status !== "paid" && amountMatches;
+      await client.query(
+        `INSERT INTO public.payment_records
+          (errand_id, recorded_by, record_type, amount, currency, method,
+           reference, status, notes, idempotency_key)
+         VALUES ($1::uuid,$2::uuid,'service_payment',$3,'KES','Pesapal',
+                 $4,'recorded',$5,$6)
+         ON CONFLICT (errand_id,idempotency_key) DO NOTHING`,
+        [
+          attempt.errand_id,
+          attempt.customer_id,
+          Number(current.amount),
+          confirmation,
+          canRelease
+            ? "Confirmed by Pesapal after authoritative server-side transaction verification."
+            : "Confirmed by Pesapal but the errand was not eligible for automatic Runner release; operations review required.",
+          `pesapal-${notification.orderTrackingId}`,
+        ],
+      );
+
+      if (canRelease) {
+        await client.query(
+          `UPDATE public.errands
+           SET payment_status='paid', payment_method='Pesapal',
+               payment_reference=$2, app_payment_reference=$3,
+               app_payment_checkout_status='succeeded',
+               paid_at=COALESCE(paid_at,now()),
+               version=version+1, updated_at=now()
+           WHERE id=$1::uuid AND service_payment_method='in_app'`,
+          [attempt.errand_id, confirmation, notification.orderTrackingId],
+        );
+        await client.query(
+          `INSERT INTO public.customer_runner_dispatch_outbox
+            (errand_id,event_type,payload)
+           VALUES ($1::uuid,'dispatch_requested',$2::jsonb)
+           ON CONFLICT (errand_id) DO NOTHING`,
+          [attempt.errand_id, JSON.stringify({
+            customerErrandRef: attempt.errand_id,
+            publicCode: paidErrand!.public_code,
+            eventType: "dispatch_requested",
+            paymentConfirmed: true,
+            paymentProvider: "pesapal",
+          })],
+        );
+        shouldWakeDispatch = true;
+        await client.query(
+          `INSERT INTO public.errand_events
+            (errand_id,actor_id,event_type,from_status,to_status,note,metadata)
+           VALUES ($1::uuid,$2::uuid,'service_payment_succeeded',$3,$3,
+             'Pesapal confirmed the upfront SaMi service fee. The errand has been released to Runner dispatch.',$4::jsonb)`,
+          [attempt.errand_id, attempt.customer_id, paidErrand!.status, JSON.stringify({
+            provider: "pesapal", paymentAttemptId: attempt.id,
+            orderTrackingId: notification.orderTrackingId,
+            merchantReference: notification.orderMerchantReference,
+            confirmationCode: confirmation, amount: Number(current.amount),
+          })],
+        );
+        await client.query(
+          `INSERT INTO public.notifications(user_id,kind,title,body,href,entity_type,entity_id)
+           VALUES ($1::uuid,'payment','Online payment confirmed',$2,'/','errand',$3::uuid)`,
+          [attempt.customer_id, paidErrand!.public_code + " · Pesapal confirmed your service-fee payment.", attempt.errand_id],
+        );
+      } else {
+        await client.query(
+          `UPDATE public.errands
+           SET app_payment_checkout_status='verification_pending',
+               version=version+1, updated_at=now()
+           WHERE id=$1::uuid AND payment_status<>'paid'`,
+          [attempt.errand_id],
+        );
+        await client.query(
+          `INSERT INTO public.errand_events
+            (errand_id,actor_id,event_type,from_status,to_status,note,metadata)
+           SELECT $1::uuid,$2::uuid,'pesapal_payment_review_required',e.status,e.status,
+             'Pesapal confirmed a payment, but the errand was not eligible for automatic Runner release. Operations must reconcile the payment.',$3::jsonb
+           FROM public.errands e WHERE e.id=$1::uuid`,
+          [attempt.errand_id, attempt.customer_id, JSON.stringify({
+            provider: "pesapal", paymentAttemptId: attempt.id,
+            orderTrackingId: notification.orderTrackingId,
+            confirmationCode: confirmation,
+            reason: !paidErrand ? "errand_missing" : !amountMatches ? "amount_mismatch" : "errand_not_dispatchable",
+          })],
+        );
+        await client.query(
+          `INSERT INTO public.notifications(user_id,kind,title,body,href,entity_type,entity_id)
+           SELECT u.id,'payment_review','Pesapal payment needs review',$2,'/admin/payments','errand',$3::uuid
+           FROM public.users u WHERE u.role='admin' AND u.is_active=true`,
+          [attempt.customer_id, (paidErrand?.public_code || "SaMi errand") + " · Pesapal confirmed funds but automatic dispatch was blocked. Review the payment before taking another payment.", attempt.errand_id],
+        );
+      }
+    } else if (effectiveOutcome === "verified_failed" && attemptStatus === "failed") {
+      await client.query(
+        `UPDATE public.errands
+         SET payment_status='unpaid', app_payment_checkout_status='failed',
+             version=version+1, updated_at=now()
+         WHERE id=$1::uuid AND payment_status<>'paid'`,
+        [attempt.errand_id],
+      );
+      await client.query(
+        `INSERT INTO public.errand_events
+          (errand_id,actor_id,event_type,from_status,to_status,note,metadata)
+         SELECT $1::uuid,$2::uuid,'service_payment_failed',e.status,e.status,$3,$4::jsonb
+         FROM public.errands e WHERE e.id=$1::uuid`,
+        [attempt.errand_id, attempt.customer_id, "Pesapal confirmed that the hosted payment failed.", JSON.stringify({ provider: "pesapal", paymentAttemptId: attempt.id, orderTrackingId: notification.orderTrackingId, statusCode: providerStatus.statusCode })],
+      );
+    } else if (effectiveOutcome === "needs_review" || effectiveOutcome === "verified_reversed") {
+      await client.query(
+        `UPDATE public.errands
+         SET app_payment_checkout_status='verification_pending',
+             version=version+1, updated_at=now()
+         WHERE id=$1::uuid AND payment_status<>'paid'`,
+        [attempt.errand_id],
+      );
+      await client.query(
+        `INSERT INTO public.notifications(user_id,kind,title,body,href,entity_type,entity_id)
+         SELECT admin.id,'payment_review','Pesapal payment needs operations review',$2,
+                '/admin/payments','errand',$3::uuid
+         FROM public.users admin
+         WHERE admin.role='admin' AND admin.is_active=true
+           AND NOT EXISTS (
+             SELECT 1 FROM public.notifications n
+             WHERE n.user_id=admin.id AND n.kind='payment_review'
+               AND n.entity_type='errand' AND n.entity_id=$3::uuid
+               AND n.body LIKE '%' || $4 || '%'
+           )`,
+        [attempt.customer_id, `Errand ${attempt.errand_id} · ${effectiveReason}`, attempt.errand_id, notification.orderTrackingId],
+      );
+    }
+
     await client.query(
       `UPDATE public.pesapal_ipn_inbox
        SET verification_status=$2, provider_status_code=$3,
@@ -463,9 +647,19 @@ async function processNotification(notification: Notification) {
     );
     await client.query("COMMIT");
 
-    // This phase only verifies and durably records provider state. It does not
-    // mark an errand paid or dispatch a Runner. The settlement/release worker is
-    // added with the checkout integration phase after these records are tested.
+    if (shouldWakeDispatch) {
+      const secret = process.env.CRON_SECRET?.trim();
+      const baseUrl = process.env.APP_URL?.trim() || requestOrigin;
+      if (secret) {
+        void fetch(new URL("/api/internal/runner-dispatch", baseUrl), {
+          method: "POST",
+          headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ errandId: attempt.errand_id }),
+          cache: "no-store",
+          signal: AbortSignal.timeout(8000),
+        }).catch((cause) => console.error("[SaMi Pesapal] Dispatch wake failed; outbox recovery remains active.", cause instanceof Error ? cause.message : "unknown"));
+      }
+    }
     return acknowledgement(notification, 200, `Pesapal status verified: ${effectiveOutcome}.`);
   } catch (cause) {
     await client.query("ROLLBACK").catch(() => undefined);
@@ -477,7 +671,7 @@ async function processNotification(notification: Notification) {
 }
 
 export async function GET(request: Request) {
-  return processNotification(parseGetNotification(request));
+  return processNotification(parseGetNotification(request), new URL(request.url).origin);
 }
 
 export async function POST(request: Request) {
@@ -488,5 +682,5 @@ export async function POST(request: Request) {
       headers: { "Cache-Control": "no-store, private" },
     });
   }
-  return processNotification(notification);
+  return processNotification(notification, new URL(request.url).origin);
 }

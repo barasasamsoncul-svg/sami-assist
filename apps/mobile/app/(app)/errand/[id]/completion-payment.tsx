@@ -167,7 +167,7 @@ export default function CustomerCompletionPaymentScreen() {
                   {formatAmount(payment.amount, payment.currency)}
                 </Text>
                 <Text style={{ color: "#E5D1A0", fontSize: 12, fontWeight: "700" }}>
-                  {payment.paymentMethod === "cash" ? "Cash payment" : "M-PESA payment"}
+                  {payment.paymentMethod === "cash" ? "Cash payment" : "online payment"}
                 </Text>
               </View>
 
@@ -188,7 +188,7 @@ export default function CustomerCompletionPaymentScreen() {
                   </View>
                   <Text style={{ color: colors.text, fontSize: 13, lineHeight: 19 }}>
                     {isInApp
-                      ? "M-PESA confirmed your payment."
+                      ? "Pesapal confirmed your payment."
                       : "Your Runner recorded the cash payment."}
                     {" "}Waiting for the Runner to finish the errand before your rating screen opens.
                   </Text>
@@ -228,7 +228,7 @@ export default function CustomerCompletionPaymentScreen() {
                     Additional stop charge · cash due
                   </Text>
                   <Text style={{ color: colors.text, fontSize: 13, lineHeight: 19 }}>
-                    Your original M-PESA payment remains confirmed. The Runner must collect {formatAmount(payment.cashOutstandingAmount, payment.currency)} in cash for the approved additional stop before the errand can be completed.
+                    Your original online payment remains confirmed. The Runner must collect {formatAmount(payment.cashOutstandingAmount, payment.currency)} in cash for the approved additional stop before the errand can be completed.
                   </Text>
                   <Text style={{ color: colors.textMuted, fontSize: 12 }}>
                     Cash recorded: {formatAmount(payment.cashCollectedAmount, payment.currency)} of {formatAmount(payment.cashDueAmount, payment.currency)}
@@ -250,17 +250,17 @@ export default function CustomerCompletionPaymentScreen() {
                   gap: spacing.md,
                 }}>
                   <Text style={{ color: colors.text, fontSize: 15, fontWeight: "900" }}>
-                    Upfront M-PESA payment was not confirmed
+                    Upfront online payment was not confirmed
                   </Text>
                   <Text style={{ color: colors.text, fontSize: 13, lineHeight: 19 }}>
-                    SaMi only releases M-PESA errands to a Runner after Safaricom confirms payment. This screen does not start a new M-PESA charge after delivery. Contact SaMi support to resolve this payment state.
+                    SaMi only releases online payment errands to a Runner after SaMi verifies payment. This screen does not start a new online payment charge after delivery. Contact SaMi support to resolve this payment state.
                   </Text>
                 </View>
               )}
 
               {error ? <Text style={{ color: colors.red, fontSize: 13 }}>{error}</Text> : null}
               <Text style={{ color: colors.textMuted, fontSize: 11, textAlign: "center", lineHeight: 17 }}>
-                This screen checks payment and completion automatically. Cash is collected from your Runner at the destination. M-PESA must be confirmed before Runner dispatch.
+                This screen checks payment and completion automatically. Cash is collected from your Runner at the destination. online payment must be confirmed before Runner dispatch.
               </Text>
             </ScrollView>
 

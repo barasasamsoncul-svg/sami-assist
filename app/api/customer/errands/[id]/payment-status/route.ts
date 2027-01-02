@@ -25,15 +25,19 @@ export async function GET(request: Request, context: RouteContext) {
               WHERE d.errand_id=e.id AND d.status IN ('pending','processing','delivered')
             ) AS dispatch_queued,
             latest.id AS latest_attempt_id,
+            latest.provider AS latest_attempt_provider,
             latest.status AS latest_attempt_status,
+            latest.provider_order_tracking_id,
+            latest.provider_merchant_reference,
             latest.checkout_request_id,
             latest.provider_result_description,
             latest.status_check_count,
             latest.last_status_checked_at
      FROM public.errands e
      LEFT JOIN LATERAL (
-       SELECT p.id::text AS id, p.status, p.checkout_request_id,
-              p.provider_result_description, p.status_check_count,
+       SELECT p.id::text AS id, p.provider, p.status,
+              p.provider_order_tracking_id, p.provider_merchant_reference,
+              p.checkout_request_id, p.provider_result_description, p.status_check_count,
               p.last_status_checked_at
        FROM public.payment_attempts p
        WHERE p.errand_id=e.id
@@ -56,6 +60,7 @@ export async function GET(request: Request, context: RouteContext) {
     errandStatus: errand.status,
     latestAttempt: errand.latest_attempt_id ? {
       id: errand.latest_attempt_id,
+      provider: errand.latest_attempt_provider,
       status: errand.latest_attempt_status,
       checkoutRequestId: errand.checkout_request_id,
       description: errand.provider_result_description,
@@ -73,10 +78,12 @@ export async function POST(request: Request, context: RouteContext) {
   if (!validId(id)) return NextResponse.json({ error: "Invalid errand identifier." }, { status: 400 });
 
   const owned = await query(
-    `SELECT p.id::text AS id, p.status
+    `SELECT p.id::text AS id, p.provider, p.status,
+            p.provider_order_tracking_id, p.provider_merchant_reference
      FROM public.errands e
      JOIN LATERAL (
-       SELECT id, status, created_at
+       SELECT id, provider, status, created_at,
+              provider_order_tracking_id, provider_merchant_reference
        FROM public.payment_attempts
        WHERE errand_id=e.id
        ORDER BY created_at DESC
@@ -87,9 +94,32 @@ export async function POST(request: Request, context: RouteContext) {
     [id, user.id],
   );
   const attempt = owned.rows[0];
-  if (!attempt) return NextResponse.json({ error: "There is no M-PESA payment attempt to reconcile." }, { status: 404 });
+  if (!attempt) return NextResponse.json({ error: "There is no online payment attempt to reconcile." }, { status: 404 });
   if (!["initiating", "pending", "verification_pending"].includes(attempt.status)) {
     return NextResponse.json({ status: attempt.status, manualReviewRequired: false, message: "This payment attempt already has a final result." }, { status: 409 });
+  }
+
+  if (attempt.provider === "pesapal") {
+    if (!attempt.provider_order_tracking_id || !attempt.provider_merchant_reference) {
+      return NextResponse.json({ status: attempt.status, manualReviewRequired: true, message: "Pesapal has not returned a tracking reference to SaMi yet. Do not make another payment; refresh again shortly or contact support." }, { headers: { "Cache-Control": "no-store, private" } });
+    }
+    try {
+      const ipnUrl = new URL("/api/payments/pesapal/ipn", new URL(request.url).origin);
+      ipnUrl.searchParams.set("OrderTrackingId", attempt.provider_order_tracking_id);
+      ipnUrl.searchParams.set("OrderMerchantReference", attempt.provider_merchant_reference);
+      ipnUrl.searchParams.set("OrderNotificationType", "IPNCHANGE");
+      const verified = await fetch(ipnUrl, { method: "GET", cache: "no-store", signal: AbortSignal.timeout(20000) });
+      const body = await verified.json().catch(() => ({}));
+      if (!verified.ok) return NextResponse.json({ error: "Pesapal status could not be verified. Your payment remains protected from a duplicate charge." }, { status: 503 });
+      const latest = await query<{ status: string; provider_result_description: string | null }>(
+        "SELECT status,provider_result_description FROM public.payment_attempts WHERE id=$1::uuid LIMIT 1",
+        [attempt.id],
+      );
+      return NextResponse.json({ status: latest.rows[0]?.status || attempt.status, manualReviewRequired: latest.rows[0]?.status === "verification_pending", message: latest.rows[0]?.provider_result_description || body.message || "Pesapal payment status refreshed." }, { headers: { "Cache-Control": "no-store, private" } });
+    } catch (cause) {
+      console.error("[SaMi Pesapal] Customer-triggered status refresh failed.", cause instanceof Error ? cause.message : "unknown");
+      return NextResponse.json({ error: "Pesapal could not be reached. Your payment remains protected from a duplicate charge." }, { status: 503 });
+    }
   }
 
   try {
