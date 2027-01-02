@@ -16,7 +16,7 @@ import {
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { router, useFocusEffect } from "expo-router";
+import { useFocusEffect } from "expo-router";
 
 import { apiRequest } from "@/api";
 import { useSaMiTheme } from "@/theme";
@@ -369,30 +369,19 @@ export default function PersonalProfileScreen() {
           keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
           showsVerticalScrollIndicator={false}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Go back to account"
-              onPress={() => router.back()}
-              style={({ pressed }) => ({
-                width: 42,
-                height: 42,
-                borderRadius: 14,
-                borderWidth: 1,
-                borderColor: colors.border,
-                alignItems: "center",
-                justifyContent: "center",
-                opacity: pressed ? 0.65 : 1,
-              })}
-            >
-              <Ionicons name="arrow-back" size={20} color={colors.text} />
-            </Pressable>
-            <View style={{ flex: 1, gap: 3 }}>
-              <Text style={{ color: colors.text, fontSize: 23, fontWeight: "900", letterSpacing: -0.5 }}>
-                Personal profile
-              </Text>
-            </View>
-          </View>
+<View>
+  <Text
+    style={{
+      color: colors.text,
+      fontSize: 23,
+      fontWeight: "900",
+      letterSpacing: -0.5,
+    }}
+  >
+    Personal profile
+  </Text>
+</View>
+          
 
           {loading ? (
             <View style={{ minHeight: 180, alignItems: "center", justifyContent: "center", gap: 12 }}>
