@@ -34,7 +34,8 @@ export async function queueMpesRefund(
          AND r.status <> 'failed'
             ),0)::numeric(12,2)::text AS "reservedAmount"
      FROM public.payment_attempts p
-     WHERE p.errand_id = $1::uuid
+      WHERE p.errand_id = $1::uuid
+       AND p.provider = 'mpesa'
        AND p.status = 'succeeded'
        AND NULLIF(BTRIM(p.provider_receipt), '') IS NOT NULL
      ORDER BY p.created_at DESC, p.id DESC
@@ -102,6 +103,7 @@ export async function queueAllRemainingMpesRefunds(
          AND r.status <> 'failed'
      ) reserved ON true
      WHERE p.errand_id = $1::uuid
+       AND p.provider = 'mpesa'
        AND p.status = 'succeeded'
        AND NULLIF(BTRIM(p.provider_receipt), '') IS NOT NULL`,
     [input.errandId],

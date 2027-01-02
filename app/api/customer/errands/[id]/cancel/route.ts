@@ -38,6 +38,95 @@ function validErrandId(value: unknown): value is string {
 async function rollback(client: PoolClient | null) {
   if (client) await client.query("ROLLBACK").catch(() => undefined);
 }
+async function ensurePesapalCancellationRefundReview(
+  client: PoolClient,
+  input: {
+    errandId: string;
+    customerId: string;
+    publicCode: string;
+    errandStatus: string;
+  },
+): Promise<{ required: boolean; amount: number }> {
+  const result = await client.query<{
+    id: string;
+    amount: string | number;
+  }>(
+    `SELECT id::text AS id,
+            amount::numeric(12,2)::text AS amount
+     FROM public.payment_attempts
+     WHERE errand_id = $1::uuid
+       AND provider = 'pesapal'
+       AND status = 'succeeded'
+     ORDER BY created_at ASC, id ASC`,
+    [input.errandId],
+  );
+
+  const amount = Math.round(
+    result.rows.reduce((total, row) => total + Number(row.amount || 0), 0) * 100,
+  ) / 100;
+
+  if (!result.rows.length || amount <= 0.009) {
+    return { required: false, amount: 0 };
+  }
+
+  const paymentAttemptIds = result.rows.map((row) => row.id);
+
+  await client.query(
+    `INSERT INTO public.errand_events
+       (errand_id, actor_id, event_type, from_status, to_status, note, metadata)
+     SELECT $1::uuid, $2::uuid, 'pesapal_refund_review_required',
+            $3, $3,
+            'Customer cancelled an errand with confirmed Pesapal funds. SaMi Support must review and arrange any applicable manual refund; automated Pesapal refunds are not available.',
+            $4::jsonb
+     WHERE NOT EXISTS (
+       SELECT 1
+       FROM public.errand_events
+       WHERE errand_id = $1::uuid
+         AND event_type = 'pesapal_refund_review_required'
+     )`,
+    [
+      input.errandId,
+      input.customerId,
+      input.errandStatus,
+      JSON.stringify({
+        provider: "pesapal",
+        paymentAttemptIds,
+        confirmedAmount: amount,
+        action: "manual_refund_review",
+      }),
+    ],
+  );
+
+  const money = `KES ${amount.toLocaleString("en-KE", {
+    maximumFractionDigits: 2,
+  })}`;
+
+  await client.query(
+    `INSERT INTO public.notifications
+       (user_id, kind, title, body, href, entity_type, entity_id)
+     SELECT u.id, 'payment_review',
+            'Pesapal cancellation refund review',
+            $1, '/admin/payments', 'errand', $2::uuid
+     FROM public.users u
+     WHERE u.role = 'admin'
+       AND u.is_active = true
+       AND NOT EXISTS (
+         SELECT 1
+         FROM public.notifications n
+         WHERE n.user_id = u.id
+           AND n.kind = 'payment_review'
+           AND n.entity_type = 'errand'
+           AND n.entity_id = $2::uuid
+           AND n.title = 'Pesapal cancellation refund review'
+       )`,
+    [
+      `Errand ${input.publicCode} was cancelled with ${money} in confirmed Pesapal payment(s). SaMi Support must review and arrange any applicable refund manually; automated Pesapal refunds are not available.`,
+      input.errandId,
+    ],
+  );
+
+  return { required: true, amount };
+}
 
 export async function POST(request: Request, context: RouteContext) {
   const user = await getCurrentUser(request).catch(() => null);
@@ -116,6 +205,15 @@ export async function POST(request: Request, context: RouteContext) {
 
     if (errand.status === "cancelled" && (!runnerJob || runnerJob.status === "cancelled")) {
       const refundSummary = await getErrandRefundSummary(customerClient, errand.id);
+      const pesapalRefundReview = await ensurePesapalCancellationRefundReview(
+  customerClient,
+  {
+    errandId: errand.id,
+    customerId: user.id,
+    publicCode: errand.public_code,
+    errandStatus: errand.status,
+  },
+);
       const unallocated = await customerClient.query<{ amount: string | number }>(
         `SELECT COALESCE(SUM((metadata->>'unallocatedAmount')::numeric),0)::numeric(12,2)::text AS amount
          FROM public.errand_events
@@ -124,9 +222,10 @@ export async function POST(request: Request, context: RouteContext) {
         [errand.id],
       );
       const unallocatedAmount = Number(unallocated.rows[0]?.amount ?? 0);
-      const refundStatus = unallocatedAmount > 0.009
-        ? "partial"
-        : refundSummary.status;
+  const refundStatus =
+  unallocatedAmount > 0.009 || pesapalRefundReview.required
+    ? "partial"
+    : refundSummary.status;
       await customerClient.query("COMMIT");
       customerTransactionOpen = false;
       await runnerClient.query("COMMIT");
@@ -136,13 +235,27 @@ export async function POST(request: Request, context: RouteContext) {
         ok: true,
         status: "cancelled",
         message: "This delivery is already cancelled.",
-        refundReviewRequired: refundSummary.reviewRequired || unallocatedAmount > 0.009,
+        refundReviewRequired:
+          refundSummary.reviewRequired ||
+          unallocatedAmount > 0.009 ||
+          pesapalRefundReview.required,
         refundStatus,
         refundAmount: refundSummary.confirmedAmount,
-        refundOutstandingAmount: refundSummary.outstandingAmount + unallocatedAmount,
-        refundMessage: unallocatedAmount > 0.009
-          ? describeRefundSummary(refundSummary) + ` ${unallocatedAmount.toLocaleString("en-KE")} KES has no matching STK receipt and needs SaMi support review.`
-          : describeRefundSummary(refundSummary),
+        refundOutstandingAmount:
+        refundSummary.outstandingAmount +
+        unallocatedAmount +
+        pesapalRefundReview.amount,
+        refundMessage: [
+          unallocatedAmount > 0.009
+            ? describeRefundSummary(refundSummary) +
+              ` ${unallocatedAmount.toLocaleString("en-KE")} KES has no matching STK receipt and needs SaMi support review.`
+            : describeRefundSummary(refundSummary),
+          pesapalRefundReview.required
+            ? `Confirmed Pesapal payment(s) totalling KES ${pesapalRefundReview.amount.toLocaleString("en-KE", {
+                maximumFractionDigits: 2,
+              })} require SaMi Support review for a manual refund. Automated Pesapal refunds are not available.`
+            : "",
+        ].filter(Boolean).join(" "),
       }, { headers: { "Cache-Control": "no-store, private" } });
     }
 
@@ -401,6 +514,16 @@ export async function POST(request: Request, context: RouteContext) {
       }
     }
 
+        const pesapalRefundReview = await ensurePesapalCancellationRefundReview(
+      customerClient,
+      {
+        errandId: errand.id,
+        customerId: user.id,
+        publicCode: errand.public_code,
+        errandStatus: errand.status,
+      },
+    );
+
     await customerClient.query(
       `INSERT INTO public.errand_events
          (errand_id, actor_id, event_type, from_status, to_status, note, metadata)
@@ -419,7 +542,12 @@ export async function POST(request: Request, context: RouteContext) {
           customerReputationPenaltyEligible: cancellationPenaltyEligible,
           pickupVerified: false,
           refundReviewRequired:
-            errand.service_payment_method === "in_app" && errand.payment_status === "paid",
+            (errand.service_payment_method === "in_app" &&
+              errand.payment_status === "paid") ||
+            refundUnallocatedAmount > 0.009 ||
+            pesapalRefundReview.required,
+          pesapalRefundReviewRequired: pesapalRefundReview.required,
+          pesapalRefundReviewAmount: pesapalRefundReview.amount,
         }),
       ],
     );
@@ -467,17 +595,24 @@ export async function POST(request: Request, context: RouteContext) {
     }
 
     const refundSummary = await getErrandRefundSummary(customerClient, errand.id);
-    const refundStatus = refundUnallocatedAmount > 0.009
-      ? "partial"
-      : refundSummary.status;
+const refundStatus =
+  refundUnallocatedAmount > 0.009 || pesapalRefundReview.required
+    ? "partial"
+    : refundSummary.status;
     return NextResponse.json({
       ok: true,
       status: "cancelled",
       message: "Your delivery has been cancelled.",
-      refundReviewRequired: refundSummary.reviewRequired || refundUnallocatedAmount > 0.009,
+      refundReviewRequired:
+      refundSummary.reviewRequired ||
+      refundUnallocatedAmount > 0.009 ||
+      pesapalRefundReview.required,
       refundStatus,
       refundAmount: refundSummary.confirmedAmount,
-      refundOutstandingAmount: refundSummary.outstandingAmount + refundUnallocatedAmount,
+      refundOutstandingAmount:
+      refundSummary.outstandingAmount +
+      refundUnallocatedAmount +
+      pesapalRefundReview.amount,
       refundMessage: refundUnallocatedAmount > 0.009
         ? describeRefundSummary(refundSummary) + ` ${refundUnallocatedAmount.toLocaleString("en-KE")} KES has no matching STK receipt and needs SaMi support review.`
         : describeRefundSummary(refundSummary),

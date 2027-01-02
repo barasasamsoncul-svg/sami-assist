@@ -29,6 +29,18 @@ async function accessToken(base: string) {
 
 export async function POST(request: Request) {
   if (!authorized(request)) return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+    // Never submit a Pesapal payment reference to Safaricom's reversal API.
+  // Quarantine any incorrectly queued non-M-PESA reversal before processing.
+  await databasePool().query(
+    `UPDATE public.mpesa_reversal_outbox AS r
+     SET status = 'failed',
+         last_error = 'Blocked: this reversal queue accepts M-PESA payment attempts only.',
+         updated_at = now()
+     FROM public.payment_attempts AS p
+     WHERE p.id = r.payment_attempt_id
+       AND p.provider IS DISTINCT FROM 'mpesa'
+       AND r.status = 'queued'`,
+  );
 
   const callbackResults = await processPendingReversalCallbacks(10);
   await databasePool().query(
@@ -66,6 +78,9 @@ export async function POST(request: Request) {
                 r.errand_id::text AS errand_id, e.public_code, r.attempt_count
          FROM public.mpesa_reversal_outbox r
          JOIN public.errands e ON e.id = r.errand_id
+         JOIN public.payment_attempts p
+           ON p.id = r.payment_attempt_id
+          AND p.provider = 'mpesa'
          WHERE r.status='queued' AND r.available_at <= now()
          ORDER BY r.created_at
          LIMIT 1
