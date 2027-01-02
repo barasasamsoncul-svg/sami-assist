@@ -861,8 +861,10 @@ export default function PickupDeliveryIntakeScreen({
       ) {
         try {
           const checkout = await apiRequest<{
+            ok: boolean;
+            status: string;
+            customerMessage?: string;
             message?: string;
-            CustomerMessage?: string;
           }>(
             "/api/payments/mpesa/checkout",
             {
@@ -874,10 +876,16 @@ export default function PickupDeliveryIntakeScreen({
             },
           );
 
-          feedback =
-            checkout.CustomerMessage ||
-            checkout.message ||
-            "The M-PESA payment prompt was requested. Follow the prompt on your phone. Payment is not confirmed until SaMi receives confirmation.";
+if (checkout.ok !== true || checkout.status !== "pending") {
+  throw new Error(
+    checkout.message || "M-PESA checkout was not successfully initiated.",
+  );
+}
+
+feedback =
+  checkout.customerMessage?.trim() ||
+  checkout.message?.trim() ||
+  "The M-PESA payment prompt was requested. Follow the prompt on your phone. Payment is not confirmed until SaMi receives confirmation.";
         } catch {
           needsAttention = true;
           feedback =

@@ -342,7 +342,9 @@ export async function reconcileStkPaymentAttempt(attemptId: string): Promise<Rec
              provider_result_description=$2,
              status_check_payload=$3::jsonb,
              updated_at=now()
-         WHERE id=$1::uuid AND status NOT IN ('succeeded','failed')`,
+         WHERE id=$1::uuid
+           AND provider='mpesa'
+           AND status NOT IN ('succeeded','failed')`,
         [attempt.id, queryError || queryResult?.description || "Safaricom is still processing the STK request.", JSON.stringify(payload)],
       );
       result = {
