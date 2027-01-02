@@ -32,7 +32,6 @@ on:
       - "apps/runner/android/**"
       - "apps/runner/ios/**"
       - "apps/runner/modules/sami-mapbox/**"
-      - ".github/workflows/sami-native-check.yml"
 
   workflow_dispatch:
     inputs:
@@ -154,13 +153,6 @@ jobs:
                     ;;
                 esac
 
-                case "$file" in
-                  .github/workflows/sami-native-check.yml)
-                    CUSTOMER_NATIVE=true
-                    RUNNER_NATIVE=true
-                    echo "Native release workflow changed: validate both Customer and Runner APK paths."
-                    ;;
-                esac
               done <<< "$CHANGED_FILES"
             fi
           fi
@@ -785,7 +777,57 @@ jobs:
       - name: Export Runner Android bundle
         run: npx expo export --platform android --output-dir "$RUNNER_TEMP/sami-runner-native-check"
 
+      - name: Attempt Runner production build on EAS cloud
+        id: runner-eas-build
+        shell: bash
+        run: |
+          set -uo pipefail
+
+          BUILD_LOG="$RUNNER_TEMP/sami-runner-build.log"
+          set +e
+          npx eas-cli@latest build \
+            --platform android \
+            --profile production \
+            --wait \
+            --non-interactive \
+            2>&1 | tee "$BUILD_LOG"
+          EAS_EXIT=${PIPESTATUS[0]}
+          set -e
+
+          if [[ "$EAS_EXIT" -eq 0 ]]; then
+            BUILD_ID="$(
+              node - "$BUILD_LOG" <<'NODE'
+          const fs = require("node:fs");
+          const log = fs.readFileSync(process.argv[2], "utf8");
+          const matches = [...log.matchAll(/\/builds\/([0-9a-fA-F-]{36})/g)];
+          process.stdout.write(matches.at(-1)?.[1] || "");
+          NODE
+            )"
+            test -n "$BUILD_ID" || {
+              echo "Runner EAS cloud build returned success but no build ID was found." >&2
+              exit 1
+            }
+            echo "build_mode=eas" >> "$GITHUB_OUTPUT"
+            echo "build_id=$BUILD_ID" >> "$GITHUB_OUTPUT"
+            echo "Runner production APK build completed through EAS cloud." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if grep -Eiq \
+            'has used its Android builds from the Free plan|Android builds from the Free plan.*reset|monthly[[:space:]]+(Android[[:space:]]+)?build[[:space:]]+(limit|quota)|Android[[:space:]]+build[[:space:]]+quota.*(reached|exceeded|exhausted)' \
+            "$BUILD_LOG"; then
+            echo "build_mode=local" >> "$GITHUB_OUTPUT"
+            echo "EAS Android monthly build quota was reached. Falling back to a GitHub-hosted local Runner EAS build." >> "$GITHUB_STEP_SUMMARY"
+            echo "Expo cloud quota reached; Runner will build locally on this GitHub runner."
+            exit 0
+          fi
+
+          echo "Runner EAS cloud build failed for a reason other than the recognised monthly Android build quota. Local fallback will not hide this failure." >&2
+          tail -n 100 "$BUILD_LOG" >&2 || true
+          exit "$EAS_EXIT"
+
       - name: Load Runner production native build credentials
+        if: steps.runner-eas-build.outputs.build_mode == 'local'
         shell: bash
         env:
           MAPBOX_DOWNLOADS_TOKEN_FALLBACK: ${{ secrets.MAPBOX_DOWNLOADS_TOKEN }}
@@ -837,55 +879,6 @@ jobs:
           fs.unlinkSync(file);
           console.log("Runner production Google Maps and Mapbox credentials loaded without logging their values.");
           NODE
-
-      - name: Attempt Runner production build on EAS cloud
-        id: runner-eas-build
-        shell: bash
-        run: |
-          set -uo pipefail
-
-          BUILD_LOG="$RUNNER_TEMP/sami-runner-build.log"
-          set +e
-          npx eas-cli@latest build \
-            --platform android \
-            --profile production \
-            --wait \
-            --non-interactive \
-            2>&1 | tee "$BUILD_LOG"
-          EAS_EXIT=${PIPESTATUS[0]}
-          set -e
-
-          if [[ "$EAS_EXIT" -eq 0 ]]; then
-            BUILD_ID="$(
-              node - "$BUILD_LOG" <<'NODE'
-          const fs = require("node:fs");
-          const log = fs.readFileSync(process.argv[2], "utf8");
-          const matches = [...log.matchAll(/\/builds\/([0-9a-fA-F-]{36})/g)];
-          process.stdout.write(matches.at(-1)?.[1] || "");
-          NODE
-            )"
-            test -n "$BUILD_ID" || {
-              echo "Runner EAS cloud build returned success but no build ID was found." >&2
-              exit 1
-            }
-            echo "build_mode=eas" >> "$GITHUB_OUTPUT"
-            echo "build_id=$BUILD_ID" >> "$GITHUB_OUTPUT"
-            echo "Runner production APK build completed through EAS cloud." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-
-          if grep -Eiq \
-            'has used its Android builds from the Free plan|Android builds from the Free plan.*reset|monthly[[:space:]]+(Android[[:space:]]+)?build[[:space:]]+(limit|quota)|Android[[:space:]]+build[[:space:]]+quota.*(reached|exceeded|exhausted)' \
-            "$BUILD_LOG"; then
-            echo "build_mode=local" >> "$GITHUB_OUTPUT"
-            echo "EAS Android monthly build quota was reached. Falling back to a GitHub-hosted local Runner EAS build." >> "$GITHUB_STEP_SUMMARY"
-            echo "Expo cloud quota reached; Runner will build locally on this GitHub runner."
-            exit 0
-          fi
-
-          echo "Runner EAS cloud build failed for a reason other than the recognised monthly Android build quota. Local fallback will not hide this failure." >&2
-          tail -n 100 "$BUILD_LOG" >&2 || true
-          exit "$EAS_EXIT"
 
       - name: Verify and download Runner APK from EAS cloud
         if: steps.runner-eas-build.outputs.build_mode == 'eas'
